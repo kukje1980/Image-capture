@@ -370,8 +370,17 @@ def paint_handout(p: QPainter, page: QRectF, h: H.Handout) -> None:
     p.translate(page.left() + (page.width() - PAGE_W * k) / 2, page.top())
     p.scale(k, k)
     inner = PAGE_W - 2 * MARGIN
-    # head
+    # head: the clinic first (its name, phone · address, logo), when it was set
     y = MARGIN
+    if h.clinic:
+        x = MARGIN
+        if h.logo is not None:
+            lr = _picture(p, h.logo, QRectF(MARGIN, y, 150, 62), radius=4)
+            x = lr.right() + 16
+        _text(p, QRectF(x, y + 2, inner - (x - MARGIN), 34), h.clinic, 26, INK, True)
+        if h.clinic_info:
+            _text(p, QRectF(x, y + 36, inner - (x - MARGIN), 26), h.clinic_info, 16, INK2)
+        y += 74
     _text(p, QRectF(MARGIN, y, inner, 50), H.TITLE, 38, INK, True)
     _text(p, QRectF(MARGIN, y + 8, inner, 30), h.issued, 18, INK2, align=Qt.AlignmentFlag.AlignRight)
     y += 58
@@ -384,7 +393,7 @@ def paint_handout(p: QPainter, page: QRectF, h: H.Handout) -> None:
     parts = (pic is not None) + (h.sight is not None)
     marks = list(h.marks)[:H.MARKS_MAX]
     # (0.13.22) the device line and the list of marked places take room from the photos
-    extra = (34.0 if h.device else 0.0) + ((48.0 + 31.0 * len(marks)) if marks else 0.0)
+    extra = (34.0 if h.device else 0.0) + ((48.0 + 31.0 * len(marks)) if marks else 0.0) + (74.0 if h.clinic else 0.0)
     # today's photo(s)
     if h.photos:
         y = _heading(p, y, "안저 사진")
@@ -492,12 +501,13 @@ class HandoutDialog(QDialog):
     ``sight``: ``(scene, lines)`` of the photo's pins or None; ``disease``: the one to start with."""
 
     def __init__(self, patient: str, exam: str, photos: list, *, sight=None, disease: str | None = None,
-                 file_stem: str = "설명자료", device: str = "", marks=(), parent=None):
+                 file_stem: str = "설명자료", device: str = "", marks=(), clinic=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("환자용 한 장 요약")
         self.resize(1120, 900)
         self.patient, self.exam, self.photos, self.sight, self.file_stem = patient, exam, list(photos), sight, file_stem
         self.device, self.marks = device, list(marks)
+        self.clinic = clinic or ("", "", None)          # (name, phone · address, logo) — 설정 → 일반
         self.view = _View("")
         self.c_disease = QComboBox()
         self.c_disease.addItem("(질환 설명 없이)", None)
@@ -572,7 +582,8 @@ class HandoutDialog(QDialog):
                          sight=self.sight[0] if use_sight else None, sight_lines=list(self.sight[1]) if use_sight else [],
                          memo=H.clean_memo(self.memo.toPlainText()),
                          device=self.device if self.c_device.isChecked() else "",
-                         marks=self.marks if self.c_marks.isChecked() else [])
+                         marks=self.marks if self.c_marks.isChecked() else [],
+                         clinic=self.clinic[0], clinic_info=self.clinic[1], logo=self.clinic[2])
 
     def _draw(self) -> None:
         h = self.handout()

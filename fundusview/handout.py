@@ -32,6 +32,9 @@ class Handout:
     memo: str = ""
     device: str = ""                                # 촬영 장비 문장 (0.13.22) — "" none
     marks: list = field(default_factory=list)       # 표시한 곳: [(number, "오른쪽 눈 — 11시 · 유두에서 9.2 mm"), …]
+    clinic: str = ""                                # 병원 이름 (설정 → 일반 — 0.13.25) — "" none
+    clinic_info: str = ""                           # 전화 · 주소
+    logo: np.ndarray | None = None                  # 로고 그림
 
 
 WIDE_DEG = 100.0            # a field of view (eye's centre) this wide or wider is "초광각"

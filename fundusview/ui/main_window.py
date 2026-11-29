@@ -6262,6 +6262,17 @@ class MainWindow(QMainWindow):
             return
         dlg.exec()
 
+    def clinic(self) -> tuple:
+        """설정 → 일반 → 병원: (name, phone · address, logo RGB or None) for what is printed for patients."""
+        s = self.settings
+        logo = None
+        if s.clinic_logo and os.path.isfile(s.clinic_logo):
+            try:
+                logo = imaging.downscale(imaging.load_rgb(s.clinic_logo), 600)
+            except Exception:
+                logo = None
+        return (s.clinic_name.strip(), s.clinic_info.strip(), logo)
+
     def _build_handout(self, image_id: int | None = None):
         """``(dialog, "")`` — 환자용 한 장 요약 of the photo on screen (or ``image_id``): with the other eye's
         photo of the same day and, where the photo has 병변 핀, where they lie in what the patient sees — or
@@ -6309,7 +6320,7 @@ class MainWindow(QMainWindow):
             said = self._pin_where(row, pin)
             text = said.short + (f" — {pin.note}" if pin.note else "")
             marks.append((n, f"{eye} — {text}" if eye else text))
-        dlg = HandoutDialog(who, f"검사일 {row['exam_date'] or '-'}", photos, sight=sight, file_stem=stem,
+        dlg = HandoutDialog(who, f"검사일 {row['exam_date'] or '-'}", photos, sight=sight, file_stem=stem, clinic=self.clinic(),
                             device=device, marks=marks, parent=self)
         return dlg, ""
 

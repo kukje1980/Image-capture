@@ -361,6 +361,21 @@ class SettingsDialog(QDialog):
         thumb_row.addWidget(self.thumb_kind)
         thumb_row.addStretch(1)
         f2.addRow("사진 목록의 사진 위에 표시", thumb_row)
+        # 병원: at the top of what is printed for patients (환자용 한 장 요약) and the 대기실 화면
+        self.clinic_name = QLineEdit(settings.clinic_name)
+        self.clinic_name.setPlaceholderText("예: ○○안과의원 — 비워 두면 넣지 않습니다")
+        f2.addRow("병원 이름", self.clinic_name)
+        self.clinic_info = QLineEdit(settings.clinic_info)
+        self.clinic_info.setPlaceholderText("예: 02-000-0000 · 서울시 ○○구")
+        f2.addRow("전화 · 주소", self.clinic_info)
+        logo_row = QHBoxLayout()
+        self.clinic_logo = QLineEdit(settings.clinic_logo)
+        self.clinic_logo.setPlaceholderText("로고 그림 파일 (PNG · JPG) — 없으면 이름만")
+        b_logo = QPushButton("찾아보기…")
+        b_logo.clicked.connect(lambda: self._pick_logo())
+        logo_row.addWidget(self.clinic_logo, 1)
+        logo_row.addWidget(b_logo)
+        f2.addRow("로고", logo_row)
         self.check_updates = QCheckBox("켤 때 새 버전이 있는지 확인 (내려받기 페이지만 봅니다 — 설치는 직접)")
         self.check_updates.setChecked(bool(settings.check_updates))
         f2.addRow("새 버전 알림", self.check_updates)
@@ -675,6 +690,11 @@ class SettingsDialog(QDialog):
         parts = [f"{FIELD_LABELS[k]}: <b>{getattr(meta, k)}</b>" for k in META_FIELDS if getattr(meta, k)]
         self.test_out.setText(" · ".join(parts) if parts else "<span style='color:#ff6961'>인식된 정보 없음</span>")
 
+    def _pick_logo(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "로고 그림", self.clinic_logo.text(), "그림 (*.png *.jpg *.jpeg *.bmp)")
+        if path:
+            self.clinic_logo.setText(path)
+
     def apply(self) -> None:
         s = self.settings
         folders = []
@@ -702,6 +722,9 @@ class SettingsDialog(QDialog):
         s.multi_view = self.multi_view.isChecked()
         s.patient_monitor = self.patient_monitor.isChecked()
         s.check_updates = self.check_updates.isChecked()
+        s.clinic_name = self.clinic_name.text().strip()
+        s.clinic_info = self.clinic_info.text().strip()
+        s.clinic_logo = self.clinic_logo.text().strip()
         s.hidden_tools = [key for key, cb in self.tool_checks.items() if not cb.isChecked()]
         s.open_book = self.open_book.currentData()
         s.disc3d_method = self.disc3d_method.currentData()

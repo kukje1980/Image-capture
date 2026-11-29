@@ -218,6 +218,9 @@ class Settings:
     photo_backup_dir: str = ""      # 사진 파일 백업: where the library is copied to (photobackup.py)
     photo_backup_at: str = ""       # the day of the last copy (YYYY-MM-DD)
     photo_backup_remind: bool = True  # remind at start when the last copy is 7 days old or more
+    clinic_name: str = ""           # 병원 이름 · 전화 · 주소 · 로고: at the top of what is printed for patients
+    clinic_info: str = ""
+    clinic_logo: str = ""
     check_updates: bool = True      # 새 버전 알림: look at the download page at start (updates.py)
     patient_monitor: bool = False   # 환자 모니터: a second monitor facing the patient shows the photo only
 

@@ -215,3 +215,42 @@ def test_explain_mode_shows_the_wide_field_scene_for_a_wide_photo(tmp_path):
         w.close()
         w.deleteLater()
         db.close()
+
+
+def test_the_clinic_is_on_the_handout(tmp_path):
+    """병원 이름 · 전화 · 로고 (설정 → 일반): at the top of the 환자용 한 장 요약; nothing when not set."""
+    import cv2
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtCore import QRectF
+
+    from fundusview import handout as Hd
+    from fundusview.ui.patient_views import PAGE_H, PAGE_W, paint_handout
+
+    app, w, db, row, patient = _window_with_a_photo(tmp_path)
+    try:
+        assert w.clinic() == ("", "", None)
+        logo = tmp_path / "logo.png"
+        cv2.imwrite(str(logo), np.full((80, 200, 3), (90, 117, 23), np.uint8))
+        w.settings.clinic_name, w.settings.clinic_info, w.settings.clinic_logo = "○○안과의원", "02-000-0000", str(logo)
+        name, info, rgb = w.clinic()
+        assert name == "○○안과의원" and info == "02-000-0000" and rgb.shape[:2] == (80, 200)
+        dlg, why = w._build_handout()
+        h = dlg.handout()
+        assert h.clinic == "○○안과의원" and h.logo is not None
+
+        def page(hh):
+            img = QImage(int(PAGE_W), int(PAGE_H), QImage.Format.Format_RGB888)
+            img.fill(0xFFFFFF)
+            p = QPainter(img)
+            paint_handout(p, QRectF(0, 0, PAGE_W, PAGE_H), hh)
+            p.end()
+            return img
+        with_clinic, without = page(h), page(Hd.Handout(**{**h.__dict__, "clinic": "", "logo": None, "clinic_info": ""}))
+        c = with_clinic.pixelColor(80, 80)                    # the logo's green at the top left
+        d = without.pixelColor(80, 80)
+        assert c.green() - c.red() > 60 and d.green() - d.red() < 20       # (without: the title's grey or white)
+        dlg.deleteLater()
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()
