@@ -527,6 +527,8 @@ class MainWindow(QMainWindow):
         self.act_patient_screen.setToolTip("환자 쪽 모니터가 따로 있을 때: 그 모니터 전체에 지금 보는 사진(핀은 번호만) · 3D · "
                                            "설명 모드만 보여 줍니다 — 메뉴 · 환자 목록 · 이름은 보이지 않습니다")
         self.act_patient_screen.toggled.connect(self.set_patient_monitor)
+        m.addAction("대기실 화면 (홍보 슬라이드)…", lambda: self.open_waiting_room()).setToolTip(
+            "대기실 TV에 장비 소개 · 일반 사진과 비교 · 질환 그림 · 검진 권고를 차례로 (가상 사진만 — 환자 사진 · 이름은 나오지 않음)")
         m.addSeparator()
         self.act_thumbs = m.addAction("사진 목록 (썸네일)")
         self.act_thumbs.setCheckable(True)
@@ -6193,6 +6195,22 @@ class MainWindow(QMainWindow):
             self._go(self._explain_from)
         self.lbl_status.setText("설명 모드를 마쳤습니다")
 
+    def open_waiting_room(self, show: bool = True):
+        """보기 → 대기실 화면: the slides (waiting_room.py) on the second monitor if there is one, else here."""
+        from .explain_mode import other_screen
+        from .waiting_room import WaitingRoom
+
+        if getattr(self, "_waiting", None) is not None:
+            self._waiting.raise_()
+            return self._waiting
+        win = WaitingRoom(self.settings.clinic_name.strip())
+        win.closed.connect(lambda: setattr(self, "_waiting", None))
+        self._waiting = win
+        if show:
+            win.start(other_screen(self) or self.screen())
+            self.lbl_status.setText("대기실 화면을 켰습니다 — 그 화면에서 Esc 또는 두 번 클릭으로 끕니다")
+        return win
+
     def set_patient_monitor(self, on: bool) -> None:
         """보기 → 환자 모니터 (also 설정 → 화면 · 툴바): the option, kept, and the window on or off."""
         on = bool(on)
@@ -6693,6 +6711,8 @@ class MainWindow(QMainWindow):
         self._show.stop()
         if self._explain is not None:
             self._explain.close()
+        if getattr(self, "_waiting", None) is not None:
+            self._waiting.close()
         if self._patient_screen is not None:
             self._patient_screen.stop()
             self._patient_screen.deleteLater()

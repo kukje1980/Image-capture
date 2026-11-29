@@ -295,3 +295,41 @@ def test_explain_mode_compares_with_the_eyes_earlier_photo(tmp_path):
         w.close()
         w.deleteLater()
         db.close()
+
+
+def test_the_waiting_room_shows_made_up_pictures_only(tmp_path):
+    """대기실 화면: the camera, the comparison, diseases, the advice — pictures the program draws, never the
+    library's photos; the clinic's name at the bottom; the slides go on and wrap round."""
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui import waiting_room as WR
+    from fundusview.ui.main_window import MainWindow
+
+    QApplication.instance() or QApplication([])
+    ss = WR.slides()
+    assert ss[0].title.startswith("한 번에 망막의 약 176") and ss[1].title == "일반 안저사진과 비교"
+    assert any(x.title == "당뇨망막병증" for x in ss) and ss[-1].title == "안저 검사, 언제 받나요?"
+    assert all(x.picture.ndim == 3 and x.note for x in ss)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False,
+                            clinic_name="○○안과의원"), db)
+    try:
+        win = w.open_waiting_room(show=False)
+        assert win.clinic == "○○안과의원" and w.open_waiting_room(show=False) is win
+        win.resize(1600, 900)
+        win.show()
+        n = len(win.slides)
+        for _ in range(n):
+            win.step(1)
+            win.grab()                                   # (each slide draws)
+        assert win.index == 0
+        win.step(-1)
+        assert win.index == n - 1
+        win.close()
+        assert w._waiting is None
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()
