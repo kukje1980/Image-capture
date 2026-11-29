@@ -1755,6 +1755,7 @@ class MainWindow(QMainWindow):
         if self._closing:                       # closed before the first 200 ms were over
             return
         self._apply_share()
+        self._remember_recent()
         app = QApplication.instance()
         app.screenAdded.connect(self._on_screens)       # (a monitor plugged in / out: the 환자 모니터 follows)
         app.screenRemoved.connect(self._on_screens)
@@ -2524,6 +2525,24 @@ class MainWindow(QMainWindow):
         pl = self.patient_list
         return pl if pl.isVisible() and pl.isActiveWindow() else self
 
+    RECENT = 10
+
+    def _remember_recent(self, pid: str | None = None) -> None:
+        """최근 본 환자: ``pid`` to the front of the list (kept in the settings), shown in the patient list."""
+        ids = [x for x in (self.settings.recent_patients or []) if x and x != pid]
+        if pid:
+            ids.insert(0, pid)
+        people = []
+        for x in ids:
+            row = self.db.find_patient(x)
+            if row is not None:
+                people.append((row["id"], row["name"] or x, x))
+            if len(people) >= self.RECENT:
+                break
+        self.settings.recent_patients = [x for _r, _n, x in people]
+        shown = people[1:] if pid else people            # (the one open now is not among them)
+        self.patient_list.set_recent([(r, n) for r, n, _x in shown])
+
     def _select_patient_id(self, pid: str) -> None:
         row = self.db.find_patient(pid)
         if row is not None:
@@ -2548,6 +2567,7 @@ class MainWindow(QMainWindow):
             self.banner.setText("미분류 영상 — [정보 수정]으로 환자를 지정하세요")
         else:
             self.settings.last_patient = p["patient_id"]
+            self._remember_recent(p["patient_id"])
             age = age_on(p["birth_date"])
             bits = [p["name"] or "(이름 없음)", p["patient_id"]]
             if p["birth_date"]:

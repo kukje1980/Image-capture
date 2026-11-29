@@ -92,3 +92,53 @@ def test_the_window_shows_the_findings_and_the_failed_list(tmp_path):
         w.close()
         w.deleteLater()
         db.close()
+
+
+def test_choseong_search():
+    from fundusview import hangul
+    assert hangul.initials("홍길동") == "ㅎㄱㄷ"
+    assert hangul.matches("홍길동", "ㅎㄱㄷ") and hangul.matches("홍길동", "길ㄷ") and hangul.matches("홍 길동", "ㄱㄷ")
+    assert hangul.matches("홍길동", "홍길동") and hangul.matches("John Smith", "smith")
+    assert not hangul.matches("홍길동", "ㄱㅎ") and not hangul.matches("한기동", "ㅎㄱㄷㅇ")
+    assert hangul.matches("한기동", "ㅎㄱㄷ") and hangul.matches("아무나", "")
+
+
+def test_patient_list_finds_by_initials_and_keeps_recent_patients(tmp_path):
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.db import Database
+    from fundusview.models import ExtractedMeta
+    from fundusview.ui.main_window import MainWindow
+
+    QApplication.instance() or QApplication([])
+    db = Database(tmp_path / "lib" / "fundus.db")
+    refs = {}
+    for pid, name, birth in (("P1", "홍길동", "1957-03-02"), ("P2", "한기동", "1971-11-20"), ("P3", "김민수", "1960-01-05")):
+        refs[pid] = db.upsert_patient(ExtractedMeta(patient_id=pid, name=name, birth_date=birth))
+    s = Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False)
+    w = MainWindow(s, db)
+    try:
+        pl = w.patient_list
+        pl.f_name.setText("ㅎㄱㄷ")
+        pl.refresh()
+        names = {pl.table.item(i, 1).text() for i in range(pl.table.rowCount())}
+        assert names == {"홍길동", "한기동"}
+        pl.f_name.setText("")
+        pl.f_birth.setText("0302")
+        pl.refresh()
+        assert [pl.table.item(i, 1).text() for i in range(pl.table.rowCount())] == ["홍길동"]
+        pl.f_birth.setText("")
+        assert pl.recent_row.isHidden()
+        for pid in ("P3", "P2", "P1"):
+            w._select_patient_ref(refs[pid])
+        assert s.recent_patients == ["P1", "P2", "P3"]
+        assert [b.text() for b in pl.recent_buttons] == ["한기동", "김민수"]      # (not the one open now)
+        pl.recent_buttons[1].click()
+        QApplication.processEvents()
+        assert w._patient_ref == refs["P3"] and s.recent_patients[0] == "P3"
+        from fundusview import diagnose
+        assert "recent_patients" not in diagnose.settings_text(s)
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()

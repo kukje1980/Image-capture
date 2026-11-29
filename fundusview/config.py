@@ -142,6 +142,7 @@ class Settings:
     # Extra user-defined filename regexes tried before the profile patterns.
     custom_filename_patterns: list[str] = field(default_factory=list)
     last_patient: str = ""
+    recent_patients: list[str] = field(default_factory=list)   # 최근 본 환자 (patient IDs, the latest first)
     # Photo list under the views: 1 = one line; otherwise by eye — OD row on top, OS row under it
     # (newest first in each; an older 3 means by eye too)
     thumb_rows: int = 2
