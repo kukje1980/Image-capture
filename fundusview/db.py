@@ -378,5 +378,13 @@ class Database:
             from . import errlog
             errlog.error("%s%s", message, f" ({path})" if path else "")
 
+    def failed_files(self, limit: int = 500) -> list[sqlite3.Row]:
+        """Files whose last import failed (가져오기 실패 목록), the newest first."""
+        return self._all("SELECT * FROM seen_files WHERE status = 'error' ORDER BY seen_at DESC LIMIT ?", (limit,))
+
+    def forget_failed(self, path: str) -> None:
+        """A failed file taken off the list (it was removed, or is being tried again)."""
+        self._exec("DELETE FROM seen_files WHERE path = ? AND status = 'error'", (path,))
+
     def recent_logs(self, limit: int = 200) -> list[sqlite3.Row]:
         return self._all("SELECT * FROM import_log ORDER BY id DESC LIMIT ?", (limit,))

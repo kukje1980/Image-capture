@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, pins, placement
+from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, pins, placement, selfcheck, updates
 from .. import projection as proj
 from ..config import Settings
 from ..db import Database
@@ -210,6 +210,8 @@ class Bridge(QObject):
     status = Signal(str)
     detected = Signal(object)   # autosetup.detect() result
     shared = Signal()           # another computer changed the shared library (share.py)
+    checked = Signal(object)    # 자가 점검: the findings of the disks and folders (selfcheck.files)
+    newer = Signal(str)         # 새 버전 알림: the version on the download page (updates.newer)
 
 
 class _WhereChip(QLabel):
@@ -485,6 +487,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_watch)
         m.addAction(self.act_follow)
         m.addAction(self.act_log)
+        m.addAction("가져오기 실패 목록…", lambda: self.open_failed())
         self.act_dbadmin = m.addAction("데이터베이스 관리 (백업 · 점검)…", self.open_dbadmin)
         self.act_dbadmin.setEnabled(not self.remote)       # (공유: the server's database is the server's)
         m.addSeparator()
@@ -1032,6 +1035,25 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.lbl_info)
         sb.addWidget(self.lbl_status, 1)
         sb.addPermanentWidget(self.lbl_measure)
+        # 자가 점검 · 새 버전: shown only when there is something to tell (selfcheck.py, updates.py)
+        self.btn_check = QToolButton(self)
+        self.btn_check.setObjectName("checkAlert")
+        self.btn_check.setAutoRaise(True)
+        self.btn_check.setStyleSheet(f"QToolButton#checkAlert {{ color:{theme.ORANGE}; font-weight:600; }}")
+        self.btn_check.clicked.connect(lambda: self.show_check())
+        self.btn_check.hide()
+        sb.addPermanentWidget(self.btn_check)
+        self.btn_update = QToolButton(self)
+        self.btn_update.setObjectName("updateAlert")
+        self.btn_update.setAutoRaise(True)
+        self.btn_update.setStyleSheet(f"QToolButton#updateAlert {{ color:{theme.ACCENT_HI}; font-weight:600; }}")
+        self.btn_update.clicked.connect(lambda: self.show_update())
+        self.btn_update.hide()
+        sb.addPermanentWidget(self.btn_update)
+        self.check_findings: list = []
+        self._check_files: list = []
+        self.newer_version = ""
+        self._check_timer = QTimer(self, timeout=lambda: self.run_check())
         # current 2D magnification; its menu = 화면 맞춤 ▾ (zoom steps, wide-field regions)
         # (not on screen any more: the 화면 맞춤 tool has the same menu)
         self.btn_zoom = QToolButton(self)
@@ -1737,6 +1759,14 @@ class MainWindow(QMainWindow):
         app.screenAdded.connect(self._on_screens)       # (a monitor plugged in / out: the 환자 모니터 follows)
         app.screenRemoved.connect(self._on_screens)
         self._sync_patient_screen()
+        self.bridge.checked.connect(self._on_checked)
+        self.bridge.newer.connect(self._on_newer)
+        if not self.remote:                     # (a computer of a server: the server looks after its disks)
+            self.run_check()
+            self._check_timer.start(selfcheck.EVERY_MS)
+        if self.settings.check_updates and not os.getenv("FUNDUSVIEW_NO_UPDATE_CHECK"):
+            threading.Thread(target=lambda: self.bridge.newer.emit(updates.newer(__version__)),
+                             name="fundus-updates", daemon=True).start()
         if self.remote:                         # the server watches the cameras' folders
             if self.settings.last_patient and self._patient_ref is None:
                 self._restore_last_patient()
@@ -6482,6 +6512,96 @@ class MainWindow(QMainWindow):
                 self.compare = None
             self.refresh_patients()
             self._fill_thumbs()
+
+    # -- 자가 점검 · 가져오기 실패 · 새 버전 (selfcheck.py, updates.py) ----------------------------------
+    def run_check(self, wait: bool = False) -> None:
+        """The checks: disks and folders on a worker thread (they may block on a network), the database here."""
+        import threading
+        lib, folders = self.settings.library, list(self.settings.watch_folders)
+        if wait:
+            self._on_checked(selfcheck.files(lib, folders))
+            return
+        threading.Thread(target=lambda: self.bridge.checked.emit(selfcheck.files(lib, folders)),
+                         name="fundus-selfcheck", daemon=True).start()
+
+    def _on_checked(self, found) -> None:
+        if self._closing:
+            return
+        self._check_files = list(found)
+        self._show_findings()
+
+    def _show_findings(self) -> None:
+        found = self._check_files + (selfcheck.database(self.db) if not self.remote else [])
+        before = {f.text for f in self.check_findings}
+        self.check_findings = found
+        text = selfcheck.summary(found)
+        self.btn_check.setText(text)
+        self.btn_check.setToolTip("\n\n".join(f.text for f in found) + ("\n\n눌러서 자세히" if found else ""))
+        self.btn_check.setVisible(bool(found))
+        for f in found:
+            if f.text not in before and f.key != "failed":
+                self.db.log("warn", f"자가 점검 — {f.text}", f.path)
+
+    def show_check(self) -> None:
+        """⚠ on the status bar: what was found, and the way to each."""
+        found = self.check_findings
+        if not found:
+            return
+        box = QMessageBox(QMessageBox.Icon.Warning, "자가 점검", "\n\n".join(f"· {f.text}" for f in found),
+                          parent=self._dialog_parent())
+        b_failed = box.addButton("가져오기 실패 목록…", QMessageBox.ButtonRole.ActionRole) \
+            if any(f.key == "failed" for f in found) else None
+        b_db = box.addButton("데이터베이스 관리…", QMessageBox.ButtonRole.ActionRole) \
+            if any(f.key in ("database", "disk") for f in found) else None
+        b_again = box.addButton("다시 점검", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("닫기", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        hit = box.clickedButton()
+        if hit is b_failed and b_failed is not None:
+            self.open_failed()
+        elif hit is b_db and b_db is not None:
+            self.open_dbadmin()
+        elif hit is b_again:
+            self.run_check()
+
+    def open_failed(self, run: bool = True):
+        """파일 → 가져오기 실패 목록: the files whose import failed — try again, open their folder, take off."""
+        from .dialogs import FailedImportsDialog
+
+        dlg = FailedImportsDialog(self.db, retry=self._retry_failed, parent=self._dialog_parent())
+        if run:
+            dlg.exec()
+            self._show_findings()
+        return dlg
+
+    def _retry_failed(self, paths: list[str]) -> int:
+        for p in paths:
+            self.db.forget_failed(p)
+        n = self.service.import_paths([p for p in paths if os.path.exists(p)], force=True)
+        self.lbl_status.setText(f"가져오기를 다시 시도합니다 — {n}장")
+        return n
+
+    def _on_newer(self, version: str) -> None:
+        if self._closing or not version:
+            return
+        self.newer_version = version
+        self.btn_update.setText(f"새 버전 {version}")
+        self.btn_update.setToolTip(f"새 버전 {version}이 있습니다 (지금 {__version__}) — 눌러서 내려받기 · 변경 내역")
+        self.btn_update.show()
+
+    def show_update(self) -> None:
+        box = QMessageBox(QMessageBox.Icon.Information, "새 버전",
+                          f"새 버전 {self.newer_version}이 있습니다 (지금 {__version__}).\n\n"
+                          "내려받은 zip을 풀어 FundusViewer 폴더를 바꾸면 됩니다 — 설정 · 사진 · 데이터베이스는 그대로 남습니다.\n"
+                          "이 알림은 설정 → 일반에서 끌 수 있습니다.", parent=self._dialog_parent())
+        b_get = box.addButton("내려받기", QMessageBox.ButtonRole.AcceptRole)
+        b_notes = box.addButton("바뀐 것 보기", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("나중에", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_get:
+            QDesktopServices.openUrl(QUrl(updates.DOWNLOAD))
+        elif box.clickedButton() is b_notes:
+            QDesktopServices.openUrl(QUrl(updates.PAGE))
 
     def _fill_log(self) -> None:
         rows = self.db.recent_logs(300)
