@@ -135,6 +135,79 @@ class WideScene(QWidget):
         self.view.set_rgb(self.narrow if on else self.rgb, keep_view=True)
 
 
+class CompareScene(QWidget):
+    """③ 예전 사진과 비교: the same eye's last earlier photo laid onto today's (changemap.py) — a large slider
+    moves the line between 예전 | 지금, and 달라진 곳 colours what is darker (magenta) or brighter (cyan) now.
+    The photos are matched the first time the scene is shown (``prepare``: ``(old_warped, new, darker,
+    brighter, fit_kind)``), not before."""
+
+    def __init__(self, prepare: Callable[[], tuple], old_label: str, new_label: str, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QCheckBox, QSlider
+        self._prepare = prepare
+        self.data = None
+        self.view = ImageView()
+        self.view.set_navigator(False)
+        top = QHBoxLayout()
+        top.setContentsMargins(16, 10, 16, 6)
+        self.lbl_old = _big(old_label, 19, theme.TEXT2, True)
+        self.lbl_new = _big(new_label, 19, theme.GREEN, True)
+        self.lbl_new.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(0, 1000)
+        self.slider.setValue(500)
+        self.slider.setMinimumHeight(36)
+        self.slider.valueChanged.connect(lambda _v: self._draw())
+        self.c_marks = QCheckBox("달라진 곳 표시")
+        f = self.c_marks.font()
+        f.setPixelSize(17)
+        self.c_marks.setFont(f)
+        self.c_marks.toggled.connect(lambda _on: self._draw())
+        top.addWidget(self.lbl_old)
+        top.addWidget(self.slider, 1)
+        top.addWidget(self.lbl_new)
+        top.addSpacing(18)
+        top.addWidget(self.c_marks)
+        self.lbl_note = _big("", 15, theme.TEXT3)
+        self.lbl_note.setContentsMargins(18, 4, 18, 10)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(top)
+        lay.addWidget(self.view, 1)
+        lay.addWidget(self.lbl_note)
+
+    def ready(self) -> None:
+        """Match the photos (once)."""
+        if self.data is not None:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            self.data = self._prepare()
+        except Exception as exc:                      # (the earlier photo gone or unreadable: say so, go on)
+            self.lbl_note.setText(f"예전 사진과 맞추지 못했습니다 — {exc}")
+            self.slider.setEnabled(False)
+            self.c_marks.setEnabled(False)
+            return
+        finally:
+            QApplication.restoreOverrideCursor()
+        from .. import changemap as CM
+        kind = self.data[4]
+        self.lbl_note.setText(("두 사진의 혈관을 맞춰 겹쳤습니다. " if kind == "vessels" else
+                               "혈관으로 맞추지 못해 유두 · 황반 위치로 겹쳤습니다 — 조금 어긋날 수 있습니다. " if kind == "landmarks" else
+                               "두 사진을 맞추지 못했습니다 — 겹친 위치가 다를 수 있습니다. ") + CM.NOTE)
+        self._draw(fit=True)
+
+    def _draw(self, fit: bool = False) -> None:
+        if self.data is None:
+            return
+        from .. import changemap as CM
+        old, new, darker, brighter, _kind = self.data
+        img = CM.swipe(old, new, self.slider.value() / 1000.0)
+        if self.c_marks.isChecked():
+            img = CM.marked(img, darker, brighter)
+        self.view.set_rgb(img, keep_view=not fit)
+
+
 class DiseaseScene(QWidget):
     """③ the disease pictures (diseases.py): the diseases in a list in large letters on the left, the picture
     with the stage's words beside it."""

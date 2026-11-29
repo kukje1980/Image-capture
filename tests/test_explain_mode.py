@@ -254,3 +254,44 @@ def test_the_clinic_is_on_the_handout(tmp_path):
         w.close()
         w.deleteLater()
         db.close()
+
+
+def test_explain_mode_compares_with_the_eyes_earlier_photo(tmp_path):
+    """예전 사진과 비교: with a photo of the same eye from an earlier day — matched when the scene is first shown,
+    the slider moves the line, 달라진 곳 colours the change; no earlier photo: no scene."""
+    import cv2
+
+    from fundusview.ui.explain_mode import CompareScene
+
+    app, w, db, row, patient = _window_with_a_photo(tmp_path)
+    try:
+        win = w.open_explain_mode()
+        assert "compare" not in win.keys()                       # (the demo eye has one day only)
+        win.close()
+        app.processEvents()
+        # an earlier photo of the same eye: today's with a pale spot that is gone today (today: darker there)
+        old_path = tmp_path / "earlier.png"
+        old = w._read_photo(row).copy()
+        cx, cy, r = int(row["circle_cx"]), int(row["circle_cy"]), int(row["circle_r"])
+        cv2.circle(old, (cx + r // 3, cy - r // 4), max(10, r // 20), (250, 225, 170), -1)
+        cv2.imwrite(str(old_path), cv2.cvtColor(old, cv2.COLOR_RGB2BGR))
+        keep = {k: row[k] for k in row.keys()
+                if k not in ("id", "imported_at", "file_path", "sha256", "exam_date", "display_path", "original_path")}
+        db.insert_image(**keep, file_path=str(old_path), sha256="earlier", exam_date="2025-09-08")
+        win = w.open_explain_mode()
+        assert "compare" in win.keys()
+        scene = win.scenes[win.keys().index("compare")].widget
+        assert isinstance(scene, CompareScene) and scene.data is None    # (not matched before it is shown)
+        win.go(win.keys().index("compare"))
+        assert scene.data is not None and "2025-09-08" in scene.lbl_old.text()
+        _old, _new, darker, brighter, how = scene.data
+        assert how in ("vessels", "landmarks") and darker.max() > 0.3                # the new dark spot
+        scene.slider.setValue(1000)                                                 # all 예전
+        scene.c_marks.setChecked(True)
+        assert scene.view.has_image()
+        win.close()
+        app.processEvents()
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()

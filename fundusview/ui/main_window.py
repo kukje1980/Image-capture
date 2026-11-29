@@ -6107,6 +6107,9 @@ class MainWindow(QMainWindow):
                     (self._ov_3d_lay if self._ov_on and self._ov_gl else self._lay3d).addWidget(self.split3d, 1)
                     self.split3d.show()
             scenes.append(Scene("3d", "3D 안구", holder, enter_3d, leave_3d))
+        compare = self._compare_scene(row, rgb)
+        if compare is not None:
+            scenes.append(Scene("compare", "예전 사진과 비교", compare, compare.ready))
         start = None
         if self._sample_dlg is not None:
             start = getattr(getattr(self._sample_dlg, "explain", None), "disease", None)
@@ -6126,6 +6129,41 @@ class MainWindow(QMainWindow):
         win.show_on(self.screen() or QApplication.primaryScreen())
         self.lbl_status.setText("진료실 설명 모드 — ← → 넘기기 · Esc 끝내기")
         return win
+
+    def _earlier_photo(self, row):
+        """The same eye's last photo taken on an earlier day (None: none, or not a photo to compare)."""
+        if row["patient_ref"] is None or row["modality"] in ("anterior", "disc", "glaucoma", "montage"):
+            return None
+        eye = self._glaucoma_eye(row)
+        if eye not in ("OD", "OS"):
+            return None
+        day = row["exam_date"] or ""
+        earlier = [r for r in self.db.images_for_patient(row["patient_ref"])
+                   if r["id"] != row["id"] and r["modality"] not in ("anterior", "disc", "glaucoma", "montage")
+                   and self._glaucoma_eye(r) == eye and (r["exam_date"] or "") < day and r["exam_date"]]
+        return max(earlier, key=lambda r: (r["exam_date"], r["exam_time"] or "", r["id"])) if earlier else None
+
+    def _compare_scene(self, row, rgb):
+        """설명 모드 — 예전 사진과 비교 (changemap.py), when the eye has a photo of an earlier day; else None."""
+        from .. import changemap as CM
+        from .explain_mode import CompareScene
+
+        old_row = self._earlier_photo(row)
+        if old_row is None:
+            return None
+
+        def prepare():
+            old = self._read_photo(old_row)
+            if old is None:
+                raise OSError("예전 사진을 열 수 없습니다")
+            oc, od, of = self._marks_of(old_row)
+            nc, nd, nf = self._marks_of(row)
+            fit = CM.register(old, rgb, old_circle=oc, new_circle=nc, old_marks=(od, of), new_marks=(nd, nf))
+            warped, there = CM.applied(old, fit, rgb.shape)
+            darker, brighter = CM.difference(rgb, warped, there)
+            return warped, rgb, darker, brighter, fit.how
+
+        return CompareScene(prepare, f"{old_row['exam_date']} (예전)", f"{row['exam_date'] or ''} (지금)")
 
     def _wide_scene(self, row, rgb):
         """설명 모드 ② — 초광각 vs 일반 카메라 (fieldcompare.py), for a wide-field photo only; else None."""
