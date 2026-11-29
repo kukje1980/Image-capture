@@ -67,7 +67,7 @@ def test_overview_is_the_photo_with_its_macula_and_disc(tmp_path, demo_dir, impo
         from fundusview.ui.toolbars import CMDBAR
         bar = [w.tb_cmd.widgetForAction(w.acts[k]) for k in CMDBAR]
         assert [b.text() for b in bar] == ["환자 목록", "이전", "다음", "Simple", "Multi", "Detail", "화면 맞춤", "도구",
-                                           "3D", "Montage", "Glaucoma", "인쇄", "설정", "종료"]
+                                           "3D", "Montage", "Glaucoma", "설명", "인쇄", "설정", "종료"]
         assert all(not b.icon().isNull() for b in bar)
         ys = [b.mapTo(w, QPoint(0, 0)).y() for b in bar if b.isVisible()]
         assert len(ys) >= 11 and ys == sorted(ys)

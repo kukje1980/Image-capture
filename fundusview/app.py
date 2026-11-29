@@ -13,7 +13,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import APP_NAME, APP_TITLE
+from . import APP_NAME, APP_TITLE, __version__
 
 
 def _apply_opengl_mode(mode: str) -> None:
@@ -135,7 +135,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.home:
         os.environ["FUNDUSVIEW_HOME"] = str(Path(args.home).resolve())
 
-    from .config import Settings
+    from . import errlog
+    from .config import Settings, config_dir
+    errlog.install(config_dir())                      # 오류 기록 (errlog.py): what goes wrong, a file a day
     settings = Settings.load()
     if args.serve:
         from .db import Database
@@ -171,6 +173,7 @@ def main(argv: list[str] | None = None) -> int:
         db = _open_library(settings, gui=True)
         if db is None:                # the library's database cannot be read, and the user chose to quit
             return 1
+    errlog.started(__version__, {"그래픽": settings.opengl, "공유": settings.share_mode})
     win = MainWindow(settings, db)
     if args.demo and not db.list_patients() and db.count_unassigned() == 0:
         from .config import config_dir

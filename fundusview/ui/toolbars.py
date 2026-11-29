@@ -66,6 +66,8 @@ COMMANDS = (
                              "사진 목록에서 같은 눈의 사진 두 장을 클릭해 고르면 (몽타주처럼) 스테레오 보기 · 경과 비교(깜빡임)\n"
                              "▾ 스테레오 보기: 고른 두 사진을 위글 · 평행 · 교차 · 적청 · 깊이 지도로 (보험 청구용 한 장도 그 안에)\n"
                              "▾ 시간별 비교: 같은 눈의 유두 사진 여러 장을 시간순으로 나란히 · 겹쳐서", "glaucoma", "—"),
+    ("explain", "설명", "진료실 설명 모드 (F5) — 화면 전체에 사진 · 핀 → 3D 안구 → 질환 설명 → 환자가 보는 모습을 차례로\n"
+                      "← → 또는 PageUp · PageDown: 넘기기 · Esc: 끝내기 — 메뉴 · 환자 목록 · 이름은 보이지 않습니다", "explain", "—"),
     ("print", "인쇄", "화면 영상과 환자 정보를 인쇄", "print", "PRINT"),
     ("settings", "설정", "감시 폴더·라이브러리·파일 이름 규칙", "settings", "—"),
     ("exit", "종료", "프로그램 종료", "exit", "EXIT"),
@@ -73,7 +75,7 @@ COMMANDS = (
 # the command toolbar, top to bottom (환자 검색 · 정보 수정 · 가져오기 · 저장 are in the menus; 디스크 2장 is
 # under Glaucoma ▾)
 CMDBAR = ("list", "prev", "next", "view:simple", "view:multi", "view:all", "fit", "tools", "view3d", "montage",
-          "glaucoma", "print", "settings", "exit")
+          "glaucoma", "explain", "print", "settings", "exit")
 # the views among them: lit while on screen
 VIEW_COMMANDS = ("view:simple", "view:multi", "view:all", "view3d")
 

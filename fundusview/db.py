@@ -374,6 +374,9 @@ class Database:
     def log(self, level: str, message: str, path: str = "") -> None:
         self._exec("INSERT INTO import_log (at, level, path, message) VALUES (?, ?, ?, ?)",
                    (_now(), level, path, message))
+        if level == "error":                         # (also into 오류 기록 — errlog.redact takes out the path's folders)
+            from . import errlog
+            errlog.error("%s%s", message, f" ({path})" if path else "")
 
     def recent_logs(self, limit: int = 200) -> list[sqlite3.Row]:
         return self._all("SELECT * FROM import_log ORDER BY id DESC LIMIT ?", (limit,))

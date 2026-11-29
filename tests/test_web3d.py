@@ -59,10 +59,15 @@ def test_the_page_is_built_in_one_file(tmp_path):
     for p in photos.values():                                         # found as the program finds them on import
         assert p["src"].startswith("data:image/jpeg;base64,") and len(p["circle"]) == 3 and p["disc"] is not None
     assert photos["cam45_nasal"]["fovea"] is not None and photos["cam30_disc"]["fovea"] is None   # the macula off the photo
-    for control in ('id="autofind"', 'id="simple"', 'id="surface"', 'id="height"', 'name="slitdir"', 'id="journey"',
+    for control in ('id="autofind"', 'id="detail-simple"', 'id="detail-full"', 'id="surface"', 'id="height"', 'name="slitdir"', 'id="journey"',
                     'id="walk"'):
         assert control in page, control
     assert 'id="autofind" checked' in page                             # finding the macula and disc is the default
+    # as the program since 0.13.17: 간단히 | 자세히 (자세히 first) in place of 단순하게 보기, and the anterior segment
+    # is picked with its button only (no click on the cornea)
+    markup = (Path(__file__).resolve().parents[1] / "web3d" / "page.html").read_text(encoding="utf-8")
+    assert 'id="detail-full" value="detailed" checked' in page and 'id="simple"' not in page and "단순하게 보기" not in markup
+    assert "anteriorAt" not in page and "각막을 누르면" not in page and "각막 클릭" not in page
     assert "사진 펼치기" not in page and 'id="unwrap"' not in page and "가로 단면" not in page
     from fundusview.ui import eye_model as em
 

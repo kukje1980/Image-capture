@@ -488,15 +488,10 @@ class MainWindow(QMainWindow):
         self.act_dbadmin = m.addAction("데이터베이스 관리 (백업 · 점검)…", self.open_dbadmin)
         self.act_dbadmin.setEnabled(not self.remote)       # (공유: the server's database is the server's)
         m.addSeparator()
+        sub = m.addMenu("저장")                       # (0.13.22: the analyses are in 분석, the handout in 환자 설명)
         for a in self.menus["save"].actions():
-            m.addAction(a)
-        m.addAction(A["glaucoma"])
-        m.addAction(A["discpair"])                   # 스테레오 보기 (고른 두 사진)
-        m.addAction("시간별 비교 (이 눈의 유두 사진 여러 장)…", lambda: self.open_glaucoma(start="timeline"))
-        m.addAction("변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…", lambda: self.open_change_map())
-        m.addAction("몽타주 만들기 (고른 사진)…", lambda: self.open_montage())
+            sub.addAction(a)
         m.addAction(A["print"])
-        m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
         m.addSeparator()
         sub = m.addMenu("DICOM (PACS)")              # dicomnet.py: 설정 → DICOM
         sub.addAction("PACS로 전송…", lambda: self.dicom_send("ask"))     # (보낼 범위 is chosen in the window)
@@ -504,7 +499,6 @@ class MainWindow(QMainWindow):
         sub.addAction("보고 있는 사진을 DICOM 파일로 저장…", self.save_dicom_file)
         sub.addSeparator()
         sub.addAction(self.act_worklist)
-        m.addSeparator()
         m.addAction("원본 폴더 열기", self._open_folder)
         m.addSeparator()
         m.addAction(A["exit"])
@@ -524,6 +518,12 @@ class MainWindow(QMainWindow):
         sub = m.addMenu("Simple 화면 분할 (장수)")
         for a in self.menus["multi"].actions():
             sub.addAction(a)
+        self.act_patient_screen = m.addAction("환자 모니터 (두 번째 모니터에 사진만)")
+        self.act_patient_screen.setCheckable(True)
+        self.act_patient_screen.setChecked(bool(self.settings.patient_monitor))
+        self.act_patient_screen.setToolTip("환자 쪽 모니터가 따로 있을 때: 그 모니터 전체에 지금 보는 사진(핀은 번호만) · 3D · "
+                                           "설명 모드만 보여 줍니다 — 메뉴 · 환자 목록 · 이름은 보이지 않습니다")
+        self.act_patient_screen.toggled.connect(self.set_patient_monitor)
         m.addSeparator()
         self.act_thumbs = m.addAction("사진 목록 (썸네일)")
         self.act_thumbs.setCheckable(True)
@@ -620,6 +620,35 @@ class MainWindow(QMainWindow):
         m.addAction(self._act("chan:rgb", "컬러 (필터 해제)"))
         m.addAction(self._act("adj_reset", "감마·대비·밝기 초기화"))
 
+        # 분석: what is done with the photos (0.13.22 — before, in 파일)
+        m = mb.addMenu("분석(&A)")
+        self.menu_analysis = m
+        m.addAction(A["glaucoma"])
+        m.addAction(A["discpair"])                   # 스테레오 보기 (고른 두 사진)
+        m.addAction("시간별 비교 (이 눈의 유두 사진 여러 장)…", lambda: self.open_glaucoma(start="timeline"))
+        m.addAction("변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…", lambda: self.open_change_map())
+        m.addSeparator()
+        m.addAction("몽타주 만들기 (고른 사진)…", lambda: self.open_montage())
+
+        # 환자 설명: what is shown and given to the patient (0.13.22 — before, in 파일 and 질환 샘플)
+        m = mb.addMenu("환자 설명(&E)")
+        self.menu_explain = m
+        self.act_explain_mode = m.addAction("진료실 설명 모드 (화면 전체)", lambda: self.open_explain_mode())
+        self.act_explain_mode.setShortcut(QKeySequence("F5"))
+        self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 3D 안구 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
+                                         "(F5) — ← → 넘기기 · Esc 끝내기")
+        m.addSeparator()
+        m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
+        m.addAction("환자가 보는 모습 (시야 시뮬레이션)…", self.open_sight)
+        m.addSeparator()
+        self.act_explain = m.addAction("질환 설명 그림…", self.open_disease_explain)
+        self.act_explain.setShortcut(QKeySequence("Ctrl+Shift+D"))
+        self.act_explain.setToolTip("고른 질환을 단계별 그림으로 환자에게 설명 (Ctrl+Shift+D)")
+        self.act_samples = m.addAction("질환 샘플과 비교…", self.open_samples)
+        self.act_samples.setShortcut(QKeySequence("Ctrl+D"))
+        self.act_samples.setToolTip("보고 있는 사진을 질환별 샘플 사진과 나란히 비교 (Ctrl+D)")
+        m.setToolTipsVisible(True)
+
         m = mb.addMenu("환자(&P)")
         m.addAction(self.act_patients)
         m.addAction(self.act_worklist)
@@ -628,27 +657,21 @@ class MainWindow(QMainWindow):
         m.addAction("환자 정보 수정…", self._edit_patient)
         m.addAction("환자 삭제 (영상은 미분류로)…", self._delete_patient)
 
-        # 질환 샘플: sample photos of retinal diseases, by disease, beside the patient's photo (sample_compare.py)
-        m = mb.addMenu("질환 샘플(&D)")
-        self.act_samples = m.addAction("질환 샘플과 비교…", self.open_samples)
-        self.act_samples.setShortcut(QKeySequence("Ctrl+D"))
-        self.act_samples.setToolTip("보고 있는 사진을 질환별 샘플 사진과 나란히 비교 (Ctrl+D)")
-        self.act_explain = m.addAction("질환 설명 그림…", self.open_disease_explain)
-        self.act_explain.setShortcut(QKeySequence("Ctrl+Shift+D"))
-        self.act_explain.setToolTip("고른 질환을 단계별 그림으로 환자에게 설명 (Ctrl+Shift+D)")
-        m.addAction("보고 있는 사진을 질환 샘플로 등록…", self.register_sample)
-        m.addSeparator()
-        m.addAction("프로그램 기본 샘플 다시 넣기", self.restore_builtin_samples)
-        m.addAction("질환 샘플 보관 폴더 열기", lambda: QDesktopServices.openUrl(
-            QUrl.fromLocalFile(str(self.samples.root.mkdir(parents=True, exist_ok=True) or self.samples.root))))
-
         m = mb.addMenu("설정(&S)")
         m.addAction(A["settings"])
         m.addAction("3D 보기 설정…", self._open_3d_settings)
         m.addAction("카메라 각도 보정…", self.open_calibration)
+        # 질환 샘플: the sample photos kept by disease (sample_compare.py) — looking at them is in 환자 설명
+        sub = m.addMenu("질환 샘플")
+        sub.addAction("보고 있는 사진을 질환 샘플로 등록…", self.register_sample)
+        sub.addSeparator()
+        sub.addAction("프로그램 기본 샘플 다시 넣기", self.restore_builtin_samples)
+        sub.addAction("질환 샘플 보관 폴더 열기", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.samples.root.mkdir(parents=True, exist_ok=True) or self.samples.root))))
 
         m = mb.addMenu("도움말(&H)")
         m.addAction("마우스·단축키", self._show_help)
+        m.addAction("진단 파일 만들기…", lambda: self.make_diagnostics())
         m.addAction("프로그램 정보", lambda: QMessageBox.about(
             self, APP_TITLE, f"<b>{APP_TITLE}</b><br>버전 {__version__}<br><br>"
             "SYSEYE RetiCam 3100 Plus 등 안저 카메라 사진을 자동으로 가져와 보는 뷰어입니다."))
@@ -1452,6 +1475,9 @@ class MainWindow(QMainWindow):
                           save=False)
         self._tween = ViewTween(self.eye3d, self)
         self._full3d: QWidget | None = None
+        self._explain = None                  # 진료실 설명 모드 (explain_mode.py)
+        self._explain_from = ""               # the view it was opened from
+        self._patient_screen = None           # 환자 모니터
         self._set_3d_detail(self.settings.view3d_detail, save=False)
         self._wheel_texts()
         lay.addWidget(bar)
@@ -1707,6 +1733,10 @@ class MainWindow(QMainWindow):
         if self._closing:                       # closed before the first 200 ms were over
             return
         self._apply_share()
+        app = QApplication.instance()
+        app.screenAdded.connect(self._on_screens)       # (a monitor plugged in / out: the 환자 모니터 follows)
+        app.screenRemoved.connect(self._on_screens)
+        self._sync_patient_screen()
         if self.remote:                         # the server watches the cameras' folders
             if self.settings.last_patient and self._patient_ref is None:
                 self._restore_last_patient()
@@ -1743,6 +1773,11 @@ class MainWindow(QMainWindow):
                 self._toggle_watch(True)   # restart with the new folders
             else:
                 self.act_watch.setChecked(True)
+        if not added:
+            from .. import photobackup
+            due = photobackup.reminder(self.settings)   # (an empty library has nothing to lose yet)
+            if due and self.db.count_patients():
+                self.lbl_status.setText(due)
 
     # -- sharing (설정 → 공유, share.py) -----------------------------------------------------------
     def _apply_share(self) -> None:
@@ -1916,6 +1951,7 @@ class MainWindow(QMainWindow):
             old_view = self._grid_mode()
             dlg.apply()
             self._apply_buttons()
+            self.set_patient_monitor(bool(self.settings.patient_monitor))
             self._set_3d_detail(self.settings.view3d_detail, save=False)
             self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
             self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
@@ -2398,6 +2434,35 @@ class MainWindow(QMainWindow):
             if dlg.restore_asked:
                 self.lbl_status.setText("프로그램을 다시 시작하면 고른 백업으로 되돌립니다")
         return dlg
+
+    def make_diagnostics(self, dest: str | None = None) -> str:
+        """도움말 → 진단 파일 만들기…: one zip for a support request (diagnose.py) — no patient data in it."""
+        from .. import diagnose
+        from ..config import config_dir
+
+        if dest is None:
+            box = QMessageBox(QMessageBox.Icon.Information, "진단 파일 만들기",
+                              "문의할 때 보내 주시면 원인을 빨리 찾을 수 있습니다.\n\n이 파일에 든 것:\n"
+                              + "\n".join(f"  · {w}" for w in diagnose.WHAT) + f"\n\n{diagnose.NOT_IN}", parent=self)
+            go = box.addButton("파일 만들기…", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is not go:
+                return ""
+            start = Path.home() / "Desktop"
+            start = start if start.is_dir() else Path.home()
+            dest, _ = QFileDialog.getSaveFileName(self, "진단 파일 저장", str(start / diagnose.file_name()), "zip (*.zip)")
+            if not dest:
+                return ""
+        try:
+            gl = getattr(self.eye3d, "gl_info", "") if hasattr(self, "eye3d") else ""
+            out = diagnose.build(Path(dest), self.settings, None if self.remote else self.db, logs_from=config_dir(),
+                                 extra={"그래픽": gl or self.settings.opengl, "공유": self.settings.share_mode})
+        except OSError as exc:
+            self.lbl_status.setText(f"진단 파일을 만들지 못했습니다 — {exc}")
+            return ""
+        self.lbl_status.setText(f"진단 파일을 만들었습니다: {out}")
+        return str(out)
 
     def save_dicom_file(self, dest: str | None = None) -> None:
         """파일 → DICOM (PACS) → DICOM 파일로 저장: the photo on screen as the DICOM file that would be sent."""
@@ -3335,30 +3400,45 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("환자 지정/정보 수정…", lambda: (self._show_image(iid), self._edit_image()))
         cur = self.current["id"] if self.current else None
-        # 녹내장 분석: always there — one photo is enough (디스크 C/D · 3D 입체 · 광각 분석); with a ② photo or
-        # another photo of the same eye picked, 스테레오 · 경과 are in the same window
-        menu.addAction("녹내장 분석…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
+        # 분석 ▸ (0.13.22: one sub-menu, as the 분석 menu). 녹내장 분석 is always there — one photo is enough
+        # (디스크 C/D · 3D 입체 · 광각 분석); with a ② photo or another photo of the same eye picked, 스테레오 ·
+        # 경과 are in the same window
+        sub = menu.addMenu("분석 (녹내장 · 시간별 · 변화 지도)")
+        sub.setToolTipsVisible(True)
+        sub.addAction("녹내장 분석…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
             "이 사진 한 장으로 — 같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께")
         if iid != cur:
-            menu.addAction("두 번째 사진(②)으로", lambda: self._set_compare(iid))
-            menu.addAction("스테레오 보기…", lambda: self.open_stereo(iid)).setToolTip("보고 있는 사진과 이 사진 두 장으로")
+            sub.addAction("스테레오 보기…", lambda: self.open_stereo(iid)).setToolTip("보고 있는 사진과 이 사진 두 장으로")
         elif self.compare is not None:
-            menu.addAction("스테레오 보기…", lambda: self.open_stereo()).setToolTip("② 사진과 두 장으로")
-            menu.addAction("두 번째 사진(②) 선택 해제", lambda: self._pick_second(self.compare["id"]))
-        menu.addAction("시간별 비교…",
-                       lambda: (self._show_image(iid) if iid != cur else None, self.open_glaucoma(start="timeline")))
-        menu.addAction("변화 지도…", lambda: self.open_change_map(iid)).setToolTip(
+            sub.addAction("스테레오 보기…", lambda: self.open_stereo()).setToolTip("② 사진과 두 장으로")
+        sub.addAction("시간별 비교…",
+                      lambda: (self._show_image(iid) if iid != cur else None, self.open_glaucoma(start="timeline")))
+        sub.addAction("변화 지도…", lambda: self.open_change_map(iid)).setToolTip(
             "같은 눈의 다른 날짜 사진과 겹쳐 맞추고 달라진 곳을 색으로")
-        menu.addAction("환자용 한 장 요약…", lambda: self.open_handout(iid)).setToolTip(
-            "사진 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)")
-        menu.addAction("원본 폴더 열기", lambda: (self._show_image(iid), self._open_folder()))
+        if iid != cur:
+            sub.addSeparator()
+            sub.addAction("두 번째 사진(②)으로", lambda: self._set_compare(iid))
+        elif self.compare is not None:
+            sub.addSeparator()
+            sub.addAction("두 번째 사진(②) 선택 해제", lambda: self._pick_second(self.compare["id"]))
+        # 환자 설명 ▸
+        sub = menu.addMenu("환자 설명 (요약 · 시야)")
+        sub.setToolTipsVisible(True)
+        sub.addAction("진료실 설명 모드 (화면 전체)",
+                      lambda: (self._show_image(iid) if iid != cur else None, self.open_explain_mode()))
+        sub.addAction("환자용 한 장 요약…", lambda: self.open_handout(iid)).setToolTip(
+            "사진 + 표시한 곳 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)")
+        sub.addAction("환자가 보는 모습 (시야 시뮬레이션)…",
+                      lambda: (self._show_image(iid) if iid != cur else None, self.open_sight()))
         if len(pinned) >= 2 and iid in pinned:
             menu.addAction(f"DICOM 전송 — 고른 사진 {len(pinned)}장 (PACS)…", lambda: self.dicom_send("picked"))
         else:
             menu.addAction("DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
         menu.addSeparator()
-        menu.addAction("다시 분석 (원·시신경 검출)", lambda: self._reanalyse(iid))
-        menu.addAction("목록에서 제거…", lambda: self._remove_image(iid))
+        sub = menu.addMenu("기타 (원본 폴더 · 다시 분석 · 제거)")
+        sub.addAction("원본 폴더 열기", lambda: (self._show_image(iid), self._open_folder()))
+        sub.addAction("다시 분석 (원·시신경 검출)", lambda: self._reanalyse(iid))
+        sub.addAction("목록에서 제거…", lambda: self._remove_image(iid))
         return menu
 
     def _cell_menu(self, iid: int, menu: QMenu) -> None:
@@ -3999,6 +4079,8 @@ class MainWindow(QMainWindow):
             self._show_view(key[5:], toggle=True)
         elif key == "montage":
             self.open_montage()
+        elif key == "explain":
+            self.open_explain_mode()
         elif key.startswith("multi:"):           # 보기 → Simple 화면 분할: Simple with that many to a screen
             self.open_picks()
             self.multi.set_count(int(key[6:]))   # -> _on_multi_layout (nothing picked: consecutive photos)
@@ -5929,6 +6011,134 @@ class MainWindow(QMainWindow):
         stem = safe_component("_".join(x for x in (pid, row["laterality"] or "", row["exam_date"] or "") if x), "시야")
         return SightDialog(rgb, have, cam, centre, how, title_line=title, file_stem=stem, parent=self), ""
 
+    # -- 진료실 설명 모드 · 환자 모니터 (explain_mode.py) ------------------------------------------------
+    def _explain_caption(self, row) -> str:
+        """Which eye, the day, the kind of photo — never the name (the patient's screen)."""
+        eye = {"OD": "오른쪽 눈", "OS": "왼쪽 눈"}.get(row["laterality"] or "", "")
+        return "  ·  ".join(x for x in (eye, row["exam_date"] or "", MODALITY_LABELS.get(row["modality"] or "", "")) if x)
+
+    def open_explain_mode(self):
+        """진료실 설명 모드: the photo on screen, scene by scene on the whole screen (None: no photo)."""
+        from .explain_mode import DiseaseScene, ExplainWindow, PhotoScene, Scene
+
+        if self._explain is not None:
+            self._explain.raise_()
+            self._explain.activateWindow()
+            return self._explain
+        row = self.current
+        if row is None:
+            self.lbl_status.setText("설명할 사진을 먼저 고르세요")
+            return None
+        rgb = self._load(row)
+        if rgb is None:
+            self.lbl_status.setText("영상을 열 수 없습니다")
+            return None
+        marks = self._pin_texts(row)
+        scenes = [Scene("photo", "사진 · 표시한 곳", PhotoScene(rgb, marks, self._explain_caption(row)))]
+        if getattr(self.eye3d, "_ok", True) is not False and self._full3d is None:
+            holder = QWidget()
+            hl = QVBoxLayout(holder)
+            hl.setContentsMargins(0, 0, 0, 0)
+            note = QLabel("마우스로 끌어 돌리고 휠로 확대합니다")
+            note.setStyleSheet(f"color:{theme.TEXT3}; font-size:15px; padding:6px 14px")
+            hl.addWidget(note)
+
+            def enter_3d():
+                if self._tab() != "3d":
+                    self._go("3d")
+                hl.addWidget(self.split3d, 1)
+                self.split3d.show()
+
+            def leave_3d():
+                if self.split3d.parent() is holder:
+                    (self._ov_3d_lay if self._ov_on and self._ov_gl else self._lay3d).addWidget(self.split3d, 1)
+                    self.split3d.show()
+            scenes.append(Scene("3d", "3D 안구", holder, enter_3d, leave_3d))
+        start = None
+        if self._sample_dlg is not None:
+            start = getattr(getattr(self._sample_dlg, "explain", None), "disease", None)
+            start = getattr(start, "name", None)
+        scenes.append(Scene("disease", "질환 설명", DiseaseScene(start)))
+        sight, _why = self._build_sight()
+        if sight is not None:
+            sight.setWindowFlags(Qt.WindowType.Widget)
+            for b in sight.findChildren(QPushButton):
+                if b.text() in ("닫기", "그림 저장…", "클립보드로 복사"):     # (a screen to look at)
+                    b.hide()
+            scenes.append(Scene("sight", "환자가 보는 모습", sight))
+        self._explain_from = self._tab()
+        win = ExplainWindow(scenes)
+        win.closed.connect(self._explain_closed)
+        self._explain = win
+        win.show_on(self.screen() or QApplication.primaryScreen())
+        self.lbl_status.setText("진료실 설명 모드 — ← → 넘기기 · Esc 끝내기")
+        return win
+
+    def _explain_closed(self) -> None:
+        win, self._explain = self._explain, None
+        if win is not None:
+            win.deleteLater()
+        if self._closing:
+            return
+        if self._explain_from and self._explain_from != self._tab():
+            self._go(self._explain_from)
+        self.lbl_status.setText("설명 모드를 마쳤습니다")
+
+    def set_patient_monitor(self, on: bool) -> None:
+        """보기 → 환자 모니터 (also 설정 → 화면 · 툴바): the option, kept, and the window on or off."""
+        on = bool(on)
+        if self.act_patient_screen.isChecked() != on:
+            self.act_patient_screen.setChecked(on)        # (-> here again)
+            return
+        if bool(self.settings.patient_monitor) != on:
+            self.settings.patient_monitor = on
+            try:
+                self.settings.save()
+            except OSError:
+                pass
+        self._sync_patient_screen(say=True)
+
+    def _sync_patient_screen(self, say: bool = False) -> None:
+        """The 환자 모니터 window: on the second monitor when the option is on and there is one."""
+        from .explain_mode import PatientScreen, other_screen
+
+        screen = other_screen(self) if self.settings.patient_monitor else None
+        if screen is None:
+            if self._patient_screen is not None:
+                self._patient_screen.stop()
+            if say and self.settings.patient_monitor:
+                self.lbl_status.setText("환자 모니터: 두 번째 모니터가 연결되어 있지 않습니다 — 연결하면 바로 나옵니다")
+            elif say:
+                self.lbl_status.setText("환자 모니터를 껐습니다")
+            return
+        if self._patient_screen is None:
+            self._patient_screen = PatientScreen(self._patient_view)
+        self._patient_screen.start(screen)
+        if say:
+            self.lbl_status.setText(f"환자 모니터: {screen.name() or '두 번째 모니터'}에 지금 보는 사진을 보여 줍니다")
+
+    def _on_screens(self, *_a) -> None:
+        if not self._closing:
+            QTimer.singleShot(300, self._sync_patient_screen)
+
+    def _patient_view(self) -> tuple:
+        """What the 환자 모니터 shows now (explain_mode.PatientScreen.follow)."""
+        if self._explain is not None:
+            return ("mirror", self._explain.stack)
+        if self._full3d is not None:
+            return ("mirror", self._full3d)
+        tab = self._tab()
+        if tab == "3d":
+            return ("mirror", self.split3d)
+        if tab == "3d2":
+            return ("mirror", self.pair3d)
+        row = self.current
+        if row is None:
+            return ("none",)
+        pins = tuple((x, y) for x, y, _t in self._pin_texts(row))
+        state = self.view2d.view_state() if tab in ("all", "2d") else None
+        return ("photo", row["id"], lambda r=row: self._load(r), pins, state)
+
     def open_sight(self) -> None:
         dlg, why = self._build_sight()
         if dlg is None:
@@ -6018,7 +6228,18 @@ class MainWindow(QMainWindow):
                 photos.append((imaging.downscale(other_rgb, 1400), caption(other)))
         who, pid = self._patient_bits(row)
         stem = safe_component(handout.file_stem(pid, row["exam_date"]), "설명자료")
-        dlg = HandoutDialog(who, f"검사일 {row['exam_date'] or '-'}", photos, sight=sight, file_stem=stem, parent=self)
+        # 0.13.22: the line on the camera, and the marked places in words (numbered as on the photo)
+        prof = get_profile(row["profile"])
+        device = handout.device_sentence(row["device"] or prof.name, row["fov_deg"] or prof.fov_deg,
+                                         row["fov_type"] or prof.fov_type)
+        eye = {"OD": "오른쪽 눈", "OS": "왼쪽 눈"}.get(self._glaucoma_eye(row) or "", "")
+        marks = []
+        for n, pin in enumerate(have, 1):
+            said = self._pin_where(row, pin)
+            text = said.short + (f" — {pin.note}" if pin.note else "")
+            marks.append((n, f"{eye} — {text}" if eye else text))
+        dlg = HandoutDialog(who, f"검사일 {row['exam_date'] or '-'}", photos, sight=sight, file_stem=stem,
+                            device=device, marks=marks, parent=self)
         return dlg, ""
 
     def open_handout(self, image_id: int | None = None) -> None:
@@ -6260,6 +6481,12 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         self._closing = True
         self._show.stop()
+        if self._explain is not None:
+            self._explain.close()
+        if self._patient_screen is not None:
+            self._patient_screen.stop()
+            self._patient_screen.deleteLater()
+            self._patient_screen = None
         self._exit_full_3d()
         if not self._cmdbar_parked:
             self.settings.cmdbar_area = self.cmdbar_where()   # the command toolbar where it was dragged to

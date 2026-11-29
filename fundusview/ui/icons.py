@@ -49,7 +49,7 @@ TILE_OF = {
     "log": "blue", "search": "blue", "prev": "slate", "next": "slate",
     "simple": "indigo", "detail": "teal", "fit": "sky", "actual": "sky", "tools": "orange",
     "eye3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green",
-    "print": "slate", "settings": "gray", "exit": "red",
+    "print": "slate", "settings": "gray", "exit": "red", "explain": "purple",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
     "zoom": "blue", "loupe": "sky", "pan": "indigo",
     "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink",
@@ -93,7 +93,7 @@ GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
                      "folder", "import"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "loupe", "pan", "loop"), "view"),
-    **dict.fromkeys(("eye3d", "montage", "glaucoma", "discpair", "watch_on"), "exam"),
+    **dict.fromkeys(("eye3d", "montage", "glaucoma", "discpair", "watch_on", "explain"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "profile", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off"), "danger"),
@@ -436,6 +436,13 @@ def _draw(name: str, g: _Glyph) -> None:
         p.drawRoundedRect(QRectF(6, 10, 40, 38), 6, 6)
         g.line(48, 38, 48, 60, g.hi(A_GREEN, soft), 5)
         g.line(37, 49, 59, 49, g.hi(A_GREEN, soft), 5)
+    elif name == "explain":   # a screen on its stand with a play mark: 설명 모드
+        g.stroke(w=4)
+        p.drawRoundedRect(QRectF(6, 8, 52, 36), 5, 5)
+        g.line(32, 44, 32, 54)
+        g.line(20, 56, 44, 56)
+        g.fill(g.hi(A_BLUE, soft))
+        p.drawPolygon(QPolygonF([QPointF(27, 17), QPointF(42, 26), QPointF(27, 35)]))
     elif name == "print":
         g.stroke(w=3.5)
         p.drawRoundedRect(QRectF(18, 6, 28, 18), 3, 3)
