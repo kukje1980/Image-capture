@@ -83,10 +83,15 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         opened.clear()
         cur, away = w.current["id"], next(i for i in w._picks if i != w.current["id"])
         monkeypatch.setattr(w, "open_glaucoma", lambda *a, **k: opened.append(k))
+        def every(menu):                    # (0.13.22: 분석 ▸ · 환자 설명 ▸ · 기타 ▸ sub-menus)
+            for x in menu.actions():
+                yield x
+                if x.menu() is not None:
+                    yield from every(x.menu())
         for iid in (cur, away):
             menu = w._build_photo_menu(iid)
-            shown.append([x.text() for x in menu.actions()])
-            next(x for x in menu.actions() if x.text() == "녹내장 분석…").trigger()
+            shown.append([x.text() for x in every(menu)])
+            next(x for x in every(menu) if x.text() == "녹내장 분석…").trigger()
             assert shown[-1].count("녹내장 분석…") == 1 and not any("(" in t and "사진과" in t for t in shown[-1])
         assert "스테레오 보기…" in shown[-1] and "스테레오 보기…" not in shown[-2]     # (that needs two)
         assert opened == [{"first_id": cur}, {"first_id": away}]

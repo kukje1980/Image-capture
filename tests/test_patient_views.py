@@ -207,7 +207,12 @@ def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
         assert w.current["id"] == row["id"]
         # the menus have them
         assert ("pin_sight", "환자가 보는 모습 (시야 시뮬레이션)…") in MENUS["tool:pin"]
-        labels = [a.text() for a in w._build_photo_menu(row["id"]).actions()]
+        def every(menu):                    # (0.13.22: in the sub-menus 분석 ▸ · 환자 설명 ▸)
+            for x in menu.actions():
+                yield x.text()
+                if x.menu() is not None:
+                    yield from every(x.menu())
+        labels = list(every(w._build_photo_menu(row["id"])))
         assert "변화 지도…" in labels and "환자용 한 장 요약…" in labels
 
         # 시야 시뮬레이션: needs a pin
@@ -227,7 +232,16 @@ def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
         dlg, why = w._build_handout()
         assert isinstance(dlg, HandoutDialog) and why == ""
         h = dlg.handout()
-        assert len(h.photos) == 2 and h.photos[0][1].startswith("OD") and h.sight is not None and len(h.sight_lines) == 2
+        # (0.13.22) the pins said in words, the camera under the photos; the 시야 picture starts off, ready to add
+        assert len(h.photos) == 2 and h.photos[0][1].startswith("OD") and h.sight is None and dlg.c_sight.isEnabled()
+        assert [n for n, _ in h.marks] == [1, 2] and all("유두에서" in t or "시" in t for _, t in h.marks)
+        assert h.device.startswith("촬영 장비: ") and dlg.c_device.isChecked() and dlg.c_marks.isChecked()
+        dlg.c_sight.setChecked(True)
+        h = dlg.handout()
+        assert h.sight is not None and len(h.sight_lines) == 2
+        dlg.c_marks.setChecked(False)
+        dlg.c_device.setChecked(False)
+        assert dlg.handout().marks == [] and dlg.handout().device == ""
         assert patient["patient_id"] in h.patient and h.disease is None
         dlg.c_disease.setCurrentIndex(dlg.c_disease.findData("당뇨망막병증"))
         assert dlg.c_stage.count() > 1 and dlg.handout().disease == "당뇨망막병증"
@@ -241,6 +255,7 @@ def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
         w._store_pins(w.current, [])
         dlg, _why = w._build_handout(row["id"])
         assert dlg.handout().sight is None and not dlg.c_sight.isEnabled()
+        assert dlg.handout().marks == [] and not dlg.c_marks.isEnabled()
         dlg.deleteLater()
 
         # 변화 지도: needs a photo of the same eye of another day
@@ -264,3 +279,58 @@ def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
         w.close()
         w.deleteLater()
         app.processEvents()
+
+
+def test_menus_are_grouped_by_what_they_are_for(tmp_path):
+    """0.13.22: 분석 and 환자 설명 have menus of their own; 파일 keeps files, 설정 keeps the sample library;
+    the photo's right-click puts the analyses and the patient's things in a sub-menu each."""
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+
+    QApplication.instance() or QApplication([])
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_on_startup=False, auto_detect=False)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        bars = {a.text().replace("&", "").split("(")[0]: a.menu() for a in w.menuBar().actions() if a.menu()}
+        assert list(bars) == ["파일", "보기", "영상 처리", "분석", "환자 설명", "환자", "설정", "도움말"]
+
+        def texts(menu):
+            return [a.text() for a in menu.actions() if a.text()]
+        file_ = texts(bars["파일"])
+        assert len(file_) <= 16 and "저장" in file_ and not any("변화 지도" in t or "요약" in t or t == "Glaucoma" for t in file_)
+        assert texts(bars["분석"])[:4] == ["Glaucoma", "스테레오 보기", "시간별 비교 (이 눈의 유두 사진 여러 장)…",
+                                           "변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…"]
+        explain = texts(bars["환자 설명"])
+        assert explain == ["환자용 한 장 요약 (PDF · 인쇄)…", "환자가 보는 모습 (시야 시뮬레이션)…", "질환 설명 그림…",
+                           "질환 샘플과 비교…"]
+        assert w.act_samples.shortcut().toString() == "Ctrl+D" and w.act_explain.shortcut().toString() == "Ctrl+Shift+D"
+        samples = next(a.menu() for a in bars["설정"].actions() if a.text() == "질환 샘플")
+        assert "보고 있는 사진을 질환 샘플로 등록…" in texts(samples)
+    finally:
+        w.close()
+        db.close()
+
+
+def test_the_handout_says_the_camera_and_the_marked_places():
+    """0.13.22: under the photos, what they were taken with (a wide-field camera: how much one shot holds),
+    and the marked places in words, numbered as on the photo."""
+    from fundusview import handout as H
+    from fundusview.ui.patient_views import handout_image
+
+    wide = H.device_sentence("SYSEYE RetiCam 3100 Plus", 176, "internal")
+    assert "176°" in wide and "초광각" in wide and "주변부까지" in wide
+    assert H.device_sentence("Kowa VK-2", 45, "external") == "촬영 장비: Kowa VK-2 · 화각 45°"
+    assert H.device_sentence("", 176, "internal") == "" and H.device_sentence("X", None, None) == "촬영 장비: X"
+    photo = np.full((300, 300, 3), 120, np.uint8)
+    plain = H.Handout(patient="홍길동", exam="검사일 2026-11-29", photos=[(photo, "OD")])
+    full = H.Handout(**{**plain.__dict__, "device": wide,
+                        "marks": [(1, "오른쪽 눈 — 11시 · 유두에서 9.2 mm"), (2, "오른쪽 눈 — 6시 · 유두에서 7.8 mm — 열공")]})
+    a, b = handout_image(plain, 600), handout_image(full, 600)
+    assert (a.width(), a.height()) == (b.width(), b.height()) and a != b          # (the same A4 page, more on it)
+    many = H.Handout(**{**full.__dict__, "marks": [(i, f"{i}시") for i in range(1, 20)]})
+    assert handout_image(many, 600).height() == a.height()                         # (at most MARKS_MAX lines)

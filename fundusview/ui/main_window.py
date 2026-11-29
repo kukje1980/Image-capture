@@ -488,15 +488,10 @@ class MainWindow(QMainWindow):
         self.act_dbadmin = m.addAction("데이터베이스 관리 (백업 · 점검)…", self.open_dbadmin)
         self.act_dbadmin.setEnabled(not self.remote)       # (공유: the server's database is the server's)
         m.addSeparator()
+        sub = m.addMenu("저장")                       # (0.13.22: the analyses are in 분석, the handout in 환자 설명)
         for a in self.menus["save"].actions():
-            m.addAction(a)
-        m.addAction(A["glaucoma"])
-        m.addAction(A["discpair"])                   # 스테레오 보기 (고른 두 사진)
-        m.addAction("시간별 비교 (이 눈의 유두 사진 여러 장)…", lambda: self.open_glaucoma(start="timeline"))
-        m.addAction("변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…", lambda: self.open_change_map())
-        m.addAction("몽타주 만들기 (고른 사진)…", lambda: self.open_montage())
+            sub.addAction(a)
         m.addAction(A["print"])
-        m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
         m.addSeparator()
         sub = m.addMenu("DICOM (PACS)")              # dicomnet.py: 설정 → DICOM
         sub.addAction("PACS로 전송…", lambda: self.dicom_send("ask"))     # (보낼 범위 is chosen in the window)
@@ -504,7 +499,6 @@ class MainWindow(QMainWindow):
         sub.addAction("보고 있는 사진을 DICOM 파일로 저장…", self.save_dicom_file)
         sub.addSeparator()
         sub.addAction(self.act_worklist)
-        m.addSeparator()
         m.addAction("원본 폴더 열기", self._open_folder)
         m.addSeparator()
         m.addAction(A["exit"])
@@ -620,6 +614,30 @@ class MainWindow(QMainWindow):
         m.addAction(self._act("chan:rgb", "컬러 (필터 해제)"))
         m.addAction(self._act("adj_reset", "감마·대비·밝기 초기화"))
 
+        # 분석: what is done with the photos (0.13.22 — before, in 파일)
+        m = mb.addMenu("분석(&A)")
+        self.menu_analysis = m
+        m.addAction(A["glaucoma"])
+        m.addAction(A["discpair"])                   # 스테레오 보기 (고른 두 사진)
+        m.addAction("시간별 비교 (이 눈의 유두 사진 여러 장)…", lambda: self.open_glaucoma(start="timeline"))
+        m.addAction("변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…", lambda: self.open_change_map())
+        m.addSeparator()
+        m.addAction("몽타주 만들기 (고른 사진)…", lambda: self.open_montage())
+
+        # 환자 설명: what is shown and given to the patient (0.13.22 — before, in 파일 and 질환 샘플)
+        m = mb.addMenu("환자 설명(&E)")
+        self.menu_explain = m
+        m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
+        m.addAction("환자가 보는 모습 (시야 시뮬레이션)…", self.open_sight)
+        m.addSeparator()
+        self.act_explain = m.addAction("질환 설명 그림…", self.open_disease_explain)
+        self.act_explain.setShortcut(QKeySequence("Ctrl+Shift+D"))
+        self.act_explain.setToolTip("고른 질환을 단계별 그림으로 환자에게 설명 (Ctrl+Shift+D)")
+        self.act_samples = m.addAction("질환 샘플과 비교…", self.open_samples)
+        self.act_samples.setShortcut(QKeySequence("Ctrl+D"))
+        self.act_samples.setToolTip("보고 있는 사진을 질환별 샘플 사진과 나란히 비교 (Ctrl+D)")
+        m.setToolTipsVisible(True)
+
         m = mb.addMenu("환자(&P)")
         m.addAction(self.act_patients)
         m.addAction(self.act_worklist)
@@ -628,24 +646,17 @@ class MainWindow(QMainWindow):
         m.addAction("환자 정보 수정…", self._edit_patient)
         m.addAction("환자 삭제 (영상은 미분류로)…", self._delete_patient)
 
-        # 질환 샘플: sample photos of retinal diseases, by disease, beside the patient's photo (sample_compare.py)
-        m = mb.addMenu("질환 샘플(&D)")
-        self.act_samples = m.addAction("질환 샘플과 비교…", self.open_samples)
-        self.act_samples.setShortcut(QKeySequence("Ctrl+D"))
-        self.act_samples.setToolTip("보고 있는 사진을 질환별 샘플 사진과 나란히 비교 (Ctrl+D)")
-        self.act_explain = m.addAction("질환 설명 그림…", self.open_disease_explain)
-        self.act_explain.setShortcut(QKeySequence("Ctrl+Shift+D"))
-        self.act_explain.setToolTip("고른 질환을 단계별 그림으로 환자에게 설명 (Ctrl+Shift+D)")
-        m.addAction("보고 있는 사진을 질환 샘플로 등록…", self.register_sample)
-        m.addSeparator()
-        m.addAction("프로그램 기본 샘플 다시 넣기", self.restore_builtin_samples)
-        m.addAction("질환 샘플 보관 폴더 열기", lambda: QDesktopServices.openUrl(
-            QUrl.fromLocalFile(str(self.samples.root.mkdir(parents=True, exist_ok=True) or self.samples.root))))
-
         m = mb.addMenu("설정(&S)")
         m.addAction(A["settings"])
         m.addAction("3D 보기 설정…", self._open_3d_settings)
         m.addAction("카메라 각도 보정…", self.open_calibration)
+        # 질환 샘플: the sample photos kept by disease (sample_compare.py) — looking at them is in 환자 설명
+        sub = m.addMenu("질환 샘플")
+        sub.addAction("보고 있는 사진을 질환 샘플로 등록…", self.register_sample)
+        sub.addSeparator()
+        sub.addAction("프로그램 기본 샘플 다시 넣기", self.restore_builtin_samples)
+        sub.addAction("질환 샘플 보관 폴더 열기", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(self.samples.root.mkdir(parents=True, exist_ok=True) or self.samples.root))))
 
         m = mb.addMenu("도움말(&H)")
         m.addAction("마우스·단축키", self._show_help)
@@ -3335,30 +3346,43 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("환자 지정/정보 수정…", lambda: (self._show_image(iid), self._edit_image()))
         cur = self.current["id"] if self.current else None
-        # 녹내장 분석: always there — one photo is enough (디스크 C/D · 3D 입체 · 광각 분석); with a ② photo or
-        # another photo of the same eye picked, 스테레오 · 경과 are in the same window
-        menu.addAction("녹내장 분석…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
+        # 분석 ▸ (0.13.22: one sub-menu, as the 분석 menu). 녹내장 분석 is always there — one photo is enough
+        # (디스크 C/D · 3D 입체 · 광각 분석); with a ② photo or another photo of the same eye picked, 스테레오 ·
+        # 경과 are in the same window
+        sub = menu.addMenu("분석 (녹내장 · 시간별 · 변화 지도)")
+        sub.setToolTipsVisible(True)
+        sub.addAction("녹내장 분석…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
             "이 사진 한 장으로 — 같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께")
         if iid != cur:
-            menu.addAction("두 번째 사진(②)으로", lambda: self._set_compare(iid))
-            menu.addAction("스테레오 보기…", lambda: self.open_stereo(iid)).setToolTip("보고 있는 사진과 이 사진 두 장으로")
+            sub.addAction("스테레오 보기…", lambda: self.open_stereo(iid)).setToolTip("보고 있는 사진과 이 사진 두 장으로")
         elif self.compare is not None:
-            menu.addAction("스테레오 보기…", lambda: self.open_stereo()).setToolTip("② 사진과 두 장으로")
-            menu.addAction("두 번째 사진(②) 선택 해제", lambda: self._pick_second(self.compare["id"]))
-        menu.addAction("시간별 비교…",
-                       lambda: (self._show_image(iid) if iid != cur else None, self.open_glaucoma(start="timeline")))
-        menu.addAction("변화 지도…", lambda: self.open_change_map(iid)).setToolTip(
+            sub.addAction("스테레오 보기…", lambda: self.open_stereo()).setToolTip("② 사진과 두 장으로")
+        sub.addAction("시간별 비교…",
+                      lambda: (self._show_image(iid) if iid != cur else None, self.open_glaucoma(start="timeline")))
+        sub.addAction("변화 지도…", lambda: self.open_change_map(iid)).setToolTip(
             "같은 눈의 다른 날짜 사진과 겹쳐 맞추고 달라진 곳을 색으로")
-        menu.addAction("환자용 한 장 요약…", lambda: self.open_handout(iid)).setToolTip(
-            "사진 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)")
-        menu.addAction("원본 폴더 열기", lambda: (self._show_image(iid), self._open_folder()))
+        if iid != cur:
+            sub.addSeparator()
+            sub.addAction("두 번째 사진(②)으로", lambda: self._set_compare(iid))
+        elif self.compare is not None:
+            sub.addSeparator()
+            sub.addAction("두 번째 사진(②) 선택 해제", lambda: self._pick_second(self.compare["id"]))
+        # 환자 설명 ▸
+        sub = menu.addMenu("환자 설명 (요약 · 시야)")
+        sub.setToolTipsVisible(True)
+        sub.addAction("환자용 한 장 요약…", lambda: self.open_handout(iid)).setToolTip(
+            "사진 + 표시한 곳 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)")
+        sub.addAction("환자가 보는 모습 (시야 시뮬레이션)…",
+                      lambda: (self._show_image(iid) if iid != cur else None, self.open_sight()))
         if len(pinned) >= 2 and iid in pinned:
             menu.addAction(f"DICOM 전송 — 고른 사진 {len(pinned)}장 (PACS)…", lambda: self.dicom_send("picked"))
         else:
             menu.addAction("DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
         menu.addSeparator()
-        menu.addAction("다시 분석 (원·시신경 검출)", lambda: self._reanalyse(iid))
-        menu.addAction("목록에서 제거…", lambda: self._remove_image(iid))
+        sub = menu.addMenu("기타 (원본 폴더 · 다시 분석 · 제거)")
+        sub.addAction("원본 폴더 열기", lambda: (self._show_image(iid), self._open_folder()))
+        sub.addAction("다시 분석 (원·시신경 검출)", lambda: self._reanalyse(iid))
+        sub.addAction("목록에서 제거…", lambda: self._remove_image(iid))
         return menu
 
     def _cell_menu(self, iid: int, menu: QMenu) -> None:
@@ -6018,7 +6042,18 @@ class MainWindow(QMainWindow):
                 photos.append((imaging.downscale(other_rgb, 1400), caption(other)))
         who, pid = self._patient_bits(row)
         stem = safe_component(handout.file_stem(pid, row["exam_date"]), "설명자료")
-        dlg = HandoutDialog(who, f"검사일 {row['exam_date'] or '-'}", photos, sight=sight, file_stem=stem, parent=self)
+        # 0.13.22: the line on the camera, and the marked places in words (numbered as on the photo)
+        prof = get_profile(row["profile"])
+        device = handout.device_sentence(row["device"] or prof.name, row["fov_deg"] or prof.fov_deg,
+                                         row["fov_type"] or prof.fov_type)
+        eye = {"OD": "오른쪽 눈", "OS": "왼쪽 눈"}.get(self._glaucoma_eye(row) or "", "")
+        marks = []
+        for n, pin in enumerate(have, 1):
+            said = self._pin_where(row, pin)
+            text = said.short + (f" — {pin.note}" if pin.note else "")
+            marks.append((n, f"{eye} — {text}" if eye else text))
+        dlg = HandoutDialog(who, f"검사일 {row['exam_date'] or '-'}", photos, sight=sight, file_stem=stem,
+                            device=device, marks=marks, parent=self)
         return dlg, ""
 
     def open_handout(self, image_id: int | None = None) -> None:

@@ -382,10 +382,13 @@ def paint_handout(p: QPainter, page: QRectF, h: H.Handout) -> None:
     y += 20
     pic = D.picture(h.disease, h.stage) if h.disease in D.BY_NAME else None
     parts = (pic is not None) + (h.sight is not None)
+    marks = list(h.marks)[:H.MARKS_MAX]
+    # (0.13.22) the device line and the list of marked places take room from the photos
+    extra = (34.0 if h.device else 0.0) + ((48.0 + 31.0 * len(marks)) if marks else 0.0)
     # today's photo(s)
     if h.photos:
         y = _heading(p, y, "안저 사진")
-        ph = (560.0, 430.0, 330.0)[parts]
+        ph = max(250.0, (560.0, 430.0, 330.0)[parts] - extra)
         n = min(2, len(h.photos))
         gap = 24.0
         w = (inner - gap * (n - 1)) / n
@@ -394,6 +397,23 @@ def paint_handout(p: QPainter, page: QRectF, h: H.Handout) -> None:
             rect = _picture(p, rgb, box)
             _text(p, QRectF(box.left(), rect.bottom() + 6, w, 26), caption, 18, INK2, align=Qt.AlignmentFlag.AlignHCenter)
         y += ph + 44
+    if h.device:
+        y += _text(p, QRectF(MARGIN, y - 8, inner, 60), h.device, 16.5, INK2) + 4
+    # the marked places, in words: the number on the photo, the clock hour and how far from the disc
+    if marks:
+        y = _heading(p, y + 4, "표시한 곳", "방향은 사진 기준(12시가 위) · 거리는 참고용")
+        for num, text in marks:
+            r = 12.0
+            c = QPointF(MARGIN + r + 2, y + r + 3)
+            p.setPen(QPen(QColor(0, 0, 0), 2))
+            p.setBrush(QColor(255, 214, 10))
+            p.drawEllipse(c, r, r)
+            p.setFont(_font(15, True))
+            p.setPen(QColor(20, 20, 20))
+            p.drawText(QRectF(c.x() - r, c.y() - r, 2 * r, 2 * r), Qt.AlignmentFlag.AlignCenter, str(num))
+            _text(p, QRectF(MARGIN + 2 * r + 14, y + 2, inner - 2 * r - 14, 30), text, 19, INK)
+            y += 31
+        y += 14
     # the disease talked about
     if pic is not None:
         d = pic.disease
@@ -472,11 +492,12 @@ class HandoutDialog(QDialog):
     ``sight``: ``(scene, lines)`` of the photo's pins or None; ``disease``: the one to start with."""
 
     def __init__(self, patient: str, exam: str, photos: list, *, sight=None, disease: str | None = None,
-                 file_stem: str = "설명자료", parent=None):
+                 file_stem: str = "설명자료", device: str = "", marks=(), parent=None):
         super().__init__(parent)
         self.setWindowTitle("환자용 한 장 요약")
         self.resize(1120, 900)
         self.patient, self.exam, self.photos, self.sight, self.file_stem = patient, exam, list(photos), sight, file_stem
+        self.device, self.marks = device, list(marks)
         self.view = _View("")
         self.c_disease = QComboBox()
         self.c_disease.addItem("(질환 설명 없이)", None)
@@ -486,8 +507,19 @@ class HandoutDialog(QDialog):
         self.c_fellow = QCheckBox("반대쪽 눈 사진도 함께")
         self.c_fellow.setChecked(len(self.photos) > 1)
         self.c_fellow.setEnabled(len(self.photos) > 1)
+        # 0.13.22: what the photos were taken with, and the marked places said in words
+        self.c_device = QCheckBox("촬영 장비 설명")
+        self.c_device.setChecked(bool(device))
+        self.c_device.setEnabled(bool(device))
+        self.c_device.setToolTip(device or "장비를 알 수 없는 사진입니다")
+        self.c_marks = QCheckBox("표시한 곳 (병변 핀 — 방향 · 거리)")
+        self.c_marks.setChecked(bool(self.marks))
+        self.c_marks.setEnabled(bool(self.marks))
+        if not self.marks:
+            self.c_marks.setToolTip("사진에 병변 핀을 꽂아 두면 넣을 수 있습니다")
         self.c_sight = QCheckBox("표시한 병변이 보이는 곳 (시야 시뮬레이션)")
-        self.c_sight.setChecked(sight is not None)
+        # (0.13.22: with the marked places said in words, the 시야 picture is there to be added, not by itself)
+        self.c_sight.setChecked(sight is not None and not self.marks)
         self.c_sight.setEnabled(sight is not None)
         if sight is None:
             self.c_sight.setToolTip("사진에 병변 핀을 꽂아 두면 넣을 수 있습니다")
@@ -507,12 +539,14 @@ class HandoutDialog(QDialog):
         warn.setStyleSheet(f"color:{theme.ORANGE}")
         lay = QHBoxLayout(self)
         lay.addWidget(self.view, 1)
-        lay.addWidget(_side(card("질환 설명", self.c_disease, self.c_stage), card("넣을 것", self.c_fellow, self.c_sight),
+        lay.addWidget(_side(card("질환 설명", self.c_disease, self.c_stage), card("넣을 것", self.c_fellow, self.c_device, self.c_marks, self.c_sight),
                             card("의사 메모", self.memo, self.lbl_count), warn, b_pdf, b_print, b_close, self.lbl_done))
         self.c_disease.currentIndexChanged.connect(lambda _i: self._disease_changed())
         self.c_stage.currentIndexChanged.connect(lambda _i: self._draw())
         self.c_fellow.toggled.connect(lambda _on: self._draw())
         self.c_sight.toggled.connect(lambda _on: self._draw())
+        self.c_device.toggled.connect(lambda _on: self._draw())
+        self.c_marks.toggled.connect(lambda _on: self._draw())
         self.memo.textChanged.connect(self._draw)
         i = self.c_disease.findData(disease) if disease else 0
         self.c_disease.setCurrentIndex(max(0, i))
@@ -536,7 +570,9 @@ class HandoutDialog(QDialog):
         return H.Handout(patient=self.patient, exam=self.exam, issued=f"발행일 {date.today().isoformat()}",
                          photos=photos, disease=self.c_disease.currentData(), stage=max(0, self.c_stage.currentIndex()),
                          sight=self.sight[0] if use_sight else None, sight_lines=list(self.sight[1]) if use_sight else [],
-                         memo=H.clean_memo(self.memo.toPlainText()))
+                         memo=H.clean_memo(self.memo.toPlainText()),
+                         device=self.device if self.c_device.isChecked() else "",
+                         marks=self.marks if self.c_marks.isChecked() else [])
 
     def _draw(self) -> None:
         h = self.handout()

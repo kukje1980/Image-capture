@@ -30,6 +30,24 @@ class Handout:
     sight: np.ndarray | None = None                 # fieldsim.simulate(…) of the photo's pins
     sight_lines: list = field(default_factory=list)
     memo: str = ""
+    device: str = ""                                # 촬영 장비 문장 (0.13.22) — "" none
+    marks: list = field(default_factory=list)       # 표시한 곳: [(number, "오른쪽 눈 — 11시 · 유두에서 9.2 mm"), …]
+
+
+WIDE_DEG = 100.0            # a field of view (eye's centre) this wide or wider is "초광각"
+MARKS_MAX = 8               # 표시한 곳: at most this many lines on the page
+
+
+def device_sentence(name: str | None, fov_deg: float | None, fov_type: str | None) -> str:
+    """The line under the photos: what they were taken with — and, for a wide-field camera, how much of the
+    retina one shot holds (the patient's own photos are the point; the camera is said in passing)."""
+    name = (name or "").strip()
+    if not name:
+        return ""
+    if fov_deg and (fov_type or "") == "internal" and fov_deg >= WIDE_DEG:
+        return (f"촬영 장비: {name} — 초광각 안저카메라로, 한 번의 촬영에 망막의 약 {fov_deg:g}° 범위(안구 중심각)를 "
+                "담았습니다. 일반 안저사진(약 45°)보다 주변부까지 넓게 확인할 수 있습니다.")
+    return f"촬영 장비: {name}" + (f" · 화각 {fov_deg:g}°" if fov_deg else "")
 
 
 def clean_memo(text: str | None) -> str:
