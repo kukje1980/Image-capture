@@ -2,12 +2,16 @@
 (dbadmin.py does the work)."""
 from __future__ import annotations
 
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
-                               QPushButton, QVBoxLayout)
+import os
+import shutil
+from datetime import date
 
-from .. import dbadmin
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                               QListWidget, QListWidgetItem, QMessageBox, QProgressDialog, QPushButton, QVBoxLayout)
+
+from .. import dbadmin, photobackup
 from . import theme
 
 
@@ -17,11 +21,11 @@ class DatabaseDialog(QDialog):
         self.db, self.settings = db, settings
         self.restore_asked = False                   # 되돌리기 was asked for: the program should start again
         self.setWindowTitle("데이터베이스 관리")
-        self.setMinimumSize(620, 480)
+        self.setMinimumSize(620, 600)
         lay = QVBoxLayout(self)
         intro = QLabel("환자 목록과 사진 정보(환자 지정 · 유두 · 황반 위치 · 메모)는 데이터베이스 파일 하나에 들어 있습니다. "
                        "프로그램을 켜는 날마다 한 번 자동으로 백업하고, 최근 "
-                       f"{dbadmin.KEEP}개를 보관합니다. 사진 파일 자체는 백업에 들어가지 않습니다.")
+                       f"{dbadmin.KEEP}개를 보관합니다. 사진 파일은 아래 [사진 파일 백업]으로 다른 디스크에 복사하세요.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         self.lbl_state = QLabel("")
@@ -63,6 +67,7 @@ class DatabaseDialog(QDialog):
         row.addStretch(1)
         row.addWidget(close)
         lay.addLayout(row)
+        self._build_photo_backup(lay)
         self.fill()
         self.run_check(files=False)
 
@@ -142,3 +147,135 @@ class DatabaseDialog(QDialog):
         dbadmin.cancel_restore(self.library)
         self.restore_asked = False
         self._sync()
+
+    # -- 사진 파일 백업 (photobackup.py) -------------------------------------------------------------
+    def _build_photo_backup(self, lay) -> None:
+        """At the bottom, above 되돌리기 · 닫기: where the photos are copied to, when last, and the button."""
+        at = lay.count() - 1
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setStyleSheet(f"color:{theme.SEP}")
+        head = QLabel("<b>사진 파일 백업</b> — 다른 디스크(외장 하드 · NAS)에 사진 폴더 전체를 복사합니다. "
+                      "처음 한 번 뒤에는 새로 들어온 사진만 복사합니다. 백업 쪽 파일은 지우지 않습니다.")
+        head.setWordWrap(True)
+        self.lbl_photo = QLabel("")
+        self.lbl_photo.setObjectName("photoBackupState")
+        self.lbl_photo.setWordWrap(True)
+        self.lbl_photo.setTextFormat(Qt.TextFormat.RichText)
+        row = QHBoxLayout()
+        self.b_photo_dest = QPushButton("백업할 곳 고르기…")
+        self.b_photo_dest.clicked.connect(lambda: self.choose_photo_dest())
+        self.b_photo_copy = QPushButton("지금 사진 백업")
+        self.b_photo_copy.setObjectName("primary")
+        self.b_photo_copy.clicked.connect(lambda: self.run_photo_backup())
+        self.c_photo_remind = QCheckBox(f"{photobackup.REMIND_DAYS}일이 지나면 시작할 때 알려 주기")
+        self.c_photo_remind.setChecked(bool(self.settings.photo_backup_remind))
+        self.c_photo_remind.toggled.connect(self._set_remind)
+        row.addWidget(self.b_photo_dest)
+        row.addWidget(self.b_photo_copy)
+        row.addStretch(1)
+        row.addWidget(self.c_photo_remind)
+        line2 = QFrame()
+        line2.setFrameShape(QFrame.Shape.HLine)
+        line2.setStyleSheet(f"color:{theme.SEP}")
+        for i, w in enumerate((line, head, self.lbl_photo, row, line2)):
+            (lay.insertLayout if isinstance(w, QHBoxLayout) else lay.insertWidget)(at + i, w)
+        self.photo_check()
+
+    def _save(self) -> None:
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+
+    def _set_remind(self, on: bool) -> None:
+        self.settings.photo_backup_remind = bool(on)
+        self._save()
+
+    def photo_check(self) -> photobackup.Plan | None:
+        """The state line: where to, when last, how much is new."""
+        dest = self.settings.photo_backup_dir
+        self.b_photo_copy.setEnabled(bool(dest))
+        if not dest:
+            self.lbl_photo.setText(f"<span style='color:{theme.ORANGE}'><b>아직 백업할 곳을 정하지 않았습니다.</b></span> "
+                                   "사진은 지금 이 컴퓨터의 디스크에만 있습니다.")
+            return None
+        if not os.path.isdir(dest):
+            self.lbl_photo.setText(f"<span style='color:{theme.ORANGE}'><b>백업할 곳이 연결되어 있지 않습니다</b></span>"
+                                   f" — {dest}<br>외장 하드를 꽂거나 NAS에 연결한 뒤 다시 여세요.")
+            self.b_photo_copy.setEnabled(False)
+            return None
+        p = photobackup.plan(self.library, dest)
+        n = photobackup.days_since(self.settings.photo_backup_at)
+        when = "아직 한 번도 하지 않음" if n is None else ("오늘" if n == 0 else f"{n}일 전")
+        late = n is None or n >= photobackup.REMIND_DAYS
+        color = theme.ORANGE if (late and p.new) else theme.GREEN
+        lines = [f"백업할 곳: {photobackup.target(dest)}",
+                 f"마지막 백업: <b style='color:{color}'>{when}</b>",
+                 f"사진 폴더: 파일 {p.total:,}개 · {photobackup.size_text(p.total_bytes)} — "
+                 + (f"<b>새로 복사할 파일 {p.new:,}개 · {photobackup.size_text(p.new_bytes)}</b>" if p.new
+                    else "모두 백업되어 있습니다")]
+        if photobackup.same_disk(self.library, dest):
+            lines.append(f"<span style='color:{theme.ORANGE}'>사진 폴더와 같은 디스크입니다 — 디스크가 고장 나면 "
+                         "함께 잃습니다. 다른 디스크를 고르세요.</span>")
+        self.lbl_photo.setText("<br>".join(lines))
+        self.photo_plan = p
+        return p
+
+    def choose_photo_dest(self, folder: str | None = None) -> None:
+        if folder is None:
+            folder = QFileDialog.getExistingDirectory(self, "사진을 백업할 곳 (외장 하드 · NAS)",
+                                                      self.settings.photo_backup_dir or "")
+            if not folder:
+                return
+        self.settings.photo_backup_dir = folder
+        self._save()
+        self.photo_check()
+
+    def run_photo_backup(self, ask: bool = True) -> photobackup.Result | None:
+        p = self.photo_check()
+        if p is None:
+            return None
+        if not p.new:
+            self.settings.photo_backup_at = date.today().isoformat()
+            self._save()
+            self.photo_check()
+            return photobackup.Result()
+        free = None
+        try:
+            free = shutil.disk_usage(self.settings.photo_backup_dir).free
+        except OSError:
+            pass
+        if free is not None and free < p.new_bytes:
+            QMessageBox.warning(self, "사진 파일 백업", f"백업할 곳에 빈 공간이 모자랍니다 "
+                                f"(필요 {photobackup.size_text(p.new_bytes)} · 남은 공간 {photobackup.size_text(free)}).")
+            return None
+        bar = None
+        if ask:
+            bar = QProgressDialog("사진을 복사하고 있습니다…", "멈추기", 0, max(p.new, 1), self)
+            bar.setWindowTitle("사진 파일 백업")
+            bar.setWindowModality(Qt.WindowModality.WindowModal)
+            bar.setMinimumDuration(300)
+
+        def step(done, total, name):
+            if bar is None:
+                return True
+            bar.setValue(done)
+            bar.setLabelText(f"사진을 복사하고 있습니다… {done:,} / {total:,}\n{name}")
+            QApplication.processEvents()
+            return not bar.wasCanceled()
+
+        r = photobackup.copy(p, step)
+        if bar is not None:
+            bar.close()
+        if not r.stopped and not r.failed:
+            self.settings.photo_backup_at = date.today().isoformat()
+            self._save()
+        self.photo_check()
+        msg = f"{r.copied:,}개 파일 ({photobackup.size_text(r.copied_bytes)})을 복사했습니다."
+        if r.stopped:
+            msg += " 중간에 멈췄습니다 — 다음에 [지금 사진 백업]을 누르면 이어서 복사합니다."
+        if r.failed:
+            msg += f" 복사하지 못한 파일 {len(r.failed)}개: " + ", ".join(n for n, _ in r.failed[:5])
+        self.lbl_note.setText(msg)
+        return r

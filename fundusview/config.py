@@ -214,6 +214,9 @@ class Settings:
     dicom_sop: str = "op"           # JPEG / PNG photos go as "op" Ophthalmic Photography or "sc" Secondary Capture
     dicom_jpeg: bool = True         # a JPEG photo is sent as it is (JPEG Baseline) when the PACS takes that
     dicom_institution: str = ""     # Institution Name written into the photos sent
+    photo_backup_dir: str = ""      # 사진 파일 백업: where the library is copied to (photobackup.py)
+    photo_backup_at: str = ""       # the day of the last copy (YYYY-MM-DD)
+    photo_backup_remind: bool = True  # remind at start when the last copy is 7 days old or more
 
     @property
     def library(self) -> Path:

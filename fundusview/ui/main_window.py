@@ -660,6 +660,7 @@ class MainWindow(QMainWindow):
 
         m = mb.addMenu("도움말(&H)")
         m.addAction("마우스·단축키", self._show_help)
+        m.addAction("진단 파일 만들기…", lambda: self.make_diagnostics())
         m.addAction("프로그램 정보", lambda: QMessageBox.about(
             self, APP_TITLE, f"<b>{APP_TITLE}</b><br>버전 {__version__}<br><br>"
             "SYSEYE RetiCam 3100 Plus 등 안저 카메라 사진을 자동으로 가져와 보는 뷰어입니다."))
@@ -1754,6 +1755,11 @@ class MainWindow(QMainWindow):
                 self._toggle_watch(True)   # restart with the new folders
             else:
                 self.act_watch.setChecked(True)
+        if not added:
+            from .. import photobackup
+            due = photobackup.reminder(self.settings)   # (an empty library has nothing to lose yet)
+            if due and self.db.count_patients():
+                self.lbl_status.setText(due)
 
     # -- sharing (설정 → 공유, share.py) -----------------------------------------------------------
     def _apply_share(self) -> None:
@@ -2409,6 +2415,35 @@ class MainWindow(QMainWindow):
             if dlg.restore_asked:
                 self.lbl_status.setText("프로그램을 다시 시작하면 고른 백업으로 되돌립니다")
         return dlg
+
+    def make_diagnostics(self, dest: str | None = None) -> str:
+        """도움말 → 진단 파일 만들기…: one zip for a support request (diagnose.py) — no patient data in it."""
+        from .. import diagnose
+        from ..config import config_dir
+
+        if dest is None:
+            box = QMessageBox(QMessageBox.Icon.Information, "진단 파일 만들기",
+                              "문의할 때 보내 주시면 원인을 빨리 찾을 수 있습니다.\n\n이 파일에 든 것:\n"
+                              + "\n".join(f"  · {w}" for w in diagnose.WHAT) + f"\n\n{diagnose.NOT_IN}", parent=self)
+            go = box.addButton("파일 만들기…", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+            box.exec()
+            if box.clickedButton() is not go:
+                return ""
+            start = Path.home() / "Desktop"
+            start = start if start.is_dir() else Path.home()
+            dest, _ = QFileDialog.getSaveFileName(self, "진단 파일 저장", str(start / diagnose.file_name()), "zip (*.zip)")
+            if not dest:
+                return ""
+        try:
+            gl = getattr(self.eye3d, "gl_info", "") if hasattr(self, "eye3d") else ""
+            out = diagnose.build(Path(dest), self.settings, None if self.remote else self.db, logs_from=config_dir(),
+                                 extra={"그래픽": gl or self.settings.opengl, "공유": self.settings.share_mode})
+        except OSError as exc:
+            self.lbl_status.setText(f"진단 파일을 만들지 못했습니다 — {exc}")
+            return ""
+        self.lbl_status.setText(f"진단 파일을 만들었습니다: {out}")
+        return str(out)
 
     def save_dicom_file(self, dest: str | None = None) -> None:
         """파일 → DICOM (PACS) → DICOM 파일로 저장: the photo on screen as the DICOM file that would be sent."""
