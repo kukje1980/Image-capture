@@ -90,6 +90,51 @@ class PhotoScene(QWidget):
         lay.addWidget(scroll)
 
 
+class WideScene(QWidget):
+    """② 초광각 vs 일반 카메라: the photo as this camera took it, and as an ordinary 45° camera would — only
+    the yellow outline's part lit (fieldcompare.py). Two large buttons switch between them."""
+
+    def __init__(self, rgb: np.ndarray, narrow: np.ndarray, words: str, wide_label: str, parent=None):
+        super().__init__(parent)
+        self.rgb, self.narrow = rgb, narrow
+        self.view = ImageView()
+        self.view.set_navigator(False)
+        self.view.set_rgb(rgb)
+        row = QHBoxLayout()
+        row.setContentsMargins(16, 10, 16, 6)
+        self.group = QButtonGroup(self)
+        self.b_wide = QPushButton(wide_label)
+        self.b_narrow = QPushButton("일반 안저카메라로 찍으면 (45°)")
+        for b in (self.b_wide, self.b_narrow):
+            b.setCheckable(True)
+            f = b.font()
+            f.setPixelSize(18)
+            b.setFont(f)
+            b.setMinimumHeight(42)
+            self.group.addButton(b)
+            row.addWidget(b)
+        row.addStretch(1)
+        self.b_wide.clicked.connect(lambda: self.show_narrow(False))
+        self.b_narrow.clicked.connect(lambda: self.show_narrow(True))
+        self.lbl = _big(words, 22)
+        self.lbl.setContentsMargins(18, 8, 18, 14)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addLayout(row)
+        lay.addWidget(self.view, 1)
+        lay.addWidget(self.lbl)
+        self.narrow_on = None
+        self.show_narrow(False)
+
+    def show_narrow(self, on: bool) -> None:
+        on = bool(on)
+        (self.b_narrow if on else self.b_wide).setChecked(True)
+        if on == self.narrow_on:
+            return
+        self.narrow_on = on
+        self.view.set_rgb(self.narrow if on else self.rgb, keep_view=True)
+
+
 class DiseaseScene(QWidget):
     """③ the disease pictures (diseases.py): the diseases in a list in large letters on the left, the picture
     with the stage's words beside it."""

@@ -6035,6 +6035,9 @@ class MainWindow(QMainWindow):
             return None
         marks = self._pin_texts(row)
         scenes = [Scene("photo", "사진 · 표시한 곳", PhotoScene(rgb, marks, self._explain_caption(row)))]
+        wide = self._wide_scene(row, rgb)
+        if wide is not None:
+            scenes.append(Scene("wide", "초광각 vs 일반", wide))
         if getattr(self.eye3d, "_ok", True) is not False and self._full3d is None:
             holder = QWidget()
             hl = QVBoxLayout(holder)
@@ -6073,6 +6076,24 @@ class MainWindow(QMainWindow):
         win.show_on(self.screen() or QApplication.primaryScreen())
         self.lbl_status.setText("진료실 설명 모드 — ← → 넘기기 · Esc 끝내기")
         return win
+
+    def _wide_scene(self, row, rgb):
+        """설명 모드 ② — 초광각 vs 일반 카메라 (fieldcompare.py), for a wide-field photo only; else None."""
+        from .. import fieldcompare as FC
+        from .explain_mode import WideScene
+
+        cam = self._photo_camera(row)
+        if not FC.worth_showing(cam):
+            return None
+        _circle, disc, fovea = self._marks_of(row)
+        centre = FC.aim(cam, disc=disc, fovea=fovea)
+        pts = FC.outline(cam, centre) if centre is not None else None
+        if pts is None:
+            return None
+        prof = get_profile(row["profile"])
+        name = row["device"] or prof.name
+        label = f"이 장비{(' — ' + name) if name else ''} (약 {FC.internal_fov(cam):.0f}°)"
+        return WideScene(rgb, FC.picture(rgb, pts), FC.sentence(cam), label)
 
     def _explain_closed(self) -> None:
         win, self._explain = self._explain, None

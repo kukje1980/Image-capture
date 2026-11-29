@@ -166,3 +166,52 @@ def test_patient_screen_is_black_with_nothing_to_show():
         assert ps.stack.currentWidget() is ps.blank
     finally:
         ps.deleteLater()
+
+
+def test_an_ordinary_cameras_field_on_a_wide_field_photo():
+    """초광각 vs 일반 (fieldcompare.py): 45° at the pupil is ~67° at the eye's centre — on a 176° photo a small
+    part round the posterior pole; a 45° photo is not compared with itself."""
+    from fundusview import fieldcompare as FC
+    from fundusview import placement, profiles
+
+    rc = profiles.get_profile("reticam")
+    cam = placement.Camera(1000.0, 1000.0, 900.0, rc.fov_deg, rc.fov_type, rc.projection, rc.viewpoint, rc.radial_c)
+    assert FC.worth_showing(cam) and 60 < FC.normal_internal(cam) < 75 and FC.internal_fov(cam) == 176
+    pts = FC.outline(cam, FC.aim(cam))
+    assert pts is not None and len(pts) == 180
+    r = np.hypot(pts[:, 0] - 1000, pts[:, 1] - 1000)
+    assert r.max() < 900 and r.std() < 0.05 * r.mean()                   # a ring round the middle, inside the photo
+    assert 0.05 < FC.share(pts, (1000, 1000, 900)) < 0.35
+    # aimed between the fovea and the disc: the ring's middle lies between them
+    pts2 = FC.outline(cam, FC.aim(cam, disc=(1300.0, 1000.0), fovea=(1000.0, 1000.0)))
+    assert 1050 < pts2[:, 0].mean() < 1250
+    rgb = np.full((2000, 2000, 3), 200, np.uint8)
+    out = FC.picture(rgb, pts)
+    assert out[1000, 1000].tolist() == [200, 200, 200] and out[100, 1000].max() < 70     # lit inside, dark outside
+    assert "45°" in FC.sentence(cam) and "176°" in FC.sentence(cam)
+    narrow = placement.Camera(500.0, 500.0, 480.0, 45.0, "external", "perspective")
+    assert not FC.worth_showing(narrow) and not FC.worth_showing(None)
+
+
+def test_explain_mode_shows_the_wide_field_scene_for_a_wide_photo(tmp_path):
+    from fundusview.ui.explain_mode import WideScene
+
+    app, w, db, row, patient = _window_with_a_photo(tmp_path)
+    try:
+        win = w.open_explain_mode()
+        app.processEvents()
+        assert win.keys()[:2] == ["photo", "wide"]                  # (the demo photos are RetiCam: 176°)
+        win.go(1)
+        scene = win.scene.widget
+        assert isinstance(scene, WideScene) and scene.b_wide.isChecked() and "176°" in scene.lbl.text()
+        scene.b_narrow.click()
+        assert scene.narrow_on and scene.b_narrow.isChecked()
+        assert (scene.narrow != scene.rgb).any()
+        scene.b_wide.click()
+        assert not scene.narrow_on
+        win.close()
+        app.processEvents()
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()
