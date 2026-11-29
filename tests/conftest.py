@@ -12,6 +12,8 @@ os.environ["FUNDUSVIEW_HOME"] = tempfile.mkdtemp(prefix="fundusview-test-")
 # Animations finish at once (the same end state, no waiting); tests of the motion itself switch
 # it on and step the clock by hand (``motion`` fixture in test_motion.py).
 os.environ["FUNDUSVIEW_NO_MOTION"] = "1"
+# 새 버전 알림 asks GitHub at start: never from the tests (updates.newer is tested with a stand-in)
+os.environ["FUNDUSVIEW_NO_UPDATE_CHECK"] = "1"
 
 
 @pytest.fixture(autouse=True)

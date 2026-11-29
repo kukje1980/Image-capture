@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from .. import hangul
 from .. import review
 from ..db import Database
 from . import motion, theme
@@ -146,8 +147,8 @@ class PatientListWindow(QDialog):
         self._search_timer = QTimer(self, singleShot=True, timeout=self.refresh)
         self.f_id, self.f_name, self.f_birth = QLineEdit(), QLineEdit(), QLineEdit()
         for c, (label, edit, hint) in enumerate((("환자 ID", self.f_id, "환자 ID (일부만 적어도 됨)"),
-                                                 ("이름", self.f_name, "이름"),
-                                                 ("생년월일", self.f_birth, "예: 1958-03-12 · 1958"))):
+                                                 ("이름", self.f_name, "이름 · 초성 (예: ㅎㄱㄷ)"),
+                                                 ("생년월일", self.f_birth, "예: 1958-03-12 · 1958 · 0312"))):
             lab = QLabel(label)
             lab.setObjectName("kvKey")
             cl.addWidget(lab, 0, 2 * c)
@@ -193,6 +194,19 @@ class PatientListWindow(QDialog):
         cl.addWidget(self.range_w, 1, 3, 1, 4)
         cl.setColumnStretch(7, 1)
         root.addWidget(cond)
+        # 최근 본 환자: the last patients opened (the main window keeps them: Settings.recent_patients)
+        self.recent_row = QWidget()
+        rr = QHBoxLayout(self.recent_row)
+        rr.setContentsMargins(4, 0, 4, 0)
+        rr.setSpacing(6)
+        lab = QLabel("최근 본 환자")
+        lab.setObjectName("kvKey")
+        rr.addWidget(lab)
+        self._recent_lay = rr
+        self.recent_buttons: list[QPushButton] = []
+        rr.addStretch(1)
+        self.recent_row.hide()
+        root.addWidget(self.recent_row)
 
         # -- the patient table · its exams (the whole width: no information panel beside them) -------
         self.table = QTableWidget(0, len(COLUMNS) + 1)       # + an empty column that takes the spare width
@@ -406,6 +420,21 @@ class PatientListWindow(QDialog):
             return (a, b) if a <= b else (b, a)
         return None
 
+    def set_recent(self, people: list) -> None:
+        """``[(patients.id, name), …]`` — the last ones opened, the latest first (none: the row goes)."""
+        for b in self.recent_buttons:
+            self._recent_lay.removeWidget(b)
+            b.deleteLater()
+        self.recent_buttons = []
+        for i, (ref, name) in enumerate(people[:10]):
+            b = QPushButton(name or "(이름 없음)")
+            b.setObjectName("plain")
+            b.setToolTip("이 환자를 엽니다")
+            b.clicked.connect(lambda _c=False, r=ref: self.patientSelected.emit(r))
+            self._recent_lay.insertWidget(1 + i, b)
+            self.recent_buttons.append(b)
+        self.recent_row.setVisible(bool(self.recent_buttons))
+
     def refresh(self) -> None:
         """Read the patients again (one query) and show those that pass the search, in the chosen order."""
         qid = self.f_id.text().strip().lower()
@@ -419,7 +448,7 @@ class PatientListWindow(QDialog):
         for r in patients:
             if qid and qid not in (r["patient_id"] or "").lower():
                 continue
-            if qname and qname not in (r["name"] or "").lower():
+            if qname and not hangul.matches(r["name"] or "", qname):      # (초성: ㅎㄱㄷ → 홍길동)
                 continue
             if qbirth and qbirth not in (r["birth_date"] or "").replace("-", ""):
                 continue

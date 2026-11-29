@@ -361,6 +361,24 @@ class SettingsDialog(QDialog):
         thumb_row.addWidget(self.thumb_kind)
         thumb_row.addStretch(1)
         f2.addRow("사진 목록의 사진 위에 표시", thumb_row)
+        # 병원: at the top of what is printed for patients (환자용 한 장 요약) and the 대기실 화면
+        self.clinic_name = QLineEdit(settings.clinic_name)
+        self.clinic_name.setPlaceholderText("예: ○○안과의원 — 비워 두면 넣지 않습니다")
+        f2.addRow("병원 이름", self.clinic_name)
+        self.clinic_info = QLineEdit(settings.clinic_info)
+        self.clinic_info.setPlaceholderText("예: 02-000-0000 · 서울시 ○○구")
+        f2.addRow("전화 · 주소", self.clinic_info)
+        logo_row = QHBoxLayout()
+        self.clinic_logo = QLineEdit(settings.clinic_logo)
+        self.clinic_logo.setPlaceholderText("로고 그림 파일 (PNG · JPG) — 없으면 이름만")
+        b_logo = QPushButton("찾아보기…")
+        b_logo.clicked.connect(lambda: self._pick_logo())
+        logo_row.addWidget(self.clinic_logo, 1)
+        logo_row.addWidget(b_logo)
+        f2.addRow("로고", logo_row)
+        self.check_updates = QCheckBox("켤 때 새 버전이 있는지 확인 (내려받기 페이지만 봅니다 — 설치는 직접)")
+        self.check_updates.setChecked(bool(settings.check_updates))
+        f2.addRow("새 버전 알림", self.check_updates)
         tabs.addTab(w2, "일반")
 
         # -- screen · toolbar: what is on the toolbars (0.13.17) -----------------------------------
@@ -672,6 +690,11 @@ class SettingsDialog(QDialog):
         parts = [f"{FIELD_LABELS[k]}: <b>{getattr(meta, k)}</b>" for k in META_FIELDS if getattr(meta, k)]
         self.test_out.setText(" · ".join(parts) if parts else "<span style='color:#ff6961'>인식된 정보 없음</span>")
 
+    def _pick_logo(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "로고 그림", self.clinic_logo.text(), "그림 (*.png *.jpg *.jpeg *.bmp)")
+        if path:
+            self.clinic_logo.setText(path)
+
     def apply(self) -> None:
         s = self.settings
         folders = []
@@ -698,6 +721,10 @@ class SettingsDialog(QDialog):
         s.open_view = self.open_view.currentData()
         s.multi_view = self.multi_view.isChecked()
         s.patient_monitor = self.patient_monitor.isChecked()
+        s.check_updates = self.check_updates.isChecked()
+        s.clinic_name = self.clinic_name.text().strip()
+        s.clinic_info = self.clinic_info.text().strip()
+        s.clinic_logo = self.clinic_logo.text().strip()
         s.hidden_tools = [key for key, cb in self.tool_checks.items() if not cb.isChecked()]
         s.open_book = self.open_book.currentData()
         s.disc3d_method = self.disc3d_method.currentData()
@@ -715,3 +742,92 @@ class SettingsDialog(QDialog):
             s.share_key = share.new_key()
         if s.share_mode == share.MODE_CLIENT and not s.server_url:
             s.share_mode = share.MODE_OFF
+
+
+class FailedImportsDialog(QDialog):
+    """파일 → 가져오기 실패 목록: the files whose last import failed — when, which file, why — with
+    [다시 시도] (all picked, or all), [폴더 열기] and [목록에서 빼기]."""
+
+    def __init__(self, db, retry=None, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QTableWidget, QTableWidgetItem
+        self.db, self.retry = db, retry
+        self._Item = QTableWidgetItem
+        self.setWindowTitle("가져오기 실패 목록")
+        self.resize(980, 460)
+        lay = QVBoxLayout(self)
+        self.lbl = QLabel("")
+        self.lbl.setWordWrap(True)
+        lay.addWidget(self.lbl)
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["시각", "파일", "이유"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.table.itemSelectionChanged.connect(self._sync)
+        lay.addWidget(self.table, 1)
+        row = QHBoxLayout()
+        self.b_retry = QPushButton("다시 시도")
+        self.b_retry.setObjectName("primary")
+        self.b_retry.setToolTip("고른 파일(고른 것이 없으면 전부)을 다시 가져옵니다")
+        self.b_retry.clicked.connect(self.retry_picked)
+        self.b_folder = QPushButton("폴더 열기")
+        self.b_folder.clicked.connect(self.open_folder)
+        self.b_drop = QPushButton("목록에서 빼기")
+        self.b_drop.setToolTip("고른 파일을 목록에서 뺍니다 (파일은 지우지 않습니다 — 다음에 폴더를 검사할 때 다시 시도합니다)")
+        self.b_drop.clicked.connect(self.drop_picked)
+        close = QPushButton("닫기")
+        close.clicked.connect(self.accept)
+        for b in (self.b_retry, self.b_folder, self.b_drop):
+            row.addWidget(b)
+        row.addStretch(1)
+        row.addWidget(close)
+        lay.addLayout(row)
+        self.fill()
+
+    def fill(self) -> None:
+        self.rows = list(self.db.failed_files())
+        self.table.setRowCount(len(self.rows))
+        for i, r in enumerate(self.rows):
+            when = (r["seen_at"] or "").replace("T", " ")[:16]
+            for j, v in enumerate((when, Path(r["path"]).name, r["message"] or "")):
+                it = self._Item(v)
+                if j == 1:
+                    it.setToolTip(r["path"])
+                self.table.setItem(i, j, it)
+        self.table.resizeColumnToContents(0)
+        self.table.setColumnWidth(1, max(self.table.columnWidth(1), 320))
+        self.lbl.setText(f"가져오지 못한 사진 {len(self.rows)}장 — 장비가 파일을 다 쓰기 전에 읽었거나, 환자 정보를 읽지 "
+                         "못한 경우가 많습니다. [다시 시도]로 다시 가져옵니다." if self.rows
+                         else "가져오지 못한 사진이 없습니다.")
+        self._sync()
+
+    def picked(self) -> list[str]:
+        rows = sorted({i.row() for i in self.table.selectedIndexes()})
+        return [self.rows[i]["path"] for i in rows]
+
+    def _sync(self) -> None:
+        has = bool(self.rows)
+        one = bool(self.picked())
+        self.b_retry.setEnabled(has and self.retry is not None)
+        self.b_folder.setEnabled(one)
+        self.b_drop.setEnabled(one)
+
+    def retry_picked(self) -> int:
+        paths = self.picked() or [r["path"] for r in self.rows]
+        n = self.retry(paths) if self.retry is not None else 0
+        self.fill()
+        return n
+
+    def drop_picked(self) -> None:
+        for p in self.picked():
+            self.db.forget_failed(p)
+        self.fill()
+
+    def open_folder(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        p = self.picked()
+        if p:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(p[0]).parent)))

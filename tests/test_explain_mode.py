@@ -166,3 +166,170 @@ def test_patient_screen_is_black_with_nothing_to_show():
         assert ps.stack.currentWidget() is ps.blank
     finally:
         ps.deleteLater()
+
+
+def test_an_ordinary_cameras_field_on_a_wide_field_photo():
+    """초광각 vs 일반 (fieldcompare.py): 45° at the pupil is ~67° at the eye's centre — on a 176° photo a small
+    part round the posterior pole; a 45° photo is not compared with itself."""
+    from fundusview import fieldcompare as FC
+    from fundusview import placement, profiles
+
+    rc = profiles.get_profile("reticam")
+    cam = placement.Camera(1000.0, 1000.0, 900.0, rc.fov_deg, rc.fov_type, rc.projection, rc.viewpoint, rc.radial_c)
+    assert FC.worth_showing(cam) and 60 < FC.normal_internal(cam) < 75 and FC.internal_fov(cam) == 176
+    pts = FC.outline(cam, FC.aim(cam))
+    assert pts is not None and len(pts) == 180
+    r = np.hypot(pts[:, 0] - 1000, pts[:, 1] - 1000)
+    assert r.max() < 900 and r.std() < 0.05 * r.mean()                   # a ring round the middle, inside the photo
+    assert 0.05 < FC.share(pts, (1000, 1000, 900)) < 0.35
+    # aimed between the fovea and the disc: the ring's middle lies between them
+    pts2 = FC.outline(cam, FC.aim(cam, disc=(1300.0, 1000.0), fovea=(1000.0, 1000.0)))
+    assert 1050 < pts2[:, 0].mean() < 1250
+    rgb = np.full((2000, 2000, 3), 200, np.uint8)
+    out = FC.picture(rgb, pts)
+    assert out[1000, 1000].tolist() == [200, 200, 200] and out[100, 1000].max() < 70     # lit inside, dark outside
+    assert "45°" in FC.sentence(cam) and "176°" in FC.sentence(cam)
+    narrow = placement.Camera(500.0, 500.0, 480.0, 45.0, "external", "perspective")
+    assert not FC.worth_showing(narrow) and not FC.worth_showing(None)
+
+
+def test_explain_mode_shows_the_wide_field_scene_for_a_wide_photo(tmp_path):
+    from fundusview.ui.explain_mode import WideScene
+
+    app, w, db, row, patient = _window_with_a_photo(tmp_path)
+    try:
+        win = w.open_explain_mode()
+        app.processEvents()
+        assert win.keys()[:2] == ["photo", "wide"]                  # (the demo photos are RetiCam: 176°)
+        win.go(1)
+        scene = win.scene.widget
+        assert isinstance(scene, WideScene) and scene.b_wide.isChecked() and "176°" in scene.lbl.text()
+        scene.b_narrow.click()
+        assert scene.narrow_on and scene.b_narrow.isChecked()
+        assert (scene.narrow != scene.rgb).any()
+        scene.b_wide.click()
+        assert not scene.narrow_on
+        win.close()
+        app.processEvents()
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()
+
+
+def test_the_clinic_is_on_the_handout(tmp_path):
+    """병원 이름 · 전화 · 로고 (설정 → 일반): at the top of the 환자용 한 장 요약; nothing when not set."""
+    import cv2
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtCore import QRectF
+
+    from fundusview import handout as Hd
+    from fundusview.ui.patient_views import PAGE_H, PAGE_W, paint_handout
+
+    app, w, db, row, patient = _window_with_a_photo(tmp_path)
+    try:
+        assert w.clinic() == ("", "", None)
+        logo = tmp_path / "logo.png"
+        cv2.imwrite(str(logo), np.full((80, 200, 3), (90, 117, 23), np.uint8))
+        w.settings.clinic_name, w.settings.clinic_info, w.settings.clinic_logo = "○○안과의원", "02-000-0000", str(logo)
+        name, info, rgb = w.clinic()
+        assert name == "○○안과의원" and info == "02-000-0000" and rgb.shape[:2] == (80, 200)
+        dlg, why = w._build_handout()
+        h = dlg.handout()
+        assert h.clinic == "○○안과의원" and h.logo is not None
+
+        def page(hh):
+            img = QImage(int(PAGE_W), int(PAGE_H), QImage.Format.Format_RGB888)
+            img.fill(0xFFFFFF)
+            p = QPainter(img)
+            paint_handout(p, QRectF(0, 0, PAGE_W, PAGE_H), hh)
+            p.end()
+            return img
+        with_clinic, without = page(h), page(Hd.Handout(**{**h.__dict__, "clinic": "", "logo": None, "clinic_info": ""}))
+        c = with_clinic.pixelColor(80, 80)                    # the logo's green at the top left
+        d = without.pixelColor(80, 80)
+        assert c.green() - c.red() > 60 and d.green() - d.red() < 20       # (without: the title's grey or white)
+        dlg.deleteLater()
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()
+
+
+def test_explain_mode_compares_with_the_eyes_earlier_photo(tmp_path):
+    """예전 사진과 비교: with a photo of the same eye from an earlier day — matched when the scene is first shown,
+    the slider moves the line, 달라진 곳 colours the change; no earlier photo: no scene."""
+    import cv2
+
+    from fundusview.ui.explain_mode import CompareScene
+
+    app, w, db, row, patient = _window_with_a_photo(tmp_path)
+    try:
+        win = w.open_explain_mode()
+        assert "compare" not in win.keys()                       # (the demo eye has one day only)
+        win.close()
+        app.processEvents()
+        # an earlier photo of the same eye: today's with a pale spot that is gone today (today: darker there)
+        old_path = tmp_path / "earlier.png"
+        old = w._read_photo(row).copy()
+        cx, cy, r = int(row["circle_cx"]), int(row["circle_cy"]), int(row["circle_r"])
+        cv2.circle(old, (cx + r // 3, cy - r // 4), max(10, r // 20), (250, 225, 170), -1)
+        cv2.imwrite(str(old_path), cv2.cvtColor(old, cv2.COLOR_RGB2BGR))
+        keep = {k: row[k] for k in row.keys()
+                if k not in ("id", "imported_at", "file_path", "sha256", "exam_date", "display_path", "original_path")}
+        db.insert_image(**keep, file_path=str(old_path), sha256="earlier", exam_date="2025-09-08")
+        win = w.open_explain_mode()
+        assert "compare" in win.keys()
+        scene = win.scenes[win.keys().index("compare")].widget
+        assert isinstance(scene, CompareScene) and scene.data is None    # (not matched before it is shown)
+        win.go(win.keys().index("compare"))
+        assert scene.data is not None and "2025-09-08" in scene.lbl_old.text()
+        _old, _new, darker, brighter, how = scene.data
+        assert how in ("vessels", "landmarks") and darker.max() > 0.3                # the new dark spot
+        scene.slider.setValue(1000)                                                 # all 예전
+        scene.c_marks.setChecked(True)
+        assert scene.view.has_image()
+        win.close()
+        app.processEvents()
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()
+
+
+def test_the_waiting_room_shows_made_up_pictures_only(tmp_path):
+    """대기실 화면: the camera, the comparison, diseases, the advice — pictures the program draws, never the
+    library's photos; the clinic's name at the bottom; the slides go on and wrap round."""
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui import waiting_room as WR
+    from fundusview.ui.main_window import MainWindow
+
+    QApplication.instance() or QApplication([])
+    ss = WR.slides()
+    assert ss[0].title.startswith("한 번에 망막의 약 176") and ss[1].title == "일반 안저사진과 비교"
+    assert any(x.title == "당뇨망막병증" for x in ss) and ss[-1].title == "안저 검사, 언제 받나요?"
+    assert all(x.picture.ndim == 3 and x.note for x in ss)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False,
+                            clinic_name="○○안과의원"), db)
+    try:
+        win = w.open_waiting_room(show=False)
+        assert win.clinic == "○○안과의원" and w.open_waiting_room(show=False) is win
+        win.resize(1600, 900)
+        win.show()
+        n = len(win.slides)
+        for _ in range(n):
+            win.step(1)
+            win.grab()                                   # (each slide draws)
+        assert win.index == 0
+        win.step(-1)
+        assert win.index == n - 1
+        win.close()
+        assert w._waiting is None
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()

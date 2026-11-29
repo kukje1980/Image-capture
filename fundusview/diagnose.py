@@ -18,7 +18,7 @@ from pathlib import Path
 from . import __version__, errlog
 
 SECRET = ("share_key", "server_url", "pacs_host", "pacs_ae", "mwl_host", "mwl_ae", "dicom_ae", "dicom_institution")
-LEFT_OUT = ("last_patient", "lens_curves", "ignored_auto_folders")
+LEFT_OUT = ("last_patient", "recent_patients", "lens_curves", "ignored_auto_folders")
 WHAT = ("프로그램 버전 · Windows 버전 · 그래픽카드", "설정 (암호 · 서버 주소는 가림)", "최근 30일 오류 기록",
         "데이터베이스 점검 결과 (개수만)", "감시 폴더 목록 (그 안의 환자 폴더는 넣지 않음)")
 NOT_IN = "들어가지 않는 것: 환자 이름 · ID · 생년월일, 사진, 데이터베이스 파일"

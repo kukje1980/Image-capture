@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, pins, placement
+from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, pins, placement, selfcheck, updates
 from .. import projection as proj
 from ..config import Settings
 from ..db import Database
@@ -210,6 +210,8 @@ class Bridge(QObject):
     status = Signal(str)
     detected = Signal(object)   # autosetup.detect() result
     shared = Signal()           # another computer changed the shared library (share.py)
+    checked = Signal(object)    # 자가 점검: the findings of the disks and folders (selfcheck.files)
+    newer = Signal(str)         # 새 버전 알림: the version on the download page (updates.newer)
 
 
 class _WhereChip(QLabel):
@@ -485,6 +487,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_watch)
         m.addAction(self.act_follow)
         m.addAction(self.act_log)
+        m.addAction("가져오기 실패 목록…", lambda: self.open_failed())
         self.act_dbadmin = m.addAction("데이터베이스 관리 (백업 · 점검)…", self.open_dbadmin)
         self.act_dbadmin.setEnabled(not self.remote)       # (공유: the server's database is the server's)
         m.addSeparator()
@@ -524,6 +527,8 @@ class MainWindow(QMainWindow):
         self.act_patient_screen.setToolTip("환자 쪽 모니터가 따로 있을 때: 그 모니터 전체에 지금 보는 사진(핀은 번호만) · 3D · "
                                            "설명 모드만 보여 줍니다 — 메뉴 · 환자 목록 · 이름은 보이지 않습니다")
         self.act_patient_screen.toggled.connect(self.set_patient_monitor)
+        m.addAction("대기실 화면 (홍보 슬라이드)…", lambda: self.open_waiting_room()).setToolTip(
+            "대기실 TV에 장비 소개 · 일반 사진과 비교 · 질환 그림 · 검진 권고를 차례로 (가상 사진만 — 환자 사진 · 이름은 나오지 않음)")
         m.addSeparator()
         self.act_thumbs = m.addAction("사진 목록 (썸네일)")
         self.act_thumbs.setCheckable(True)
@@ -1032,6 +1037,25 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.lbl_info)
         sb.addWidget(self.lbl_status, 1)
         sb.addPermanentWidget(self.lbl_measure)
+        # 자가 점검 · 새 버전: shown only when there is something to tell (selfcheck.py, updates.py)
+        self.btn_check = QToolButton(self)
+        self.btn_check.setObjectName("checkAlert")
+        self.btn_check.setAutoRaise(True)
+        self.btn_check.setStyleSheet(f"QToolButton#checkAlert {{ color:{theme.ORANGE}; font-weight:600; }}")
+        self.btn_check.clicked.connect(lambda: self.show_check())
+        self.btn_check.hide()
+        sb.addPermanentWidget(self.btn_check)
+        self.btn_update = QToolButton(self)
+        self.btn_update.setObjectName("updateAlert")
+        self.btn_update.setAutoRaise(True)
+        self.btn_update.setStyleSheet(f"QToolButton#updateAlert {{ color:{theme.ACCENT_HI}; font-weight:600; }}")
+        self.btn_update.clicked.connect(lambda: self.show_update())
+        self.btn_update.hide()
+        sb.addPermanentWidget(self.btn_update)
+        self.check_findings: list = []
+        self._check_files: list = []
+        self.newer_version = ""
+        self._check_timer = QTimer(self, timeout=lambda: self.run_check())
         # current 2D magnification; its menu = 화면 맞춤 ▾ (zoom steps, wide-field regions)
         # (not on screen any more: the 화면 맞춤 tool has the same menu)
         self.btn_zoom = QToolButton(self)
@@ -1733,10 +1757,19 @@ class MainWindow(QMainWindow):
         if self._closing:                       # closed before the first 200 ms were over
             return
         self._apply_share()
+        self._remember_recent()
         app = QApplication.instance()
         app.screenAdded.connect(self._on_screens)       # (a monitor plugged in / out: the 환자 모니터 follows)
         app.screenRemoved.connect(self._on_screens)
         self._sync_patient_screen()
+        self.bridge.checked.connect(self._on_checked)
+        self.bridge.newer.connect(self._on_newer)
+        if not self.remote:                     # (a computer of a server: the server looks after its disks)
+            self.run_check()
+            self._check_timer.start(selfcheck.EVERY_MS)
+        if self.settings.check_updates and not os.getenv("FUNDUSVIEW_NO_UPDATE_CHECK"):
+            threading.Thread(target=lambda: self.bridge.newer.emit(updates.newer(__version__)),
+                             name="fundus-updates", daemon=True).start()
         if self.remote:                         # the server watches the cameras' folders
             if self.settings.last_patient and self._patient_ref is None:
                 self._restore_last_patient()
@@ -2494,6 +2527,24 @@ class MainWindow(QMainWindow):
         pl = self.patient_list
         return pl if pl.isVisible() and pl.isActiveWindow() else self
 
+    RECENT = 10
+
+    def _remember_recent(self, pid: str | None = None) -> None:
+        """최근 본 환자: ``pid`` to the front of the list (kept in the settings), shown in the patient list."""
+        ids = [x for x in (self.settings.recent_patients or []) if x and x != pid]
+        if pid:
+            ids.insert(0, pid)
+        people = []
+        for x in ids:
+            row = self.db.find_patient(x)
+            if row is not None:
+                people.append((row["id"], row["name"] or x, x))
+            if len(people) >= self.RECENT:
+                break
+        self.settings.recent_patients = [x for _r, _n, x in people]
+        shown = people[1:] if pid else people            # (the one open now is not among them)
+        self.patient_list.set_recent([(r, n) for r, n, _x in shown])
+
     def _select_patient_id(self, pid: str) -> None:
         row = self.db.find_patient(pid)
         if row is not None:
@@ -2518,6 +2569,7 @@ class MainWindow(QMainWindow):
             self.banner.setText("미분류 영상 — [정보 수정]으로 환자를 지정하세요")
         else:
             self.settings.last_patient = p["patient_id"]
+            self._remember_recent(p["patient_id"])
             age = age_on(p["birth_date"])
             bits = [p["name"] or "(이름 없음)", p["patient_id"]]
             if p["birth_date"]:
@@ -6035,6 +6087,9 @@ class MainWindow(QMainWindow):
             return None
         marks = self._pin_texts(row)
         scenes = [Scene("photo", "사진 · 표시한 곳", PhotoScene(rgb, marks, self._explain_caption(row)))]
+        wide = self._wide_scene(row, rgb)
+        if wide is not None:
+            scenes.append(Scene("wide", "초광각 vs 일반", wide))
         if getattr(self.eye3d, "_ok", True) is not False and self._full3d is None:
             holder = QWidget()
             hl = QVBoxLayout(holder)
@@ -6054,6 +6109,9 @@ class MainWindow(QMainWindow):
                     (self._ov_3d_lay if self._ov_on and self._ov_gl else self._lay3d).addWidget(self.split3d, 1)
                     self.split3d.show()
             scenes.append(Scene("3d", "3D 안구", holder, enter_3d, leave_3d))
+        compare = self._compare_scene(row, rgb)
+        if compare is not None:
+            scenes.append(Scene("compare", "예전 사진과 비교", compare, compare.ready))
         start = None
         if self._sample_dlg is not None:
             start = getattr(getattr(self._sample_dlg, "explain", None), "disease", None)
@@ -6074,6 +6132,59 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText("진료실 설명 모드 — ← → 넘기기 · Esc 끝내기")
         return win
 
+    def _earlier_photo(self, row):
+        """The same eye's last photo taken on an earlier day (None: none, or not a photo to compare)."""
+        if row["patient_ref"] is None or row["modality"] in ("anterior", "disc", "glaucoma", "montage"):
+            return None
+        eye = self._glaucoma_eye(row)
+        if eye not in ("OD", "OS"):
+            return None
+        day = row["exam_date"] or ""
+        earlier = [r for r in self.db.images_for_patient(row["patient_ref"])
+                   if r["id"] != row["id"] and r["modality"] not in ("anterior", "disc", "glaucoma", "montage")
+                   and self._glaucoma_eye(r) == eye and (r["exam_date"] or "") < day and r["exam_date"]]
+        return max(earlier, key=lambda r: (r["exam_date"], r["exam_time"] or "", r["id"])) if earlier else None
+
+    def _compare_scene(self, row, rgb):
+        """설명 모드 — 예전 사진과 비교 (changemap.py), when the eye has a photo of an earlier day; else None."""
+        from .. import changemap as CM
+        from .explain_mode import CompareScene
+
+        old_row = self._earlier_photo(row)
+        if old_row is None:
+            return None
+
+        def prepare():
+            old = self._read_photo(old_row)
+            if old is None:
+                raise OSError("예전 사진을 열 수 없습니다")
+            oc, od, of = self._marks_of(old_row)
+            nc, nd, nf = self._marks_of(row)
+            fit = CM.register(old, rgb, old_circle=oc, new_circle=nc, old_marks=(od, of), new_marks=(nd, nf))
+            warped, there = CM.applied(old, fit, rgb.shape)
+            darker, brighter = CM.difference(rgb, warped, there)
+            return warped, rgb, darker, brighter, fit.how
+
+        return CompareScene(prepare, f"{old_row['exam_date']} (예전)", f"{row['exam_date'] or ''} (지금)")
+
+    def _wide_scene(self, row, rgb):
+        """설명 모드 ② — 초광각 vs 일반 카메라 (fieldcompare.py), for a wide-field photo only; else None."""
+        from .. import fieldcompare as FC
+        from .explain_mode import WideScene
+
+        cam = self._photo_camera(row)
+        if not FC.worth_showing(cam):
+            return None
+        _circle, disc, fovea = self._marks_of(row)
+        centre = FC.aim(cam, disc=disc, fovea=fovea)
+        pts = FC.outline(cam, centre) if centre is not None else None
+        if pts is None:
+            return None
+        prof = get_profile(row["profile"])
+        name = row["device"] or prof.name
+        label = f"이 장비{(' — ' + name) if name else ''} (약 {FC.internal_fov(cam):.0f}°)"
+        return WideScene(rgb, FC.picture(rgb, pts), FC.sentence(cam), label)
+
     def _explain_closed(self) -> None:
         win, self._explain = self._explain, None
         if win is not None:
@@ -6083,6 +6194,22 @@ class MainWindow(QMainWindow):
         if self._explain_from and self._explain_from != self._tab():
             self._go(self._explain_from)
         self.lbl_status.setText("설명 모드를 마쳤습니다")
+
+    def open_waiting_room(self, show: bool = True):
+        """보기 → 대기실 화면: the slides (waiting_room.py) on the second monitor if there is one, else here."""
+        from .explain_mode import other_screen
+        from .waiting_room import WaitingRoom
+
+        if getattr(self, "_waiting", None) is not None:
+            self._waiting.raise_()
+            return self._waiting
+        win = WaitingRoom(self.settings.clinic_name.strip())
+        win.closed.connect(lambda: setattr(self, "_waiting", None))
+        self._waiting = win
+        if show:
+            win.start(other_screen(self) or self.screen())
+            self.lbl_status.setText("대기실 화면을 켰습니다 — 그 화면에서 Esc 또는 두 번 클릭으로 끕니다")
+        return win
 
     def set_patient_monitor(self, on: bool) -> None:
         """보기 → 환자 모니터 (also 설정 → 화면 · 툴바): the option, kept, and the window on or off."""
@@ -6191,6 +6318,17 @@ class MainWindow(QMainWindow):
             return
         dlg.exec()
 
+    def clinic(self) -> tuple:
+        """설정 → 일반 → 병원: (name, phone · address, logo RGB or None) for what is printed for patients."""
+        s = self.settings
+        logo = None
+        if s.clinic_logo and os.path.isfile(s.clinic_logo):
+            try:
+                logo = imaging.downscale(imaging.load_rgb(s.clinic_logo), 600)
+            except Exception:
+                logo = None
+        return (s.clinic_name.strip(), s.clinic_info.strip(), logo)
+
     def _build_handout(self, image_id: int | None = None):
         """``(dialog, "")`` — 환자용 한 장 요약 of the photo on screen (or ``image_id``): with the other eye's
         photo of the same day and, where the photo has 병변 핀, where they lie in what the patient sees — or
@@ -6238,7 +6376,7 @@ class MainWindow(QMainWindow):
             said = self._pin_where(row, pin)
             text = said.short + (f" — {pin.note}" if pin.note else "")
             marks.append((n, f"{eye} — {text}" if eye else text))
-        dlg = HandoutDialog(who, f"검사일 {row['exam_date'] or '-'}", photos, sight=sight, file_stem=stem,
+        dlg = HandoutDialog(who, f"검사일 {row['exam_date'] or '-'}", photos, sight=sight, file_stem=stem, clinic=self.clinic(),
                             device=device, marks=marks, parent=self)
         return dlg, ""
 
@@ -6462,6 +6600,96 @@ class MainWindow(QMainWindow):
             self.refresh_patients()
             self._fill_thumbs()
 
+    # -- 자가 점검 · 가져오기 실패 · 새 버전 (selfcheck.py, updates.py) ----------------------------------
+    def run_check(self, wait: bool = False) -> None:
+        """The checks: disks and folders on a worker thread (they may block on a network), the database here."""
+        import threading
+        lib, folders = self.settings.library, list(self.settings.watch_folders)
+        if wait:
+            self._on_checked(selfcheck.files(lib, folders))
+            return
+        threading.Thread(target=lambda: self.bridge.checked.emit(selfcheck.files(lib, folders)),
+                         name="fundus-selfcheck", daemon=True).start()
+
+    def _on_checked(self, found) -> None:
+        if self._closing:
+            return
+        self._check_files = list(found)
+        self._show_findings()
+
+    def _show_findings(self) -> None:
+        found = self._check_files + (selfcheck.database(self.db) if not self.remote else [])
+        before = {f.text for f in self.check_findings}
+        self.check_findings = found
+        text = selfcheck.summary(found)
+        self.btn_check.setText(text)
+        self.btn_check.setToolTip("\n\n".join(f.text for f in found) + ("\n\n눌러서 자세히" if found else ""))
+        self.btn_check.setVisible(bool(found))
+        for f in found:
+            if f.text not in before and f.key != "failed":
+                self.db.log("warn", f"자가 점검 — {f.text}", f.path)
+
+    def show_check(self) -> None:
+        """⚠ on the status bar: what was found, and the way to each."""
+        found = self.check_findings
+        if not found:
+            return
+        box = QMessageBox(QMessageBox.Icon.Warning, "자가 점검", "\n\n".join(f"· {f.text}" for f in found),
+                          parent=self._dialog_parent())
+        b_failed = box.addButton("가져오기 실패 목록…", QMessageBox.ButtonRole.ActionRole) \
+            if any(f.key == "failed" for f in found) else None
+        b_db = box.addButton("데이터베이스 관리…", QMessageBox.ButtonRole.ActionRole) \
+            if any(f.key in ("database", "disk") for f in found) else None
+        b_again = box.addButton("다시 점검", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("닫기", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        hit = box.clickedButton()
+        if hit is b_failed and b_failed is not None:
+            self.open_failed()
+        elif hit is b_db and b_db is not None:
+            self.open_dbadmin()
+        elif hit is b_again:
+            self.run_check()
+
+    def open_failed(self, run: bool = True):
+        """파일 → 가져오기 실패 목록: the files whose import failed — try again, open their folder, take off."""
+        from .dialogs import FailedImportsDialog
+
+        dlg = FailedImportsDialog(self.db, retry=self._retry_failed, parent=self._dialog_parent())
+        if run:
+            dlg.exec()
+            self._show_findings()
+        return dlg
+
+    def _retry_failed(self, paths: list[str]) -> int:
+        for p in paths:
+            self.db.forget_failed(p)
+        n = self.service.import_paths([p for p in paths if os.path.exists(p)], force=True)
+        self.lbl_status.setText(f"가져오기를 다시 시도합니다 — {n}장")
+        return n
+
+    def _on_newer(self, version: str) -> None:
+        if self._closing or not version:
+            return
+        self.newer_version = version
+        self.btn_update.setText(f"새 버전 {version}")
+        self.btn_update.setToolTip(f"새 버전 {version}이 있습니다 (지금 {__version__}) — 눌러서 내려받기 · 변경 내역")
+        self.btn_update.show()
+
+    def show_update(self) -> None:
+        box = QMessageBox(QMessageBox.Icon.Information, "새 버전",
+                          f"새 버전 {self.newer_version}이 있습니다 (지금 {__version__}).\n\n"
+                          "내려받은 zip을 풀어 FundusViewer 폴더를 바꾸면 됩니다 — 설정 · 사진 · 데이터베이스는 그대로 남습니다.\n"
+                          "이 알림은 설정 → 일반에서 끌 수 있습니다.", parent=self._dialog_parent())
+        b_get = box.addButton("내려받기", QMessageBox.ButtonRole.AcceptRole)
+        b_notes = box.addButton("바뀐 것 보기", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("나중에", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is b_get:
+            QDesktopServices.openUrl(QUrl(updates.DOWNLOAD))
+        elif box.clickedButton() is b_notes:
+            QDesktopServices.openUrl(QUrl(updates.PAGE))
+
     def _fill_log(self) -> None:
         rows = self.db.recent_logs(300)
         self.log.setRowCount(len(rows))
@@ -6483,6 +6711,8 @@ class MainWindow(QMainWindow):
         self._show.stop()
         if self._explain is not None:
             self._explain.close()
+        if getattr(self, "_waiting", None) is not None:
+            self._waiting.close()
         if self._patient_screen is not None:
             self._patient_screen.stop()
             self._patient_screen.deleteLater()
