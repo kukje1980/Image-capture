@@ -518,6 +518,12 @@ class MainWindow(QMainWindow):
         sub = m.addMenu("Simple 화면 분할 (장수)")
         for a in self.menus["multi"].actions():
             sub.addAction(a)
+        self.act_patient_screen = m.addAction("환자 모니터 (두 번째 모니터에 사진만)")
+        self.act_patient_screen.setCheckable(True)
+        self.act_patient_screen.setChecked(bool(self.settings.patient_monitor))
+        self.act_patient_screen.setToolTip("환자 쪽 모니터가 따로 있을 때: 그 모니터 전체에 지금 보는 사진(핀은 번호만) · 3D · "
+                                           "설명 모드만 보여 줍니다 — 메뉴 · 환자 목록 · 이름은 보이지 않습니다")
+        self.act_patient_screen.toggled.connect(self.set_patient_monitor)
         m.addSeparator()
         self.act_thumbs = m.addAction("사진 목록 (썸네일)")
         self.act_thumbs.setCheckable(True)
@@ -627,6 +633,11 @@ class MainWindow(QMainWindow):
         # 환자 설명: what is shown and given to the patient (0.13.22 — before, in 파일 and 질환 샘플)
         m = mb.addMenu("환자 설명(&E)")
         self.menu_explain = m
+        self.act_explain_mode = m.addAction("진료실 설명 모드 (화면 전체)", lambda: self.open_explain_mode())
+        self.act_explain_mode.setShortcut(QKeySequence("F5"))
+        self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 3D 안구 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
+                                         "(F5) — ← → 넘기기 · Esc 끝내기")
+        m.addSeparator()
         m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
         m.addAction("환자가 보는 모습 (시야 시뮬레이션)…", self.open_sight)
         m.addSeparator()
@@ -1464,6 +1475,9 @@ class MainWindow(QMainWindow):
                           save=False)
         self._tween = ViewTween(self.eye3d, self)
         self._full3d: QWidget | None = None
+        self._explain = None                  # 진료실 설명 모드 (explain_mode.py)
+        self._explain_from = ""               # the view it was opened from
+        self._patient_screen = None           # 환자 모니터
         self._set_3d_detail(self.settings.view3d_detail, save=False)
         self._wheel_texts()
         lay.addWidget(bar)
@@ -1719,6 +1733,10 @@ class MainWindow(QMainWindow):
         if self._closing:                       # closed before the first 200 ms were over
             return
         self._apply_share()
+        app = QApplication.instance()
+        app.screenAdded.connect(self._on_screens)       # (a monitor plugged in / out: the 환자 모니터 follows)
+        app.screenRemoved.connect(self._on_screens)
+        self._sync_patient_screen()
         if self.remote:                         # the server watches the cameras' folders
             if self.settings.last_patient and self._patient_ref is None:
                 self._restore_last_patient()
@@ -1933,6 +1951,7 @@ class MainWindow(QMainWindow):
             old_view = self._grid_mode()
             dlg.apply()
             self._apply_buttons()
+            self.set_patient_monitor(bool(self.settings.patient_monitor))
             self._set_3d_detail(self.settings.view3d_detail, save=False)
             self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
             self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
@@ -3405,6 +3424,8 @@ class MainWindow(QMainWindow):
         # 환자 설명 ▸
         sub = menu.addMenu("환자 설명 (요약 · 시야)")
         sub.setToolTipsVisible(True)
+        sub.addAction("진료실 설명 모드 (화면 전체)",
+                      lambda: (self._show_image(iid) if iid != cur else None, self.open_explain_mode()))
         sub.addAction("환자용 한 장 요약…", lambda: self.open_handout(iid)).setToolTip(
             "사진 + 표시한 곳 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)")
         sub.addAction("환자가 보는 모습 (시야 시뮬레이션)…",
@@ -4058,6 +4079,8 @@ class MainWindow(QMainWindow):
             self._show_view(key[5:], toggle=True)
         elif key == "montage":
             self.open_montage()
+        elif key == "explain":
+            self.open_explain_mode()
         elif key.startswith("multi:"):           # 보기 → Simple 화면 분할: Simple with that many to a screen
             self.open_picks()
             self.multi.set_count(int(key[6:]))   # -> _on_multi_layout (nothing picked: consecutive photos)
@@ -5988,6 +6011,134 @@ class MainWindow(QMainWindow):
         stem = safe_component("_".join(x for x in (pid, row["laterality"] or "", row["exam_date"] or "") if x), "시야")
         return SightDialog(rgb, have, cam, centre, how, title_line=title, file_stem=stem, parent=self), ""
 
+    # -- 진료실 설명 모드 · 환자 모니터 (explain_mode.py) ------------------------------------------------
+    def _explain_caption(self, row) -> str:
+        """Which eye, the day, the kind of photo — never the name (the patient's screen)."""
+        eye = {"OD": "오른쪽 눈", "OS": "왼쪽 눈"}.get(row["laterality"] or "", "")
+        return "  ·  ".join(x for x in (eye, row["exam_date"] or "", MODALITY_LABELS.get(row["modality"] or "", "")) if x)
+
+    def open_explain_mode(self):
+        """진료실 설명 모드: the photo on screen, scene by scene on the whole screen (None: no photo)."""
+        from .explain_mode import DiseaseScene, ExplainWindow, PhotoScene, Scene
+
+        if self._explain is not None:
+            self._explain.raise_()
+            self._explain.activateWindow()
+            return self._explain
+        row = self.current
+        if row is None:
+            self.lbl_status.setText("설명할 사진을 먼저 고르세요")
+            return None
+        rgb = self._load(row)
+        if rgb is None:
+            self.lbl_status.setText("영상을 열 수 없습니다")
+            return None
+        marks = self._pin_texts(row)
+        scenes = [Scene("photo", "사진 · 표시한 곳", PhotoScene(rgb, marks, self._explain_caption(row)))]
+        if getattr(self.eye3d, "_ok", True) is not False and self._full3d is None:
+            holder = QWidget()
+            hl = QVBoxLayout(holder)
+            hl.setContentsMargins(0, 0, 0, 0)
+            note = QLabel("마우스로 끌어 돌리고 휠로 확대합니다")
+            note.setStyleSheet(f"color:{theme.TEXT3}; font-size:15px; padding:6px 14px")
+            hl.addWidget(note)
+
+            def enter_3d():
+                if self._tab() != "3d":
+                    self._go("3d")
+                hl.addWidget(self.split3d, 1)
+                self.split3d.show()
+
+            def leave_3d():
+                if self.split3d.parent() is holder:
+                    (self._ov_3d_lay if self._ov_on and self._ov_gl else self._lay3d).addWidget(self.split3d, 1)
+                    self.split3d.show()
+            scenes.append(Scene("3d", "3D 안구", holder, enter_3d, leave_3d))
+        start = None
+        if self._sample_dlg is not None:
+            start = getattr(getattr(self._sample_dlg, "explain", None), "disease", None)
+            start = getattr(start, "name", None)
+        scenes.append(Scene("disease", "질환 설명", DiseaseScene(start)))
+        sight, _why = self._build_sight()
+        if sight is not None:
+            sight.setWindowFlags(Qt.WindowType.Widget)
+            for b in sight.findChildren(QPushButton):
+                if b.text() in ("닫기", "그림 저장…", "클립보드로 복사"):     # (a screen to look at)
+                    b.hide()
+            scenes.append(Scene("sight", "환자가 보는 모습", sight))
+        self._explain_from = self._tab()
+        win = ExplainWindow(scenes)
+        win.closed.connect(self._explain_closed)
+        self._explain = win
+        win.show_on(self.screen() or QApplication.primaryScreen())
+        self.lbl_status.setText("진료실 설명 모드 — ← → 넘기기 · Esc 끝내기")
+        return win
+
+    def _explain_closed(self) -> None:
+        win, self._explain = self._explain, None
+        if win is not None:
+            win.deleteLater()
+        if self._closing:
+            return
+        if self._explain_from and self._explain_from != self._tab():
+            self._go(self._explain_from)
+        self.lbl_status.setText("설명 모드를 마쳤습니다")
+
+    def set_patient_monitor(self, on: bool) -> None:
+        """보기 → 환자 모니터 (also 설정 → 화면 · 툴바): the option, kept, and the window on or off."""
+        on = bool(on)
+        if self.act_patient_screen.isChecked() != on:
+            self.act_patient_screen.setChecked(on)        # (-> here again)
+            return
+        if bool(self.settings.patient_monitor) != on:
+            self.settings.patient_monitor = on
+            try:
+                self.settings.save()
+            except OSError:
+                pass
+        self._sync_patient_screen(say=True)
+
+    def _sync_patient_screen(self, say: bool = False) -> None:
+        """The 환자 모니터 window: on the second monitor when the option is on and there is one."""
+        from .explain_mode import PatientScreen, other_screen
+
+        screen = other_screen(self) if self.settings.patient_monitor else None
+        if screen is None:
+            if self._patient_screen is not None:
+                self._patient_screen.stop()
+            if say and self.settings.patient_monitor:
+                self.lbl_status.setText("환자 모니터: 두 번째 모니터가 연결되어 있지 않습니다 — 연결하면 바로 나옵니다")
+            elif say:
+                self.lbl_status.setText("환자 모니터를 껐습니다")
+            return
+        if self._patient_screen is None:
+            self._patient_screen = PatientScreen(self._patient_view)
+        self._patient_screen.start(screen)
+        if say:
+            self.lbl_status.setText(f"환자 모니터: {screen.name() or '두 번째 모니터'}에 지금 보는 사진을 보여 줍니다")
+
+    def _on_screens(self, *_a) -> None:
+        if not self._closing:
+            QTimer.singleShot(300, self._sync_patient_screen)
+
+    def _patient_view(self) -> tuple:
+        """What the 환자 모니터 shows now (explain_mode.PatientScreen.follow)."""
+        if self._explain is not None:
+            return ("mirror", self._explain.stack)
+        if self._full3d is not None:
+            return ("mirror", self._full3d)
+        tab = self._tab()
+        if tab == "3d":
+            return ("mirror", self.split3d)
+        if tab == "3d2":
+            return ("mirror", self.pair3d)
+        row = self.current
+        if row is None:
+            return ("none",)
+        pins = tuple((x, y) for x, y, _t in self._pin_texts(row))
+        state = self.view2d.view_state() if tab in ("all", "2d") else None
+        return ("photo", row["id"], lambda r=row: self._load(r), pins, state)
+
     def open_sight(self) -> None:
         dlg, why = self._build_sight()
         if dlg is None:
@@ -6330,6 +6481,12 @@ class MainWindow(QMainWindow):
     def closeEvent(self, e):
         self._closing = True
         self._show.stop()
+        if self._explain is not None:
+            self._explain.close()
+        if self._patient_screen is not None:
+            self._patient_screen.stop()
+            self._patient_screen.deleteLater()
+            self._patient_screen = None
         self._exit_full_3d()
         if not self._cmdbar_parked:
             self.settings.cmdbar_area = self.cmdbar_where()   # the command toolbar where it was dragged to

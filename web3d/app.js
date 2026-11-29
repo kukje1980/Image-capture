@@ -830,7 +830,7 @@ const journey = {
     this.stop(); gazeTween.stop(); this.from = null; E.walkYaw = 0; E.walkPitch = 0; setWalk(false);
   },
 };
-// 휠로 들어가기: the anterior segment picked (a click on the cornea, or 전안부 선택) — the wheel walks the way
+// 휠로 들어가기: the anterior segment picked (전안부 선택) — the wheel walks the way
 // in from the cornea to the retina and back out; on the way a left drag looks around, a left click centres
 const WALK_STEP = 0.04;       // one wheel notch along the way (25 from the whole eye to the retina)
 const onTheWay = () => journey.from != null && journey.j > 1e-6;
@@ -865,20 +865,6 @@ function turnGaze() {   // outside on the way: the camera stays where the way ha
 }
 function frontZ() {   // the front of the eye: the limbus, or the rim of the front cut while it is open
   return E.mode === 'outside' && !halfOn() && E.cut < 0.999 ? Math.min(E.cut, K.LIMBUS_Z) : K.LIMBUS_Z;
-}
-function anteriorAt(px, py) {   // the cornea and the limbus round it (the front cut open: the opening and its rim)
-  if (E.mode !== 'outside') return false;
-  const [o, d] = ray(px, py);
-  const first = (radius, cz = 0) => {
-    const oc = sub(o, [0, 0, cz]), b = dot(oc, d), disc = b * b - (dot(oc, oc) - radius * radius);
-    if (disc < 0) return null;
-    const t = -b - Math.sqrt(disc); return t > 0 ? t : null;
-  };
-  let best = null, t = first(1);
-  if (t != null && add(o, mul(d, t))[2] <= K.LIMBUS_Z) best = [t, add(o, mul(d, t))[2]];
-  t = first(K.CORNEA_R, K.CORNEA_CENTER_Z);
-  if (t != null && add(o, mul(d, t))[2] >= K.LIMBUS_Z && (!best || t < best[0])) best = [t, add(o, mul(d, t))[2]];
-  return !!best && best[1] >= frontZ() - 0.07;
 }
 function walkBy(steps, pos = null) {   // steps wheel notches in (+) or out (−); at the retina the wheel goes on as the inside view's
   // (reaching the retina, or the whole field on the way back, ends that turn of the wheel there)
@@ -916,9 +902,9 @@ function lookToward(px, py, animate = true) {   // on the way: what lies under (
   gazeTween = new Tween((k) => { E.walkYaw = lerp(y0, y1, k); E.walkPitch = lerp(p0, p1, k); walkRefresh(); }, animate ? 0.45 : 0, ease);
   gazeTween.start();
 }
-function clicked(px, py) {   // a left click: on the way, that place to the middle; at the start, the anterior segment picked (or let go)
+function clicked(px, py) {   // a left click: on the way, that place to the middle; at the start, the anterior segment let go
+  // (as the program since 0.13.17: the anterior segment is picked with the 전안부 선택 button only, not a click on the cornea)
   if (onTheWay()) lookToward(px, py);
-  else if (anteriorAt(px, py)) setWalk(true);
   else if (E.walk) setWalk(false);
 }
 const walkGlide = new Chase((s) => walkBy(s, walkPos), 0.06);
@@ -1971,7 +1957,7 @@ const ui = {
     $('nerve').addEventListener('change', () => { E.showNerve = $('nerve').checked; redraw(); });
     $('muscles').addEventListener('change', () => { E.showMuscles = $('muscles').checked; redraw(); });
     $('grid').addEventListener('change', () => { E.showGrid = $('grid').checked; redraw(); });
-    $('simple').addEventListener('change', () => this.onSimple($('simple').checked));
+    for (const b of document.querySelectorAll('[name=detail]')) b.addEventListener('change', () => this.onSimple($('detail-simple').checked));
     // 사진 맞춤
     $('align').addEventListener('change', () => { E.align = $('align').checked; replace(); this.caption(); redraw(); });
     const pj = $('projection');
@@ -2174,7 +2160,7 @@ const ui = {
       : '위↓ 아래↑ (세로 단면) 다음 왼→ 오른← (앞에서 본 망막) 차례로';
     if (show.playing) { show.stop(); this.toggleScan(); }
   },
-  onSimple(on) {   // 단순하게 보기: the coats, the iris and the lens fade to plain shapes; the retina stays as it is
+  onSimple(on) {   // 간단히 | 자세히 (as the program's bar): 간단히 — the coats, the iris and the lens fade to plain shapes; the retina stays as it is
     const from = E.simple, to = on ? 1 : 0;
     if (this.simpleTween) this.simpleTween.stop();
     this.simpleTween = new Tween((k) => { E.simple = lerp(from, to, k); redraw(); }, 0.45);

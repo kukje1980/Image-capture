@@ -306,7 +306,7 @@ def test_menus_are_grouped_by_what_they_are_for(tmp_path):
         assert texts(bars["분석"])[:4] == ["Glaucoma", "스테레오 보기", "시간별 비교 (이 눈의 유두 사진 여러 장)…",
                                            "변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…"]
         explain = texts(bars["환자 설명"])
-        assert explain == ["환자용 한 장 요약 (PDF · 인쇄)…", "환자가 보는 모습 (시야 시뮬레이션)…", "질환 설명 그림…",
+        assert explain == ["진료실 설명 모드 (화면 전체)", "환자용 한 장 요약 (PDF · 인쇄)…", "환자가 보는 모습 (시야 시뮬레이션)…", "질환 설명 그림…",
                            "질환 샘플과 비교…"]
         assert w.act_samples.shortcut().toString() == "Ctrl+D" and w.act_explain.shortcut().toString() == "Ctrl+Shift+D"
         samples = next(a.menu() for a in bars["설정"].actions() if a.text() == "질환 샘플")

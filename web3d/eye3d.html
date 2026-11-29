@@ -217,6 +217,10 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; poin
     <input type="radio" name="mode" id="mode-out" checked><label for="mode-out" title="안구 모형을 바깥에서 봅니다">외부</label>
     <input type="radio" name="mode" id="mode-in"><label for="mode-in" title="동공을 지나 안으로 들어가 망막을 바라봅니다 (망막 시점)">내부</label>
   </div>
+  <div class="seg seg-bar" role="radiogroup" aria-label="모형">
+    <input type="radio" name="detail" id="detail-simple" value="simple"><label for="detail-simple" title="공막·홍채·수정체·시신경을 단순한 모양과 색으로 — 사진이 얹힌 망막과 그 입체가 잘 보입니다">간단히</label>
+    <input type="radio" name="detail" id="detail-full" value="detailed" checked><label for="detail-full" title="안구의 구조를 실제에 가깝게 (프로그램의 처음 설정)">자세히</label>
+  </div>
   <span class="zoom" id="zoom" title="처음 보기 대비 확대 배율 · 더블클릭 또는 0: 처음 보기">배율 ×1.0</span>
   <span class="grow"></span>
   <button class="btn primary" id="scan" title="안구를 옆에서 반으로 자른 단면에 화각을 보이고, 슬릿이 사진을 위에서 아래로 훑는 동안 빛이 동공을 지나 같은 망막 위치에 닿는 모습을 보여 줍니다">▶ 슬릿 스캔</button>
@@ -299,7 +303,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; poin
         <div class="row"><label class="row-label" for="journey">위치</label>
           <input type="range" id="journey" min="0" max="100" value="0" title="왼쪽 끝 = 안구 전체, 오른쪽 끝 = 망막 (끌어서 원하는 곳에서 멈춰 보세요)"></div>
         <div class="row">
-          <button class="btn plain toggle small" id="walk" aria-pressed="false" title="누르거나 3D 안구의 각막을 누르면 전안부가 선택됩니다 — 마우스 휠을 앞으로 돌리면 각막 → 앞방 → 동공 → 수정체 → 유리체 → 망막으로 들어가고, 뒤로 돌리면 나옵니다. 들어가는 중에는 왼쪽 드래그로 둘러보고, 왼쪽 클릭한 곳이 가운데로 옵니다 (Esc · 다시 누르면 해제)">전안부 선택</button>
+          <button class="btn plain toggle small" id="walk" aria-pressed="false" title="누르면 전안부가 선택됩니다 — 마우스 휠을 앞으로 돌리면 각막 → 앞방 → 동공 → 수정체 → 유리체 → 망막으로 들어가고, 뒤로 돌리면 나옵니다. 들어가는 중에는 왼쪽 드래그로 둘러보고, 왼쪽 클릭한 곳이 가운데로 옵니다 (Esc · 다시 누르면 해제)">전안부 선택</button>
           <span class="row-note">휠로 들어가기 · 드래그 둘러보기</span>
         </div>
       </div>
@@ -345,7 +349,6 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; poin
     <div class="group">
       <h2 class="group-title">표시</h2>
       <div class="card">
-        <label class="row switch" title="공막·홍채·수정체·시신경을 단순한 모양과 색으로 그려 사진이 얹힌 망막과 그 입체가 잘 보이게 합니다"><span>단순하게 보기 <span class="row-note">망막 강조</span></span><input type="checkbox" role="switch" id="simple"></label>
         <label class="row switch"><span>시신경</span><input type="checkbox" role="switch" id="nerve" checked></label>
         <label class="row switch" title="네 곧은근과 두 빗근의 부착부(절단면)"><span>외안근</span><input type="checkbox" role="switch" id="muscles"></label>
         <label class="row switch" title="황반(후극)에서 10°마다 링, 30°마다 진하게"><span>각도 격자</span><input type="checkbox" role="switch" id="grid"></label>
@@ -372,7 +375,7 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; poin
         <p><b>드래그</b> 회전 (놓으면 관성으로 더 돕니다) · <b>휠</b> 커서 쪽으로 확대 · <b>오른쪽 드래그</b> 확대</p>
         <p><b>Shift+드래그</b> 또는 <b>가운데 버튼</b> 이동 · <b>더블클릭</b> 처음 보기 · <b>←↑→↓ + − 0</b></p>
         <p><b>터치</b> 한 손가락 회전 · 두 손가락 벌리기·오므리기 확대, 끌기 이동</p>
-        <p><b>각막 클릭</b> 전안부 선택 → <b>휠</b> 각막부터 망막까지 들어가기·나오기 · <b>왼쪽 드래그</b> 둘러보기 · <b>왼쪽 클릭</b> 그곳을 가운데로 · <b>Esc</b> 해제</p>
+        <p><b>전안부 선택</b> 단추 → <b>휠</b> 각막부터 망막까지 들어가기·나오기 · <b>왼쪽 드래그</b> 둘러보기 · <b>왼쪽 클릭</b> 그곳을 가운데로 · <b>Esc</b> 해제</p>
       </div>
     </div>
   </aside>
@@ -1216,7 +1219,7 @@ const journey = {
     this.stop(); gazeTween.stop(); this.from = null; E.walkYaw = 0; E.walkPitch = 0; setWalk(false);
   },
 };
-// 휠로 들어가기: the anterior segment picked (a click on the cornea, or 전안부 선택) — the wheel walks the way
+// 휠로 들어가기: the anterior segment picked (전안부 선택) — the wheel walks the way
 // in from the cornea to the retina and back out; on the way a left drag looks around, a left click centres
 const WALK_STEP = 0.04;       // one wheel notch along the way (25 from the whole eye to the retina)
 const onTheWay = () => journey.from != null && journey.j > 1e-6;
@@ -1251,20 +1254,6 @@ function turnGaze() {   // outside on the way: the camera stays where the way ha
 }
 function frontZ() {   // the front of the eye: the limbus, or the rim of the front cut while it is open
   return E.mode === 'outside' && !halfOn() && E.cut < 0.999 ? Math.min(E.cut, K.LIMBUS_Z) : K.LIMBUS_Z;
-}
-function anteriorAt(px, py) {   // the cornea and the limbus round it (the front cut open: the opening and its rim)
-  if (E.mode !== 'outside') return false;
-  const [o, d] = ray(px, py);
-  const first = (radius, cz = 0) => {
-    const oc = sub(o, [0, 0, cz]), b = dot(oc, d), disc = b * b - (dot(oc, oc) - radius * radius);
-    if (disc < 0) return null;
-    const t = -b - Math.sqrt(disc); return t > 0 ? t : null;
-  };
-  let best = null, t = first(1);
-  if (t != null && add(o, mul(d, t))[2] <= K.LIMBUS_Z) best = [t, add(o, mul(d, t))[2]];
-  t = first(K.CORNEA_R, K.CORNEA_CENTER_Z);
-  if (t != null && add(o, mul(d, t))[2] >= K.LIMBUS_Z && (!best || t < best[0])) best = [t, add(o, mul(d, t))[2]];
-  return !!best && best[1] >= frontZ() - 0.07;
 }
 function walkBy(steps, pos = null) {   // steps wheel notches in (+) or out (−); at the retina the wheel goes on as the inside view's
   // (reaching the retina, or the whole field on the way back, ends that turn of the wheel there)
@@ -1302,9 +1291,9 @@ function lookToward(px, py, animate = true) {   // on the way: what lies under (
   gazeTween = new Tween((k) => { E.walkYaw = lerp(y0, y1, k); E.walkPitch = lerp(p0, p1, k); walkRefresh(); }, animate ? 0.45 : 0, ease);
   gazeTween.start();
 }
-function clicked(px, py) {   // a left click: on the way, that place to the middle; at the start, the anterior segment picked (or let go)
+function clicked(px, py) {   // a left click: on the way, that place to the middle; at the start, the anterior segment let go
+  // (as the program since 0.13.17: the anterior segment is picked with the 전안부 선택 button only, not a click on the cornea)
   if (onTheWay()) lookToward(px, py);
-  else if (anteriorAt(px, py)) setWalk(true);
   else if (E.walk) setWalk(false);
 }
 const walkGlide = new Chase((s) => walkBy(s, walkPos), 0.06);
@@ -2357,7 +2346,7 @@ const ui = {
     $('nerve').addEventListener('change', () => { E.showNerve = $('nerve').checked; redraw(); });
     $('muscles').addEventListener('change', () => { E.showMuscles = $('muscles').checked; redraw(); });
     $('grid').addEventListener('change', () => { E.showGrid = $('grid').checked; redraw(); });
-    $('simple').addEventListener('change', () => this.onSimple($('simple').checked));
+    for (const b of document.querySelectorAll('[name=detail]')) b.addEventListener('change', () => this.onSimple($('detail-simple').checked));
     // 사진 맞춤
     $('align').addEventListener('change', () => { E.align = $('align').checked; replace(); this.caption(); redraw(); });
     const pj = $('projection');
@@ -2560,7 +2549,7 @@ const ui = {
       : '위↓ 아래↑ (세로 단면) 다음 왼→ 오른← (앞에서 본 망막) 차례로';
     if (show.playing) { show.stop(); this.toggleScan(); }
   },
-  onSimple(on) {   // 단순하게 보기: the coats, the iris and the lens fade to plain shapes; the retina stays as it is
+  onSimple(on) {   // 간단히 | 자세히 (as the program's bar): 간단히 — the coats, the iris and the lens fade to plain shapes; the retina stays as it is
     const from = E.simple, to = on ? 1 : 0;
     if (this.simpleTween) this.simpleTween.stop();
     this.simpleTween = new Tween((k) => { E.simple = lerp(from, to, k); redraw(); }, 0.45);
