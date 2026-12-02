@@ -346,3 +346,78 @@ def test_main_window_tools(app, tmp_path, demo_dir, import_and_wait):
     finally:
         w.close()
         db.close()
+
+
+def test_gamma_drag_follows_without_redoing_red_free(app, tmp_path, demo_dir, import_and_wait, monkeypatch):
+    """0.13.28: a 감마 drag on a Red-free photo was slow (~1.6 s a step on a 25-megapixel photo: Red-free's
+    filter over the whole photo again at every step) and the handle stayed behind the mouse. Now the
+    filtered photo is kept — a step only re-maps its tones, the same pixels as before — the photo is
+    redrawn while the drag goes on (not only once it pauses), and the handle stays with the mouse."""
+    import time
+
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    from fundusview.config import Settings, WatchFolder
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_folders=[WatchFolder(path=str(demo_dir))], watch_on_startup=False)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        w.show()
+        import_and_wait(app, w, [demo_dir / "RetiCam"])
+        w._select_patient_ref(db.find_patient("PID20260310-0A1B2C3D")["id"])
+        for i in range(w.thumbs.count()):
+            w._toggle_pick(w.thumbs.item(i).data(Qt.ItemDataRole.UserRole))
+        w._go("multi")
+        w._set_closeups(True)
+        app.processEvents()
+        w._select_from_multi(w._picks[0])
+        w._on_action("chan:redfree")
+        app.processEvents()
+        assert w._tab() == "multi" and w.current["id"] in w._picks and w._channel == "redfree"
+        calls = []
+        real = imaging.rnfl_green
+        monkeypatch.setattr(imaging, "rnfl_green", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+        for g in (80, 60, 43):
+            w.s_gamma.setValue(g)
+            w._apply_adjust()
+        assert calls == []                       # (the photo, its cell and its 황반 · 디스크: kept, not filtered again)
+        whole = w._processed(w.current)
+        assert np.array_equal(w.view2d._rgb, imaging.adjust(whole, gamma=0.43, channel="redfree"))
+        # the photo follows a drag: redrawn while the steps keep coming (a timer started again at every
+        # step waited for the drag to pause)
+        drawn = []
+        w._adjust_timer.timeout.connect(lambda: drawn.append(w.s_gamma.value()))
+        end = time.monotonic() + 0.5
+        g = 100
+        while time.monotonic() < end:
+            g = 100 + (g - 99) % 50
+            w.s_gamma.setValue(g)
+            QTest.qWait(10)
+        assert drawn, "the photo was not redrawn during the drag"
+        # the handle stays with the mouse — past the strongest curve too, along that curve
+        w._on_action("adj:gamma")
+        app.processEvents()
+        curve = w.pop_gamma.curve
+        r = curve.plot()
+
+        def at(x, y):
+            return QPointF(r.left() + x * r.width(), r.bottom() - y * r.height()).toPoint()
+
+        QTest.mousePress(curve, Qt.MouseButton.LeftButton, pos=at(0.5, 0.5))
+        for x, y in ((0.6, 0.3), (0.3, 0.7), (0.95, 0.05)):
+            QTest.mouseMove(curve, at(x, y))
+            dot = curve.point(curve._at)
+            pt = at(x, y)
+            far = math.hypot(dot.x() - pt.x(), dot.y() - pt.y()) / r.width()
+            assert far < (0.02 if (x, y) != (0.95, 0.05) else 0.35), (x, y, far)   # (before: 0.72 there)
+        assert w.s_gamma.value() == w.s_gamma.minimum()          # (0.95, 0.05): the darkest curve
+        QTest.mouseRelease(curve, Qt.MouseButton.LeftButton, pos=at(0.95, 0.05))
+        w.pop_gamma.hide()
+    finally:
+        w.close()
+        db.close()

@@ -101,6 +101,7 @@ from .widgets import row as setting_row
 
 THUMB_TEXT = Qt.ItemDataRole.UserRole + 1    # a thumbnail's text (date, kind) without the ② mark
 SMALL_KEEP = 48                              # reduced photos of the multi cells kept for the next screens
+PREPARED_KEEP = 256 << 20                    # bytes of photos kept through their steps and channel filter
 UNKNOWN_EYE = "?"                            # 눈 filter: the photos of an unknown eye (미상) — not in 양안
 SECOND_PICK = QColor(SECOND_COLOR)           # background of the second picked photo (②)
 MAX_PICKS = 16                               # photos picked for the multi view (4×4)
@@ -349,6 +350,7 @@ class MainWindow(QMainWindow):
         self._preloader.loaded.connect(self._on_preloaded)
         self._preload_timer = QTimer(self, singleShot=True, timeout=self._preload_neighbours)
         self._proc_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
+        self._prepared_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()   # (``_prepared``)
         self._ops: list[str] = []            # processing stack (VK-2 image processing toolbar)
         self._levels: tuple[int, int] = (0, 255)
         self._channel, self._auto, self._invert = "rgb", False, False
@@ -3416,12 +3418,33 @@ class MainWindow(QMainWindow):
             self.btn_grid_clear.setVisible(n > 0)
 
     @staticmethod
-    def _adjusted_with(rgb: np.ndarray, st: dict) -> np.ndarray:
-        """``imaging.adjust`` with a saved processing state (see ``_snapshot``)."""
-        return imaging.adjust(rgb, brightness=st.get("bright", 0) / 200.0, contrast=st.get("contrast", 100) / 100.0,
-                              gamma=st.get("gamma", 100) / 100.0, channel=st.get("channel", "rgb"),
-                              invert=st.get("invert", False), auto=st.get("auto", False),
-                              levels=tuple(st.get("levels", (0, 255))))
+    def _toned(src: np.ndarray, st: dict) -> np.ndarray:
+        """``imaging.tone`` with a saved processing state (see ``_snapshot``), on a picture that has
+        been through that state's channel filter already (``_prepared``)."""
+        return imaging.tone(src, brightness=st.get("bright", 0) / 200.0, contrast=st.get("contrast", 100) / 100.0,
+                            gamma=st.get("gamma", 100) / 100.0, invert=st.get("invert", False),
+                            auto=st.get("auto", False), levels=tuple(st.get("levels", (0, 255))))
+
+    def _prepared(self, key: tuple, rgb: np.ndarray, ops, channel: str) -> np.ndarray:
+        """``rgb`` with the processing steps ``ops`` and through the channel filter ``channel`` — kept
+        under ``key`` (which photo, which part of it, at which size) for the next adjustments: 감마 · 대비 ·
+        밝기 only re-map the tones of this, so a drag on them does not run Red-free's filter (or 선명하게 …)
+        over the photo again at every step (a 25-megapixel photo: ~1.5 s each time, before 0.13.28)."""
+        ops = tuple(ops)
+        if not ops and channel == "rgb":
+            return rgb
+        k = (key, ops, channel)
+        out = self._prepared_cache.get(k)
+        if out is not None:
+            self._prepared_cache.move_to_end(k)
+            return out
+        rgb = np.ascontiguousarray(rgb)
+        out = imaging.channel_image(imaging.apply_ops(rgb, ops) if ops else rgb, channel)
+        self._prepared_cache[k] = out
+        size = sum(a.nbytes for a in self._prepared_cache.values())
+        while size > PREPARED_KEEP and len(self._prepared_cache) > 1:
+            size -= self._prepared_cache.popitem(last=False)[1].nbytes
+        return out
 
     def _photo_state(self, image_id: int) -> dict:
         """Processing of a picked photo: live for the one on screen, saved for the others."""
@@ -4173,13 +4196,10 @@ class MainWindow(QMainWindow):
                                                      for k, v in rows) + "</table>")
 
     # -- adjustments -----------------------------------------------------------
-    def _adjust_params(self) -> dict:
-        return dict(brightness=self.s_bright.value() / 200.0, contrast=self.s_contrast.value() / 100.0,
-                    gamma=self.s_gamma.value() / 100.0, channel=self._channel,
-                    invert=self._invert, auto=self._auto, levels=self._levels)
-
     def _adjusted(self, rgb: np.ndarray) -> np.ndarray:
-        return imaging.adjust(rgb, **self._adjust_params())
+        """Any picture (the disc of 디스크 쌍 …) with the channel filter and tones on screen now."""
+        st = self._snapshot()
+        return self._toned(imaging.channel_image(rgb, st["channel"]), st)
 
     def _processed(self, row, rgb: np.ndarray | None = None, ops=None) -> np.ndarray | None:
         """Photo with the processing stack applied (cached per image + stack)."""
@@ -4203,10 +4223,17 @@ class MainWindow(QMainWindow):
 
     def _display_rgb(self, row) -> np.ndarray | None:
         rgb = self._processed(row)
-        return None if rgb is None else self._adjusted(rgb)
+        if rgb is None:
+            return None
+        st = self._snapshot()
+        src = self._prepared(("whole", row["id"], rgb.shape, tuple(self._ops)), rgb, (), st["channel"])
+        return self._toned(src, st)
 
     def _schedule_adjust(self, *_):
-        self._adjust_timer.start(60)
+        """감마 · 대비 · 밝기 moved: the photo follows — redrawn at most every 40 ms while a drag goes on (a
+        timer started again at every step waited for the drag to pause, then held the window up)."""
+        if not self._adjust_timer.isActive():
+            self._adjust_timer.start(40)
 
     def _apply_adjust(self) -> None:
         self._sync_palette()
@@ -4700,11 +4727,12 @@ class MainWindow(QMainWindow):
     def _multi_small(self, row, st: dict, n: int | None = None) -> np.ndarray | None:
         """Down-scaled photo for a multi cell with the processing state ``st``."""
         n = self.multi.count if n is None else n
-        small = self._small_photo(row, 1400 if n <= 4 else 900)
+        side = 1400 if n <= 4 else 900
+        small = self._small_photo(row, side)
         if small is None:
             return None
-        ops = st.get("ops", [])
-        return self._adjusted_with(imaging.apply_ops(small, ops) if ops else small, st)
+        src = self._prepared(("small", row["id"], side), small, st.get("ops", []), st.get("channel", "rgb"))
+        return self._toned(src, st)
 
     def _fill_multi(self, target: MultiView | None = None) -> None:
         """Fill the 다중 보기 page, or ``target``: Simple's two photos (OD | OS) or the photos picked
@@ -4741,12 +4769,12 @@ class MainWindow(QMainWindow):
         n = mv.count
         start = max(0, min(start, len(ids) - n)) if len(ids) > n else 0
         items = []
+        st = self._snapshot()                 # (every cell with the processing on screen)
         for iid in ids[start:start + n]:
             row = self.db.get_image(iid)
-            small = self._small_photo(row, 1400 if n <= 4 else 900) if row else None
+            small = self._multi_small(row, st, n) if row else None
             if small is None:
                 continue
-            small = self._adjusted(imaging.apply_ops(small, self._ops) if self._ops else small)
             items.append((iid, self._multi_label(row), small))
         mv.populate(items, cur)
         if target is None:
@@ -4796,9 +4824,9 @@ class MainWindow(QMainWindow):
                 half = max(16, int(tw))                        # the place and as much again around it
                 x0, y0 = max(0, int(x) - half), max(0, int(y) - half)
                 x1, y1 = min(w, int(x) + half), min(h, int(y) + half)
-                crop = np.ascontiguousarray(full[y0:y1, x0:x1])
-                ops = st.get("ops", [])
-                crop = self._adjusted_with(imaging.apply_ops(crop, ops) if ops else crop, st)
+                crop = self._prepared(("crop", iid, x0, y0, x1, y1), full[y0:y1, x0:x1],
+                                      st.get("ops", []), st.get("channel", "rgb"))
+                crop = self._toned(np.ascontiguousarray(crop), st)
                 view = cell.zooms[key]
                 view.set_rgb(crop)
                 vw, vh = max(view.viewport().width(), 1), max(view.viewport().height(), 1)
