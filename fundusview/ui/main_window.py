@@ -353,6 +353,10 @@ class MainWindow(QMainWindow):
         self._levels: tuple[int, int] = (0, 255)
         self._channel, self._auto, self._invert = "rgb", False, False
         self._history: list[dict] = []       # undo snapshots
+        # 병변 핀: each photo's pins before each change (꽂기 · 지우기 · 모두 지우기 · 메모) — Ctrl+Z takes the
+        # last change back; ``_pin_undo_first``: the last thing done was to the pins (not the processing)
+        self._pin_undo: dict[int, list[list]] = {}
+        self._pin_undo_first = False
         self._multi_lock = False
         self._filling = False                # the photo list is being filled (its first photo is not a choice)
         self._picks: list[int] = []          # the photos picked, in pick order: on the Simple page (the newest
@@ -447,6 +451,13 @@ class MainWindow(QMainWindow):
                 else:
                     m.addAction(self._act(*item))
             self.menus[key] = m
+        # 병변 핀 ▾: 골라 지우기 (filled when it opens) before 모두 지우기; the entries are enabled by what
+        # the photo on screen has (_sync_pin_actions). The 영상 처리 menu and the 3D ▾ show the same.
+        pm = self.menus["tool:pin"]
+        self.pin_acts = {item[0]: a for item, a in zip(MENUS["tool:pin"], pm.actions())}
+        self.menu_pin_pick = QMenu("핀 골라 지우기", self)
+        self.menu_pin_pick.aboutToShow.connect(self._fill_pin_pick)
+        pm.insertMenu(self.pin_acts["pin_clear"], self.menu_pin_pick)
         self.acts["captions"] = self._act("captions", "화면 글자 표시", "사진 위 구석에 사진 번호와 눈(OD/OS)을 작게 표시",
                                           checkable=True)
         self.acts["captions"].setChecked(True)
@@ -861,6 +872,7 @@ class MainWindow(QMainWindow):
         self.view2d.foveaPicked.connect(self._on_fovea_picked)
         self.view2d.pinPlaced.connect(self._add_pin)             # 병변 핀 (pins.py)
         self.view2d.pinPicked.connect(self._remove_pin)
+        self.view2d.pinMenu.connect(self._show_pin_menu)
         self.view2d.measured.connect(self._on_measured)
         self.view2d.hovered.connect(lambda t: self.lbl_hover.setText(t))
         self.view2d.clicked.connect(self._stop_slideshow)
@@ -1299,12 +1311,30 @@ class MainWindow(QMainWindow):
         self.eye3d.pinPlaced.connect(self._add_pin)              # 병변 핀: a click on the retina (b_pin3d)
         self.eye3d.pinMissed.connect(lambda: self._where.say("핀은 사진이 있는 망막 안쪽에 꽂습니다 — 안구를 열거나 "
                                                              "내부에서 누르세요", hold=2.0))
+        self.eye3d.pinPicked.connect(self._remove_pin)           # … a click on a pin: it goes (Ctrl+Z: back)
+        self.eye3d.pinMenu.connect(self._show_pin_menu)          # … a right click on a pin: 메모 · 지우기
+        self.eye3d.pinHovered.connect(self._on_pin_hover3d)
         self.b_pin3d = QPushButton("병변 핀")
         self.b_pin3d.setObjectName("toggle")
         self.b_pin3d.setCheckable(True)
-        self.b_pin3d.setToolTip("켜고 망막을 누르면 그곳에 핀이 꽂힙니다 — 시계 방향과 유두에서의 거리가 붙고, 2D 사진에도 "
-                                "같은 핀이 보입니다 (지우기: 아래 툴바의 병변 핀 ▾)")
+        self.b_pin3d.setToolTip(keys("켜고 망막을 누르면 그곳에 핀이 꽂힙니다 — 시계 방향과 유두에서의 거리가 붙고, 2D 사진에도 "
+                                     "같은 핀이 보입니다 · 핀을 다시 누르면 지워집니다 (Ctrl+Z: 되돌리기) · 핀을 오른쪽 "
+                                     "클릭: 메모 · 지우기 · ▾: 골라 지우기 · 모두 지우기"))
         self.b_pin3d.toggled.connect(self._set_pin_mode3d)
+        self.b_pin_menu3d = QPushButton("▾")
+        self.b_pin_menu3d.setObjectName("pinMenu3d")
+        self.b_pin_menu3d.setStyleSheet("padding: 6px 8px;")
+        self.b_pin_menu3d.setToolTip("병변 핀: 메모 · 지우기 · 골라 지우기 · 모두 지우기 · 되돌리기")
+        self.menu_pin3d = QMenu(self.b_pin_menu3d)
+        for key in ("pin_note", "pin_undo", None, "pin_clear", "pin_restore", "-", "pin_sight"):
+            if key == "-":
+                self.menu_pin3d.addSeparator()
+            elif key is None:
+                self.menu_pin3d.addMenu(self.menu_pin_pick)
+            else:
+                self.menu_pin3d.addAction(self.pin_acts[key])
+        self.b_pin_menu3d.clicked.connect(
+            lambda: self.menu_pin3d.exec(self.b_pin_menu3d.mapToGlobal(self.b_pin_menu3d.rect().bottomLeft())))
         self._depth_wheel = 0.0               # (the part of a slider step a fine wheel has not made up yet)
         self.lbl_zoom3d = QLabel("배율 ×1.0", bar)     # (not shown: owned by the bar, so it goes with the window)
         self.lbl_zoom3d.hide()
@@ -1332,6 +1362,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.seg_mode)
         top.addStretch(1)
         top.addWidget(self.b_pin3d)
+        top.addWidget(self.b_pin_menu3d)
         top.addWidget(self.b_scan)
         top.addWidget(self.b_full3d)
         top.addWidget(self.b_inspector)
@@ -1741,7 +1772,7 @@ class MainWindow(QMainWindow):
             "<b>단축키</b><br>"
             "← / → 또는 PageUp / PageDown: 이전 / 다음 사진 · Ctrl+1: Simple · Ctrl+2: Multi (16장) · Ctrl+3: 3D · "
             "Ctrl+5: Detail · Ctrl+0: 환자 목록 · Ctrl+L: 워크리스트<br>"
-            "Ctrl+Z: 처리 실행 취소 · Delete: 마지막 측정 지우기 · Ctrl+C: 화면 복사<br>"
+            "Ctrl+Z: 처리 · 병변 핀 되돌리기 · Delete: 마지막 측정 (병변 핀: 마지막 핀) 지우기 · Ctrl+C: 화면 복사<br>"
             "Ctrl+F: 환자 검색 · Ctrl+P: 인쇄 · Ctrl+T: 아래 사진 목록 내리기 / 올리기 (▾: 마우스를 올리면 보이기)<br><br>"
             "<b>환자 목록 (따로 뜨는 창, 처음에 나옴)</b><br>"
             "검색 조건: 환자 ID · 이름 · 생년월일 · 검사일(전체 · 오늘 · 최근 7일 · 기간) · 열 제목을 누르면 정렬<br>"
@@ -3799,6 +3830,7 @@ class MainWindow(QMainWindow):
             return
         # processing steps (sharpen, enhance ...) belong to the photo on screen
         self._ops, self._levels, self._history = [], (0, 255), []
+        self._pin_undo_first = False          # (its pins' own changes: Ctrl+Z once the processing is undone)
         if row["id"] in self._picks:          # a photo of Simple · Multi keeps its own processing
             saved = self._per_photo.get(row["id"], {})
             self._load_state(saved.get("state", {}), saved.get("history"))
@@ -3835,22 +3867,79 @@ class MainWindow(QMainWindow):
             out.append((pin.x, pin.y, f"{text} — {pin.note}" if pin.note else text))
         return out
 
+    def _pin_label(self, row, n: int, pin) -> str:
+        """A pin as the menus name it: "3  11시 · 유두에서 9.2 mm — 열공"."""
+        text = self._pin_where(row, pin).short
+        return f"{n}  {text}" + (f" — {pin.note}" if pin.note else "")
+
     def _push_pins(self) -> None:
         """The pins of the photo on screen: on the big 2D photo and on the 3D eye (numbered alike)."""
         row = self.current
         shown = self._pin_texts(row) if row is not None else []
         self.view2d.set_pins(shown)
         self.eye3d.set_pins([(x, y, f"{n}  {text}") for n, (x, y, text) in enumerate(shown, 1)])
+        self._sync_pin_actions()
 
-    def _store_pins(self, row, new: list) -> None:
+    def _sync_pin_actions(self) -> None:
+        """병변 핀 ▾ (the toolbar, 영상 처리, the 3D ▾): only what can be done to the photo on screen."""
+        row = self.current
+        n = len(self._pins_of(row)) if row is not None else 0
+        for key in ("pin_note", "pin_undo", "pin_clear"):
+            self.pin_acts[key].setEnabled(n > 0)
+        self.pin_acts["pin_clear"].setText(f"이 사진의 핀 모두 지우기 ({n}개)" if n else "이 사진의 핀 모두 지우기")
+        self.menu_pin_pick.menuAction().setEnabled(n > 0)
+        self.pin_acts["pin_restore"].setEnabled(row is not None and bool(self._pin_undo.get(row["id"])))
+
+    def _fill_pin_pick(self) -> None:
+        """병변 핀 ▾ → 핀 골라 지우기: every pin of the photo by its number and place — the one picked goes."""
+        m = self.menu_pin_pick
+        m.clear()
+        row = self.current
+        have = self._pins_of(row) if row is not None else []
+        for i, pin in enumerate(have):
+            m.addAction(self._pin_label(row, i + 1, pin), lambda *_, i=i: self._remove_pin(i))
+        if not have:
+            m.addAction("이 사진에는 핀이 없습니다").setEnabled(False)
+
+    def _show_pin_menu(self, index: int, gpos) -> None:
+        """A right click on a pin (2D or 3D): that pin — its memo, take it away — and the photo's pins."""
+        row = self.current
+        have = self._pins_of(row) if row is not None else []
+        if not 0 <= index < len(have):
+            return
+        menu = QMenu(self)
+        head = menu.addAction(f"핀 {self._pin_label(row, index + 1, have[index])}")
+        head.setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("메모…" if not have[index].note else "메모 고치기…", lambda *_: self._edit_pin_note(index))
+        menu.addAction(f"핀 {index + 1} 지우기", lambda *_: self._remove_pin(index))
+        menu.addSeparator()
+        menu.addAction(self.pin_acts["pin_clear"])
+        menu.addAction(self.pin_acts["pin_restore"])
+        self._popup_pin_menu(menu, gpos)
+
+    def _popup_pin_menu(self, menu: QMenu, gpos) -> None:
+        menu.exec(gpos)
+        menu.deleteLater()                    # (its own entries go with it; the shared ▾ ones stay)
+
+    def _store_pins(self, row, new: list, *, undo: bool = True) -> None:
+        """Keep ``new`` as the photo's pins; ``undo``: the pins before can be had back (Ctrl+Z)."""
         fresh = self.db.get_image(row["id"])
         if fresh is None:
             return
-        meta = pins.to_meta(json.loads(fresh["meta_json"] or "{}"), new)
+        old = json.loads(fresh["meta_json"] or "{}")
+        if undo:
+            stack = self._pin_undo.setdefault(row["id"], [])
+            stack.append(pins.from_meta(old))
+            del stack[:-self.PIN_UNDO]
+            self._pin_undo_first = True
+        meta = pins.to_meta(old, new)
         self.db.update_image(row["id"], meta_json=meta)
         if self.current is not None and self.current["id"] == row["id"]:
             self.current = self.db.get_image(row["id"])
             self._push_pins()
+
+    PIN_UNDO = 30                       # changes of a photo's pins Ctrl+Z can take back
 
     def _add_pin(self, x: float, y: float) -> None:
         row = self.current
@@ -3872,13 +3961,46 @@ class MainWindow(QMainWindow):
         row = self.current
         have = self._pins_of(row) if row is not None else []
         if 0 <= index < len(have):
+            gone = self._pin_label(row, index + 1, have[index])
             del have[index]
             self._store_pins(row, have)
-            self.lbl_status.setText(f"핀 {index + 1}을 지웠습니다")
+            later = " · 뒤의 핀 번호가 하나씩 당겨졌습니다" if index < len(have) else ""
+            self.lbl_status.setText(keys(f"지웠습니다: 핀 {gone}{later} (되돌리기: Ctrl+Z)"))
+            if self._tab() == "3d":
+                self._where.say(keys(f"핀 {index + 1}{pins.eul(index + 1)} 지웠습니다 — Ctrl+Z: 되돌리기"), hold=2.0)
+
+    def _undo_pins(self) -> bool:
+        """Ctrl+Z on the pins: the photo's pins as they were before their last change (a pin taken away
+        comes back with its number) — False when there is nothing to take back."""
+        row = self.current
+        stack = self._pin_undo.get(row["id"]) if row is not None else None
+        if not stack:
+            return False
+        before, now = stack.pop(), self._pins_of(row)
+        self._store_pins(row, before, undo=False)
+        self._pin_undo_first = bool(stack)
+        if len(before) > len(now):
+            if len(before) - len(now) == 1:
+                n = next((i for i, (a, b) in enumerate(zip(before, now)) if a != b), len(now)) + 1
+                text = f"지운 핀 {n}{pins.eul(n)} 되살렸습니다"
+            else:
+                text = f"지운 핀 {len(before) - len(now)}개를 되살렸습니다"
+        elif len(before) < len(now):
+            text = "마지막에 꽂은 핀을 뺐습니다"
+        else:
+            text = "핀 메모를 되돌렸습니다"
+        self.lbl_status.setText(text)
+        if self._tab() == "3d":
+            self._where.say(text, hold=1.6)
+        return True
 
     def _pin_command(self, key: str) -> None:
-        """병변 핀 ▾: 마지막 핀에 메모 · 마지막 핀 지우기 · 이 사진의 핀 모두 지우기."""
+        """병변 핀 ▾: 마지막 핀에 메모 · 마지막 핀 지우기 · 이 사진의 핀 모두 지우기 · 되돌리기."""
         row = self.current
+        if key == "pin_restore":
+            if not self._undo_pins():
+                self.lbl_status.setText("되돌릴 핀 변경이 없습니다")
+            return
         have = self._pins_of(row) if row is not None else []
         if not have:
             self.lbl_status.setText("이 사진에는 핀이 없습니다 — 병변 핀을 누르고 사진을 클릭하세요")
@@ -3887,22 +4009,36 @@ class MainWindow(QMainWindow):
             self._remove_pin(len(have) - 1)
         elif key == "pin_clear":
             self._store_pins(row, [])
-            self.lbl_status.setText("이 사진의 핀을 모두 지웠습니다")
+            self.lbl_status.setText(keys(f"이 사진의 핀 {len(have)}개를 모두 지웠습니다 (되돌리기: Ctrl+Z)"))
         elif key == "pin_note":
-            text = self._ask_pin_note(have[-1].note)
-            if text is not None:
-                have[-1].note = text.strip()[:pins.NOTE_MAX]
-                self._store_pins(row, have)
+            self._edit_pin_note(len(have) - 1)
 
-    def _ask_pin_note(self, old: str = "") -> str | None:
-        text, ok = QInputDialog.getText(self, "병변 핀 메모", "마지막 핀에 붙일 메모 (예: 열공, 격자변성, 레이저 예정)",
+    def _edit_pin_note(self, index: int) -> None:
+        """A memo on pin ``index`` (empty: none)."""
+        row = self.current
+        have = self._pins_of(row) if row is not None else []
+        if not 0 <= index < len(have):
+            return
+        text = self._ask_pin_note(have[index].note, index + 1)
+        if text is not None and text.strip()[:pins.NOTE_MAX] != have[index].note:
+            have[index].note = text.strip()[:pins.NOTE_MAX]
+            self._store_pins(row, have)
+
+    def _ask_pin_note(self, old: str = "", n: int | None = None) -> str | None:
+        what = f"핀 {n}에" if n else "핀에"
+        text, ok = QInputDialog.getText(self, "병변 핀 메모", f"{what} 붙일 메모 (예: 열공, 격자변성, 레이저 예정) — 비우면 메모 없음",
                                         text=old)
         return text if ok else None
+
+    def _on_pin_hover3d(self, index: int) -> None:
+        """병변 핀 on, the mouse on a pin of the 3D eye: what a click there does."""
+        if index >= 0:
+            self._where.say(f"핀 {index + 1} — 누르면 지워집니다 · 오른쪽 클릭: 메모 · 지우기", hold=1.6)
 
     def _set_pin_mode3d(self, on: bool) -> None:
         self.eye3d.pin_mode = bool(on)
         if on:
-            self._where.say("망막을 누르면 핀이 꽂힙니다", hold=1.5)
+            self._where.say("망막을 누르면 핀이 꽂힙니다 · 핀을 다시 누르면 지워집니다", hold=2.0)
 
     @staticmethod
     def _marks_of(row) -> tuple:
@@ -4104,6 +4240,7 @@ class MainWindow(QMainWindow):
                     channel=self._channel, auto=self._auto, invert=self._invert)
 
     def _push_history(self) -> None:
+        self._pin_undo_first = False          # (Ctrl+Z: this processing before the pins' changes)
         snap = self._snapshot()
         if not self._history or self._history[-1] != snap:
             self._history.append(snap)
@@ -4128,6 +4265,10 @@ class MainWindow(QMainWindow):
         self._apply_adjust()
 
     def _undo(self) -> None:
+        """Ctrl+Z: the last processing step — or, when the pins were changed after it (or there is no
+        processing to undo), the pins' last change (병변 핀: a pin taken away comes back)."""
+        if (self._pin_undo_first or not self._history) and self._undo_pins():
+            return
         if not self._history:
             self.lbl_status.setText("되돌릴 처리가 없습니다")
             return
@@ -4230,7 +4371,7 @@ class MainWindow(QMainWindow):
             self._step_shown(-1 if key == "prev" else 1)
         elif key == "slideshow":
             self._stop_slideshow() if self._slide_timer.isActive() else self._start_slideshow()
-        elif key in ("pin_undo", "pin_clear", "pin_note"):
+        elif key in ("pin_undo", "pin_clear", "pin_note", "pin_restore"):
             self._pin_command(key)
         elif key == "pin_sight":
             self.open_sight()
