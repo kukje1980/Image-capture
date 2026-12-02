@@ -16,15 +16,22 @@ photo. Or all photos in one line — then each has its eye badge (OD blue · OS 
 under it most, those beside it less and less — and move apart for it (``ThumbStrip.set_dock``). The
 row is then painted by ``DockOverlay``, which lies over the strip and the room above it (the photos
 grow upwards from the bottom of their row), not by the list.
+
+내리기 · 올리기: the rows can go down out of sight, the 날짜 책갈피 over them staying. As an option
+(마우스를 올리면 보이기) the rows lowered come up over the bottom of the photos while the mouse is on
+the bookmarks' row or on them, and go down again when it leaves (``RowsPopup``).
 """
 from __future__ import annotations
 
 import math
+import time
 
-from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPixmapCache
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPixmapCache
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QListWidget, QStyle, QStyledItemDelegate,
                                QStyleOptionViewItem, QWidget)
+
+from . import motion
 
 EYE_ROLE = Qt.ItemDataRole.UserRole + 2     # laterality of the photo ("OD" / "OS" / "OU" / "")
 PICK_ROLE = Qt.ItemDataRole.UserRole + 3    # shown above: its pick number on Multi (1 …), SHOWN on Simple; 0 = not
@@ -513,3 +520,171 @@ class EyeRail(QWidget):
             p.setPen(QColor(fg))
             p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
         p.end()
+
+
+class RowsPopup(QWidget):
+    """마우스를 올리면 보이기: the photo rows lowered (내리기) come up when the mouse rests on the
+    날짜 책갈피 row (``anchor``) — over the bottom of the photos, which keep their size and place, the
+    bookmarks staying where they are under the mouse — and go down again once the mouse has been off
+    the bookmarks and the rows for a moment (not while a menu of theirs is open or a button is held).
+
+    The rows (``EyeRail`` and ``ThumbStrip``) are put in here by ``hold`` while the option is on and the
+    rows are down, and taken back to their place under the bookmarks with ``let_go``. They keep their
+    full height in here; this widget grows upwards from the top of the bookmarks over them (``_k``),
+    so they rise out of the bookmarks' row."""
+
+    OPEN_MS = 150                  # the mouse rests this long on the bookmarks before the rows come up
+    CLOSE_MS = 350                 # … and is off the bookmarks and the rows this long before they go down
+    POLL_MS = 50                   # (while up: where the mouse is, looked at this often)
+    SLIDE_S = 0.16                 # up / down takes this long
+
+    toggled = Signal(bool)         # the rows came up (True) / went down (False)
+
+    def __init__(self, anchor: QWidget, parent: QWidget):
+        super().__init__(parent)
+        self.anchor = anchor
+        self.setObjectName("rowsPopup")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.rail: QWidget | None = None
+        self.strip: QWidget | None = None
+        self.armed = False         # the option on and the rows down (held here): the mouse on the bookmarks opens
+        self._up = False           # up, or going up
+        self._k = 0.0              # how far up: 0 down … 1 the rows' full height
+        self._ends = (0.0, 0.0)
+        self._away: float | None = None     # since when the mouse is off the bookmarks and the rows
+        self._slide = motion.Tween(self._slide_to, self.SLIDE_S, done=self._slid)
+        self._rest = QTimer(self, singleShot=True, interval=self.OPEN_MS, timeout=self._rested)
+        self._poll = QTimer(self, interval=self.POLL_MS, timeout=self._watch)
+        anchor.installEventFilter(self)
+        self.hide()
+
+    # -- the rows ---------------------------------------------------------------------------------
+    def hold(self, rail: QWidget, strip: QWidget) -> None:
+        """The rows are here from now on (shown when they come up)."""
+        self.rail, self.strip = rail, strip
+        for w in (rail, strip):
+            w.setParent(self)
+        strip.installEventFilter(self)
+        self.place()
+
+    def let_go(self) -> None:
+        """The rows go back to their place under the bookmarks: down at once, nothing held."""
+        self.close_rows(animate=False)
+        if self.strip is not None:
+            self.strip.removeEventFilter(self)
+        self.rail = self.strip = None
+        self.armed = False
+
+    def is_up(self) -> bool:
+        return self._up
+
+    def rows_height(self) -> int:
+        if self.strip is None:
+            return 0
+        return self.strip.minimumHeight() or self.strip.sizeHint().height()
+
+    def place(self) -> None:
+        """Over the bookmarks, as wide as they are, as high as it is up; the rows at their full height
+        with their top at its top."""
+        if self.parentWidget() is None:
+            return
+        a = self.anchor
+        at = a.mapTo(self.parentWidget(), QPoint(0, 0))
+        full = self.rows_height()
+        h = int(round(self._k * full))
+        self.setGeometry(at.x(), at.y() - h, a.width(), h)
+        x = 0
+        if self.rail is not None and not self.rail.isHidden():
+            self.rail.setGeometry(0, 0, self.rail.width(), full)
+            x = self.rail.width()
+        if self.strip is not None:
+            self.strip.setGeometry(x, 0, max(0, a.width() - x), full)
+
+    # -- up and down --------------------------------------------------------------------------------
+    def open_rows(self) -> None:
+        if self._up or not self.armed or self.strip is None or not self.anchor.isVisible():
+            return
+        self._up, self._away = True, None
+        self.place()
+        self.show()
+        self.raise_()
+        self._poll.start()
+        self._go_to(1.0)
+        self.toggled.emit(True)
+
+    def close_rows(self, animate: bool = True) -> None:
+        self._rest.stop()
+        if not self._up:
+            if not animate and self._k:             # (going down still: down now)
+                self._slide.stop()
+                self._k = 0.0
+                self.hide()
+            return
+        self._up = False
+        self._poll.stop()
+        if animate:
+            self._go_to(0.0)
+        else:
+            self._slide.stop()
+            self._k = 0.0
+            self.place()
+            self.hide()
+        self.toggled.emit(False)
+
+    def _go_to(self, k: float) -> None:
+        self._ends = (self._k, k)
+        self._slide.start()
+
+    def _slide_to(self, t: float) -> None:
+        self._k = self._ends[0] + (self._ends[1] - self._ends[0]) * t
+        self.place()
+
+    def _slid(self) -> None:
+        if not self._up:
+            self._k = 0.0
+            self.hide()
+
+    # -- the mouse ----------------------------------------------------------------------------------
+    @staticmethod
+    def _under(w: QWidget, widget) -> bool:
+        return widget is not None and (widget is w or w.isAncestorOf(widget))
+
+    def mouse_here(self) -> bool:
+        """The mouse is on the bookmarks' row or on the rows (no other window over them there)."""
+        under = QApplication.widgetAt(QCursor.pos())
+        return self._under(self.anchor, under) or (self.isVisible() and self._under(self, under))
+
+    def _rested(self) -> None:
+        if self.armed and self.mouse_here():
+            self.open_rows()
+
+    def _watch(self) -> None:
+        """While up: down once the mouse has been off them for ``CLOSE_MS`` — not while a menu (of a
+        photo, of the ▲ button) is open or a button is held."""
+        if not self._up:
+            self._poll.stop()
+            return
+        if (QApplication.activePopupWidget() is not None
+                or QApplication.mouseButtons() != Qt.MouseButton.NoButton or self.mouse_here()):
+            self._away = None
+            return
+        now = time.monotonic()
+        if self._away is None:
+            self._away = now
+        elif (now - self._away) * 1000.0 >= self.CLOSE_MS:
+            self.close_rows()
+
+    def eventFilter(self, obj, e) -> bool:
+        t = e.type()
+        if obj is self.anchor:
+            if t == QEvent.Type.Enter and self.armed and not self._up:
+                self._rest.start()
+            elif t == QEvent.Type.Leave and not self._up:
+                self._rest.stop()
+            elif t in (QEvent.Type.Move, QEvent.Type.Resize):
+                self.place()
+            elif t == QEvent.Type.Hide:
+                self.close_rows(animate=False)
+        elif obj is self.strip and t == QEvent.Type.Resize:
+            self.place()
+        return False

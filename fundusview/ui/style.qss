@@ -185,6 +185,12 @@ QListWidget#thumbStrip::item { padding: 0; border-radius: 6px; }
 /* the photo shown is not framed in blue — only the picks are marked (yellow frame, number) */
 QListWidget#thumbStrip::item:selected { background: transparent; }
 QWidget#eyeRail { background: transparent; }
+/* 사진 목록 내리기 · 올리기: left of the 날짜 책갈피 (before 전체), as low as the bookmarks; ▾ its options */
+QToolButton#stripFold { color: @TEXT2@; font-size: 12px; padding: 2px 8px 2px 10px; margin: 0 6px 0 0; }
+QToolButton#stripFold:hover { color: @TEXT@; background: @FILL@; }
+QToolButton#stripFold::menu-button { width: 16px; }
+/* 마우스를 올리면 보이기: the rows lowered, come up over the bottom of the photos */
+QWidget#rowsPopup { background: @BG@; }
 QWidget#gridBar QToolButton:disabled { color: @TEXT4@; background: transparent; }
 QWidget#leftPane { background: @BG@; border-right: 1px solid @CARD@; }
 
@@ -248,3 +254,10 @@ QPushButton#timelineDate { background: transparent; color: @TEXT2@; border: 0; p
     font-weight: 600; text-align: left; }
 QPushButton#timelineDate:hover { color: @TEXT@; }
 QPushButton#timelineDate[current="true"] { color: @ACCENT_HI@; }
+/* 녹내장 분석: on/off buttons with a picture (glaucoma_dialog._Chip) */
+QToolButton#chip { background: @FILL@; color: @TEXT2@; border: 0; border-radius: 9px; padding: 6px 2px 5px 2px;
+    font-size: 11px; }
+QToolButton#chip:hover { background: @FILL2@; color: @TEXT@; }
+QToolButton#chip:checked { background: #17365c; color: #7fc0ff; }
+QToolButton#chip:checked:hover { background: #1d4373; }
+QToolButton#chip:disabled { background: #252527; color: @TEXT4@; }

@@ -545,8 +545,185 @@ def _draw(name: str, g: _Glyph) -> None:
         p.drawArc(QRectF(20, 7, 24, 50), 90 * 16, 180 * 16)
         g.fill(g.hi(A_BLUE))
         p.drawEllipse(QPointF(43, 27), 8, 8)
+    elif name in _GLAUCOMA:
+        _draw_glaucoma(name, g)
     else:
         g.text(r, name[:2].upper(), 26)
+
+
+# the buttons of 녹내장 분석 (glaucoma_dialog.py): drawn as the others, in the look "accent"
+_GLAUCOMA = ("view2d", "view3d", "autofit", "contour", "cup_contour", "bends", "rock", "anaglyph", "compare",
+             "flick", "front", "tilt", "nerve", "xray", "pulse", "follow", "sectors", "vfgrid", "fovea", "align",
+             "timeline", "swap", "depth_flip")
+
+
+def _draw_glaucoma(name: str, g: _Glyph) -> None:
+    p, ink, soft = g.p, g.ink, g.soft
+    green, yellow, blue = g.hi(A_GREEN), g.hi(A_YELLOW), g.hi(A_BLUE, soft)
+    if name == "view2d":         # the photo with the disc's line and the cup's, a point on it to drag
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(6, 8, 52, 48), 7, 7)
+        g.stroke(green, 3.5)
+        p.drawEllipse(QPointF(32, 33), 15, 16)
+        g.stroke(yellow, 3.5)
+        p.drawEllipse(QPointF(32, 34), 7, 8)
+        g.fill(green)
+        p.drawEllipse(QPointF(32, 17), 4, 4)
+    elif name == "view3d":       # the disc as a tilted sheet with a hollow in it
+        g.stroke(w=3.5)
+        p.drawPolygon(QPolygonF([QPointF(4, 46), QPointF(18, 16), QPointF(60, 16), QPointF(46, 46)]))
+        g.stroke(green, 3.5)
+        p.drawEllipse(QPointF(32, 30), 14, 7.5)
+        path = QPainterPath(QPointF(20, 31))
+        path.cubicTo(QPointF(23, 50), QPointF(41, 50), QPointF(44, 31))
+        g.stroke(yellow, 3.5)
+        p.drawPath(path)
+    elif name == "autofit":      # the disc found: a ring in the corners of a frame
+        g.stroke(w=4)
+        for (x, y), (dx, dy) in (((8, 8), (1, 1)), ((56, 8), (-1, 1)), ((8, 56), (1, -1)), ((56, 56), (-1, -1))):
+            path = QPainterPath(QPointF(x + 12 * dx, y))
+            path.lineTo(x + 4 * dx, y)
+            path.quadTo(x, y, x, y + 4 * dy)
+            path.lineTo(x, y + 12 * dy)
+            p.drawPath(path)
+        g.stroke(green, 4)
+        p.drawEllipse(QPointF(32, 32), 15, 15)
+        g.fill(yellow)
+        p.drawEllipse(QPointF(32, 32), 6.5, 7)
+    elif name in ("contour", "cup_contour"):   # lines of equal depth, one inside another (the cup's yellow)
+        for i, (rx, ry) in enumerate(((26, 23), (18, 16), (10, 9))):
+            cup = name == "cup_contour" and i == 1
+            g.stroke(yellow if cup else (blue if i else ink), 4.5 if cup else 3)
+            p.drawEllipse(QPointF(32, 33), rx, ry)
+    elif name == "bends":        # a vessel stepping down into the cup, the bend ringed
+        path = QPainterPath(QPointF(6, 12))
+        path.lineTo(30, 28)
+        path.lineTo(36, 56)
+        g.stroke(g.hi(A_RED), 5)
+        p.drawPath(path)
+        g.stroke(g.hi(A_TEAL, soft), 4)
+        p.drawEllipse(QPointF(30, 28), 11, 11)
+    elif name == "rock":         # turning to and fro: an arc with an arrow at each end
+        g.stroke(w=4.5)
+        p.drawArc(QRectF(8, 14, 48, 40), 20 * 16, 140 * 16)
+        for ang, turn in ((20, 1), (160, -1)):
+            a = math.radians(ang)
+            tip = QPointF(32 + 24 * math.cos(a), 34 - 20 * math.sin(a))
+            g.arrow(QPointF(tip.x() + turn * 3, tip.y() - 6), tip, head=9)
+        g.disc(32, 42, 9, 4)
+    elif name == "anaglyph":     # red–cyan glasses
+        for cx, c in ((18.0, QColor(255, 90, 80)), (46.0, QColor(70, 210, 230))):
+            g.stroke(w=3.5)
+            p.setBrush(QBrush(_with_alpha(c, 200) if g.accents else Qt.BrushStyle.NoBrush))
+            p.drawRoundedRect(QRectF(cx - 12, 22, 24, 20), 7, 7)
+        g.line(30, 30, 34, 30, w=3.5)
+        g.line(6, 30, 2, 22, w=3.5)
+        g.line(58, 30, 62, 22, w=3.5)
+    elif name == "compare":      # three views side by side
+        for i, x in enumerate((4.0, 23.0, 42.0)):
+            g.stroke(w=3)
+            p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 60), alpha=200) if i == 1 else
+                              _with_alpha(ink, 40)))
+            p.drawRoundedRect(QRectF(x, 16, 18, 32), 4, 4)
+    elif name in ("flick", "swap"):   # two photos in turn · their sides changed: two frames, arrows between
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(5, 18, 22, 28), 5, 5)
+        p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 60), alpha=200)))
+        p.drawRoundedRect(QRectF(37, 18, 22, 28), 5, 5)
+        if name == "flick":
+            path = QPainterPath(QPointF(16, 14))
+            path.quadTo(QPointF(32, 2), QPointF(48, 14))
+            g.stroke(blue, 3.5)
+            p.drawPath(path)
+            g.arrow(QPointF(44, 10), QPointF(48, 14), blue, head=8, w=3.5)
+            path = QPainterPath(QPointF(48, 50))
+            path.quadTo(QPointF(32, 62), QPointF(16, 50))
+            g.stroke(blue, 3.5)
+            p.drawPath(path)
+            g.arrow(QPointF(20, 54), QPointF(16, 50), blue, head=8, w=3.5)
+        else:
+            g.arrow(QPointF(26, 9), QPointF(40, 9), blue, head=7, w=3)
+            g.arrow(QPointF(38, 55), QPointF(24, 55), blue, head=7, w=3)
+    elif name == "front":        # from the front: the photo as it is
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(10, 10, 44, 44), 6, 6)
+        g.disc(32, 32, 12, 5)
+    elif name == "tilt":         # from the side: the sheet slanted
+        g.stroke(w=3.5)
+        p.drawPolygon(QPolygonF([QPointF(6, 50), QPointF(20, 14), QPointF(58, 14), QPointF(44, 50)]))
+        g.stroke(green, 3.5)
+        p.drawEllipse(QPointF(32, 32), 10, 6)
+    elif name == "nerve":        # strands running to the disc and out behind it
+        for x, y in ((6, 8), (6, 32), (6, 56), (58, 8), (58, 56), (32, 4)):
+            path = QPainterPath(QPointF(x, y))
+            path.quadTo(QPointF((x + 32) / 2, (y + 30) / 2 + 4), QPointF(32, 30))
+            g.stroke(g.hi(A_GREEN, soft), 2.5)
+            p.drawPath(path)
+        g.line(32, 30, 32, 60, w=6)
+        g.disc(32, 30, 9, 4)
+    elif name == "xray":         # see-through: a sheet, what lies behind it showing
+        g.line(32, 8, 32, 60, g.hi(A_GREEN, soft), 5)
+        g.stroke(w=3.5)
+        p.setBrush(QBrush(_with_alpha(QColor(A_RETINA) if g.accents else ink, 110)))
+        p.drawPolygon(QPolygonF([QPointF(6, 46), QPointF(18, 20), QPointF(58, 20), QPointF(46, 46)]))
+    elif name == "pulse":        # a signal running along a strand
+        path = QPainterPath(QPointF(4, 40))
+        path.cubicTo(QPointF(20, 20), QPointF(40, 56), QPointF(60, 26))
+        g.stroke(w=3.5)
+        p.drawPath(path)
+        g.fill(g.hi(A_YELLOW))
+        p.drawEllipse(QPointF(33, 37), 7, 7)
+    elif name == "follow":       # the grain read off the photo: three strands along it
+        for dy in (-14, 0, 14):
+            path = QPainterPath(QPointF(6, 34 + dy))
+            path.cubicTo(QPointF(20, 22 + dy), QPointF(40, 46 + dy), QPointF(56, 30 + dy))
+            g.stroke(g.hi(A_GREEN, soft) if dy == 0 else ink, 3.5)
+            p.drawPath(path)
+    elif name == "sectors":      # Garway-Heath: the ring round the disc cut into its parts
+        colors = ("#e57373", "#ba68c8", "#81c784", "#64b5f6", "#ff8a65", "#ffd54f")
+        for i, c in enumerate(colors):
+            g.fill(QColor(c) if g.accents else _with_alpha(ink, 90 + 25 * (i % 3)))
+            p.drawPie(QRectF(6, 6, 52, 52), (90 + i * 60) * 16, 56 * 16)
+        g.fill(g.hole)
+        p.drawEllipse(QPointF(32, 32), 13, 13)
+    elif name == "vfgrid":       # the 24-2 field: a grid of points
+        for i in range(5):
+            for j in range(5):
+                if (i in (0, 4) and j in (0, 4)):
+                    continue
+                g.fill(blue if j < 2 else g.hi(A_YELLOW, ink))
+                p.drawEllipse(QPointF(10 + i * 11, 10 + j * 11), 3.2, 3.2)
+    elif name == "fovea":        # the macula: a dark spot in a ring
+        g.stroke(g.hi(A_YELLOW), 4)
+        p.drawEllipse(QPointF(32, 32), 20, 20)
+        g.fill()
+        p.drawEllipse(QPointF(32, 32), 7, 7)
+    elif name == "align":        # two photos laid on each other, a cross where they meet
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(5, 5, 36, 36), 5, 5)
+        g.stroke(blue, 3.5)
+        p.drawRoundedRect(QRectF(23, 23, 36, 36), 5, 5)
+        g.line(32, 24, 32, 40, g.hi(A_YELLOW), 3.5)
+        g.line(24, 32, 40, 32, g.hi(A_YELLOW), 3.5)
+    elif name == "timeline":     # photos along a line of time
+        g.line(4, 52, 60, 52, soft, 3)
+        for i, x in enumerate((6.0, 25.0, 44.0)):
+            g.stroke(w=3)
+            p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 60), alpha=120 + 50 * i)))
+            p.drawRoundedRect(QRectF(x, 18, 15, 22), 4, 4)
+            g.fill()
+            p.drawEllipse(QPointF(x + 7.5, 52), 3, 3)
+    elif name == "depth_flip":   # the hollow turned inside out: a dip and a rise, arrows between
+        path = QPainterPath(QPointF(4, 22))
+        path.cubicTo(QPointF(20, 22), QPointF(22, 34), QPointF(32, 34))
+        path.cubicTo(QPointF(42, 34), QPointF(44, 22), QPointF(60, 22))
+        g.stroke(w=3.5)
+        p.drawPath(path)
+        path = QPainterPath(QPointF(4, 50))
+        path.cubicTo(QPointF(20, 50), QPointF(22, 38), QPointF(32, 38))
+        path.cubicTo(QPointF(42, 38), QPointF(44, 50), QPointF(60, 50))
+        g.stroke(blue, 3.5)
+        p.drawPath(path)
 
 
 def _tile(p: QPainter, top: QColor, bottom: QColor) -> None:

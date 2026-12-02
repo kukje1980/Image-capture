@@ -684,12 +684,12 @@ def thumbnail(rgb: np.ndarray, size: int = 320) -> Image.Image:
 CHANNELS = ("rgb", "redfree", "red", "green", "blue")
 CHANNEL_LABELS = {"rgb": "컬러", "redfree": "Red-free (RNFL 강화 0.9)", "red": "적색 채널",
                   "green": "녹색 채널(흑백)", "blue": "청색 채널"}
-RNFL_K = 0.9            # Red-free: the strength of 녹내장 분석 → 광각 분석's RNFL 대비 강화
+RNFL_K = 0.9            # Red-free: the strength of 녹내장 분석 → 그린 필터 → 레드프리's RNFL 대비 강화
 
 
 def rnfl_green(rgb: np.ndarray, k: float = RNFL_K) -> np.ndarray:
     """The green channel with its local contrast raised, which brings out the nerve fibre layer — grey;
-    outside the image circle the photo as it is. The same picture as 녹내장 분석 → 광각 분석 with 레드프리
+    outside the image circle the photo as it is. The same picture as 녹내장 분석 → 그린 필터 with 레드프리
     and RNFL 대비 강화 ``k`` (``glaucoma.enhance_wide``) — the Red-free button's picture at 0.9."""
     h, w = rgb.shape[:2]
     g = rgb[..., 1].astype(np.float32)
@@ -724,7 +724,7 @@ def adjust(rgb: np.ndarray, *, brightness: float = 0.0, contrast: float = 1.0, g
     black / white input points (histogram dialog)."""
     if channel == "rgb":
         src = rgb
-    elif channel == "redfree":  # Red-free: green + RNFL 강화 0.9 (the picture of 광각 분석)
+    elif channel == "redfree":  # Red-free: green + RNFL 강화 0.9 (녹내장 분석 → 그린 필터's 레드프리)
         src = rnfl_green(rgb)
     else:
         g = np.ascontiguousarray(rgb[..., {"red": 0, "green": 1, "blue": 2}[channel]])

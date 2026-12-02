@@ -28,7 +28,7 @@ def test_main_window_imports_and_lists(tmp_path, demo_dir, import_and_wait, monk
         assert w.thumbs.count() == 2 and w.current is not None
         assert w.view2d.has_image()
         assert "김민수" in w.banner.text()
-        # Red-free: the green channel with RNFL 강화 at 0.9 (광각 분석의 레드프리) — grey; it again: colour
+        # Red-free: the green channel with RNFL 강화 at 0.9 (그린 필터 탭의 레드프리) — grey; it again: colour
         from fundusview import imaging
         from fundusview.ui.dialogs import SettingsDialog
 
@@ -52,8 +52,8 @@ def test_main_window_imports_and_lists(tmp_path, demo_dir, import_and_wait, monk
         dlg = SettingsDialog(s, w)
         assert not hasattr(dlg, "green_filter") and not hasattr(dlg, "rnfl_strength")
         dlg.deleteLater()
-        # 설정 → 일반 → 3D 입체 한 장 추정: 녹내장 분석 → 3D 입체 opens on it (처음 설정: 하이브리드)
-        assert s.disc3d_method == "hybrid" and w._build_glaucoma()[0].surface.method == "hybrid"
+        # 설정 → 일반 → 유두 모양 한 장 추정: 녹내장 분석 → 디스크 C/D · 3D opens on it (처음 설정: 하이브리드)
+        assert s.disc3d_method == "hybrid" and w._build_glaucoma()[0].disc.method == "hybrid"
 
         def disc3d_method(method):
             def ok(dlg):
@@ -68,14 +68,14 @@ def test_main_window_imports_and_lists(tmp_path, demo_dir, import_and_wait, monk
             disc3d_method("vessels")
             assert s.disc3d_method == "vessels" and Settings.load().disc3d_method == "vessels"
             dlg, _ = w._build_glaucoma()
-            assert dlg.surface.method == "vessels" and dlg.surface.methods.key() == "vessels"
+            assert dlg.disc.method == "vessels" and dlg.disc.methods.key() == "vessels"
             dlg.close()
         finally:
             disc3d_method("hybrid")
         assert Settings.load().disc3d_method == "hybrid"
-        # … 3D 입체 두 장 스테레오: the stereo depth opens on it (처음 설정: 시차 + 혈관 꺾임)
+        # … 유두 모양 두 장 스테레오: the stereo depth opens on it (처음 설정: 시차 + 혈관 꺾임)
         assert s.disc3d_stereo_method == "parallax_vessels"
-        assert w._build_glaucoma()[0].surface.stereo_method == "parallax_vessels"
+        assert w._build_glaucoma()[0].disc.stereo_method == "parallax_vessels"
 
         def stereo_method(method):
             def ok(dlg):
@@ -92,7 +92,7 @@ def test_main_window_imports_and_lists(tmp_path, demo_dir, import_and_wait, monk
             assert s.disc3d_stereo_method == "parallax" and Settings.load().disc3d_stereo_method == "parallax"
             assert s.disc3d_method == "hybrid"                          # (the one-photo setting as it was)
             dlg, _ = w._build_glaucoma()
-            assert dlg.surface.stereo_method == "parallax"
+            assert dlg.disc.stereo_method == "parallax"
             dlg.close()
         finally:
             stereo_method("parallax_vessels")
