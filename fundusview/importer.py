@@ -15,6 +15,16 @@ For each candidate file:
 Files without a patient id are kept as 미분류 (unassigned) for the user to
 assign; nothing is guessed.
 
+Sidecars (``IMG_1.json`` / ``.txt`` / ``.xml`` … beside ``IMG_1.jpg``):
+
+* in a folder photos are *moved* out of (the 가져오기 폴더), a photo's sidecars leave with it —
+  their text is kept in the photo's record. Left behind, they were read for the next photo of
+  the same name (a camera counting from IMG_0001 again), which went to the wrong patient;
+* there, a sidecar much older than its photo (``STALE_SIDECAR_SECONDS``) is not read: it is
+  from an earlier delivery;
+* a sidecar that comes *after* its photo (:meth:`Importer.apply_sidecar`) gives its patient to
+  the photo imported from that name just before, if that one went to 미분류.
+
 Photos picked by hand (사진 가져오기, drag & drop) are first *previewed*
 (:meth:`Importer.preview`: the same extraction, no image analysis) so the user
 sees which patient each one goes to and can name the patient of those that do
@@ -23,6 +33,7 @@ not say (:class:`~fundusview.models.PatientAssign`).
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import re
@@ -32,6 +43,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from PIL import Image
@@ -40,6 +52,8 @@ from . import imaging, placement
 from .config import ACTION_MOVE, ACTION_REFERENCE, Settings, WatchFolder
 from .db import Database
 from .extract import extract_metadata, is_dicom
+from .extract.embedded_meta import find_sidecars, images_of_sidecar, is_sidecar, read_sidecar, sidecar_meta
+from .extract.normalize import UNREAD
 from .models import FIELD_LABELS, ExtractedMeta, PatientAssign
 from .profiles import IGNORED_EXTS, IMAGE_EXTS, get_profile
 from .projection import theta_max
@@ -158,6 +172,16 @@ def is_candidate(path: Path) -> bool:
 
 OLD_FILE_SECONDS = 30.0     # last written this long ago: not a file still being copied in
 
+# In a folder photos are moved out of: a sidecar this much older than its photo is left from an earlier
+# delivery of a photo of the same name, and is not read.
+STALE_SIDECAR_SECONDS = 3600.0
+# A sidecar that comes after its photo is given to the photo imported from that name at most this long
+# before it came (and only if that one went to 미분류): an older one is another delivery.
+LATE_SIDECAR_SECONDS = 300.0
+# Sources of a value that only stands in for what a file did not say: a late sidecar may replace them.
+GUESSED_SOURCES = ("file-time", "disc-estimate", "fovea-estimate")
+SIDECAR_KEEP_CHARS = 65_536     # a sidecar taken out of the 가져오기 폴더: this much of it is kept in the record
+
 
 def wait_until_stable(path: Path, seconds: float, timeout: float = 180.0) -> bool:
     """True once the file stopped changing and can be opened.
@@ -216,14 +240,78 @@ class Importer:
         except (ValueError, OSError):
             return False
 
-    def _extract(self, path: Path, folder: WatchFolder | None, assign: PatientAssign | None = None):
+    def _sidecars(self, path: Path, folder: WatchFolder | None) -> tuple[list[Path], list[Path]]:
+        """``(read, stale)``: the sidecars of ``path`` to read and — in a folder photos are moved out
+        of — those much older than the photo, left from an earlier photo of the same name (not read)."""
+        found = find_sidecars(path)
+        if not found or folder is None or folder.action != ACTION_MOVE:
+            return found, []
+        try:
+            taken = path.stat().st_mtime
+        except OSError:
+            return found, []
+        read, stale = [], []
+        for side in found:
+            try:
+                old = taken - side.stat().st_mtime > STALE_SIDECAR_SECONDS
+            except OSError:
+                continue
+            (stale if old else read).append(side)
+        return read, stale
+
+    def _extract(self, path: Path, folder: WatchFolder | None, assign: PatientAssign | None = None,
+                 sidecars: list[Path] | None = None):
         """``(meta, profile)`` of a file: a watched folder gives its profile and root, a photo
-        picked by hand is read with its nearest folder names."""
+        picked by hand is read with its nearest folder names. ``sidecars``: those to read (default:
+        as :meth:`_sidecars` says)."""
+        if sidecars is None:
+            sidecars = self._sidecars(path, folder)[0]
         meta, profile = extract_metadata(
             path, folder.profile if folder else "auto", watch_root=Path(folder.path) if folder else None,
             custom_patterns=self.settings.custom_filename_patterns,
-            parent_levels=None if folder else MANUAL_PARENT_LEVELS)
+            parent_levels=None if folder else MANUAL_PARENT_LEVELS, sidecars=sidecars)
         return apply_assign(meta, assign), profile
+
+    @staticmethod
+    def _keep_sidecars(info: dict, files: list[Path]) -> None:
+        """The text of sidecars taken out of the 가져오기 폴더, kept in the photo's record (``meta_json``)."""
+        kept = info.setdefault("sidecars", {})
+        for side in files:
+            try:
+                kept[side.name] = read_sidecar(side)[:SIDECAR_KEEP_CHARS]
+            except OSError:
+                pass
+        if not kept:
+            info.pop("sidecars")
+
+    def _take_out(self, path: Path, files: list[Path], spath: str) -> None:
+        """Remove sidecars of ``path`` from a folder photos are moved out of — not one another photo
+        there still has to be read with (``IMG_1.jpg`` and ``IMG_1.png`` share ``IMG_1.json``)."""
+        for side in files:
+            others = False
+            for cand in images_of_sidecar(side):
+                try:
+                    if cand.exists() and not (path.exists() and os.path.samefile(cand, path)):
+                        others = True
+                        break
+                except OSError:
+                    continue
+            if others:
+                continue
+            try:
+                side.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                self.db.log("warn", f"가져온 사진의 정보 파일 {side.name}을(를) 지우지 못함 — {exc}", spath)
+
+    def _date_warning(self, meta: ExtractedMeta, spath: str) -> None:
+        """An exam date that was written but could not be read (``03/10/2026``): the file's time was
+        used in its place — said in the log, so it is checked."""
+        unread = meta.raw.get(UNREAD + FIELD_LABELS["exam_date"])
+        if unread and meta.sources.get("exam_date") == "file-time":
+            self.db.log("warn", f"검사일 '{unread}'을(를) 읽지 못해 파일 시각({meta.exam_date})으로 넣음 — 확인 필요"
+                                " (일/월 순서를 알 수 없는 날짜는 짐작하지 않습니다)", spath)
 
     def preview(self, path: Path | str, folder: WatchFolder | None = None) -> PreviewItem:
         """What :meth:`import_file` would read from ``path`` — nothing is stored."""
@@ -281,10 +369,13 @@ class Importer:
         spath = str(path)
         digest = sha256_of(path)
         dup = self.db.image_by_sha(digest)
+        sidecars, stale = self._sidecars(path, folder)
         if dup is not None:
-            return self._duplicate(path, folder, st, dup, assign)
+            return self._duplicate(path, folder, st, dup, assign, sidecars, stale)
 
-        meta, profile = self._extract(path, folder, assign)
+        meta, profile = self._extract(path, folder, assign, sidecars)
+        if stale:
+            meta.raw["쓰지 않은 오래된 정보 파일"] = ", ".join(s.name for s in stale)
 
         # The photo as the analysis needs it: a large JPEG is decoded reduced (its full size is
         # ``w`` × ``h``); what is found is scaled back to the photo's own pixels below.
@@ -353,6 +444,8 @@ class Importer:
                 meta_dict["profile_name"] = profile.name
                 meta_dict["source_file"] = spath
                 meta_dict["landmarks"] = imaging.LANDMARKS_VERSION
+                if action == ACTION_MOVE:       # its sidecars leave the folder with it (below): kept here
+                    self._keep_sidecars(meta_dict, sidecars + stale)
                 image_id = self._insert(meta, profile, meta_dict, patient_ref, stored, display, thumb, spath,
                                         digest, w, h, circle, disc, fovea)
                 # A moved file no longer exists at its source path; index the source
@@ -361,6 +454,10 @@ class Importer:
                 who = f"{meta.patient_id} {meta.name or ''}".strip() if meta.patient_id else "미분류"
                 self.db.log("info", f"가져옴 — {who} · {meta.exam_date or '-'} · {meta.laterality or '-'} "
                                     f"· {profile.name}", spath)
+                if stale:
+                    self.db.log("warn", "같은 이름의 오래된 정보 파일 " + ", ".join(s.name for s in stale)
+                                + "은(는) 예전 사진의 것으로 보고 읽지 않음 — 확인 필요", spath)
+                self._date_warning(meta, spath)
         except BaseException:
             for f in made:                      # nothing half-imported stays in the library
                 try:
@@ -373,6 +470,7 @@ class Importer:
                 os.remove(spath)
             except OSError as exc:              # still open in the capture software: it stays, already imported
                 self.db.log("warn", f"가져온 뒤 원본을 지우지 못함 — {exc}", spath)
+            self._take_out(path, sidecars + stale, spath)
         return ImportResult("imported", spath, who, image_id, patient_ref)
 
     def _patient_of(self, meta: ExtractedMeta, spath: str) -> int | None:
@@ -391,27 +489,156 @@ class Importer:
         return self.db.upsert_patient(meta)
 
     def _duplicate(self, path: Path, folder: WatchFolder | None, st: os.stat_result, dup,
-                   assign: PatientAssign | None) -> ImportResult:
+                   assign: PatientAssign | None, sidecars: list[Path] | None = None,
+                   stale: list[Path] | None = None) -> ImportResult:
         """The same photo again. One that lies in 미분류 gets the patient this copy names (the
-        user picked it once more and said whose it is, or it came again with its data)."""
+        user picked it once more and said whose it is, or it came again with its data).
+
+        In a folder photos are moved out of, the copy and its sidecars leave it too — the photo is in
+        the library already (left there, a sidecar was read for the next photo of the same name)."""
         spath = str(path)
+        sidecars, stale = (list(sidecars or []), list(stale or [])) if sidecars is not None \
+            else self._sidecars(path, folder)
+        result = None
         if dup["patient_ref"] is None:
             try:
-                meta, _profile = self._extract(path, folder, assign)
+                meta, _profile = self._extract(path, folder, assign, sidecars)
             except Exception:
                 meta = apply_assign(ExtractedMeta(), assign)
             if meta.patient_id:
                 with self.db.batch():
                     ref = self._patient_of(meta, spath)
-                    self.db.update_image(dup["id"], patient_ref=ref)
+                    changes: dict = {"patient_ref": ref}
+                    if folder is not None and folder.action == ACTION_MOVE and (sidecars or stale):
+                        info = self._meta_of(dup)
+                        self._keep_sidecars(info, sidecars + stale)
+                        changes["meta_json"] = info
+                    self.db.update_image(dup["id"], **changes)
                     self.db.mark_seen(spath, st.st_size, st.st_mtime, "duplicate", dup["id"])
                     who = f"{meta.patient_id} {meta.name or ''}".strip()
                     self.db.log("info", f"미분류였던 영상 #{dup['id']} → 환자 {who}", spath)
-                return ImportResult("assigned", spath, who, dup["id"], ref)
-        with self.db.batch():
-            self.db.mark_seen(spath, st.st_size, st.st_mtime, "duplicate", dup["id"])
-            self.db.log("info", f"중복 파일 — 이미 등록된 영상 #{dup['id']}", spath)
-        return ImportResult("duplicate", spath, "중복", dup["id"], dup["patient_ref"])
+                result = ImportResult("assigned", spath, who, dup["id"], ref)
+        if result is None:
+            with self.db.batch():
+                self.db.mark_seen(spath, st.st_size, st.st_mtime, "duplicate", dup["id"])
+                self.db.log("info", f"중복 파일 — 이미 등록된 영상 #{dup['id']}", spath)
+            result = ImportResult("duplicate", spath, "중복", dup["id"], dup["patient_ref"])
+        if folder is not None and folder.action == ACTION_MOVE and os.path.isfile(dup["file_path"] or ""):
+            try:
+                os.remove(spath)
+            except OSError as exc:
+                self.db.log("warn", f"이미 가져온 사진을 가져오기 폴더에서 지우지 못함 — {exc}", spath)
+            self._take_out(path, sidecars + stale, spath)
+        return result
+
+    def apply_sidecar(self, side: Path | str, folder: WatchFolder | None = None,
+                      noticed: float | None = None) -> ImportResult | None:
+        """A sidecar that came after its photo (noticed at ``noticed``).
+
+        The photo imported from that name at most ``LATE_SIDECAR_SECONDS`` before gets the patient
+        the sidecar names if it went to 미분류, and the values that only stood in for what the file did
+        not say (검사일 from the file's time, the eye from the photo) are taken from the sidecar. A
+        photo that has its patient keeps it — another one in the sidecar is a warning, not a move.
+
+        ``None``: not a late sidecar — its photo is still to be imported (and reads it then), it was
+        imported after the sidecar came, or longer ago (another delivery of that name)."""
+        side = Path(side)
+        noticed = time.time() if noticed is None else noticed
+        if not is_sidecar(side) or not side.is_file():
+            return None
+        with _IMPORT_LOCK:
+            return self._apply_sidecar(side, folder, noticed)
+
+    def _apply_sidecar(self, side: Path, folder: WatchFolder | None, noticed: float) -> ImportResult | None:
+        names = {os.path.normcase(p.name): p for p in images_of_sidecar(side)}
+        try:
+            here = [side.parent / n for n in os.listdir(side.parent) if os.path.normcase(n) in names]
+        except OSError:
+            return None
+        for photo in here:                       # still to be imported (or changed since): it reads the sidecar
+            try:
+                st = photo.stat()
+            except OSError:
+                continue
+            if photo.is_file() and self.db.seen_image(str(photo), st.st_size, st.st_mtime) is None:
+                return None
+        want = {os.path.normcase(os.path.normpath(str(p))) for p in names.values()}
+        rows = [r for r in self.db.images_from([os.path.normpath(str(p)) for p in names.values()])
+                if os.path.normcase(os.path.normpath(r["original_path"] or "")) in want]
+        if not rows:
+            return None
+        row = rows[0]
+        try:
+            imported = datetime.fromisoformat(row["imported_at"]).timestamp()
+        except (TypeError, ValueError):
+            return None
+        if not noticed - LATE_SIDECAR_SECONDS <= imported <= noticed + 1.0:
+            return None
+        try:
+            meta = sidecar_meta(Path(row["original_path"]), [side])
+        except Exception:
+            return None
+        sspath, info = str(side), self._meta_of(row)
+        sources = info.setdefault("sources", {})
+        moving = folder is not None and folder.action == ACTION_MOVE
+        changes: dict = {}
+        for name in ("exam_date", "exam_time", "laterality", "modality"):
+            value = getattr(meta, name)
+            if value and value != row[name] and (not row[name] or sources.get(name) in GUESSED_SOURCES):
+                changes[name] = value
+                info[name] = value
+                sources[name] = meta.sources.get(name, "sidecar")
+        if "exam_date" in changes and "exam_time" not in changes and sources.get("exam_time") == "file-time":
+            changes["exam_time"] = info["exam_time"] = None      # (the file's time of another day)
+            sources.pop("exam_time", None)
+
+        ref = row["patient_ref"]
+        have = self.db.get_patient(ref) if ref is not None else None
+        other = bool(meta.patient_id and have is not None and have["patient_id"] != meta.patient_id)
+        if other:                                # a photo is never moved to another patient by a file
+            changes = {}
+            self.db.log("warn", f"늦게 온 정보 파일 {side.name}: 사진 #{row['id']}은(는) 이미 환자 "
+                                f"{have['patient_id']}(으)로 들어가 있어 바꾸지 않음 (정보 파일: {meta.patient_id}) "
+                                "— 확인 필요", sspath)
+        assign = not other and ref is None and bool(meta.patient_id)
+        applied = bool(changes) or assign
+        if applied or moving:
+            try:
+                info.setdefault("raw", {})[side.name] = read_sidecar(side)[:300]
+            except OSError:
+                pass
+            if moving:                           # its photo has left the folder: so does it, kept in the record
+                self._keep_sidecars(info, [side])
+            if applied:
+                info["late_sidecar"] = side.name
+            with self.db.batch():
+                if assign:
+                    ref = changes["patient_ref"] = self._patient_of(meta, sspath)
+                    for name in ("patient_id", "name", "birth_date", "sex"):
+                        if getattr(meta, name):
+                            info[name] = getattr(meta, name)
+                            sources[name] = meta.sources.get(name, "sidecar")
+                self.db.update_image(row["id"], meta_json=info, **changes)
+                p = self.db.get_patient(ref) if ref is not None else None
+                who = f"{p['patient_id']} {p['name'] or ''}".strip() if p is not None else "미분류"
+                if applied:
+                    done = ", ".join(FIELD_LABELS.get(k, k) for k in changes if k != "patient_ref")
+                    self.db.log("info", f"늦게 온 정보 파일 {side.name} → 영상 #{row['id']}: "
+                                        + (f"미분류 → 환자 {who}" if assign else f"환자 {who}")
+                                        + (f" · {done}" if done else ""), sspath)
+        if moving:
+            self._take_out(Path(row["original_path"]), [side], sspath)
+        if not applied:
+            return ImportResult("skipped", sspath, "늦게 온 정보 파일", row["id"], ref)
+        return ImportResult("assigned", sspath, who, row["id"], ref)
+
+    @staticmethod
+    def _meta_of(row) -> dict:
+        try:
+            info = json.loads(row["meta_json"] or "{}")
+        except (ValueError, TypeError):
+            info = {}
+        return info if isinstance(info, dict) else {}
 
     def _insert(self, meta, profile, meta_dict, patient_ref, stored, display, thumb, spath, digest, w, h,
                 circle, disc, fovea) -> int:

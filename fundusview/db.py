@@ -118,6 +118,9 @@ class Database:
                     if column not in have:
                         self._con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
                 self._con.execute("CREATE INDEX IF NOT EXISTS ix_images_content ON images(content_sha256)")
+                # (a sidecar that came after its photo finds the photo by the name it was imported from)
+                self._con.execute("CREATE INDEX IF NOT EXISTS ix_images_original"
+                                  " ON images(original_path COLLATE NOCASE)")
                 self._con.commit()
         except BaseException:
             self._con.close()                # (a file that is not a database: not left open — it is renamed)
@@ -301,6 +304,15 @@ class Database:
         return self._all("SELECT * FROM images WHERE content_sha256 = ?"
                          " OR (content_sha256 IS NULL AND sha256 = ?) ORDER BY id",
                          (content_sha256, content_sha256))
+
+    def images_from(self, paths: list[str]) -> list[sqlite3.Row]:
+        """Photos imported from these files (``original_path``, letter case aside — Windows and macOS
+        do not tell ``IMG_1.JPG`` from ``IMG_1.jpg``), the newest first."""
+        if not paths:
+            return []
+        marks = ", ".join("?" for _ in paths)
+        return self._all(f"SELECT * FROM images WHERE original_path COLLATE NOCASE IN ({marks}) ORDER BY id DESC",
+                         tuple(paths))
 
     def images_for_patient(self, ref: int | None) -> list[sqlite3.Row]:
         """Images of a patient, newest exam first; ``None`` = unassigned (미분류)."""

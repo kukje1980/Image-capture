@@ -57,9 +57,11 @@ def detect_profile(path: Path, meta: ExtractedMeta | None = None) -> CameraProfi
 
 def extract_metadata(path: Path, profile_key: str = AUTO, *, watch_root: Path | None = None,
                      custom_patterns: list[str] | tuple = (),
-                     parent_levels: int | None = None) -> tuple[ExtractedMeta, CameraProfile]:
+                     parent_levels: int | None = None,
+                     sidecars: list[Path] | None = None) -> tuple[ExtractedMeta, CameraProfile]:
     """``parent_levels``: how many folder names above the file are read when there is no
-    ``watch_root`` (a photo picked by hand: ``…/12345_홍길동/2026-03-01/IMG_0001.jpg``)."""
+    ``watch_root`` (a photo picked by hand: ``…/12345_홍길동/2026-03-01/IMG_0001.jpg``).
+    ``sidecars``: the files beside the photo to read (default: all of them, ``find_sidecars``)."""
     path = Path(path)
     meta = ExtractedMeta()
     dicom = is_dicom(path)
@@ -75,7 +77,7 @@ def extract_metadata(path: Path, profile_key: str = AUTO, *, watch_root: Path | 
         meta.merge(apollo_meta(path, watch_root))
     elif profile.vendor == "reticam" and not dicom:
         meta.merge(reticam_meta(path))
-    meta.merge(sidecar_meta(path))
+    meta.merge(sidecar_meta(path, sidecars))
     if not dicom:
         meta.merge(embedded_meta(path))
     meta.merge(filename_meta(path, list(custom_patterns) + list(profile.filename_patterns),

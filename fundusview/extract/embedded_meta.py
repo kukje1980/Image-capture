@@ -19,7 +19,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from ..models import ExtractedMeta
-from .normalize import apply_field, canonical_key, norm_date, norm_time, parse_key_values
+from .normalize import apply_field, canonical_key, norm_date, norm_time, parse_key_values, weak_key
 
 SIDECAR_EXTS = (".txt", ".ini", ".xml", ".json", ".csv", ".inf")
 
@@ -158,6 +158,11 @@ def find_sidecars(path: Path) -> list[Path]:
     return out
 
 
+def read_sidecar(p: Path) -> str:
+    """The text of a sidecar (UTF-8 / UTF-16 / CP949 — Windows Notepad's "ANSI"), the first 256 kB."""
+    return _read_text(p)
+
+
 def _read_text(p: Path) -> str:
     raw = p.read_bytes()[:256_000]
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
@@ -185,9 +190,26 @@ def _flatten_json(obj, prefix="", depth: int = 0) -> list[tuple[str, str]]:
     return items
 
 
-def sidecar_meta(path: Path) -> ExtractedMeta:
+def is_sidecar(path: Path | str) -> bool:
+    return Path(path).suffix.lower() in SIDECAR_EXTS
+
+
+def images_of_sidecar(side: Path) -> list[Path]:
+    """The photo names ``side`` would be read for (see :func:`find_sidecars`): ``IMG_1.json`` →
+    ``IMG_1.jpg`` · ``IMG_1.JPG`` · … · ``IMG_1`` (DICOM without an extension); ``IMG_1.jpg.json`` →
+    ``IMG_1.jpg``."""
+    from ..profiles import IMAGE_EXTS
+
+    stem = side.with_suffix("")
+    out = [stem.with_name(stem.name + e) for ext in IMAGE_EXTS for e in (ext, ext.upper())]
+    out.append(stem)
+    return out
+
+
+def sidecar_meta(path: Path, sidecars: list[Path] | None = None) -> ExtractedMeta:
+    """``sidecars``: the files to read (default: every one :func:`find_sidecars` finds)."""
     meta = ExtractedMeta()
-    for side in find_sidecars(path):
+    for side in find_sidecars(path) if sidecars is None else sidecars:
         src = f"sidecar{side.suffix.lower()}"
         try:
             text = _read_text(side)
@@ -215,6 +237,7 @@ def sidecar_meta(path: Path) -> ExtractedMeta:
         except Exception:                        # a file beside the photo that cannot be read is not
             pairs = []                           # a reason to refuse the photo (csv.Error, RecursionError …)
         names: dict[str, str] = {}
+        pairs.sort(key=lambda kv: weak_key(str(kv[0])))      # "Date" after "ExamDate" (a stable sort)
         for k, v in pairs:
             field = canonical_key(k)
             if not field:

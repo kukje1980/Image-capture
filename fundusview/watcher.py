@@ -13,6 +13,10 @@
   Other incremental scans can skip directories with an unchanged mtime.
 * One worker thread imports files in arrival order. Callbacks run on that
   thread — the GUI wraps them in Qt signals.
+* Sidecars (``IMG_1.json`` beside ``IMG_1.jpg``) that appear are handed to
+  :meth:`Importer.apply_sidecar` a little later (``SIDECAR_GRACE`` + the
+  stable time) on the same worker: one that came after its photo still gives
+  it its patient. Those already there at the first scan of a session are not.
 """
 from __future__ import annotations
 
@@ -29,16 +33,24 @@ from typing import Callable
 
 from .config import Settings, WatchFolder
 from .db import Database
+from .extract.embedded_meta import SIDECAR_EXTS
 from .importer import Importer, ImportResult, PreviewItem, is_candidate
 from .models import PatientAssign
 from .profiles import IMAGE_EXTS
 
 POLL_SECONDS = 10
+# A sidecar is looked at this long (+ the stable time) after it last changed: written before its photo,
+# that photo is there by then, imports and reads it itself.
+SIDECAR_GRACE = 2.0
 
 
 def _cheap_candidate(path: str) -> bool:
     ext = os.path.splitext(path)[1].lower()
     return ext in IMAGE_EXTS or ext == ""
+
+
+def _is_sidecar(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in SIDECAR_EXTS
 
 
 # macOS file systems whose change events do not report other computers' writes
@@ -99,6 +111,11 @@ class ImportService:
         self._known: dict[str, tuple[int, float]] = db.seen_index()
         self._dir_mtime: dict[str, tuple[float, float]] = {}  # dir -> (mtime, listed at)
         self._empty: dict[str, float] = {}   # files found empty -> mtime: left alone until they change
+        # sidecars: (size, mtime) last seen; those waiting to be looked at -> (due, folder, first noticed);
+        # folders scanned once this session (the sidecars found then are not late)
+        self._sidecar_seen: dict[str, tuple[int, float]] = {}
+        self._sidecar_due: dict[str, tuple[float, WatchFolder, float]] = {}
+        self._baseline: set[str] = set()
         self._scan_lock = threading.Lock()
         self._observers: list = []
         self._poll_folders: list[WatchFolder] = []
@@ -123,8 +140,40 @@ class ImportService:
         with self._lock:
             return len(self._pending)
 
+    def sidecar_changed(self, path: str | Path, folder: WatchFolder) -> None:
+        """A sidecar appeared or changed: looked at once it has been quiet for a moment (each change
+        moves that on), by the worker, after the photos queued before it."""
+        p = os.path.normpath(str(path))
+        now = time.time()
+        due = now + SIDECAR_GRACE + max(0.0, float(self.settings.stable_seconds))
+        try:
+            st = os.stat(p)
+            self._sidecar_seen[p] = (st.st_size, st.st_mtime)
+        except OSError:
+            pass
+        with self._lock:
+            noticed = self._sidecar_due[p][2] if p in self._sidecar_due else now
+            self._sidecar_due[p] = (due, folder, noticed)
+
+    def _due_sidecars(self) -> None:
+        now = time.time()
+        with self._lock:
+            due = [(p, f, n) for p, (t, f, n) in self._sidecar_due.items() if t <= now]
+            for p, _f, _n in due:
+                del self._sidecar_due[p]
+        for p, folder, noticed in due:
+            if self._stop.is_set():
+                return
+            try:
+                res = self.importer.apply_sidecar(p, folder, noticed)
+                if res is not None and res.status == "assigned":
+                    self.on_result(res)
+            except Exception as exc:  # never let the worker die
+                self.on_status(f"정보 파일 확인 오류: {os.path.basename(p)} — {exc}")
+
     def _run(self) -> None:
         while not self._stop.is_set():
+            self._due_sidecars()
             try:
                 p, folder, force, assign = self._q.get(timeout=0.5)
             except queue.Empty:
@@ -171,6 +220,8 @@ class ImportService:
         root = folder.path
         if not os.path.isdir(root):
             return 0
+        # (the first scan of a folder this session: its sidecars were there already — not late ones)
+        first = os.path.normcase(os.path.abspath(root)) not in self._baseline
         with self._scan_lock:
             for dirpath, dirnames, filenames in os.walk(root):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".")] if folder.recursive else []
@@ -188,6 +239,9 @@ class ImportService:
                 self._dir_mtime[dirpath] = (mt, time.time())
                 for name in filenames:
                     p = os.path.normpath(os.path.join(dirpath, name))
+                    if _is_sidecar(p):
+                        self._scan_sidecar(p, folder, first)
+                        continue
                     if not _cheap_candidate(p):
                         continue
                     try:
@@ -201,7 +255,21 @@ class ImportService:
                     if is_candidate(Path(p)):
                         self.enqueue(p, folder)
                         n += 1
+            self._baseline.add(os.path.normcase(os.path.abspath(root)))
         return n
+
+    def _scan_sidecar(self, p: str, folder: WatchFolder, first: bool) -> None:
+        try:
+            st = os.stat(p)
+        except OSError:
+            return
+        sig = (st.st_size, st.st_mtime)
+        if self._sidecar_seen.get(p) == sig:
+            return
+        if first:                                 # there before this session looked: not a late one
+            self._sidecar_seen[p] = sig
+        else:
+            self.sidecar_changed(p, folder)
 
     def scan_all(self, full: bool = False) -> int:
         return sum(self.scan_folder(f, full) for f in self.settings.watch_folders if f.enabled)
@@ -278,7 +346,10 @@ class ImportService:
                 self.folder = folder
 
             def _maybe(self, path: str) -> None:
-                if _cheap_candidate(path) and os.path.isfile(path):
+                if _is_sidecar(path):
+                    if os.path.isfile(path):
+                        service.sidecar_changed(path, self.folder)
+                elif _cheap_candidate(path) and os.path.isfile(path):
                     service.enqueue(path, self.folder)
 
             def on_created(self, event):

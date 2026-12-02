@@ -33,10 +33,16 @@ def norm_date(s: str | None, *, min_year: int = 1900, max_year: int = 2100) -> s
         # YYMMDD, and YY.MM.DD / YY-MM-DD as written by hand in Korea
         m = re.match(r"^(\d{2})(\d{2})(\d{2})$", s) or re.match(r"^(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})\.?$", s)
         if not m:
-            m2 = re.match(r"^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$", s)  # DD.MM.YYYY
+            m2 = re.match(r"^(\d{1,2})([./-])(\d{1,2})\2(\d{4})(?:$|[ T])", s)   # DD.MM.YYYY · MM/DD/YYYY
             if not m2:
                 return None
-            d, mo, y = (int(g) for g in m2.groups())
+            a, sep, b, y = int(m2.group(1)), m2.group(2), int(m2.group(3)), int(m2.group(4))
+            if sep == "." or a == b or a > 12 >= b:     # 05.03.2024 is written day first (Europe)
+                d, mo = a, b
+            elif b > 12 >= a:                           # 03/25/2024: month first (US)
+                mo, d = a, b
+            else:                                       # 03/10/2026: 3 October or March 10 — not guessed
+                return None
         else:
             yy, mo, d = (int(g) for g in m.groups())
             y = 2000 + yy if yy <= (datetime.now().year % 100) else 1900 + yy
@@ -68,23 +74,37 @@ _SEX = {
 }
 
 
+def _one_meaning(s: str, table: dict, filler: frozenset = frozenset()) -> str | None:
+    """``s`` as one entry of ``table`` — also written twice or with punctuation, ``R(우)``,
+    ``OD(우안)``, ``Rt.``, ``여(F)``: every word means the same (``filler`` words aside), or nothing."""
+    t = str(s).strip().upper()
+    if t in table:
+        return table[t]
+    words = [w for w in re.split(r"[^0-9A-Z가-힣]+", t) if w and w not in filler]
+    meanings = {table.get(w) for w in words}
+    return meanings.pop() if len(meanings) == 1 and None not in meanings else None
+
+
 def norm_sex(s: str | None) -> str | None:
     if not s:
         return None
-    return _SEX.get(str(s).strip().upper())
+    return _one_meaning(s, _SEX)
 
 
 _EYE = {
     "OD": "OD", "R": "OD", "RE": "OD", "RIGHT": "OD", "RT": "OD", "우": "OD", "우안": "OD", "오른쪽": "OD",
+    "오른눈": "OD", "오른쪽눈": "OD", "우측": "OD",
     "OS": "OS", "L": "OS", "LE": "OS", "LEFT": "OS", "LT": "OS", "좌": "OS", "좌안": "OS", "왼쪽": "OS",
+    "왼눈": "OS", "왼쪽눈": "OS", "좌측": "OS",
     "OU": "OU", "B": "OU", "BOTH": "OU", "양안": "OU",
 }
+_EYE_FILLER = frozenset(("EYE", "SIDE", "눈"))      # "Right eye", "오른쪽 눈"
 
 
 def norm_eye(s: str | None) -> str | None:
     if not s:
         return None
-    return _EYE.get(str(s).strip().upper())
+    return _one_meaning(s, _EYE, _EYE_FILLER)
 
 
 _MODALITY = {
@@ -122,16 +142,21 @@ def clean_name(s: str | None) -> str | None:
 # ---------------------------------------------------------------------------
 _KEYMAP = {
     "patient_id": ("patientid", "pid", "id", "patid", "chartno", "chart", "chartnumber", "mrn",
-                   "환자번호", "등록번호", "차트번호", "환자id", "patientno", "patientnumber"),
+                   "환자번호", "등록번호", "차트번호", "환자id", "patientno", "patientnumber",
+                   "regno", "registrationno", "registrationnumber", "chartid", "환자등록번호", "차트no"),
     "name": ("patientname", "name", "patient", "patname", "fullname", "이름", "성명", "환자명", "환자이름"),
     "_last": ("lastname", "familyname", "surname", "성"),
     "_first": ("firstname", "givenname", "이름(名)"),
     "birth_date": ("birthdate", "birthday", "dob", "dateofbirth", "birth", "patientbirthdate", "생년월일", "생일"),
     "sex": ("sex", "gender", "patientsex", "성별"),
+    # (a date with its time, "2026-03-10 10:15:30" / 20260310101530: the time is taken from it too)
     "exam_date": ("examdate", "studydate", "date", "capturedate", "acquisitiondate", "shootingdate",
-                  "contentdate", "검사일", "촬영일", "검사일자", "촬영일자"),
+                  "contentdate", "검사일", "촬영일", "검사일자", "촬영일자",
+                  "examdatetime", "studydatetime", "acquisitiondatetime", "capturedatetime", "contentdatetime",
+                  "shootingdatetime", "datetimeoriginal", "datetime", "검사일시", "촬영일시", "검사날짜", "촬영날짜"),
     "exam_time": ("examtime", "studytime", "time", "capturetime", "acquisitiontime", "촬영시각", "검사시각", "촬영시간"),
-    "laterality": ("eye", "laterality", "imagelaterality", "side", "lr", "눈", "좌우", "안"),
+    "laterality": ("eye", "laterality", "imagelaterality", "side", "lr", "눈", "좌우", "안",
+                   "eyeside", "whicheye", "안구", "눈구분", "좌우구분", "좌우안"),
     "modality": ("mode", "modality", "type", "imagetype", "filter", "촬영종류", "촬영모드"),
     "device": ("device", "camera", "model", "equipment", "장비", "장비명"),
     "description": ("comment", "comments", "description", "memo", "note", "비고", "메모"),
@@ -172,23 +197,46 @@ def valid_person_name(value: str | None) -> bool:
         and re.search(r"[^\W\d_]", v) is not None
 
 
+# Keys that say only "date" / "time": read after the ones that say which date (ExamDate, 촬영일 …),
+# so an export's own time stamp next to them does not become the exam date.
+_WEAK_KEYS = frozenset(("date", "time", "datetime"))
+
+# A date written that could not be read: kept in ``meta.raw`` under this label (+ the field's name), so
+# the import can say the exam date it used instead came from the file's time.
+UNREAD = "읽지 못한 "
+_DATE_LABELS = {"exam_date": "검사일", "birth_date": "생년월일"}
+# Sex as a number in a record (ISO 5218, and the 7th digit of a Korean resident number): 1 · 3 male,
+# 2 · 4 female. Only for a value under a sex key — never a number found elsewhere.
+_SEX_CODES = {"1": "M", "3": "M", "2": "F", "4": "F"}
+
+
+def weak_key(key: str) -> bool:
+    return re.sub(r"[\s_.\-/]", "", key).lower() in _WEAK_KEYS
+
+
 def apply_field(meta, field: str, value: str, source: str) -> None:
     """Normalise ``value`` for ``field`` and store it on ``meta`` if empty."""
     value = (value or "").strip().strip('"').strip()
     if not value:
         return
+    if field in _DATE_LABELS and getattr(meta, field) is None:
+        day = norm_date(value, min_year=1990) if field == "exam_date" else norm_date(value)
+        if day is None:                 # 03/10/2026 (day and month cannot be told apart), 2026-13-45 …
+            meta.raw.setdefault(UNREAD + _DATE_LABELS[field], value[:60])
     if field == "birth_date":
         meta.set(field, norm_date(value), source)
     elif field == "exam_date":
         meta.set(field, norm_date(value, min_year=1990), source)
-        if not meta.exam_time:  # "2024-03-05 10:22:01"
-            m = re.search(r"[ T](\d{1,2}:\d{2}(?::\d{2})?)", value)
+        if not meta.exam_time and meta.exam_date:
+            # "2024-03-05 10:22:01", and run together as in DICOM: 20240305102201(.123+0900)
+            m = re.search(r"[ T](\d{1,2}:\d{2}(?::\d{2})?)", value) or \
+                re.match(r"^\d{8}[T ]?(\d{6}|\d{4})(?!\d)", value)
             if m:
                 meta.set("exam_time", norm_time(m.group(1)), source)
     elif field == "exam_time":
         meta.set(field, norm_time(value), source)
     elif field == "sex":
-        meta.set(field, norm_sex(value), source)
+        meta.set(field, _SEX_CODES.get(value) or norm_sex(value), source)
     elif field == "laterality":
         meta.set(field, norm_eye(value), source)
     elif field == "modality":
@@ -224,7 +272,9 @@ def parse_key_values(text: str, meta, source: str, *, strict: bool = False) -> i
         if strict and ((field == "patient_id" and not valid_patient_id(val))
                        or (field in ("name", "_last", "_first") and not valid_person_name(val))):
             continue
-        pairs.append((field, val, is_generic_key(m.group("key"))))
+        pairs.append((field, val, is_generic_key(m.group("key")), weak_key(m.group("key"))))
+    pairs.sort(key=lambda p: p[3])                  # "Date:" after "촬영일:" (a stable sort)
+    pairs = [p[:3] for p in pairs]
     if strict:
         patient = {f for f, v, _ in pairs if f in _PATIENT_FIELDS and v}
         record = any(f in _PATIENT_FIELDS and not generic for f, _, generic in pairs) or len(patient) >= 2
