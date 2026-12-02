@@ -36,6 +36,12 @@ def source_label(src: str | None) -> str:
     return SOURCE_LABELS.get(src, src.replace("sidecar", "부속 파일 "))
 
 
+# 설정 → 파일명 · 정보 파일 → 일/월 순서를 알 수 없는 날짜 (Settings.date_order; normalize.DATE_ORDERS)
+DATE_ORDER_LABELS = (("auto", "읽지 않음 — 파일 시각을 쓰고 가져오기 기록에 확인 필요 (처음 설정 · 점 10.03.2026은 일.월.연)"),
+                     ("dmy", "일/월/연 — 03/10/2026 = 2026년 10월 3일"),
+                     ("mdy", "월/일/연 (미국식) — 03/10/2026 = 2026년 3월 10일"))
+
+
 # 설정 → 일반 → 환자를 열면 (Settings.open_view)
 OPEN_VIEWS = (("odos", "Simple — 최신 OD | OS 두 장을 나란히, 아래 사진 목록(날짜 책갈피)에서 미리 보고 클릭으로 고정"),
               ("grid", "16장 보기 — 사진 16장을 한 화면에 (VK-2 방식), 골라서 [Multi]로 고른 사진만 보기"))
@@ -530,7 +536,37 @@ class SettingsDialog(QDialog):
         l3.addWidget(self.test_out)
         for sig in (self.test_name.textChanged, self.patterns.textChanged, self.test_profile.currentIndexChanged):
             sig.connect(self._run_test)
-        tabs.addTab(w3, "파일명 규칙")
+
+        # … the files beside the photos (normalize.configure): the clinic's own key names, and the day and
+        # month of 03/10/2026
+        l3.addSpacing(12)
+        l3.addWidget(QLabel(
+            "정보 파일 키 이름 — 사진 옆 같은 이름의 .json · .txt · .xml · .csv (한 줄에 하나: 키 = 항목)\n"
+            "항목: 환자 ID · 이름 · 생년월일 · 성별 · 검사일 · 검사 시각 · 눈 · 촬영 종류 · 무시(그 키는 읽지 않음)\n"
+            "예) PtNo = 환자 ID      ShotDate = 검사일      Date = 무시"))
+        self.sidecar_keys = QPlainTextEdit("\n".join(settings.custom_sidecar_keys))
+        self.sidecar_keys.setPlaceholderText("PtNo = 환자 ID\nShotDate = 검사일")
+        l3.addWidget(self.sidecar_keys)
+        order = QHBoxLayout()
+        order.addWidget(QLabel("일/월 순서를 알 수 없는 날짜 (03/10/2026)"))
+        self.date_order = QComboBox()
+        for key, label in DATE_ORDER_LABELS:
+            self.date_order.addItem(label, key)
+        self.date_order.setCurrentIndex(max(self.date_order.findData(settings.date_order), 0))
+        order.addWidget(self.date_order, 1)
+        l3.addLayout(order)
+        self.test_sidecar = QLineEdit()
+        self.test_sidecar.setPlaceholderText("정보 파일 내용을 입력해 시험 (예: PtNo=12345; ShotDate=03/10/2026; Eye=R)")
+        l3.addWidget(self.test_sidecar)
+        self.test_sidecar_out = QLabel()
+        self.test_sidecar_out.setWordWrap(True)
+        self.test_sidecar_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        l3.addWidget(self.test_sidecar_out)
+        for sig in (self.test_sidecar.textChanged, self.sidecar_keys.textChanged,
+                    self.date_order.currentIndexChanged):
+            sig.connect(self._run_sidecar_test)
+        self._run_sidecar_test()                  # (key lines saved before that cannot be read: said at once)
+        tabs.addTab(w3, "파일명 · 정보 파일")
 
         # -- profiles (read-only help) ---------------------------------------------
         w4 = QWidget()
@@ -690,6 +726,28 @@ class SettingsDialog(QDialog):
         parts = [f"{FIELD_LABELS[k]}: <b>{getattr(meta, k)}</b>" for k in META_FIELDS if getattr(meta, k)]
         self.test_out.setText(" · ".join(parts) if parts else "<span style='color:#ff6961'>인식된 정보 없음</span>")
 
+    def _run_sidecar_test(self) -> None:
+        """정보 파일 키 이름 · 날짜 순서 as they stand in the dialog (not saved yet), on the text typed."""
+        from html import escape
+
+        from ..extract.normalize import UNREAD, parse_custom_keys, parse_key_values
+        from ..models import ExtractedMeta
+
+        keys, bad = parse_custom_keys(self.sidecar_keys.toPlainText().splitlines())
+        lines = []
+        if bad:
+            lines.append("<span style='color:#ff6961'>알 수 없는 줄(읽지 않음): "
+                         + " · ".join(escape(b) for b in bad) + "</span>")
+        text = self.test_sidecar.text().strip()
+        if text:
+            meta = ExtractedMeta()
+            parse_key_values(text, meta, "test", custom=keys, order=self.date_order.currentData())
+            parts = [f"{FIELD_LABELS[k]}: <b>{escape(str(getattr(meta, k)))}</b>" for k in META_FIELDS if getattr(meta, k)]
+            parts += [f"<span style='color:#ff9f0a'>{escape(k)}: {escape(v)}</span>"
+                      for k, v in meta.raw.items() if k.startswith(UNREAD)]
+            lines.append(" · ".join(parts) if parts else "<span style='color:#ff6961'>인식된 정보 없음</span>")
+        self.test_sidecar_out.setText("<br>".join(lines))
+
     def _pick_logo(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "로고 그림", self.clinic_logo.text(), "그림 (*.png *.jpg *.jpeg *.bmp)")
         if path:
@@ -732,6 +790,8 @@ class SettingsDialog(QDialog):
         s.thumb_date = self.thumb_date.isChecked()
         s.thumb_kind = self.thumb_kind.isChecked()
         s.custom_filename_patterns = [p for p in self.patterns.toPlainText().splitlines() if p.strip()]
+        s.custom_sidecar_keys = [p.strip() for p in self.sidecar_keys.toPlainText().splitlines() if p.strip()]
+        s.date_order = self.date_order.currentData()
         self._apply_dicom(s)
         from .. import share
         s.share_mode = self.share_mode.currentData()

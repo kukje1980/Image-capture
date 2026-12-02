@@ -141,6 +141,11 @@ class Settings:
     ui_version: int = 0
     # Extra user-defined filename regexes tried before the profile patterns.
     custom_filename_patterns: list[str] = field(default_factory=list)
+    # 설정 → 파일명 · 정보 파일 → 정보 파일 키 이름: the clinic's own keys in the files beside the photos,
+    # "PtNo = 환자 ID" / "ShotDate = 검사일" / "Date = 무시" (normalize.parse_custom_keys)
+    custom_sidecar_keys: list[str] = field(default_factory=list)
+    # … 일/월 순서를 알 수 없는 날짜 (03/10/2026): "auto" 읽지 않음 (처음 설정) · "dmy" 일/월/연 · "mdy" 월/일/연
+    date_order: str = "auto"
     last_patient: str = ""
     recent_patients: list[str] = field(default_factory=list)   # 최근 본 환자 (patient IDs, the latest first)
     # Photo list under the views: 1 = one line; otherwise by eye — OD row on top, OS row under it

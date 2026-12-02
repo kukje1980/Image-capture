@@ -777,8 +777,9 @@ class RemoteImportService:
         from PIL import Image
 
         from .extract import extract_metadata, is_dicom
-        from .importer import MANUAL_PARENT_LEVELS, PreviewItem, describe_error, sha256_of
+        from .importer import MANUAL_PARENT_LEVELS, PreviewItem, configure_reading, describe_error, sha256_of
 
+        configure_reading(self.settings)         # (날짜 순서 · 정보 파일 키 이름 of this computer's 설정)
         path = Path(fp)
         try:
             if path.stat().st_size == 0:
