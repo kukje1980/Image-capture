@@ -36,11 +36,11 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, edits
 from .config import Settings, WatchFolder, config_dir
 from .importer import ImportResult
 from .models import ExtractedMeta, PatientAssign
-from .share_page import WEB_PAGE
+from .webapi import WebService
 
 DEFAULT_PORT = 8765
 MODE_OFF, MODE_SERVER, MODE_CLIENT = "off", "server", "client"
@@ -55,6 +55,9 @@ WRITES = ("upsert_patient", "update_patient", "delete_patient", "merge_patients"
 PATH_COLUMNS = ("file_path", "display_path", "thumb_path", "original_path", "sha256")
 FILE_KINDS = {"file": "file_path", "display": "display_path", "thumb": "thumb_path"}
 CACHE_LIMIT = 4 * 1024 ** 3      # the client's photo cache: the oldest files go beyond this
+WEB_DIR = Path(__file__).with_name("web")       # the page a web browser gets (index.html, app.js, app.css)
+WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 
 
 def token_for(key: str) -> str:
@@ -144,6 +147,7 @@ class ShareServer:
         self.on_change = on_change or (lambda: None)
         self.boot = uuid.uuid4().hex[:8]
         self._import_lock = threading.Lock()
+        self.web = WebService(db, settings, self.importer)
         server = self
 
         class Handler(_Handler):
@@ -169,6 +173,7 @@ class ShareServer:
         self.httpd.shutdown()
         self.httpd.server_close()
         thread.join(timeout=3)
+        self.web.close()
 
     def serve_forever(self) -> None:
         self.httpd.serve_forever()
@@ -304,8 +309,9 @@ class _Handler(BaseHTTPRequestHandler):
         path = url.path
         try:
             if path in ("/", "/index.html"):
-                self._send(200, WEB_PAGE.encode("utf-8"), "text/html; charset=utf-8",
-                           {"Cache-Control": "no-cache"})
+                self._static("index.html")
+            elif path.startswith("/web/"):
+                self._static(path[len("/web/"):])
             elif path == "/api/ping":
                 self._json({"app": APP_NAME, "version": __version__, "auth": self._authorized(),
                             "rev": self.share.rev() if self._authorized() else ""})
@@ -315,7 +321,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif path.startswith("/api/file/"):
                 if self._guard():
                     self._file(path)
-            else:
+            elif path.startswith("/api/") and self._guard():
+                self._web_get(path, parse_qs(url.query))
+            elif not path.startswith("/api/"):
                 self._json({"error": "not found"}, 404)
         except (BrokenPipeError, ConnectionError):
             pass
@@ -323,6 +331,47 @@ class _Handler(BaseHTTPRequestHandler):
             self._fail(exc)
 
     do_HEAD = do_GET
+
+    def _static(self, name: str) -> None:
+        """A file of the web page (``fundusview/web``) — only those, by their plain names."""
+        if not re.fullmatch(r"[A-Za-z0-9_-]+\.(html|js|css|svg|png)", name):
+            self._json({"error": "not found"}, 404)
+            return
+        f = WEB_DIR / name
+        if not f.is_file():
+            self._json({"error": "not found"}, 404)
+            return
+        self._send(200, f.read_bytes(), WEB_TYPES[f.suffix], {"Cache-Control": "no-cache"})
+
+    def _web_get(self, path: str, query: dict) -> None:
+        """What the web page reads besides the database (webapi.WebService)."""
+        web = self.share.web
+        q = (lambda k, d="": (query.get(k) or [d])[0])
+        if m := re.fullmatch(r"/api/photo/(\d+)", path):
+            info, changed = web.photo(int(m.group(1)))
+            if changed:
+                self._changed()
+            self._json(info)
+        elif m := re.fullmatch(r"/api/(render|levels)/(\d+)", path):
+            ops = [o for o in q("ops").split(",") if o]
+            data, size, levels = web.render(int(m.group(2)), q("ch", "rgb"), ops, int(q("max", "0") or 0))
+            if m.group(1) == "levels":
+                self._json(levels)
+            else:
+                self._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=600",
+                                                     "X-Source-Size": f"{size[0]},{size[1]}"})
+        elif path == "/api/patients":
+            self._json(web.patients(q("start") or None, q("end") or None))
+        elif m := re.fullmatch(r"/api/exams/(\d+|none)", path):
+            self._json(web.exams(None if m.group(1) == "none" else int(m.group(1))))
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def _changed(self) -> None:
+        try:
+            self.share.on_change()
+        except Exception:
+            pass
 
     def _file(self, path: str) -> None:
         m = re.fullmatch(r"/api/file/(\d+)/(file|display|thumb|view)", path)
@@ -354,6 +403,11 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     self._json({"ok": False}, 401)
                 return
+            if path == "/api/logout":            # 나가기 on the web page: the browser forgets the password
+                self._body()
+                self._json({"ok": True}, headers={
+                    "Set-Cookie": "fvtoken=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
+                return
             if not self._guard():
                 return
             before = self.share.rev()
@@ -373,6 +427,10 @@ class _Handler(BaseHTTPRequestHandler):
                 result = {"status": res.status, "path": res.path, "message": res.message,
                           "image_id": res.image_id, "patient_ref": res.patient_ref}
                 changed = res.status == "imported"
+            elif path.startswith("/api/upload"):
+                result, changed = self._web_upload(path, query)
+            elif path.startswith(("/api/photo/", "/api/patient/")):
+                result, changed = self._web_post(path)
             else:
                 self._body()
                 self._json({"error": "not found"}, 404)
@@ -388,8 +446,52 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._fail(exc)
 
+    def _web_post(self, path: str):
+        """A change made on the web page: ``(result, changed)``."""
+        web = self.share.web
+        req = json.loads(self._body() or b"{}")
+        if not isinstance(req, dict):
+            raise ValueError("request")
+        if m := re.fullmatch(r"/api/photo/(\d+)/(edit|pins|mark|measure)", path):
+            iid, what = int(m.group(1)), m.group(2)
+            if what == "edit":
+                return web.edit_image(iid, req), True
+            if what == "pins":
+                return web.set_pins(iid, req.get("pins")), True
+            if what == "mark":
+                return web.mark(iid, str(req.get("what") or ""), req.get("point")), True
+            return web.measure(iid, str(req.get("kind") or ""), req.get("points")), False
+        if m := re.fullmatch(r"/api/patient/(\d+)/edit", path):
+            result = web.edit_patient(int(m.group(1)), req)
+            return result, "conflict" not in result
+        raise LookupError(path)
+
+    def _web_upload(self, path: str, query: dict):
+        """사진 가져오기 from the browser: a photo sent and read (``/api/upload?name=``), then imported with
+        the patient confirmed (``/api/upload/<token>/import``) or dropped (``…/drop``)."""
+        web = self.share.web
+        if path == "/api/upload":
+            return web.upload((query.get("name") or ["image"])[0], self._body()), False
+        m = re.fullmatch(r"/api/upload/([0-9a-f]{32})/(import|drop)", path)
+        if not m:
+            raise LookupError(path)
+        req = json.loads(self._body() or b"{}")
+        if m.group(2) == "drop":
+            web.drop_upload(m.group(1))
+            return {"ok": True}, False
+        result = web.import_upload(m.group(1), req.get("assign") if isinstance(req, dict) else None)
+        return result, result["status"] in ("imported", "assigned")
+
     def _fail(self, exc: Exception) -> None:
-        code = 403 if isinstance(exc, PermissionError) else 404 if isinstance(exc, LookupError) else 500
+        if isinstance(exc, edits.EditError):            # a value the user can correct: said in words
+            try:
+                self._json({"error": str(exc), "user": True}, 400, {"Connection": "close"})
+            except Exception:
+                pass
+            self.close_connection = True
+            return
+        code = (403 if isinstance(exc, PermissionError) else 404 if isinstance(exc, LookupError)
+                else 400 if isinstance(exc, (ValueError, TypeError)) else 500)
         try:
             self._json({"error": f"{type(exc).__name__}: {exc}"}, code, {"Connection": "close"})
         except Exception:

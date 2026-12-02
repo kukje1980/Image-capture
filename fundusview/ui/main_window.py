@@ -57,7 +57,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, pins, placement, selfcheck, updates
+from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, photos, pins, placement, selfcheck, updates
 from .. import projection as proj
 from ..config import Settings
 from ..db import Database
@@ -4068,95 +4068,30 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _marks_of(row) -> tuple:
         """Image circle, optic disc and fovea of a photo (pixels; None where not known)."""
-        circle = (row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"] else None
-        disc = (row["disc_x"], row["disc_y"]) if row["disc_x"] is not None else None
-        fovea = (row["fovea_x"], row["fovea_y"]) if row["fovea_x"] is not None else None
-        return circle, disc, fovea
+        return photos.marks_of(row)
 
     def _photo_camera(self, row, *, stored: bool = False) -> placement.Camera | None:
         """How the photo maps to directions: as set in 사진 맞춤 for the photo on screen, else as stored."""
-        if not row["circle_r"]:
-            return None
-        prof = get_profile(row["profile"])
         if stored or self.current is None or row["id"] != self.current["id"]:
-            fov, ftype, projection = (row["fov_deg"] or prof.fov_deg, row["fov_type"] or prof.fov_type,
-                                      row["projection"] or prof.projection)
-        else:
-            fov, ftype, projection = self.sp_fov.value(), self.c_fovtype.currentData(), self.c_proj.currentData()
-        return placement.Camera(row["circle_cx"], row["circle_cy"], row["circle_r"], fov, ftype, projection,
-                                prof.viewpoint, prof.radial_c)
+            return photos.camera(row)
+        return photos.camera(row, self.sp_fov.value(), self.c_fovtype.currentData(), self.c_proj.currentData())
 
     def _find_fovea(self, row, rgb) -> tuple[float, float] | None:
-        cam = self._photo_camera(row, stored=True)
-        if cam is None or row["disc_x"] is None or row["modality"] in ("anterior", "disc", "glaucoma"):
-            return None
-        found = imaging.detect_fovea(rgb, cam, (row["disc_x"], row["disc_y"]), row["laterality"])
-        return None if found is None else (found[0], found[1])
+        return photos.find_fovea(row, rgb)
 
     def _find_marks(self, row, rgb, circle=None) -> tuple:
-        """The disc and the macula of a photo, found together (``imaging.detect_landmarks``: a bright
-        lesion is not taken for the disc): ``(disc, fovea)`` in pixels, None where not found. An eye
-        that was only guessed is set from the side of the disc the macula is on."""
-        prof = get_profile(row["profile"])
-        circle = circle or ((row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"] else None)
-        if circle is None or row["modality"] in ("montage", "anterior"):
-            return None, None
-        cam = placement.Camera(*circle, row["fov_deg"] or prof.fov_deg, row["fov_type"] or prof.fov_type,
-                               row["projection"] or prof.projection, prof.viewpoint, prof.radial_c)
-        try:
-            src = json.loads(row["meta_json"] or "{}").get("sources", {}).get("laterality")
-        except (ValueError, TypeError):
-            src = None
-        guessed = row["laterality"] not in ("OD", "OS") or src in ("disc-estimate", "fovea-estimate")
-        disc, found = imaging.detect_landmarks(rgb, cam, None if guessed else row["laterality"],
-                                               search=prof.disc_search)
-        if row["modality"] in ("disc", "glaucoma"):
-            found = None
-        if guessed:
-            if found is not None and found[3] != row["laterality"]:
-                self._set_laterality(row["id"], found[3], "fovea-estimate")
-            elif found is None and row["laterality"] not in ("OD", "OS") and disc is not None:
-                eye = imaging.laterality_from_disc(disc, circle)
-                if eye:
-                    self._set_laterality(row["id"], eye, "disc-estimate")
-        return (disc[:2] if disc else None), (found[:2] if found else None)
+        """The disc and the macula of a photo, found together (photos.find_marks)."""
+        return photos.find_marks(self.db, row, rgb, circle)
 
     def _ensure_fovea(self, row):
-        """When a photo is first shown: its disc and macula found the way of an older version are found
-        again, together (once; marks made by hand stay), and a photo imported before the fovea was
-        looked for gets its fovea."""
+        """When a photo is first shown: its disc and macula found again where an older version found
+        them, or its fovea looked for (photos.ensure_fovea) — once a session."""
         if row["id"] in self._fovea_tried:
             return row
-        try:
-            version = int(json.loads(row["meta_json"] or "{}").get("landmarks") or 1)
-        except (ValueError, TypeError):
-            version = 1
-        by_hand = self._by_hand(row, "disc") or self._by_hand(row, "fovea")
-        if (version < imaging.LANDMARKS_VERSION and not by_hand and row["circle_r"]
-                and row["modality"] not in ("montage", "anterior")):
+        row, tried = photos.ensure_fovea(self.db, row, self._load)
+        if tried:
             self._fovea_tried.add(row["id"])
-            rgb = self._load(row)
-            if rgb is None:
-                return row
-            disc, fovea = self._find_marks(row, rgb)
-            meta = json.loads(self.db.get_image(row["id"])["meta_json"] or "{}")
-            meta["landmarks"] = imaging.LANDMARKS_VERSION
-            marks = {}
-            if disc is not None:                    # (nothing found now: what was found before stays —
-                marks = dict(disc_x=disc[0], disc_y=disc[1],                # a photo never loses its disc
-                             fovea_x=fovea[0] if fovea else None,           # by being looked at)
-                             fovea_y=fovea[1] if fovea else None)
-            self.db.update_image(row["id"], meta_json=meta, **marks)
-            return self.db.get_image(row["id"])
-        if row["fovea_x"] is not None or row["disc_x"] is None:
-            return row
-        self._fovea_tried.add(row["id"])
-        rgb = self._load(row)
-        fovea = self._find_fovea(row, rgb) if rgb is not None else None
-        if fovea is None:
-            return row
-        self.db.update_image(row["id"], fovea_x=fovea[0], fovea_y=fovea[1])
-        return self.db.get_image(row["id"])
+        return row
 
     def _fill_info(self, row) -> None:
         meta = json.loads(row["meta_json"] or "{}")
@@ -5288,22 +5223,10 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _by_hand(row, field: str) -> bool:
         """The disc or the macula was marked by hand (2D right-click or 황반 지정 · 유두 지정)."""
-        try:
-            return json.loads(row["meta_json"] or "{}").get("sources", {}).get(field) == "manual"
-        except (ValueError, TypeError):
-            return False
+        return photos.by_hand(row, field)
 
     def _set_landmark_source(self, image_id: int, field: str, source: str | None) -> None:
-        row = self.db.get_image(image_id)
-        if row is None:
-            return
-        meta = json.loads(row["meta_json"] or "{}")
-        sources = meta.setdefault("sources", {})
-        if source:
-            sources[field] = source
-        else:
-            sources.pop(field, None)
-        self.db.update_image(image_id, meta_json=meta)
+        photos.set_source(self.db, image_id, field, source)
 
     def _marks_for_3d(self, row) -> tuple:
         """The disc and the macula the 3D eye uses: as found or marked (자동으로 찾기 off: only marked)."""
@@ -5405,10 +5328,7 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText("직접 정한 위치를 지우고 다시 찾았습니다 — " + self._found_text())
 
     def _set_laterality(self, image_id: int, eye: str, source: str) -> None:
-        row = self.db.get_image(image_id)
-        meta = json.loads(row["meta_json"] or "{}")
-        meta.setdefault("sources", {})["laterality"] = source
-        self.db.update_image(image_id, laterality=eye, meta_json=meta)
+        photos.set_laterality(self.db, image_id, eye, source)
 
     def _on_eye3d(self, choice: str) -> None:
         """눈: OD / OS as stated, or 자동 — from the side of the disc the macula is found on."""
@@ -5635,27 +5555,12 @@ class MainWindow(QMainWindow):
     def _on_disc_picked(self, x: float, y: float) -> None:
         if self.current is None:
             return
-        self._set_landmark_source(self.current["id"], "disc", "manual")
         self._set_disc(self.current["id"], x, y)
         self.lbl_status.setText("시신경 유두 위치를 저장했습니다 (3D 시신경에 반영)")
 
     def _set_disc(self, image_id: int, x: float, y: float) -> None:
-        """Store a photo's optic disc position (2D right-click menu, disc pair clicks)."""
-        self.db.update_image(image_id, disc_x=x, disc_y=y)
-        row = self.db.get_image(image_id)
-        cam = self._photo_camera(row, stored=True)
-        if cam is not None and row["fovea_x"] is not None and not self._by_hand(row, "fovea"):
-            # a fovea that was looked for beside the old disc: keep it only if it still fits the new one
-            a, b = cam.direction(row["fovea_x"], row["fovea_y"]), cam.direction(x, y)
-            if a is None or b is None or not (12.0 <= placement.angle_between(a, b) <= 32.0):
-                self.db.update_image(image_id, fovea_x=None, fovea_y=None)
-                row = self.db.get_image(image_id)
-        if row["fovea_x"] is None:
-            rgb = self._load(row)
-            fovea = self._find_fovea(row, rgb) if rgb is not None else None
-            if fovea is not None:
-                self.db.update_image(image_id, fovea_x=fovea[0], fovea_y=fovea[1])
-                row = self.db.get_image(image_id)
+        """Store a photo's optic disc position, marked by hand (photos.set_disc)."""
+        row = photos.set_disc(self.db, image_id, x, y, self._load)
         if self.current is not None and self.current["id"] == image_id:
             self.current = row
             self.view2d.set_overlays(*self._marks_of(row))
@@ -5664,9 +5569,7 @@ class MainWindow(QMainWindow):
     def _on_fovea_picked(self, x: float, y: float) -> None:
         if self.current is None:
             return
-        self._set_landmark_source(self.current["id"], "fovea", "manual")
-        self.db.update_image(self.current["id"], fovea_x=x, fovea_y=y)
-        self.current = self.db.get_image(self.current["id"])
+        self.current = photos.set_fovea(self.db, self.current["id"], x, y)
         self.view2d.set_overlays(*self._marks_of(self.current))
         self._push_mapping()
         self.lbl_status.setText("황반 위치를 저장했습니다 (3D에서 안구 뒤쪽 한가운데에 맞춤)")

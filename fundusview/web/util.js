@@ -1,0 +1,119 @@
+// Small helpers of the web page: escaping, the tone table, 초성 search, icons.
+
+export const $ = id => document.getElementById(id);
+
+export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+export function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) e.append(c);
+  return e;
+}
+
+// numpy's rint: halves go to the even neighbour
+export function rint(x) {
+  const f = Math.floor(x), d = x - f;
+  if (d > 0.5) return f + 1;
+  if (d < 0.5) return f;
+  return f % 2 === 0 ? f : f + 1;
+}
+
+// imaging._lut (+ negative): the table every channel is looked up in — brightness −1…1, contrast 0…3,
+// gamma 0.2…5, lo/hi the input window (자동대비 · 레벨)
+export function toneTable(brightness = 0, contrast = 1, gamma = 1, invert = false, lo = 0, hi = 255) {
+  const t = new Uint8ClampedArray(256), span = Math.max(hi - lo, 1), g = 1 / Math.max(gamma, 0.05);
+  for (let i = 0; i < 256; i++) {
+    let x = Math.min(Math.max((i - lo) / span, 0), 1) ** g;
+    x = (x - 0.5) * contrast + 0.5 + brightness;
+    let v = Math.min(Math.max(rint(x * 255), 0), 255);
+    t[i] = invert ? 255 - v : v;
+  }
+  return t;
+}
+
+// 초성 검색 (hangul.py): a bare consonant of the query stands for any syllable starting with it
+const CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+const initial = ch => { const o = ch.codePointAt(0); return o >= 0xAC00 && o <= 0xD7A3 ? CHOSEONG[Math.floor((o - 0xAC00) / 588)] : ch; };
+const same = (q, c) => q === c || (CHOSEONG.includes(q) && initial(c) === q);
+export function nameMatches(name, query) {
+  const n = [...String(name || "").replace(/ /g, "").toLowerCase()], q = [...String(query || "").replace(/ /g, "").toLowerCase()];
+  if (!q.length) return true;
+  for (let s = 0; s + q.length <= n.length; s++) if (q.every((qc, i) => same(qc, n[s + i]))) return true;
+  return false;
+}
+
+export function ageOn(birth, on) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birth || "");
+  if (!m) return null;
+  const d = on ? new Date(on) : new Date();
+  const [y, mo, da] = [+m[1], +m[2], +m[3]];
+  return d.getFullYear() - y - ((d.getMonth() + 1 < mo || (d.getMonth() + 1 === mo && d.getDate() < da)) ? 1 : 0);
+}
+
+// sort key: the numbers in IDs by value (P9 before P10), the rest without case
+export function natural(a, b) {
+  const pa = String(a).toLowerCase().split(/(\d+)/), pb = String(b).toLowerCase().split(/(\d+)/);
+  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
+    if (pa[i] === pb[i]) continue;
+    if (i % 2) return Number(pa[i]) - Number(pb[i]) || pa[i].localeCompare(pb[i]);
+    return pa[i] < pb[i] ? -1 : 1;
+  }
+  return pa.length - pb.length;
+}
+
+export const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+export const daysAgo = n => { const d = new Date(); d.setDate(d.getDate() - n); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+
+export const SEX = {M: "남", F: "여", O: "기타"};
+export const EYE = {OD: "OD (우안)", OS: "OS (좌안)", OU: "OU (양안)"};
+export const MODALITIES = [["", "-"], ["color", "컬러"], ["redfree", "Red-free"], ["af", "자가형광(AF)"], ["fa", "형광조영(FA)"],
+  ["icg", "ICG"], ["ir", "적외선(IR)"], ["anterior", "전안부"], ["montage", "몽타주"], ["disc", "디스크 2장"], ["glaucoma", "녹내장 분석"]];
+export const OP_LABELS = {sharpen_light: "선명하게(약)", sharpen: "선명하게", sharpen_strong: "선명하게(강)", enhance: "향상(국소 대비)",
+  equalize: "히스토그램 평활화", denoise: "노이즈 감소(중간값)", denoise_avg: "노이즈 감소(평균)"};
+
+// mono line icons with a point colour where it means something (보기 → 아이콘 모양: 모노 라인 + 포인트 색)
+const P = {blue: "#0a84ff", yellow: "#ffd60a", green: "#30d158", red: "#ff453a", retina: "#e8774a"};
+const I = {
+  list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  prev: '<path d="M15 5l-7 7 7 7"/>', next: '<path d="M9 5l7 7-7 7"/>',
+  simple: '<rect x="3" y="5" width="8" height="14" rx="1.5"/><rect x="13" y="5" width="8" height="14" rx="1.5"/>',
+  detail: `<rect x="3" y="4" width="12" height="16" rx="1.5"/><circle cx="19" cy="8" r="2.2" stroke="${P.blue}"/><circle cx="19" cy="16" r="2.2" stroke="${P.yellow}"/>`,
+  fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+  tools: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>',
+  import: '<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 18v2h16v-2"/>',
+  save: '<path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/>',
+  print: '<path d="M7 9V4h10v5"/><rect x="4" y="9" width="16" height="7" rx="1.5"/><path d="M7 14h10v6H7z"/>',
+  logout: '<path d="M10 5H5v14h5M14 8l4 4-4 4M18 12H9"/>',
+  sharpen: '<path d="M12 3l3 7h-6z"/><path d="M5 21l7-11 7 11z"/>',
+  gamma: '<path d="M4 20C8 20 10 4 20 4"/><path d="M4 4v16h16" stroke-opacity=".5"/>',
+  enhance: `<circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 6a6 6 0 0 1 0 12z" fill="currentColor" stroke="none" opacity=".5"/>`,
+  contrast: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/>',
+  bright: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
+  red: '<circle cx="12" cy="12" r="7" fill="#ff453a" fill-opacity=".6"/>', green: '<circle cx="12" cy="12" r="7" fill="#30d158" fill-opacity=".6"/>',
+  blue: '<circle cx="12" cy="12" r="7" fill="#0a84ff" fill-opacity=".6"/>',
+  redfree: '<circle cx="12" cy="12" r="7" fill="#9ae6a8" fill-opacity=".5"/><path d="M8 12c2-3 6-3 8 0"/>',
+  negative: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 20L20 4v16z" fill="currentColor" stroke="none"/>',
+  flip_v: '<path d="M4 12h16M8 8l4-4 4 4M8 16l4 4 4-4"/>', flip_h: '<path d="M12 4v16M8 8l-4 4 4 4M16 8l4 4-4 4"/>',
+  rot_cw: '<path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M19 4v4h-4"/>',
+  length: `<path d="M4 20L20 4" stroke="${P.yellow}"/><path d="M4 16v4h4M20 8V4h-4"/>`,
+  angle: `<path d="M4 20h16M4 20L16 6" /><path d="M10 20a6 6 0 0 0-2-4.5" stroke="${P.yellow}"/>`,
+  pin: `<path d="M12 21s-6-6.2-6-11a6 6 0 0 1 12 0c0 4.8-6 11-6 11z" stroke="${P.red}"/><circle cx="12" cy="10" r="2"/>`,
+  undo: '<path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -6)"/>',
+  original: `<circle cx="12" cy="12" r="8" stroke="${P.retina}"/><path d="M12 8v4l3 2"/>`,
+  auto: '<path d="M4 18L9 6l5 12M6 14h6"/><path d="M15 9h5M17.5 6.5v5"/>',
+  text: '<path d="M5 6h14M12 6v13"/>', histogram: '<path d="M4 20V14M8 20V8M12 20V11M16 20V5M20 20v-9"/>',
+  loupe: '<circle cx="10" cy="10" r="6"/><path d="M15 15l5 5"/>', more: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+  clear: `<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13" stroke="${P.red}"/>`, loop: '<path d="M17 3l3 3-3 3M4 11V9a3 3 0 0 1 3-3h13M7 21l-3-3 3-3M20 13v2a3 3 0 0 1-3 3H4"/>',
+  mark: `<circle cx="9" cy="12" r="4" stroke="${P.yellow}"/><circle cx="17" cy="12" r="2" stroke="${P.blue}"/>`,
+  search: '<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  trash: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/>', caret: '<path d="M7 10l5 5 5-5"/>',
+};
+export const icon = name => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ""}</svg>`;

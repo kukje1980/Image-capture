@@ -39,7 +39,8 @@ a = Analysis(
     ["run_viewer.py"],
     pathex=[SPECPATH],
     datas=[("fundusview/ui/style.qss", "fundusview/ui"),
-           ("fundusview/sample_photos", "fundusview/sample_photos")],   # 질환 샘플: the program's own sample photos
+           ("fundusview/sample_photos", "fundusview/sample_photos"),    # 질환 샘플: the program's own sample photos
+           ("fundusview/web", "fundusview/web")],                       # the screen a web browser gets (share.py)
     hiddenimports=hidden,
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
               "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "matplotlib"],

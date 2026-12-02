@@ -257,11 +257,50 @@ def test_an_answer_that_is_not_the_servers_is_a_share_error(body):
     assert _reply(b'{"rev": 3}') == {"rev": 3}
 
 
-def test_the_share_page_escapes_every_value_it_writes():
-    from fundusview import share_page
+def _html_interpolations(source: str) -> list[str]:
+    """The ``${…}`` of the template strings the web page writes as HTML (``innerHTML =``, ``.write(``)."""
+    import re
 
-    text = Path(share_page.__file__).read_text(encoding="utf-8")
-    assert 'r.fov_deg + "°"' not in text and "esc(String(r.fov_deg))" in text
+    out = []
+    for m in re.finditer(r"(innerHTML\s*\+?=|\.write\()", source):
+        chunk, i = source[m.end():source.find(";\n", m.end())], 0
+        while (i := chunk.find("${", i)) >= 0:
+            depth, j = 1, i + 2
+            while depth:
+                depth += {"{": 1, "}": -1}.get(chunk[j], 0)
+                j += 1
+            out.append(chunk[i + 2:j - 1])
+            i = j
+    return out
+
+
+def _writes_text_unescaped(expr: str) -> bool:
+    """A patient's or a photo's words written into the page's HTML without ``esc(…)`` (a name such as
+    ``<img onerror=…>`` would run as script on every computer that opens the list)."""
+    import re
+
+    while (k := expr.find("esc(")) >= 0:                     # what is escaped
+        depth, j = 1, k + 4
+        while depth:
+            depth += {"(": 1, ")": -1}.get(expr[j], 0)
+            j += 1
+        expr = expr[:k] + expr[j:]
+    expr = re.sub(r"ageOn\([^)]*\)", "", expr)                # a number
+    expr = re.sub(r"\.\w+\s*(===|!==|==|\?\?|\?(?!\.))", "", expr)   # only compared or tested
+    return bool(re.search(r"\.(name|patient_id|note|summary|eyes|date|birth_date|last_exam|message|long|short|"
+                          r"title|text|file_name|device|modality_label|exam_date|exam_time|laterality|info)\b", expr))
+
+
+def test_the_web_page_escapes_every_value_it_writes_as_html():
+    from fundusview import share
+
+    found = []
+    for f in sorted(share.WEB_DIR.glob("*.js")):
+        found += [(f.name, e) for e in _html_interpolations(f.read_text(encoding="utf-8"))]
+    assert len(found) > 20                                   # (the check reads the page's HTML at all)
+    assert [x for x in found if _writes_text_unescaped(x[1])] == []
+    assert _writes_text_unescaped("r.name") and _writes_text_unescaped('p?.note || ""')     # (and would see it)
+    assert not _writes_text_unescaped('esc(r.name || "")') and not _writes_text_unescaped("r.n_images")
 
 
 # -- samples · DICOM --------------------------------------------------------------------------

@@ -24,6 +24,20 @@ MODALITY_LABELS = {
     "glaucoma": "녹내장 분석",   # analysis picture saved from the glaucoma window (glaucoma.py)
 }
 
+# where a value of a photo came from (``meta_json["sources"]``), as the screens name it
+SOURCE_LABELS = {
+    "dicom": "DICOM", "reticam": "RetiCam 데이터", "apollo": "APOLLO 데이터", "apollo-json": "APOLLO 환자 파일", "folder": "폴더 이름",
+    "filename": "파일 이름", "exif": "EXIF", "jpeg-comment": "JPEG 주석", "png-text": "PNG 텍스트",
+    "xmp": "XMP", "profile": "프로필 기본값", "file-time": "파일 시각", "disc-estimate": "시신경 위치로 추정", "fovea-estimate": "황반 위치로 추정",
+    "manual": "직접 입력", "user": "가져올 때 직접 지정",
+}
+
+
+def source_label(src: str | None) -> str:
+    if not src:
+        return ""
+    return SOURCE_LABELS.get(src, src.replace("sidecar", "부속 파일 "))
+
 
 @dataclass
 class PatientAssign:

@@ -1,0 +1,204 @@
+"""A photo's places on the retina — its image circle, optic disc and macula (fovea) — and how they are
+found, marked by hand and kept. Nothing here touches Qt: the viewer window (ui/main_window.py) and
+the web page of the sharing server (webapi.py) both read and write the marks through these functions,
+so a photo looks the same on either.
+
+* The disc and the macula are found together (``imaging.detect_landmarks``) the first time a photo is
+  shown, and found again once when the way of finding them improved (``imaging.LANDMARKS_VERSION``).
+* A place marked by hand (``meta_json["sources"][field] == "manual"``) is never looked for again —
+  until 다시 찾기 (:func:`redetect`) drops it.
+* An eye that was only guessed (``disc-estimate`` / ``fovea-estimate``) is set from the side of the
+  disc the macula is found on.
+"""
+from __future__ import annotations
+
+import json
+from typing import Callable
+
+import numpy as np
+
+from . import imaging, placement
+from .profiles import get_profile
+
+Loader = Callable[[object], "np.ndarray | None"]     # an images row -> its pixels (None: unreadable)
+
+
+def meta_of(row) -> dict:
+    try:
+        meta = json.loads(row["meta_json"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def marks_of(row) -> tuple:
+    """Image circle, optic disc and fovea of a photo (pixels; None where not known)."""
+    circle = (row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"] else None
+    disc = (row["disc_x"], row["disc_y"]) if row["disc_x"] is not None else None
+    fovea = (row["fovea_x"], row["fovea_y"]) if row["fovea_x"] is not None else None
+    return circle, disc, fovea
+
+
+def camera(row, fov: float | None = None, fov_type: str | None = None,
+           projection: str | None = None) -> placement.Camera | None:
+    """How the photo maps to directions on the eye: its stored field of view and projection (or the
+    profile's), or the ones given (사진 맞춤 of the photo on screen)."""
+    if not row["circle_r"]:
+        return None
+    prof = get_profile(row["profile"])
+    return placement.Camera(row["circle_cx"], row["circle_cy"], row["circle_r"],
+                            fov if fov is not None else (row["fov_deg"] or prof.fov_deg),
+                            fov_type or row["fov_type"] or prof.fov_type,
+                            projection or row["projection"] or prof.projection,
+                            prof.viewpoint, prof.radial_c)
+
+
+def by_hand(row, field: str) -> bool:
+    """The disc or the macula was marked by hand (2D right-click or 황반 지정 · 유두 지정)."""
+    return meta_of(row).get("sources", {}).get(field) == "manual"
+
+
+def set_source(db, image_id: int, field: str, source: str | None) -> None:
+    """Where a value of the photo came from (``None``: forget it)."""
+    row = db.get_image(image_id)
+    if row is None:
+        return
+    meta = meta_of(row)
+    sources = meta.setdefault("sources", {})
+    if source:
+        sources[field] = source
+    else:
+        sources.pop(field, None)
+    db.update_image(image_id, meta_json=meta)
+
+
+def set_laterality(db, image_id: int, eye: str | None, source: str) -> None:
+    row = db.get_image(image_id)
+    if row is None:
+        return
+    meta = meta_of(row)
+    meta.setdefault("sources", {})["laterality"] = source
+    db.update_image(image_id, laterality=eye, meta_json=meta)
+
+
+def find_fovea(row, rgb) -> tuple[float, float] | None:
+    """The macula beside the photo's disc as stored (None: no disc, no circle, or not a fundus photo)."""
+    cam = camera(row)
+    if cam is None or row["disc_x"] is None or row["modality"] in ("anterior", "disc", "glaucoma"):
+        return None
+    found = imaging.detect_fovea(rgb, cam, (row["disc_x"], row["disc_y"]), row["laterality"])
+    return None if found is None else (found[0], found[1])
+
+
+def find_marks(db, row, rgb, circle=None) -> tuple:
+    """The disc and the macula of a photo, found together (``imaging.detect_landmarks``: a bright
+    lesion is not taken for the disc): ``(disc, fovea)`` in pixels, None where not found. An eye
+    that was only guessed is set from the side of the disc the macula is on."""
+    prof = get_profile(row["profile"])
+    circle = circle or ((row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"] else None)
+    if circle is None or row["modality"] in ("montage", "anterior"):
+        return None, None
+    cam = placement.Camera(*circle, row["fov_deg"] or prof.fov_deg, row["fov_type"] or prof.fov_type,
+                           row["projection"] or prof.projection, prof.viewpoint, prof.radial_c)
+    src = meta_of(row).get("sources", {}).get("laterality")
+    guessed = row["laterality"] not in ("OD", "OS") or src in ("disc-estimate", "fovea-estimate")
+    disc, found = imaging.detect_landmarks(rgb, cam, None if guessed else row["laterality"],
+                                           search=prof.disc_search)
+    if row["modality"] in ("disc", "glaucoma"):
+        found = None
+    if guessed:
+        if found is not None and found[3] != row["laterality"]:
+            set_laterality(db, row["id"], found[3], "fovea-estimate")
+        elif found is None and row["laterality"] not in ("OD", "OS") and disc is not None:
+            eye = imaging.laterality_from_disc(disc, circle)
+            if eye:
+                set_laterality(db, row["id"], eye, "disc-estimate")
+    return (disc[:2] if disc else None), (found[:2] if found else None)
+
+
+def ensure_fovea(db, row, load: Loader) -> tuple[object, bool]:
+    """When a photo is first shown: its disc and macula found the way of an older version are found
+    again, together (once; marks made by hand stay), and a photo imported before the fovea was
+    looked for gets its fovea. Returns ``(row as it is now, tried)`` — ``tried``: looked at, so the
+    caller need not look again this session."""
+    version = meta_of(row).get("landmarks") or 1
+    try:
+        version = int(version)
+    except (TypeError, ValueError):
+        version = 1
+    hand = by_hand(row, "disc") or by_hand(row, "fovea")
+    if (version < imaging.LANDMARKS_VERSION and not hand and row["circle_r"]
+            and row["modality"] not in ("montage", "anterior")):
+        rgb = load(row)
+        if rgb is None:
+            return row, True
+        disc, fovea = find_marks(db, row, rgb)
+        meta = meta_of(db.get_image(row["id"]))
+        meta["landmarks"] = imaging.LANDMARKS_VERSION
+        marks = {}
+        if disc is not None:                    # (nothing found now: what was found before stays —
+            marks = dict(disc_x=disc[0], disc_y=disc[1],                # a photo never loses its disc
+                         fovea_x=fovea[0] if fovea else None,           # by being looked at)
+                         fovea_y=fovea[1] if fovea else None)
+        db.update_image(row["id"], meta_json=meta, **marks)
+        return db.get_image(row["id"]), True
+    if row["fovea_x"] is not None or row["disc_x"] is None:
+        return row, False
+    rgb = load(row)
+    fovea = find_fovea(row, rgb) if rgb is not None else None
+    if fovea is None:
+        return row, True
+    db.update_image(row["id"], fovea_x=fovea[0], fovea_y=fovea[1])
+    return db.get_image(row["id"]), True
+
+
+def set_disc(db, image_id: int, x: float, y: float, load: Loader, cam: placement.Camera | None = None):
+    """Store a photo's optic disc where it was pointed at (marked by hand). A macula that was looked for
+    beside the old disc is kept only if it still fits the new one; else it is looked for again."""
+    set_source(db, image_id, "disc", "manual")
+    db.update_image(image_id, disc_x=x, disc_y=y)
+    row = db.get_image(image_id)
+    cam = cam or camera(row)
+    if cam is not None and row["fovea_x"] is not None and not by_hand(row, "fovea"):
+        a, b = cam.direction(row["fovea_x"], row["fovea_y"]), cam.direction(x, y)
+        if a is None or b is None or not (12.0 <= placement.angle_between(a, b) <= 32.0):
+            db.update_image(image_id, fovea_x=None, fovea_y=None)
+            row = db.get_image(image_id)
+    if row["fovea_x"] is None:
+        rgb = load(row)
+        fovea = find_fovea(row, rgb) if rgb is not None else None
+        if fovea is not None:
+            db.update_image(image_id, fovea_x=fovea[0], fovea_y=fovea[1])
+            row = db.get_image(image_id)
+    return row
+
+
+def set_fovea(db, image_id: int, x: float, y: float):
+    """Store a photo's macula where it was pointed at (marked by hand)."""
+    set_source(db, image_id, "fovea", "manual")
+    db.update_image(image_id, fovea_x=x, fovea_y=y)
+    return db.get_image(image_id)
+
+
+def redetect(db, image_id: int, load: Loader, *, circle_too: bool = False):
+    """다시 찾기: the marks made by hand are dropped and the disc and the macula found again
+    (``circle_too``: the image circle as well — 다시 분석)."""
+    row = db.get_image(image_id)
+    rgb = load(row) if row is not None else None
+    if rgb is None:
+        return row
+    for field in ("disc", "fovea"):
+        set_source(db, image_id, field, None)
+    row = db.get_image(image_id)
+    if circle_too or not row["circle_r"]:
+        circle = imaging.detect_circle(rgb)
+        db.update_image(image_id, circle_cx=circle[0], circle_cy=circle[1], circle_r=circle[2])
+        row = db.get_image(image_id)
+    circle = (row["circle_cx"], row["circle_cy"], row["circle_r"])
+    disc, fovea = (find_marks(db, row, rgb, circle) if row["modality"] not in ("montage", "anterior")
+                   else (None, None))
+    meta = meta_of(db.get_image(image_id))
+    meta["landmarks"] = imaging.LANDMARKS_VERSION
+    db.update_image(image_id, meta_json=meta, disc_x=disc[0] if disc else None, disc_y=disc[1] if disc else None,
+                    fovea_x=fovea[0] if fovea else None, fovea_y=fovea[1] if fovea else None)
+    return db.get_image(image_id)

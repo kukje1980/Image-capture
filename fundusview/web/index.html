@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>안저 사진 뷰어</title>
+<link rel="stylesheet" href="/web/app.css">
+</head>
+<body>
+<form id="login" hidden>
+  <h1>안저 사진 뷰어</h1>
+  <label for="key">접속 암호</label>
+  <input id="key" type="password" autocomplete="current-password">
+  <button class="primary">들어가기</button>
+  <div id="loginMsg" class="err"></div>
+</form>
+
+<div id="app" hidden>
+  <nav id="cmdbar" aria-label="명령"></nav>
+  <main id="center">
+    <div id="stage">
+      <div id="simple" class="layout"></div>
+      <div id="detail" class="layout" hidden>
+        <div id="detailMain"></div>
+        <aside id="closeups"></aside>
+      </div>
+      <div id="empty" class="empty"></div>
+    </div>
+    <div id="procbar" aria-label="영상 처리"></div>
+    <section id="strip">
+      <div id="books"></div>
+      <div id="rows"></div>
+    </section>
+    <footer id="status">
+      <span id="stPatient"></span>
+      <span id="stInfo" class="dim"></span>
+      <span id="stMsg"></span>
+      <span id="stConn" class="dim"></span>
+    </footer>
+  </main>
+</div>
+
+<!-- 환자 목록 창 (VK-2 OPEN LIST) -->
+<div id="plw" class="sheet" hidden>
+  <div class="sheet-card plw-card">
+    <header class="sheet-head"><b>환자 목록</b><span id="plCount" class="dim"></span><button class="x" data-close>닫기</button></header>
+    <div class="plw-search">
+      <label>환자 ID<input id="fId" autocomplete="off"></label>
+      <label>이름 (초성 가능)<input id="fName" autocomplete="off" placeholder="ㅎㄱㄷ"></label>
+      <label>생년월일<input id="fBirth" autocomplete="off" placeholder="1958 · 0312"></label>
+      <label>검사일<select id="fPeriod"><option value="">전체</option><option value="today">오늘</option><option value="week">최근 7일</option><option value="range">기간</option></select></label>
+      <span id="fRange" hidden><input id="fFrom" type="date"> ~ <input id="fTo" type="date"></span>
+      <button id="fClear">지우기</button>
+    </div>
+    <div id="recent" class="recent" hidden></div>
+    <div class="plw-body">
+      <div class="plw-table"><table id="ptable"><thead></thead><tbody></tbody></table><div id="plEmpty" class="empty-note" hidden></div></div>
+      <div class="plw-exams">
+        <div class="sub-head"><b id="exHead">검사 목록</b></div>
+        <div id="exList"></div>
+      </div>
+    </div>
+    <footer class="sheet-foot">
+      <button id="plImport">사진 가져오기</button>
+      <span class="grow"></span>
+      <button id="plEdit" hidden>정보 수정</button>
+      <button id="plDelete" class="danger" hidden>환자 삭제</button>
+      <button id="plOpen" class="primary">사진 보기</button>
+    </footer>
+  </div>
+</div>
+
+<!-- 사진 가져오기 → 환자 정보 확인 -->
+<div id="imw" class="sheet" hidden>
+  <div class="sheet-card imw-card">
+    <header class="sheet-head"><b>사진 가져오기 — 환자 정보 확인</b><button class="x" data-close>닫기</button></header>
+    <div class="imw-pick">
+      <label class="btn">파일 고르기<input id="imFiles" type="file" multiple accept="image/*,.dcm,.dicom,.tif,.tiff" hidden></label>
+      <label class="btn">폴더 고르기<input id="imDir" type="file" webkitdirectory multiple hidden></label>
+      <span class="dim">또는 이 창(또는 화면)에 사진을 끌어다 놓으세요. 환자 ID를 비우면 미분류로 들어갑니다.</span>
+    </div>
+    <div id="imGroups"></div>
+    <footer class="sheet-foot"><span id="imSummary" class="dim"></span><span class="grow"></span><button id="imGo" class="primary" disabled>가져오기</button></footer>
+  </div>
+</div>
+
+<dialog id="dlgImage">
+  <form method="dialog">
+    <b>환자 지정 / 영상 정보 수정</b>
+    <p class="dim small">파일에서 추출한 값입니다. 환자 ID를 비우면 '미분류'로 남습니다. 기존 환자 ID를 고르면 그 환자의 기록으로 들어갑니다.</p>
+    <div class="form">
+      <label>환자 ID <small data-src="patient_id"></small><input name="patient_id" list="pids" autocomplete="off"></label>
+      <label>이름 <small data-src="name"></small><input name="name"></label>
+      <label>생년월일 <small data-src="birth_date"></small><input name="birth_date" placeholder="YYYY-MM-DD"></label>
+      <label>성별 <small data-src="sex"></small><select name="sex"><option value="">-</option><option value="M">남</option><option value="F">여</option><option value="O">기타</option></select></label>
+      <label>검사일 <small data-src="exam_date"></small><input name="exam_date" placeholder="YYYY-MM-DD"></label>
+      <label>검사 시각 <small data-src="exam_time"></small><input name="exam_time" placeholder="HH:MM:SS"></label>
+      <label>눈 <small data-src="laterality"></small><select name="laterality"><option value="">-</option><option value="OD">OD (우안)</option><option value="OS">OS (좌안)</option><option value="OU">OU (양안)</option></select></label>
+      <label>촬영 종류 <small data-src="modality"></small><select name="modality"></select></label>
+      <label class="wide">메모<input name="note"></label>
+    </div>
+    <p class="dim small" data-file></p>
+    <div class="err" data-err></div>
+    <div class="row"><button value="cancel" formnovalidate>취소</button><button value="ok" class="primary">확인</button></div>
+  </form>
+</dialog>
+<datalist id="pids"></datalist>
+
+<dialog id="dlgPatient">
+  <form method="dialog">
+    <b>환자 정보 수정</b>
+    <div class="form">
+      <label>환자 ID<input name="patient_id" required></label>
+      <label>이름<input name="name"></label>
+      <label>생년월일<input name="birth_date" placeholder="YYYY-MM-DD"></label>
+      <label>성별<select name="sex"><option value="">-</option><option value="M">남</option><option value="F">여</option><option value="O">기타</option></select></label>
+      <label class="wide">메모<input name="note"></label>
+    </div>
+    <div class="err" data-err></div>
+    <div class="row"><button value="cancel" formnovalidate>취소</button><button value="ok" class="primary">확인</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgAsk">
+  <form method="dialog">
+    <b data-title></b>
+    <p class="dim small" data-text></p>
+    <input name="value" data-input>
+    <div class="row"><button value="cancel" formnovalidate>취소</button><button value="ok" class="primary">확인</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgLevels">
+  <form method="dialog">
+    <b>히스토그램 · 레벨</b>
+    <canvas id="histo" width="512" height="160"></canvas>
+    <label>검정 <span id="lvLoOut"></span><input id="lvLo" type="range" min="0" max="254" value="0"></label>
+    <label>흰색 <span id="lvHiOut"></span><input id="lvHi" type="range" min="1" max="255" value="255"></label>
+    <div class="row"><button value="reset" formnovalidate>되돌리기</button><button value="ok" class="primary">닫기</button></div>
+  </form>
+</dialog>
+
+<div id="pop" class="pop" hidden></div>
+<div id="menu" class="menu" hidden></div>
+<div id="drop" class="drop" hidden>여기에 놓으면 사진을 가져옵니다</div>
+
+<script type="module" src="/web/app.js"></script>
+</body>
+</html>
