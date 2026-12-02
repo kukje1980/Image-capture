@@ -1,11 +1,12 @@
-"""녹내장 분석 — disc C/D, the disc in 3D, wide-field RNFL, stereo viewing and progression
+"""녹내장 분석 — the disc's C/D in 2D and 3D, the green filter, stereo viewing and progression
 (``glaucoma.py``, ``disc3d.py``).
 
 Opened with the [Glaucoma] button above the photos (or [녹내장] in the command toolbar). The
-photo on screen goes to **디스크 C/D** (cut around its optic disc), **3D 입체** (the disc as a
-surface to turn — from one photo, or from the parallax of two) and **광각 분석** (its disc and
-fovea, found at import, are already marked); with a second photo picked (Ctrl+click, ②) the two
-go to **스테레오 보기** and **경과 비교**, cut around their discs to the same retinal field so
+photo on screen goes to **디스크 C/D · 3D** (cut around its optic disc: the disc and cup lines fitted
+on the photo, and the same lines on the disc turned as a surface — its shape from one photo, or
+from the parallax of two) and **그린 필터** (the whole photo through the green filter; its disc
+and fovea, found at import, are already marked); with a second photo picked (Ctrl+click, ②) the
+two go to **스테레오 보기** and **경과 비교**, cut around their discs to the same retinal field so
 that different cameras compare. **시간별 비교** (``timeline_tab.py``) takes every photo of that eye:
 side by side in the order of time, or on top of each other.
 What a tab shows can be saved into the patient record as a new photo (the originals stay as they
@@ -27,7 +28,7 @@ from PySide6.QtWidgets import (
     QSlider, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import disc3d, discpair
+from .. import disc3d, discpair, imaging
 from .. import glaucoma as G
 from ..timeline import common_eye
 from . import theme
@@ -557,7 +558,7 @@ class StereoTab(_PairTab):
         return "스테레오 " + ST_NAMES[self.mode]
 
 
-# -- disc: C/D -------------------------------------------------------------------------------------
+# -- disc: C/D and 3D ----------------------------------------------------------------------------------
 # How the ratio is measured, and why (docs/cd_ratio.md has the sources):
 # * the disc's margin is the inner edge of the scleral ring, the cup's is where the surface falls away —
 #   the contour, shown by the small vessels bending, not the colour (the pale part lags behind the cup
@@ -566,27 +567,74 @@ class StereoTab(_PairTab):
 #   disc's size, and the rim tells more than the ratio (ISNT, the narrowest rim: DDLS);
 # * from one photo the cup is an estimate — experts reading the same photo differ by up to 0.2 — so the
 #   outlines start where the photo puts them and every point is then the examiner's to move.
+# One tab (0.13.26, before two: 디스크 C/D and 3D 입체): the lines are fitted on the photo (2D) and the same
+# lines lie on the disc turned as a surface (3D) — one shape, one choice of how it is estimated, one C/D.
 DT_HINT = ("초록 선은 디스크 경계(공막 고리 안쪽)에, 노란 선은 컵 경계(혈관이 꺾이는 곳)에 맞춥니다. 점은 끄는 대로 "
            "움직이고, 가운데 표시(바깥 고리 = 디스크 · 안쪽 점 = 컵)나 선을 끌면 통째로 옮겨집니다.")
+DT_HINT_3D = ("사진을 끌면 돌아갑니다. 초록 · 노란 선은 2D에서 맞춘 바로 그 선입니다. 사진의 색과 밝기는 찍힌 그대로이고"
+              "(정면 = 원래 사진), 깊이는 추정한 상대값입니다 — 100%가 깊은 컵 정도입니다.")
 DT_GRAB = 14.0           # a point is taken from this near (screen px)
 DT_CUP_DOT = 6.0         # … the cup's centre dot, inside the disc's centre ring, from this near
 DT_LINE = 7.0            # … and an outline's line from this near: the whole outline moves
 DT_TURN = 6.0            # a point keeps this many degrees from its neighbours (the line does not cross itself)
-DT_EST_FIELD = 3.5       # the photo's shape is estimated on this field (disc diameters), whatever the tab
-#                          shows — the 3D 입체 tab's 보통, so that both tabs read the same surface
+DT_EST_FIELD = 3.5       # the shape the lines stand on is estimated on this field (disc diameters), whatever
+#                          the tab shows — at 보통 the 3D view turns that very surface
 DT_SPREAD = 0.10         # the ways of estimating further apart than this (vertical C/D): say so
-DT_NOTE = ("자동 맞춤과 등고선은 사진 한 장의 밝기 · 혈관 꺾임으로 추정한 출발점입니다 (실제 깊이를 잰 것이 아님). "
-           "컵은 색이 아니라 윤곽 — 작은 혈관이 꺾이는 곳 — 으로 정합니다: 창백한 곳만 따르면 녹내장에서 컵을 작게 "
+DT_NOTE = ("자동 맞춤과 등고선은 사진의 밝기 · 혈관 꺾임(또는 두 사진의 시차)으로 추정한 출발점입니다 (실제 깊이를 잰 것이 "
+           "아님). 컵은 색이 아니라 윤곽 — 작은 혈관이 꺾이는 곳 — 으로 정합니다: 창백한 곳만 따르면 녹내장에서 컵을 작게 "
            "보기 쉽습니다. 점을 끌어 다듬은 것이 측정값입니다.")
 DT_STATE = {
     "disc": {"auto": "디스크 경계: 사진에서 찾음 (밝기가 꺾이는 곳)", "hand": "디스크 경계: 직접 맞춤",
-             "given": "디스크 경계: 3D 입체 탭에서 가져옴",
              "none": "디스크 경계: 뚜렷하지 않아 찾지 못함 — 초록 점을 직접 맞추세요",
              "default": "디스크 경계: 기본 크기 — 초록 점을 맞추세요"},
-    "cup": {"hand": "컵: 직접 맞춤", "given": "컵: 3D 입체 탭의 컵 경계(등고선)를 가져옴",
+    "cup": {"hand": "컵: 직접 맞춤",
             "none": "컵: 등고선에서 찾지 못함 — 노란 점을 직접 맞추세요",
             "default": "컵: 기본 크기 — 노란 점을 맞추세요"},
 }
+DT_VIEWS = (("2d", "2D 선 맞추기", "사진 위에서 디스크 · 컵 선을 맞추고 C/D를 잽니다"),
+            ("3d", "3D 돌려 보기", "같은 사진 · 같은 선을 입체 표면으로 — 끌어서 돌립니다"))
+# with a second photo of the same eye: the shape from the photo shown, or from the parallax of the two
+DT_SOURCES = (("a", "사진 한 장", "보고 있는 사진 한 장의 밝기 · 혈관으로 모양을 추정"),
+              ("stereo", "2장 스테레오", "같은 날 찍은 두 사진의 시차로 깊이 계산"))
+S3_ONE = "사진 한 장의 밝기로 추정한 모양입니다 (창백한 곳 = 깊은 곳). 실제 깊이를 잰 것이 아닙니다."
+S3_NERVE = ("망막 위의 신경섬유가 유두로 모여 림을 넘어 뒤쪽 다발로 나가는 모습을 그린 설명용 그림입니다. 림이 얇은 "
+            "방향은 가닥이 줄어듭니다. 초록빛 구간은 사진의 결에서 방향을 읽은 곳이고, 나머지는 일반적인 주행 모양입니다 — "
+            "섬유 수나 두께를 잰 것이 아닙니다.")
+S3_SPREAD = 0.10         # two photos' vertical C/D further apart than this: say so
+# one photo: three ways to the shape (disc3d.METHODS)
+S3_METHODS = (("pallor", "밝기", "창백한 곳 = 깊은 곳"),
+              ("vessels", "혈관 꺾임", "혈관이 지나는 모양(꺾임 · 몰림)으로 읽은 컵 경계 — 색은 쓰지 않음"),
+              ("hybrid", "하이브리드", "혈관 모양과 밝기를 함께 읽은 경계, 바닥 모양은 밝기"))
+S3_METHOD_NAMES = {k: name for k, name, _ in S3_METHODS}
+# two photos of one day: the stereo depth alone, or its cup's margin where the vessels bend
+# (disc3d.STEREO_METHODS)
+S3_STEREO_METHODS = (("parallax", "시차", "두 사진의 시차로 계산한 깊이 그대로"),
+                     ("parallax_vessels", "시차 + 혈관 꺾임",
+                      "깊이는 시차, 컵 경계는 혈관이 꺾이는 곳 (꺾임이 없는 쪽은 시차 그대로)"))
+S3_STEREO_NAMES = {k: name for k, name, _ in S3_STEREO_METHODS}
+S3_COMPARE_PX = 420      # 셋 나란히 비교: each of the three views (px)
+S3_GAP = 8               # … and the gap between them
+BEND_USED = (63, 224, 255)       # a bend the margin goes through (the outermost of its vessel)
+BEND_INNER = (255, 92, 200)      # a vessel's other bends (down the wall: onto the floor)
+
+
+def s3_status(method: str, info: dict) -> str:
+    """What the one-photo shape of ``method`` stands on (the shape card's status line)."""
+    if method == "pallor":
+        return S3_ONE
+    b = info.get("bends") or {}
+    k = len(b.get("r", ()))
+    dots = f"꺾임 {k}곳은 점으로 표시" if k else "뚜렷한 꺾임은 찾지 못함"
+    if method == "vessels":
+        if not info.get("cup"):
+            return ("혈관을 충분히 찾지 못했습니다 — 디스크가 작게 찍혔거나 흐린 사진입니다. 그림의 오목한 곳은 자리만 "
+                    "채운 것입니다. [밝기]나 [하이브리드]로 보세요.")
+        return (f"혈관이 지나는 모양으로 읽은 컵 경계입니다 ({dots}) — 전문가가 경계를 표시한 사진으로 맞춘 추정입니다. "
+                "색은 쓰지 않으며 깊이는 정해 둔 모양입니다 — 실제 깊이를 잰 것이 아닙니다.")
+    if not info.get("support"):
+        return "혈관도 창백한 곳도 뚜렷하지 않아 [밝기]와 같은 모양입니다. " + S3_ONE
+    return (f"경계는 혈관이 지나는 모양과 밝기를 함께 읽은 것 ({dots} — 전문가가 경계를 표시한 사진으로 맞춘 추정), "
+            "바닥 모양은 밝기로 추정한 모양입니다. 실제 깊이를 잰 것이 아닙니다.")
 
 
 def _poly_path(pts) -> QPainterPath:
@@ -597,29 +645,62 @@ def _poly_path(pts) -> QPainterPath:
 
 
 class DiscTab(_Tab):
-    """The optic disc of the photo with two outlines to fit: the disc margin and the cup — each a smooth
-    line through ``G.RING`` points that move on their own (wherever they are dragged); the mark in an
-    outline's middle (it follows the outline) or its line moves the whole outline. They start where the
-    photo puts them: the disc's margin where the brightness falls to the retina (``G.find_disc_margin``),
-    the cup on a line of equal depth (등고선) of the shape estimated from the photo (``disc3d``) — drawn
-    over the photo with the places where the vessels bend, which is what the cup is judged by."""
+    """The optic disc of the photo: its margin and its cup fitted on the photo (**2D**), and the same two
+    lines on the disc turned as a surface (**3D**) — one shape, one C/D.
 
-    def __init__(self, photo: Photo | None, parent=None, method: str = "hybrid"):
-        """``method``: how the photo's shape is estimated at first (``disc3d.METHODS``; 설정 → 일반)."""
+    * The two outlines — each a smooth line through ``G.RING`` points that move on their own (wherever they
+      are dragged); the mark in an outline's middle (it follows the outline) or its line moves the whole
+      outline. They start where the photo puts them: the disc's margin where the brightness falls to the
+      retina (``G.find_disc_margin``), the cup on a line of equal depth (등고선) of the shape — drawn over
+      the photo with the places where the vessels bend, which is what the cup is judged by.
+    * The shape (``disc3d.py``): estimated from the photo (밝기 · 혈관 꺾임 · 하이브리드), or — with a second
+      photo of the same eye taken the same day — from the parallax between the two (2장 스테레오). Its lines
+      of equal depth are drawn in both views, and in 3D it is the surface the photo is laid on."""
+    ROCK_YAW, ROCK_PITCH, ROCK_S = 16.0, 6.0, 4.0        # 자동으로 흔들기: degrees each way, seconds a swing
+    LIMIT = 65.0                                         # how far the surface turns (degrees)
+
+    def __init__(self, photo: Photo | None, second: Photo | None = None, parent=None, method: str = "hybrid",
+                 stereo_method: str = "parallax_vessels"):
+        """``second``: another photo of the same eye (the ② photo) — of the same day a stereo pair, of
+        another day a follow-up (each one's C/D side by side). ``method``: how one photo's shape is estimated
+        at first (``disc3d.METHODS``; 설정 → 일반), ``stereo_method``: how the stereo depth is drawn at first
+        (``disc3d.STEREO_METHODS``; 설정 → 일반)."""
         super().__init__(NEED_ONE, parent)
         self.photo = photo
+        self.photos = [photo] if photo is not None else []
+        if photo is not None and second is not None and common_eye((photo, second)) is not None:
+            self.photos.append(second)
+        self.same_eye = len(self.photos) == 2
+        self.follow_up = self.same_eye and len({p.day for p in self.photos if p.day}) == 2
+        self.stereo_ok = self.same_eye and not self.follow_up
+        self.source = "a"                 # a: the photo shown · stereo: the parallax of the two
         self.eye_key = photo.eye if photo is not None and photo.eye in ("OD", "OS") else None
         self.img = self.disc = self.cup = None
-        self._drag = None
+        self._drag = None                 # 2D: the point or outline held · 3D: where the turning started
         self._saving = False
+        self.mode = "2d"
         self.field = "normal"
         self.method = method if method in disc3d.METHODS else "hybrid"
-        self.state = {"disc": "default", "cup": "default"}       # default · auto · hand · given · none (not found)
-        self._tex = None                  # the photo round its disc, as the shape is estimated on
-        self._surfaces: dict = {}         # method → (heights, what is known of them)
+        self.stereo_method = stereo_method if stereo_method in disc3d.STEREO_METHODS else "parallax_vessels"
+        self.state = {"disc": "default", "cup": "default"}       # default · auto · hand · none (not found)
+        self._tex: dict = {}              # field (disc diameters) → the photos round their discs (② laid on ①)
+        self._surfaces: dict = {}         # (field, source, method, flipped) → (heights, what is known of them)
         self._lines = None                # (key, the lines of equal depth drawn)
         self._spread = None               # (key, each method's vertical C/D)
+        self._both = None                 # (key, each photo's vertical C/D)
+        self._fields: dict = {}           # (field, photo) → the direction of the nerve fibres read off it
+        self._fibres: tuple = (None, [], None)             # (what they were made for, the strands, the photo with them)
+        self.yaw, self.pitch = -22.0, 14.0
+        self._phase = 0
+        self._t0 = time.monotonic()
+        self._timer = QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self._tick)
         self.hint.setText(DT_HINT)
+
+        # -- 보기 · 눈 · 범위
+        self.views = _Choice(DT_VIEWS)
+        self.views.changed.connect(self.set_mode)
         self.eyes = _Choice([("", "눈 미상"), ("OD", "OD (우안)"), ("OS", "OS (좌안)")])
         self.eyes.set(self.eye_key or "")
         self.eyes.changed.connect(self.set_eye)
@@ -629,8 +710,10 @@ class DiscTab(_Tab):
         self.fields.setToolTip("화면에 담을 범위 — 유두 지름의 몇 배인지 (맞춘 선은 그대로 따라옵니다)")
         self.warn = _note()
         self.warn.setStyleSheet(f"color:{theme.ORANGE}; font-weight:600")
-        self.side.addWidget(card("눈 · 범위", self.eyes, self.fields,
+        self.side.addWidget(card("보기 · 눈 · 범위", self.views, self.eyes, self.fields,
                                  _note("정립상 기준입니다. 우안은 화면 오른쪽이 비측입니다."), self.warn, lines=False))
+
+        # -- C/D: the lines as fitted (the same in 2D and 3D)
         self.lbl_v = QLabel("–")
         f = QFont(self.lbl_v.font())
         f.setPixelSize(30)
@@ -646,35 +729,120 @@ class DiscTab(_Tab):
                                     "경계에 끌어다 놓으면 길이 방식 · 면적 방식 C/D가 바로 계산됩니다")
         self.b_manual.clicked.connect(self.manual_fit)
         self.side.addWidget(card("C/D — 길이 방식 · 면적 방식", self.lbl_v, self.lbl_ratio, self.b_manual,
-                                 _note("초록 선 = 디스크, 노란 선 = 컵. 점을 끌어 직접 맞추면 값이 바로 바뀝니다.")))
+                                 _note("초록 선 = 디스크, 노란 선 = 컵. 2D에서 점을 끌어 맞추면 값이 바로 바뀌고, 3D에도 "
+                                       "같은 선이 그려집니다.")))
 
+        # -- 3D 보기 (shown in 3D)
+        self.s_depth = _Slider("깊이 과장", 0, 200, 100, 5, lambda v: f"{v:.0f}%")
+        self.s_depth.setToolTip("100%: 가장 깊은 곳이 유두 지름의 0.4배 (깊은 컵 정도, 약 0.7 mm) — 올리면 더 깊게 과장합니다")
+        self.s_depth.changed.connect(lambda _v: self._draw())
+        self.sw_auto = Switch("자동으로 흔들기")
+        self.sw_auto.setChecked(True)
+        self.sw_auto.toggled.connect(lambda _on: self._restart())
+        self.sw_light = Switch("입체 조명")
+        self.sw_light.setChecked(True)
+        self.sw_light.setToolTip("돌려 볼 때 보는 쪽으로 향한 경사면은 조금 밝게, 등진 경사면은 조금 어둡게 — 사진의 색은 그대로.\n"
+                                 "끄면 사진만 입힙니다 (정면에서는 켜도 원래 사진 그대로)")
+        self.sw_lines = Switch("디스크 · 컵 선")
+        self.sw_lines.setChecked(True)
+        self.sw_lines.setToolTip("2D에서 맞춘 초록 · 노란 선을 표면 위에 그립니다")
+        self.sw_ana = Switch("적청 안경")
+        self.sw_ana.setToolTip("적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
+        self.sw_compare = Switch("셋 나란히 비교")
+        self.sw_compare.toggled.connect(lambda _on: self._changed())
+        self.sw_flick = Switch("두 사진 깜빡임")
+        self.sw_flick.setToolTip("같은 표면 위에서 사진 ①과 ②를 번갈아 보여 줍니다")
+        self.sw_flick.setEnabled(self.same_eye)
+        self.sw_flick.setVisible(self.same_eye)
+        self.sw_flick.toggled.connect(lambda _on: self._restart())
+        self.speed = _Slider("깜빡임 속도", 1, 6, 2, 1, lambda v: f"{v:.0f} Hz")
+        for sw in (self.sw_light, self.sw_lines, self.sw_ana):
+            sw.toggled.connect(lambda _on: self._draw())
+        self.b_front = _button("정면", tip="돌리기 전의 사진 그대로")
+        self.b_tilt = _button("비스듬히")
+        self.b_front.clicked.connect(lambda: self.set_view(0.0, 0.0))
+        self.b_tilt.clicked.connect(lambda: self.set_view(-22.0, 14.0))
+        self.card3d = card("3D 보기", self.s_depth, self.sw_auto, self.sw_light, self.sw_lines, self.sw_ana,
+                           self.sw_compare, self.sw_flick, self.speed, _pair_row(self.b_front, self.b_tilt),
+                           lines=False)
+        self.side.addWidget(self.card3d)
+        # the nerve behind the disc: a picture to explain with (off until asked for)
+        self.sw_nerve = Switch("시신경 다발 보기")
+        self.sw_nerve.setToolTip("망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습을 그려 넣습니다 (설명용 그림)")
+        self.sw_rnfl = Switch("망막 위 신경섬유")
+        self.sw_rnfl.setChecked(True)
+        self.sw_read = Switch("사진에서 읽은 방향 따르기")
+        self.sw_read.setChecked(True)
+        self.sw_read.setToolTip("사진에 신경섬유층의 결이 보이는 곳에서는 가닥이 그 방향을 따릅니다 (초록빛 구간)")
+        self.sw_xray = Switch("망막 비쳐 보기")
+        self.sw_xray.setChecked(True)
+        self.sw_xray.setToolTip("망막을 반투명하게 해서 뒤쪽 다발이 비쳐 보이게 합니다")
+        self.sw_pulse = Switch("신호 흐름")
+        self.sw_pulse.setChecked(True)
+        self.s_strands = _Slider("가닥 수", 20, disc3d.FIBRE_MAX, 150, 10, lambda v: f"{v:.0f}")
+        self.lbl_nerve = _note()
+        self.lbl_nerve.setTextFormat(Qt.TextFormat.RichText)
+        self.nerve_note = _note(S3_NERVE)
+        self.nerve_rows = QWidget()                        # (shown with the option)
+        rows = QVBoxLayout(self.nerve_rows)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(6)
+        for w in (self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse, self.s_strands, self.lbl_nerve,
+                  self.nerve_note):
+            rows.addWidget(w)
+        for sw in (self.sw_nerve, self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse):
+            sw.toggled.connect(lambda _on: self._restart())
+        self.s_strands.changed.connect(lambda _v: self._draw())
+        self.card_nerve = card("시신경 다발 (그림)", self.sw_nerve, self.nerve_rows, lines=False)
+        self.side.addWidget(self.card_nerve)
+
+        # -- the shape: how it is estimated, where the outlines start, the lines of equal depth (2D and 3D)
         self.b_auto = _button("자동 맞춤", primary=True,
                               tip="디스크 경계는 밝기가 망막 쪽으로 꺾이는 곳, 컵은 아래 기준 깊이의 등고선 — 그 뒤 점을 끌어 다듬습니다")
         self.b_cup = _button("컵 → 등고선", tip="노란 선만 기준 깊이의 등고선으로 옮깁니다 (초록 선은 그대로)")
         self.b_auto.clicked.connect(lambda: self.auto_fit())
         self.b_cup.clicked.connect(lambda: self.fit_cup())
+        self.sources = self.stereo_methods = None
+        if self.same_eye:
+            self.sources = _Choice(DT_SOURCES)
+            self.sources.changed.connect(self.set_source)
+            self.sources.buttons[1].setEnabled(self.stereo_ok)
+            if self.follow_up:
+                self.sources.buttons[1].setToolTip("두 사진의 날짜가 달라 스테레오가 되지 않습니다 — 경과 비교 탭에서 보세요")
+            self.stereo_methods = _Choice(S3_STEREO_METHODS)
+            self.stereo_methods.set(self.stereo_method)
+            self.stereo_methods.changed.connect(self.set_stereo_method)
+            self.stereo_methods.setToolTip("두 장 스테레오의 깊이 — 시차만, 또는 컵 경계를 혈관 꺾임으로")
         self.methods = _Choice(S3_METHODS)
         self.methods.set(self.method)
         self.methods.changed.connect(self.set_method)
-        self.methods.setToolTip("등고선을 그리는 모양(깊이)을 사진 한 장에서 추정하는 방법 — 3D 입체 탭과 같습니다")
+        self.methods.setToolTip("등고선 · 컵 자동 맞춤 · 3D 표면의 모양(깊이)을 사진 한 장에서 추정하는 방법")
+        self.sw_flip = Switch("깊이 뒤집기")
+        self.sw_flip.setToolTip("컵이 솟아 보이면 켭니다 (어느 사진이 왼쪽에서 찍혔는지는 알 수 없습니다)")
+        self.sw_flip.toggled.connect(lambda _on: self._shape_changed(refit=self.source == "stereo"))
         self.s_level = _Slider("컵 기준 깊이", 10, 80, disc3d.CUP_LEVEL * 100, 5, lambda v: f"{v:.0f}%")
         self.s_level.setToolTip("가장 깊은 곳까지의 깊이 중 이 등고선보다 깊은 곳을 컵으로 봅니다 — 올리면 컵이 작아집니다.\n"
                                 "움직이면 노란 선이 그 등고선으로 옮겨집니다")
         self.s_level.changed.connect(lambda _v: self.fit_cup())
         self.sw_contour = Switch("등고선")
         self.sw_contour.setChecked(True)
-        self.sw_contour.setToolTip("추정한 모양에서 같은 깊이를 잇는 선 (10%마다) — 점선이 컵 기준 깊이")
+        self.sw_contour.setToolTip("추정한 모양에서 같은 깊이를 잇는 선 (10%마다) — 2D에서는 점선이 컵 기준 깊이, "
+                                   "3D에서는 파랑이 들어간 곳 · 주황이 솟은 곳")
         self.sw_bends = Switch("혈관 꺾임 점")
         self.sw_bends.setChecked(True)
         self.sw_bends.setToolTip("혈관이 꺾인 곳 = 컵 경계의 단서 — 하늘색: 혈관마다 가장 바깥 꺾임 (컵 경계), "
-                                 "분홍: 같은 혈관의 안쪽 꺾임")
-        for sw in (self.sw_contour, self.sw_bends):
-            sw.toggled.connect(lambda _on: self.view.update())
+                                 "분홍: 같은 혈관의 안쪽 꺾임 (벽을 내려가 바닥에 닿는 곳)")
+        self.sw_contour.toggled.connect(lambda _on: self._changed())
+        self.sw_bends.toggled.connect(lambda _on: self._changed())
+        self.status = _note()             # what the shape stands on
         self.lbl_auto = QLabel()
         self.lbl_auto.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_auto.setWordWrap(True)
-        self.side.addWidget(card("자동 맞춤 · 등고선", _pair_row(self.b_auto, self.b_cup), self.methods, self.s_level,
-                                 self.sw_contour, self.sw_bends, self.lbl_auto, _note(DT_NOTE)))
+        rows = [_pair_row(self.b_auto, self.b_cup)]
+        rows += [self.sources, self.methods, self.stereo_methods, self.sw_flip] if self.same_eye else [self.methods]
+        rows += [self.s_level, self.sw_contour, self.sw_bends, self.status, self.lbl_auto, _note(DT_NOTE)]
+        self.side.addWidget(card("모양 · 자동 맞춤 · 등고선", *rows, lines=False))
+
         self.lbl_rim = QLabel()
         self.lbl_rim.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_rim.setWordWrap(True)
@@ -686,7 +854,15 @@ class DiscTab(_Tab):
         self.view.pressed.connect(self._press)
         self.view.moved.connect(self._move)
         self.view.released.connect(self._release)
+        if self.stereo_ok:                # a stereo pair: the parallax — unless the two are no pair after all
+            found = self._surface("stereo")
+            if found is not None and found[1].get("reliable", True):
+                self.source = "stereo"
+        if self.sources is not None:
+            self.sources.set(self.source)
+        self._shape_changed(refit=False)
         self.set_field("normal")
+        self.set_mode("2d")
 
     # -- the picture and the outlines ----------------------------------------------------------------
     def _factor(self, field: str | None = None) -> float:
@@ -706,7 +882,7 @@ class DiscTab(_Tab):
         crop, _, _ = G.crop_square(self.photo.rgb, *self.photo.disc, factor * self.photo.disc_px)
         self.img = G.fit(crop, 800)
         side = float(self.img.shape[0])
-        self._lines = self._spread = None
+        self._lines = self._spread = self._both = None
         if old is not None and self.disc is not None:            # the same places in the new picture
             k = (old[0] / old[1]) * (side / factor)
             sh = side / 2.0 - old[1] / 2.0 * k
@@ -718,7 +894,8 @@ class DiscTab(_Tab):
         self.warn.setText("" if self.photo.disc_found else
                           "유두를 찾지 못해 예상 위치를 잘랐습니다 — 2D 사진에서 오른쪽 클릭 → 시신경 유두로 지정")
         self.warn.setVisible(not self.photo.disc_found)
-        self.view.set_rgb(self.img)
+        if self.mode != "3d":
+            self.view.set_rgb(self.img)
         self._changed()
 
     def manual_fit(self) -> None:
@@ -742,13 +919,12 @@ class DiscTab(_Tab):
         self.eyes.set(self.eye_key or "")
         self._changed()
 
-    def set_outlines(self, disc: dict, cup: dict, given: bool = False) -> None:
+    def set_outlines(self, disc: dict, cup: dict) -> None:
         """The disc and cup outlines (any ``glaucoma`` outline: points, a traced line, an ellipse), each
-        taken as its ``G.RING`` points. One handed back as it is keeps what it stands on; ``given``: the
-        other comes from the 3D 입체 tab's surface (not set by hand)."""
-        new = "given" if given else "hand"
-        self.state = {"disc": self.state["disc"] if disc is self.disc else new,
-                      "cup": self.state["cup"] if cup is self.cup else new}
+        taken as its ``G.RING`` points. One handed back as it is keeps what it stands on; another is set
+        by hand."""
+        self.state = {"disc": self.state["disc"] if disc is self.disc else "hand",
+                      "cup": self.state["cup"] if cup is self.cup else "hand"}
         self.disc, self.cup = {"pts": G.ring(disc)}, {"pts": G.ring(cup)}
         self._changed()
 
@@ -763,18 +939,32 @@ class DiscTab(_Tab):
     def metrics(self) -> dict | None:
         return G.cdr_metrics(self.disc, self.cup, self.eye_key or "OD", self.disc_mm()) if self.disc else None
 
-    # -- the shape estimated from the photo: where the outlines start ------------------------------------
-    def _texture(self) -> np.ndarray:
-        if self._tex is None:
-            crop, _, _ = G.crop_square(self.photo.rgb, *self.photo.disc, DT_EST_FIELD * self.photo.disc_px)
-            self._tex = np.ascontiguousarray(
-                G.match_size(crop, np.empty((disc3d.TEX_PX, disc3d.TEX_PX, 3), np.uint8)))
-        return self._tex
+    # -- the shape: where the outlines start, and the surface turned in 3D -----------------------------------
+    def _texs(self, factor: float) -> list:
+        """The photos cut round their discs, ``factor`` disc diameters wide, at ``disc3d.TEX_PX`` — the second
+        (a photo of the same eye) moved onto the first."""
+        if factor not in self._tex:
+            size = np.empty((disc3d.TEX_PX, disc3d.TEX_PX, 3), np.uint8)
+            out = []
+            for ph in self.photos:
+                crop, _, _ = G.crop_square(ph.rgb, *ph.disc, factor * ph.disc_px)
+                out.append(np.ascontiguousarray(G.match_size(crop, size)))
+            if len(out) == 2:
+                out[1] = np.ascontiguousarray(G.shifted(out[1], *G.find_shift(out[0], out[1])))
+            self._tex[factor] = out
+        return self._tex[factor]
 
     def _to_tex(self) -> tuple[float, float]:
-        """``(k, shift)``: a point p of the picture shown lies at ``p · k + shift`` in that texture."""
+        """``(k, shift)``: a point p of the picture shown lies at ``p · k + shift`` in the texture the shape
+        is estimated on (``DT_EST_FIELD``)."""
         side = float(self.img.shape[0])
         k = (self._factor() / side) * (disc3d.TEX_PX / DT_EST_FIELD)
+        return k, (disc3d.TEX_PX - 1) / 2.0 - side / 2.0 * k
+
+    def _to_display(self) -> tuple[float, float]:
+        """``(k, shift)``: … and in the texture the 3D view lays on its surface (the field shown)."""
+        side = float(self.img.shape[0])
+        k = disc3d.TEX_PX / side
         return k, (disc3d.TEX_PX - 1) / 2.0 - side / 2.0 * k
 
     def _on_surface(self, e: dict, n: int) -> dict:
@@ -787,22 +977,57 @@ class DiscTab(_Tab):
         kh = n / disc3d.TEX_PX
         return ((np.asarray(pts, np.float64) + 0.5) / kh - 0.5 - sh) / k
 
-    def _surface(self, method: str | None = None) -> tuple[np.ndarray, dict]:
-        method = method or self.method
-        if method not in self._surfaces:
-            info: dict = {}
-            self._surfaces[method] = (disc3d.height_one_photo(self._texture(), 1.0 / DT_EST_FIELD, method,
-                                                              info=info), info)
-        return self._surfaces[method]
+    def current_method(self, source: str | None = None) -> str:
+        """The way to the shape of ``source`` (the one chosen, if None): the stereo one or one photo's."""
+        return self.stereo_method if (source or self.source) == "stereo" else self.method
 
-    def cup_line(self, method: str | None = None, level: float | None = None) -> np.ndarray | None:
+    def family(self) -> tuple:
+        """The ways to the shape the source chosen has: (key, name, tip) — 시차 · 시차 + 혈관 꺾임 for the
+        stereo depth, 밝기 · 혈관 꺾임 · 하이브리드 for one photo."""
+        return S3_STEREO_METHODS if self.source == "stereo" else S3_METHODS
+
+    def method_name(self) -> str:
+        if self.source == "stereo":
+            return "스테레오 " + S3_STEREO_NAMES[self.stereo_method]
+        return S3_METHOD_NAMES[self.method]
+
+    def _surface(self, source: str | None = None, method: str | None = None,
+                 factor: float = DT_EST_FIELD) -> tuple[np.ndarray, dict] | None:
+        """The shape of ``source`` — ``a`` (the photo shown) · ``b`` (the second photo) · ``stereo`` (the
+        parallax of the two); the one chosen if None — by ``method`` (``disc3d.METHODS`` for one photo,
+        ``disc3d.STEREO_METHODS`` for the stereo depth; the one chosen if None) on ``factor`` disc diameters:
+        ``(heights, what is known of them)``, or None (no such photo or pair)."""
+        source = source or self.source
+        if self.photo is None or (source != "a" and len(self.photos) < 2):
+            return None
+        if source == "stereo" and not self.stereo_ok:
+            return None
+        method = method or self.current_method(source)
+        flip = source == "stereo" and self.sw_flip.isChecked()
+        key = (factor, source, method, flip)
+        if key not in self._surfaces:
+            tex, frac = self._texs(factor), 1.0 / factor
+            if source == "stereo":
+                draw = disc3d.height_stereo_vessels if method == "parallax_vessels" else disc3d.height_from_stereo
+                self._surfaces[key] = draw(tex[0], tex[1], frac, flip=flip)
+            else:
+                info: dict = {}
+                self._surfaces[key] = (disc3d.height_one_photo(tex[source == "b"], frac, method, info=info), info)
+        return self._surfaces[key]
+
+    def cup_line(self, method: str | None = None, level: float | None = None,
+                 source: str | None = None) -> np.ndarray | None:
         """The line of equal depth the cup is read on (등고선), (k, 2) in the picture's pixels: the hollow
-        of the shape estimated by ``method`` (the one chosen) inside the green outline, ``level`` (컵 기준
-        깊이) of the way down (``disc3d.cup_from_surface``) — or None where the photo shows no cup."""
+        of the shape of ``source`` by ``method`` (the ones chosen) inside the green outline, ``level`` (컵
+        기준 깊이) of the way down (``disc3d.cup_from_surface``) — or None where the shape shows no cup (or
+        a stereo depth not to be trusted)."""
         if self.img is None or self.disc is None:
             return None
-        H, info = self._surface(method)
-        if not info.get("cup", True):
+        found = self._surface(source, method)
+        if found is None:
+            return None
+        H, info = found
+        if not info.get("cup", True) or not info.get("reliable", True):
             return None
         level = self.s_level.value() / 100.0 if level is None else level
         found = disc3d.cup_from_surface(H, self._on_surface(self.disc, H.shape[0]), level)
@@ -813,7 +1038,7 @@ class DiscTab(_Tab):
         the line of equal depth inside it. What is not found stays as it is."""
         if self.img is None:
             return
-        found = G.find_disc_margin(self._texture(), 1.0 / DT_EST_FIELD)
+        found = G.find_disc_margin(self._texs(DT_EST_FIELD)[0], 1.0 / DT_EST_FIELD)
         if found is not None:
             k, sh = self._to_tex()
             self.disc = {"pts": (found["pts"] - sh) / k}
@@ -832,65 +1057,192 @@ class DiscTab(_Tab):
             self._changed()
         return line is not None
 
+    def set_source(self, source: str) -> None:
+        """Where the shape comes from: ``a`` (the photo shown) or ``stereo`` (the parallax of the two, a
+        pair of one day) — the cup goes onto its line of equal depth."""
+        if source == "stereo" and not self.stereo_ok:
+            if self.sources is not None:
+                self.sources.set(self.source)
+            self.status.setText(NEED_SAME_EYE if not self.same_eye else
+                                "두 사진의 날짜가 달라 스테레오가 되지 않습니다 — 경과 비교 탭에서 보세요.")
+            return
+        self.source = "stereo" if source == "stereo" else "a"
+        if self.sources is not None:
+            self.sources.set(self.source)
+        self._shape_changed()
+
     def set_method(self, method: str) -> None:
-        """How the shape is estimated (``disc3d.METHODS``): the lines of equal depth are that shape's, and
-        the cup goes onto its line."""
+        """How one photo's shape is estimated (``disc3d.METHODS``: 밝기 · 혈관 꺾임 · 하이브리드): the lines of
+        equal depth are that shape's, and the cup goes onto its line."""
         self.method = method if method in disc3d.METHODS else "hybrid"
         self.methods.set(self.method)
-        self._lines = None
-        if self.img is not None:
-            self.fit_cup()
+        self._shape_changed(refit=self.source != "stereo")
+
+    def set_stereo_method(self, method: str) -> None:
+        """How the stereo depth is drawn (``disc3d.STEREO_METHODS``: 시차 · 시차 + 혈관 꺾임)."""
+        self.stereo_method = method if method in disc3d.STEREO_METHODS else "parallax_vessels"
+        if self.stereo_methods is not None:
+            self.stereo_methods.set(self.stereo_method)
+        self._shape_changed(refit=self.source == "stereo")
+
+    def _shape_changed(self, refit: bool = True) -> None:
+        stereo = self.source == "stereo"
+        self.methods.setVisible(not stereo)
+        if self.stereo_methods is not None:
+            self.stereo_methods.setVisible(stereo)
+        self.sw_flip.setVisible(stereo)
+        self.sw_compare.setText("둘 나란히 비교" if stereo else "셋 나란히 비교")
+        self.sw_compare.setToolTip("시차 · 시차 + 혈관 꺾임을 나란히 — 함께 돌아갑니다" if stereo
+                                   else "밝기 · 혈관 꺾임 · 하이브리드를 나란히 — 함께 돌아갑니다")
+        self._lines = self._spread = self._both = None
+        self.status.setText(self._shape_text())
+        if refit and self.img is not None:
+            self.fit_cup(report=False)
+        self._changed()
+
+    def _shape_text(self) -> str:
+        """What the shape chosen stands on."""
+        found = self._surface()
+        if found is None:
+            return ""
+        info = found[1]
+        if self.source != "stereo":
+            return s3_status(self.method, info)
+        px = info.get("parallax", 0.0)
+        text = f"두 사진의 시차로 계산한 깊이입니다 (최대 시차 {px:.1f} px · 상대값, 길이 아님)."
+        if not info.get("enough", True):
+            return (f"최대 시차 {px:.1f} px — 시차가 부족해 깊이가 믿을 만하지 않습니다. 두 사진 사이를 더 벌려 "
+                    "다시 찍거나 [사진 한 장]으로 보세요.")
+        if not info.get("reliable", True):
+            return ("두 사진이 스테레오 쌍으로 맞지 않아 깊이가 믿을 만하지 않습니다 (유두 둘레가 고르게 나오지 않음). "
+                    "같은 곳을 보게 하고 카메라만 옆으로 조금 옮겨 찍은 두 장이 필요합니다 — [사진 한 장]으로 보세요.")
+        if self.stereo_method == "parallax_vessels":
+            b = info.get("bends") or {}
+            found = f"꺾임 {len(b.get('r', ()))}곳 · 혈관 {b.get('vessels', 0)}개"
+            if info.get("support"):
+                text += (f" 컵 경계는 혈관이 꺾이는 곳입니다 ({found} · 경계의 {info['support']:.0%}, "
+                         "두 사진 모두에서 찾은 꺾임일수록 무겁게) — 꺾임이 없는 쪽은 시차 그대로.")
+            elif info.get("no_hollow"):
+                text += (f" 혈관 꺾임({found})은 찾았지만 시차에서 그 안쪽이 오목하지 않아 쓰지 않았습니다 "
+                         "([시차]와 같은 모양).")
+            else:
+                text += f" 혈관 꺾임을 찾지 못해 ({found}) [시차]와 같은 모양입니다."
+        return text
 
     def _outline_key(self) -> tuple:
-        return self.field, round(self.s_level.value() / 100.0, 3), np.round(self.disc["pts"], 1).tobytes()
+        return (self.source, self.sw_flip.isChecked(), self.field, round(self.s_level.value() / 100.0, 3),
+                np.round(self.disc["pts"], 1).tobytes())
 
     def contours(self) -> list:
         """The lines of equal depth to draw: ``[(level, (k, 2) picture pixels), …]`` — every tenth of the
         way down and the 컵 기준 깊이 — inside the green outline (kept while that is being dragged)."""
         if self.img is None or self.disc is None:
             return []
-        key = (self.method,) + self._outline_key()
+        key = (self.current_method(),) + self._outline_key()
         if self._lines is None or (self._lines[0] != key and self._drag is None):
-            H, info = self._surface()
+            found = self._surface()
             lines = []
-            if info.get("cup", True):
-                levels = sorted(set(disc3d.CONTOUR_LEVELS) | {key[2]})
+            if found is not None and found[1].get("cup", True) and found[1].get("reliable", True):
+                H = found[0]
+                levels = sorted(set(disc3d.CONTOUR_LEVELS) | {key[4]})
                 lines = [(lv, self._off_surface(edge, H.shape[0])) for lv, edge in
                          disc3d.depth_contours(H, self._on_surface(self.disc, H.shape[0]), levels)]
             self._lines = (key, lines)
         return self._lines[1]
 
     def by_method(self) -> dict:
-        """The vertical C/D each way of estimating the shape gives on its own line of equal depth, for the
-        green outline as it is: ``{method: value or None}``. How far they lie apart says how sure the
-        photo is about its cup."""
+        """The vertical C/D each way to the shape of the source chosen (``family``) gives on its own line of
+        equal depth, for the green outline as it is: ``{method: value or None}``. How far they lie apart
+        says how sure the photo is about its cup."""
         if self.img is None or self.disc is None:
             return {}
         key = self._outline_key()
         if self._spread is None or (self._spread[0] != key and self._drag is None):
             out = {}
-            for m in disc3d.METHODS:
+            for m, _, _ in self.family():
                 line = self.cup_line(m)
                 out[m] = G.cdr_metrics(self.disc, {"poly": line})["vertical"] if line is not None else None
             self._spread = (key, out)
         return self._spread[1]
 
-    def bends(self) -> tuple[np.ndarray, np.ndarray]:
+    def both(self) -> dict | None:
+        """With a second photo of the same eye: the vertical C/D on the line of equal depth of each one's own
+        estimate (the way chosen), of the stereo depth, the mean of the two photos and how far they are
+        apart — ``{"a", "b", "stereo", "mean", "spread", "days"}`` (None where there is none); ``days``: of
+        two days, the older and the newer one and the change between them."""
+        if not self.same_eye or self.img is None or self.disc is None:
+            return None
+        key = (self.method, self.stereo_method) + self._outline_key()
+        if self._both is None or (self._both[0] != key and self._drag is None):
+            v = {}
+            for src in ("a", "b", "stereo"):
+                line = self.cup_line(source=src)
+                v[src] = G.cdr_metrics(self.disc, {"poly": line})["vertical"] if line is not None else None
+            ab = [x for x in (v["a"], v["b"]) if x is not None]
+            v["mean"] = sum(ab) / 2 if len(ab) == 2 else None
+            v["spread"] = abs(ab[0] - ab[1]) if len(ab) == 2 else None
+            days = [p.day for p in self.photos]
+            v["days"] = None
+            if days[0] and days[1] and days[0] != days[1]:          # a follow-up: the older photo first
+                old, new = ("a", "b") if days[0] < days[1] else ("b", "a")
+                v["days"] = {"old": old, "new": new, "old_day": min(days), "new_day": max(days),
+                             "change": v[new] - v[old] if len(ab) == 2 else None}
+            self._both = (key, v)
+        return self._both[1]
+
+    def bends(self, method: str | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Where the vessels on the disc bend, (k, 2) in the picture's pixels, and whether each is its
-        vessel's outermost bend (k,) — the top of the cup's wall, the sign the cup's margin is judged by."""
+        vessel's outermost bend (k,) — the top of the cup's wall, the sign the cup's margin is judged by: of
+        the shape chosen (the stereo depth's: found in either photo, the two laid on each other), or — a way
+        that does not use them — of the photo's 하이브리드."""
         none = np.zeros((0, 2)), np.zeros(0, bool)
         if self.img is None:
             return none
-        b = self._surface("hybrid")[1].get("bends")
-        if b is None or not len(b["weight"]):
+        for source, m in ((self.source, method or self.current_method()), ("a", "hybrid")):
+            found = self._surface(source, m)
+            b = found[1].get("bends") if found is not None else None
+            if b is not None and len(b["weight"]):
+                break
+        else:
             return none
         k, sh = self._to_tex()
         return (b["xy"] * disc3d.TEX_PX - sh) / k, b["weight"] >= 0.4 * float(b["weight"].max())
 
-    # -- moving the points -------------------------------------------------------------------------------
+    # -- 2D or 3D ----------------------------------------------------------------------------------------
+    def set_mode(self, mode: str) -> None:
+        """``2d``: the photo with the outlines to fit · ``3d``: the disc turned as a surface, the photo and
+        the same outlines laid on it."""
+        self.mode = "3d" if mode == "3d" else "2d"
+        self.views.set(self.mode)
+        three = self.mode == "3d"
+        self.card3d.setVisible(three)
+        self.card_nerve.setVisible(three)
+        self.hint.setText(DT_HINT_3D if three else DT_HINT)
+        self.view.overlay = self._labels if three else self._overlay
+        self._drag = None
+        self.view.unsetCursor()
+        if not three:
+            self.view.set_rgb(self.img)
+        self._restart()
+
+    def _changed(self) -> None:
+        self._report()
+        if self.mode == "3d":
+            self._draw()
+        else:
+            self.view.update()
+
+    # -- moving the points (2D) · turning the surface (3D) ------------------------------------------------
     def _press(self, x: float, y: float) -> None:
-        """What lies under the cursor: the nearest point; the mark in an outline's middle (the cup's dot
-        first where it lies inside the disc's ring); else an outline's line (the whole outline)."""
+        """2D — what lies under the cursor: the nearest point; the mark in an outline's middle (the cup's
+        dot first where it lies inside the disc's ring); else an outline's line (the whole outline).
+        3D — the surface starts to turn."""
+        if self.mode == "3d":
+            angles = self._angles()
+            self.sw_auto.setChecked(False)
+            self.yaw, self.pitch = angles
+            self._drag = (x, y, self.yaw, self.pitch)
+            return
         if self.disc is None:
             return
         u = 1.0 / self.view.scale()
@@ -942,6 +1294,10 @@ class DiscTab(_Tab):
     def _move(self, x: float, y: float) -> None:
         if not self._drag:
             return
+        if self.mode == "3d":
+            x0, y0, yaw, pitch = self._drag
+            self.set_view(yaw + (x - x0) * 0.3, pitch - (y - y0) * 0.3)
+            return
         g = self._drag
         side = float(self.img.shape[0])
         dx, dy = x - g["at"][0], y - g["at"][1]
@@ -959,21 +1315,33 @@ class DiscTab(_Tab):
     def _release(self) -> None:
         if self._drag is None:
             return
+        three = self.mode == "3d"
         self._drag = None
-        self.view.unsetCursor()
-        self._changed()
+        if not three:
+            self.view.unsetCursor()
+            self._changed()
 
-    def _changed(self) -> None:
-        self._report()
-        self.view.update()
-
-    # -- drawing -----------------------------------------------------------------------------------------
+    # -- drawing (2D) ------------------------------------------------------------------------------------
     def render(self):
+        """The picture shown: the photo with the outlines (2D), or the surface as turned now (3D)."""
+        return self.view.render_rgb() if self.mode == "3d" else self.render_2d()
+
+    def render_2d(self):
+        """The photo with the outlines drawn in, at the picture's own size — whichever view is shown."""
+        if self.img is None:
+            return None
+        img = to_qimage(self.img)
+        out = QImage(img.width(), img.height(), QImage.Format.Format_RGB888)
+        p = QPainter(out)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
         self._saving = True                                      # (sizes in the picture's own pixels)
         try:
-            return super().render()
+            p.drawImage(0, 0, img)
+            self._overlay(p)
         finally:
             self._saving = False
+            p.end()
+        return from_qimage(out)
 
     def _overlay(self, p: QPainter) -> None:
         if self.disc is None:
@@ -1000,7 +1368,7 @@ class DiscTab(_Tab):
             p.drawPath(path)
             p.setPen(QPen(col, 2.2 * u))
             p.drawPath(path)
-        g = self._drag or {}
+        g = self._drag if isinstance(self._drag, dict) else {}
         for key, col in (("cup", CUP_COLOR), ("disc", DISC_COLOR)):
             for i, (x, y) in enumerate(getattr(self, key)["pts"]):
                 if g.get("key") == key and g.get("what") == i:   # the one held: a ring, the photo seen in it
@@ -1036,6 +1404,189 @@ class DiscTab(_Tab):
             p.setPen(QColor("#ffffff"))
             p.drawText(rect, Qt.AlignmentFlag.AlignCenter, names[i])
 
+    # -- the surface (3D) --------------------------------------------------------------------------------
+    def set_view(self, yaw: float, pitch: float) -> None:
+        self.sw_auto.setChecked(False)
+        self.yaw = max(-self.LIMIT, min(self.LIMIT, yaw))
+        self.pitch = max(-self.LIMIT, min(self.LIMIT, pitch))
+        self._draw()
+
+    def _angles(self) -> tuple[float, float]:
+        if not self.sw_auto.isChecked():
+            return self.yaw, self.pitch
+        a = 2 * math.pi * (time.monotonic() - self._t0) / self.ROCK_S
+        return self.ROCK_YAW * math.sin(a), self.pitch * 0.5 + self.ROCK_PITCH * math.cos(a)
+
+    def _flickering(self) -> bool:
+        return self.same_eye and self.sw_flick.isChecked()
+
+    def _pulsing(self) -> bool:
+        return self.sw_nerve.isChecked() and self.sw_pulse.isChecked()
+
+    def comparing(self) -> bool:
+        """나란히 비교 (3D): the ways to the shape of the source chosen side by side — the three one-photo
+        estimates, or the stereo depth with and without the vessels' bends."""
+        return self.mode == "3d" and self.sw_compare.isChecked() and self.photo is not None
+
+    def _restart(self) -> None:
+        self.speed.setVisible(self._flickering())
+        self.nerve_rows.setVisible(self.sw_nerve.isChecked())
+        if (self.mode == "3d" and self.photo is not None and self.isVisible()
+                and (self.sw_auto.isChecked() or self._flickering() or self._pulsing())):
+            self._timer.start()
+        else:
+            self._timer.stop()
+        self._draw()
+
+    def _tick(self) -> None:
+        if not self.isVisible() or self.mode != "3d":
+            self._timer.stop()
+            return
+        if self._flickering():
+            self._phase = int((time.monotonic() - self._t0) * self.speed.value() * 2) & 1
+        self._draw()
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self._restart()
+
+    def hideEvent(self, e) -> None:
+        super().hideEvent(e)
+        self._timer.stop()
+
+    def shown_photo(self) -> int:
+        """Index of the photo laid on the surface now."""
+        return self._phase if self._flickering() else 0
+
+    def depth_px(self) -> float:
+        return self.s_depth.value() / 100.0 * disc3d.DEPTH_DD * disc3d.TEX_PX / self._factor()
+
+    def heights(self) -> np.ndarray | None:
+        """The surface turned in 3D: the shape chosen, on the field shown."""
+        found = self._surface(factor=self._factor())
+        return None if found is None else found[0]
+
+    def temporal(self) -> float:
+        """The direction from the disc to the macula in the picture (radians, y down): to the
+        marked fovea, or by the eye — the macula of a right eye lies to the left of its disc."""
+        ph = self.photos[self.shown_photo()]
+        if ph.fovea is not None and ph.disc is not None:
+            dx, dy = ph.fovea[0] - ph.disc[0], ph.fovea[1] - ph.disc[1]
+            if math.hypot(dx, dy) > ph.disc_px:
+                return math.atan2(dy, dx)
+        return 0.0 if ph.eye == "OS" else math.pi
+
+    def fibres(self) -> tuple[list, np.ndarray, dict] | None:
+        """(the strands, the photo with those over the retina drawn on it, the disc outline) for
+        what is shown now — ``disc3d.fibre_paths`` on the outlines as fitted — or None: the option is off
+        or nothing is shown."""
+        H = self.heights()
+        if H is None or self.disc is None or not self.sw_nerve.isChecked() or self.comparing():
+            return None
+        i = self.shown_photo()
+        k, sh = self._to_display()
+        disc, cup = G.moved(self.disc, k, sh, sh), G.moved(self.cup, k, sh, sh)
+        read = self.sw_read.isChecked()
+        key = (i, self.source, self.current_method(), self.sw_flip.isChecked(), self.field,
+               G.curve(disc).round(2).tobytes(), G.curve(cup).round(2).tobytes(),
+               self.s_strands.value(), self.depth_px(), read, self.sw_rnfl.isChecked())
+        if self._fibres[0] != key:
+            tex = self._texs(self._factor())[i]
+            fk = (self.field, i)
+            if read and fk not in self._fields:
+                self._fields[fk] = disc3d.fibre_field(tex, 1.0 / self._factor())
+            paths = disc3d.fibre_paths(disc, cup, H, self.depth_px(), disc3d.TEX_PX, int(self.s_strands.value()),
+                                       self.temporal(), self._fields[fk] if read else None, tex.sum(axis=2) > 60)
+            drawn = disc3d.fibres_on_texture(tex, paths) if self.sw_rnfl.isChecked() else tex
+            self._fibres = (key, paths, drawn)
+        return self._fibres[1], self._fibres[2], disc
+
+    def _texture3d(self, method: str | None = None) -> np.ndarray:
+        """The photo to lay on the surface, with the disc (green) and cup (yellow) lines on it — the ones
+        fitted, or for ``method`` (나란히 비교) that way's own line of equal depth — and where the vessels
+        bend, and the nerve's strands over the retina when they are shown."""
+        tex = self._texs(self._factor())[self.shown_photo()]
+        nerve = self.fibres()
+        if nerve:
+            tex = nerve[1]
+            if self.sw_pulse.isChecked() and self.sw_rnfl.isChecked():
+                tex = tex.copy()
+                for x, y in disc3d.pulses(nerve[0], time.monotonic() - self._t0)[0]:
+                    cv2.circle(tex, (int(round(x * 8)), int(round(y * 8))), 20, (255, 250, 215), -1, cv2.LINE_AA, shift=3)
+        lines = []
+        if self.sw_lines.isChecked() and self.disc is not None:
+            cup = G.curve(self.cup) if method is None else self.cup_line(method)
+            lines = [(G.curve(self.disc), DISC_COLOR)] + ([(cup, CUP_COLOR)] if cup is not None else [])
+        pts, used = (self.bends(method) if self.sw_bends.isChecked() and not self._flickering()
+                     else (np.zeros((0, 2)), np.zeros(0, bool)))
+        if not lines and not len(pts):
+            return tex
+        tex = tex.copy()
+        k, sh = self._to_display()
+        for line_pts, col in lines:
+            line = [np.round((np.asarray(line_pts) * k + sh) * 8).astype(np.int32)]
+            cv2.polylines(tex, line, True, (20, 20, 20), 4, cv2.LINE_AA, shift=3)      # (seen on a pale cup too)
+            cv2.polylines(tex, line, True, (col.red(), col.green(), col.blue()), 2, cv2.LINE_AA, shift=3)
+        for (x, y), main in zip(np.asarray(pts) * k + sh, used):
+            c = (int(round(x * 8)), int(round(y * 8)))
+            cv2.circle(tex, c, 7 * 8, (20, 20, 20), 3, cv2.LINE_AA, shift=3)
+            cv2.circle(tex, c, 7 * 8, BEND_USED if main else BEND_INNER, 2, cv2.LINE_AA, shift=3)
+        return tex
+
+    def compose(self):
+        """The surface as turned now (3D), or None."""
+        H = self.heights() if self.img is not None else None
+        if H is None:
+            return None
+        yaw, pitch = self._angles()
+        kw = dict(light=1.0 if self.sw_light.isChecked() else 0.0, contours=self.sw_contour.isChecked(),
+                  perspective=disc3d.VIEW_DIST)
+        nerve = self.fibres()
+        if nerve:
+            dots = (disc3d.pulses(nerve[0], time.monotonic() - self._t0, self.sw_rnfl.isChecked())[1]
+                    if self.sw_pulse.isChecked() else None)
+            kw.update(behind=disc3d.fibres_behind(nerve[0], nerve[2], self.depth_px(), disc3d.TEX_PX, dots),
+                      sheet_alpha=0.62 if self.sw_xray.isChecked() else 1.0)
+        draw = disc3d.anaglyph if self.sw_ana.isChecked() else disc3d.render
+        if self.comparing():                             # 나란히: each way to the shape, turned alike
+            views = [draw(self._texture3d(key), self._surface(self.source, key, self._factor())[0], self.depth_px(),
+                          yaw, pitch, out_px=S3_COMPARE_PX, **kw) for key, _, _ in self.family()]
+            gap = np.zeros((S3_COMPARE_PX, S3_GAP, 3), np.uint8)
+            row = [views[0]]
+            for v in views[1:]:
+                row += [gap, v]
+            return np.hstack(row)
+        return draw(self._texture3d(), H, self.depth_px(), yaw, pitch, **kw)
+
+    def _labels(self, p: QPainter) -> None:
+        """나란히 비교: each view's name and vertical C/D over it (the one chosen in orange)."""
+        if not self.comparing():
+            return
+        v = self.by_method()
+        f = QFont()
+        f.setPixelSize(17)
+        f.setBold(True)
+        p.setFont(f)
+        for i, (key, name, _) in enumerate(self.family()):
+            text = f"{name}   C/D {v[key]:.2f}" if v.get(key) is not None else f"{name}   C/D –"
+            rect = QRectF(i * (S3_COMPARE_PX + S3_GAP) + 12, 8, S3_COMPARE_PX - 24, 28)
+            p.setPen(QColor(0, 0, 0, 200))
+            p.drawText(rect.translated(1.5, 1.5), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+            p.setPen(QColor(theme.ORANGE) if key == self.current_method() else QColor("#ffffff"))
+            p.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+
+    def _draw(self) -> None:
+        if self.mode != "3d":
+            return
+        self.view.set_rgb(self.compose())
+        nerve = self.fibres()
+        if nerve:
+            text = f"그려진 가닥 <b>{len(nerve[0])}</b> / {self.s_strands.value():.0f}"
+            if self.sw_read.isChecked() and self.sw_rnfl.isChecked():
+                text += (f"<br>사진에서 방향을 읽은 구간 <b style='color:{theme.GREEN}'>"
+                         f"{disc3d.read_share(nerve[0]) * 100:.0f}%</b>")
+            self.lbl_nerve.setText(text)
+
     # -- the numbers -------------------------------------------------------------------------------------
     def _report(self) -> None:
         m = self.metrics()
@@ -1053,7 +1604,7 @@ class DiscTab(_Tab):
             size = "작은" if mm < G.DISC_SMALL_MM else "큰" if mm > G.DISC_LARGE_MM else "평균 크기"
             text += (f"<br><span style='color:{theme.TEXT2}'>디스크 수직 지름 약 <b>{mm:.1f} mm</b> ({size} 디스크 · "
                      f"24 mm 안구 가정) — 이 크기의 정상 평균 C/D 약 {G.expected_cdr(mm):.2f}</span>")
-        self.lbl_ratio.setText(text)
+        self.lbl_ratio.setText(text + self._both_text())
         self._report_auto()
         narrow = m["narrow"]
         where = f"{narrow['hour']}시 방향" + (f" ({G.RIM_NAMES[narrow['name']]})" if self.eye_key else "")
@@ -1078,552 +1629,33 @@ class DiscTab(_Tab):
     def _report_auto(self) -> None:
         """What the outlines stand on, and each way's vertical C/D on its line of equal depth."""
         level = f"{self.s_level.value():.0f}%"
-        cup = DT_STATE["cup"].get(self.state["cup"]) or f"컵: {S3_METHOD_NAMES[self.method]} 등고선 {level}"
+        cup = DT_STATE["cup"].get(self.state["cup"]) or f"컵: {self.method_name()} 등고선 {level}"
         text = f"{DT_STATE['disc'][self.state['disc']]}<br>{cup}"
         v = self.by_method()
         if v:
-            cells = [(f"{name} {v[k]:.2f}" if v.get(k) is not None else f"{name} –") for k, name, _ in S3_METHODS]
-            cells = [f"<b>{c}</b>" if k == self.method else c for c, (k, _, _) in zip(cells, S3_METHODS)]
-            text += f"<br><br>추정 방식별 수직 C/D (등고선 {level})<br>" + " &nbsp;·&nbsp; ".join(cells)
+            cells = [(f"{name} {v[k]:.2f}" if v.get(k) is not None else f"{name} –") for k, name, _ in self.family()]
+            cells = [f"<b>{c}</b>" if k == self.current_method() else c for c, (k, _, _) in zip(cells, self.family())]
+            title = "깊이 방식별 수직 C/D" if self.source == "stereo" else "추정 방식별 수직 C/D"
+            text += f"<br><br>{title} (등고선 {level})<br>" + " &nbsp;·&nbsp; ".join(cells)
             got = [x for x in v.values() if x is not None]
             if len(got) >= 2 and max(got) - min(got) > DT_SPREAD:
                 text += (f"<br><span style='color:{theme.ORANGE}'>방식에 따라 {max(got) - min(got):.2f} 차이 — 사진만으로는 "
                          "컵 경계가 뚜렷하지 않습니다. 혈관 꺾임을 보고 직접 맞추세요.</span>")
         self.lbl_auto.setText(f"<span style='color:{theme.TEXT2}'>{text}</span>")
 
-    def note(self) -> str:
-        m = self.metrics()
-        return f"녹내장 분석 — 수직 C/D {m['vertical']:.2f}" if m else "녹내장 분석 — C/D"
-
-    def image_ids(self) -> list[int]:
-        return [self.photo.image_id] if self.photo is not None else []
-
-    def eye(self) -> str | None:
-        return self.eye_key
-
-
-# -- 3D ----------------------------------------------------------------------------------------------
-S3_ONE = "사진 한 장의 밝기로 추정한 모양입니다 (창백한 곳 = 깊은 곳). 실제 깊이를 잰 것이 아닙니다."
-S3_HINT = ("사진을 끌면 돌아갑니다. 사진의 색과 밝기는 찍힌 그대로이고(정면 = 원래 사진), 깊이는 추정한 상대값입니다 — "
-           "100%가 깊은 컵 정도입니다.")
-S3_CD = ("입체 표면에서 기준 깊이보다 깊은 곳을 컵(노란 선)으로 본 추정값입니다. 디스크 경계(초록 선)는 "
-         "[디스크 C/D] 탭의 초록 선입니다 — 거기서 맞추면 여기도 따라옵니다.")
-S3_NERVE = ("망막 위의 신경섬유가 유두로 모여 림을 넘어 뒤쪽 다발로 나가는 모습을 그린 설명용 그림입니다. 림이 얇은 "
-            "방향은 가닥이 줄어듭니다. 초록빛 구간은 사진의 결에서 방향을 읽은 곳이고, 나머지는 일반적인 주행 모양입니다 — "
-            "섬유 수나 두께를 잰 것이 아닙니다.")
-S3_SPREAD = 0.10         # two photos' vertical C/D further apart than this: say so
-S3_NO_CUP = "컵이 뚜렷하지 않아 이 표면에서는 C/D를 추정하지 못했습니다 — [디스크 C/D] 탭에서 직접 맞추세요."
-# one photo: three ways to the shape (disc3d.METHODS)
-S3_METHODS = (("pallor", "밝기", "창백한 곳 = 깊은 곳"),
-              ("vessels", "혈관 꺾임", "혈관이 지나는 모양(꺾임 · 몰림)으로 읽은 컵 경계 — 색은 쓰지 않음"),
-              ("hybrid", "하이브리드", "혈관 모양과 밝기를 함께 읽은 경계, 바닥 모양은 밝기"))
-S3_METHOD_NAMES = {k: name for k, name, _ in S3_METHODS}
-# two photos of one day: the stereo depth alone, or its cup's margin where the vessels bend
-# (disc3d.STEREO_METHODS)
-S3_STEREO_METHODS = (("parallax", "시차", "두 사진의 시차로 계산한 깊이 그대로"),
-                     ("parallax_vessels", "시차 + 혈관 꺾임",
-                      "깊이는 시차, 컵 경계는 혈관이 꺾이는 곳 (꺾임이 없는 쪽은 시차 그대로)"))
-S3_STEREO_NAMES = {k: name for k, name, _ in S3_STEREO_METHODS}
-S3_COMPARE_PX = 420      # 셋 나란히 비교: each of the three views (px)
-S3_GAP = 8               # … and the gap between them
-BEND_USED = (63, 224, 255)       # a bend the margin goes through (the outermost of its vessel)
-BEND_INNER = (255, 92, 200)      # a vessel's other bends (down the wall: onto the floor)
-
-
-def s3_status(method: str, info: dict) -> str:
-    """What the one-photo shape of ``method`` stands on (the 3D tab's status line)."""
-    if method == "pallor":
-        return S3_ONE
-    b = info.get("bends") or {}
-    k = len(b.get("r", ()))
-    dots = f"꺾임 {k}곳은 점으로 표시" if k else "뚜렷한 꺾임은 찾지 못함"
-    if method == "vessels":
-        if not info.get("cup"):
-            return ("혈관을 충분히 찾지 못했습니다 — 디스크가 작게 찍혔거나 흐린 사진입니다. 그림의 오목한 곳은 자리만 "
-                    "채운 것입니다. [밝기]나 [하이브리드]로 보세요.")
-        return (f"혈관이 지나는 모양으로 읽은 컵 경계입니다 ({dots}) — 전문가가 경계를 표시한 사진으로 맞춘 추정입니다. "
-                "색은 쓰지 않으며 깊이는 정해 둔 모양입니다 — 실제 깊이를 잰 것이 아닙니다.")
-    if not info.get("support"):
-        return "혈관도 창백한 곳도 뚜렷하지 않아 [밝기]와 같은 모양입니다. " + S3_ONE
-    return (f"경계는 혈관이 지나는 모양과 밝기를 함께 읽은 것 ({dots} — 전문가가 경계를 표시한 사진으로 맞춘 추정), "
-            "바닥 모양은 밝기로 추정한 모양입니다. 실제 깊이를 잰 것이 아닙니다.")
-
-
-class Surface3DTab(_Tab):
-    """The optic disc as a surface to turn (``disc3d.py``): its shape estimated from one photo's
-    brightness, or — with two photos of the same disc — from the parallax between them. The two
-    photos can also be flickered on the surface."""
-    ROCK_YAW, ROCK_PITCH, ROCK_S = 16.0, 6.0, 4.0        # 자동으로 흔들기: degrees each way, seconds a swing
-    LIMIT = 65.0                                         # how far the surface turns (degrees)
-
-    def __init__(self, photo: Photo | None, second: Photo | None = None, parent=None, disc_tab=None,
-                 method: str = "hybrid", stereo_method: str = "parallax_vessels"):
-        """``method``: how one photo's shape is estimated at first (``disc3d.METHODS``, 설정 → 일반);
-        ``stereo_method``: how the stereo depth is drawn at first (``disc3d.STEREO_METHODS``, 설정 → 일반)."""
-        super().__init__(NEED_ONE, parent)
-        self.photos = [p for p in (photo, second) if p is not None]
-        self.disc_tab = disc_tab                         # its green outline is the disc margin here
-        self._cup: dict = {}
-        self.same_eye = len(self.photos) == 2 and common_eye(self.photos) is not None
-        days = {p.day for p in self.photos if p.day}
-        self.follow_up = self.same_eye and len(days) == 2
-        self.stereo_ok = self.same_eye and not self.follow_up
-        self.source = "stereo" if self.stereo_ok else "a"
-        # one photo's estimate: 밝기 · 혈관 꺾임 · 하이브리드 (the last the one a new window opens on)
-        self.method = method if method in disc3d.METHODS else "hybrid"
-        # two photos: 시차 · 시차 + 혈관 꺾임 (the last the one a new window opens on)
-        self.stereo_method = stereo_method if stereo_method in disc3d.STEREO_METHODS else "parallax_vessels"
-        self.field = "normal"
-        self.yaw, self.pitch = -22.0, 14.0
-        self.info: dict = {}
-        self._tex: list = []
-        self._heights: dict = {}
-        self._phase = 0
-        self._t0 = time.monotonic()
-        self._drag = None
-        self._timer = QTimer(self)
-        self._timer.setInterval(50)
-        self._timer.timeout.connect(self._tick)
-        self.hint.setText(S3_HINT)
-
-        self.sources = None
-        self.stereo_methods = None
-        self.sw_flip = Switch("깊이 뒤집기")
-        self.sw_flip.setToolTip("컵이 솟아 보이면 켭니다 (어느 사진이 왼쪽에서 찍혔는지는 알 수 없습니다)")
-        self.sw_flip.toggled.connect(lambda _on: self._shape_changed())
-        self.sw_flick = Switch("두 사진 깜빡임")
-        self.sw_flick.setEnabled(self.same_eye)
-        self.sw_flick.setToolTip("같은 표면 위에서 사진 ①과 ②를 번갈아 보여 줍니다")
-        self.sw_flick.toggled.connect(lambda _on: self._restart())
-        self.speed = _Slider("깜빡임 속도", 1, 6, 2, 1, lambda v: f"{v:.0f} Hz")
-        self.fields = _Choice(DISC_FIELDS)
-        self.fields.set("normal")
-        self.fields.changed.connect(self.set_field)
-        self.fields.setToolTip("화면에 담을 범위 — 유두 지름의 몇 배인지")
-        self.status = _note()
-        self.methods = _Choice(S3_METHODS)
-        self.methods.set(self.method)
-        self.methods.changed.connect(self.set_method)
-        self.methods.setToolTip("사진 한 장으로 모양을 추정하는 방법")
-        self.sw_bends = Switch("꺾임 점")
-        self.sw_bends.setChecked(True)
-        self.sw_bends.setToolTip("혈관이 꺾인 곳 — 하늘색: 컵 경계로 쓴 곳 (혈관마다 가장 바깥), "
-                                 "분홍: 같은 혈관의 안쪽 꺾임 (벽을 내려가 바닥에 닿는 곳)")
-        self.sw_bends.toggled.connect(lambda _on: self._draw())
-        self.sw_compare = Switch("셋 나란히 비교")
-        self.sw_compare.setToolTip("밝기 · 혈관 꺾임 · 하이브리드를 나란히 — 함께 돌아갑니다")
-        self.sw_compare.toggled.connect(lambda _on: self._shape_changed())
-        rows = [self.methods, self.fields, self.sw_bends, self.sw_compare, self.status]
-        if len(self.photos) == 2:
-            self.sources = _Choice([("a", "사진 ①", "사진 ① 한 장으로 추정"), ("b", "사진 ②", "사진 ② 한 장으로 추정"),
-                                    ("stereo", "2장 스테레오", "두 사진의 시차로 깊이 계산")])
-            self.sources.set(self.source)
-            self.sources.changed.connect(self.set_source)
-            self.sources.buttons[2].setEnabled(self.stereo_ok)
-            self.stereo_methods = _Choice(S3_STEREO_METHODS)
-            self.stereo_methods.set(self.stereo_method)
-            self.stereo_methods.changed.connect(self.set_stereo_method)
-            self.stereo_methods.setToolTip("두 장 스테레오의 깊이 — 시차만, 또는 컵 경계를 혈관 꺾임으로")
-            rows = [self.sources, self.methods, self.stereo_methods, self.fields, self.sw_bends, self.sw_compare,
-                    self.sw_flip, self.sw_flick, self.speed, self.status]
-        self.side.addWidget(card("모양 (깊이)", *rows, lines=False))
-
-        self.s_depth = _Slider("깊이 과장", 0, 200, 100, 5, lambda v: f"{v:.0f}%")
-        self.s_depth.setToolTip("100%: 가장 깊은 곳이 유두 지름의 0.4배 (깊은 컵 정도, 약 0.7 mm) — 올리면 더 깊게 과장합니다")
-        self.s_depth.changed.connect(lambda _v: self._draw())
-        self.sw_auto = Switch("자동으로 흔들기")
-        self.sw_auto.setChecked(True)
-        self.sw_auto.toggled.connect(lambda _on: self._restart())
-        self.sw_light = Switch("입체 조명")
-        self.sw_light.setChecked(True)
-        self.sw_light.setToolTip("돌려 볼 때 보는 쪽으로 향한 경사면은 조금 밝게, 등진 경사면은 조금 어둡게 — 사진의 색은 그대로.\n"
-                                 "끄면 사진만 입힙니다 (정면에서는 켜도 원래 사진 그대로)")
-        self.sw_contour = Switch("등고선")
-        self.sw_contour.setToolTip("같은 깊이를 잇는 선 — 파랑은 들어간 곳, 주황은 솟은 곳")
-        self.sw_ana = Switch("적청 안경")
-        self.sw_ana.setToolTip("적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
-        for sw in (self.sw_light, self.sw_contour, self.sw_ana):
-            sw.toggled.connect(lambda _on: self._draw())
-        self.b_front = _button("정면", tip="돌리기 전의 사진 그대로")
-        self.b_tilt = _button("비스듬히")
-        self.b_front.clicked.connect(lambda: self.set_view(0.0, 0.0))
-        self.b_tilt.clicked.connect(lambda: self.set_view(-22.0, 14.0))
-        self.side.addWidget(card("보기", self.s_depth, self.sw_auto, self.sw_light, self.sw_contour, self.sw_ana,
-                                 _pair_row(self.b_front, self.b_tilt)))
-        self.lbl_cd = QLabel("–")
-        f = QFont(self.lbl_cd.font())
-        f.setPixelSize(30)
-        f.setBold(True)
-        self.lbl_cd.setFont(f)
-        self.lbl_cd2 = QLabel()
-        self.lbl_cd2.setTextFormat(Qt.TextFormat.RichText)
-        self.lbl_cd2.setWordWrap(True)
-        self.s_level = _Slider("컵 기준 깊이", 10, 80, disc3d.CUP_LEVEL * 100, 5, lambda v: f"{v:.0f}%")
-        self.s_level.setToolTip("가장 깊은 곳까지의 깊이 중 이만큼보다 깊은 곳을 컵으로 봅니다 — 올리면 컵이 작아집니다")
-        self.s_level.changed.connect(lambda _v: self._draw())
-        self.sw_lines = Switch("디스크 · 컵 선")
-        self.sw_lines.setChecked(True)
-        self.sw_lines.toggled.connect(lambda _on: self._draw())
-        self.b_apply = _button("디스크 C/D 탭에 적용", tip="이 컵 경계를 [디스크 C/D] 탭의 노란 선으로 옮깁니다 — "
-                                                       "거기서 다듬고 림 두께 · ISNT를 봅니다")
-        self.b_apply.clicked.connect(self.apply_to_disc_tab)
-        self.b_apply.setVisible(disc_tab is not None)
-        self.side.addWidget(card("수직 C/D (추정)", self.lbl_cd, self.lbl_cd2, self.s_level, self.sw_lines,
-                                 self.b_apply, _note(S3_CD)))
-        # the nerve behind the disc: a picture to explain with (off until asked for)
-        self._fields: dict = {}
-        self._fibres: tuple = (None, [], None)             # (what they were made for, the strands, the photo with them)
-        self.sw_nerve = Switch("시신경 다발 보기")
-        self.sw_nerve.setToolTip("망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습을 그려 넣습니다 (설명용 그림)")
-        self.sw_rnfl = Switch("망막 위 신경섬유")
-        self.sw_rnfl.setChecked(True)
-        self.sw_read = Switch("사진에서 읽은 방향 따르기")
-        self.sw_read.setChecked(True)
-        self.sw_read.setToolTip("사진에 신경섬유층의 결이 보이는 곳에서는 가닥이 그 방향을 따릅니다 (초록빛 구간)")
-        self.sw_xray = Switch("망막 비쳐 보기")
-        self.sw_xray.setChecked(True)
-        self.sw_xray.setToolTip("망막을 반투명하게 해서 뒤쪽 다발이 비쳐 보이게 합니다")
-        self.sw_pulse = Switch("신호 흐름")
-        self.sw_pulse.setChecked(True)
-        self.s_strands = _Slider("가닥 수", 20, disc3d.FIBRE_MAX, 150, 10, lambda v: f"{v:.0f}")
-        self.lbl_nerve = _note()
-        self.lbl_nerve.setTextFormat(Qt.TextFormat.RichText)
-        self.nerve_note = _note(S3_NERVE)
-        self.nerve_rows = QWidget()                        # (shown with the option)
-        rows = QVBoxLayout(self.nerve_rows)
-        rows.setContentsMargins(0, 0, 0, 0)
-        rows.setSpacing(6)
-        for w in (self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse, self.s_strands, self.lbl_nerve,
-                  self.nerve_note):
-            rows.addWidget(w)
-        for sw in (self.sw_nerve, self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse):
-            sw.toggled.connect(lambda _on: self._restart())
-        self.s_strands.changed.connect(lambda _v: self._draw())
-        self.side.addWidget(card("시신경 다발 (그림)", self.sw_nerve, self.nerve_rows, lines=False))
-        self.side.addStretch(1)
-        self.view.pressed.connect(self._press)
-        self.view.moved.connect(self._move)
-        self.view.released.connect(lambda: setattr(self, "_drag", None))
-        self.view.overlay = self._labels
-        self.set_field("normal")
-        if self.source == "stereo" and not self.info.get("reliable", True):
-            self.set_source("a")                         # not a stereo pair after all: one photo's estimate
-
-    # -- the photos and the shape ----------------------------------------------------------------
-    def _factor(self) -> float:
-        return {k: f for k, _, f in DISC_FIELDS}[self.field]
-
-    def set_field(self, field: str) -> None:
-        """Cut each photo around its disc, ``field`` disc diameters wide; the second is moved
-        onto the first."""
-        self.field = field
-        self.fields.set(field)
-        self._tex, self._heights, self._fields, self._fibres = [], {}, {}, (None, [], None)
-        size = np.empty((disc3d.TEX_PX, disc3d.TEX_PX, 3), np.uint8)
-        for ph in self.photos:
-            crop, _, _ = G.crop_square(ph.rgb, *ph.disc, self._factor() * ph.disc_px)
-            self._tex.append(np.ascontiguousarray(G.match_size(crop, size)))
-        if len(self._tex) == 2:
-            self._tex[1] = G.shifted(self._tex[1], *G.find_shift(self._tex[0], self._tex[1]))
-        self._shape_changed()
-
-    def set_source(self, source: str) -> None:
-        if source == "stereo" and not self.stereo_ok:
-            self.status.setText(NEED_SAME_EYE if not self.same_eye else
-                                "서로 다른 날짜의 사진은 경과 비교에서 확인하세요.")
-            if self.sources is not None:
-                self.sources.set(self.source)
-            return
-        self.source = source
-        if self.sources is not None:
-            self.sources.set(source)
-        self._shape_changed()
-
-    def set_method(self, method: str) -> None:
-        """How one photo's shape is estimated: ``disc3d.METHODS`` (밝기 · 혈관 꺾임 · 하이브리드)."""
-        self.method = method
-        self.methods.set(method)
-        self._shape_changed()
-
-    def set_stereo_method(self, method: str) -> None:
-        """How the stereo depth is drawn: ``disc3d.STEREO_METHODS`` (시차 · 시차 + 혈관 꺾임)."""
-        self.stereo_method = method
-        if self.stereo_methods is not None:
-            self.stereo_methods.set(method)
-        self._shape_changed()
-
-    def current_method(self, source: str | None = None) -> str:
-        """The way to the shape of ``source`` (the one shown, if None): the stereo one or one photo's."""
-        return self.stereo_method if (source or self.source) == "stereo" else self.method
-
-    def family(self) -> tuple:
-        """The ways to the shape the source shown has: (key, name, tip) — 시차 · 시차 + 혈관 꺾임 for
-        the stereo depth, 밝기 · 혈관 꺾임 · 하이브리드 for one photo."""
-        return S3_STEREO_METHODS if self.source == "stereo" else S3_METHODS
-
-    def comparing(self) -> bool:
-        """나란히 비교: the ways to the shape of the source shown side by side — the three one-photo
-        estimates, or the stereo depth with and without the vessels' bends."""
-        return self.sw_compare.isChecked() and bool(self._tex) and (self.source != "stereo" or self.stereo_ok)
-
-    def _surface(self, source: str, method: str | None = None) -> tuple[np.ndarray, dict] | None:
-        """The surface of ``source`` (a · b · stereo) by ``method`` (``disc3d.STEREO_METHODS`` for the
-        stereo depth, ``disc3d.METHODS`` for one photo; the one chosen, if None) — and what is known
-        of it."""
-        if source == "stereo" and not self.stereo_ok:
-            return None
-        if not self._tex or (source != "a" and len(self._tex) < 2):
-            return None
-        method = method or self.current_method(source)
-        key = (source, method, self.sw_flip.isChecked()) if source == "stereo" else (source, method)
-        if key not in self._heights:
-            frac = 1.0 / self._factor()
-            if source == "stereo":
-                draw = disc3d.height_stereo_vessels if method == "parallax_vessels" else disc3d.height_from_stereo
-                self._heights[key] = draw(self._tex[0], self._tex[1], frac, flip=self.sw_flip.isChecked())
-            else:
-                info: dict = {}
-                self._heights[key] = (disc3d.height_one_photo(self._tex[source == "b"], frac, method, info=info),
-                                      info)
-        return self._heights[key]
-
-    def heights(self) -> np.ndarray | None:
-        found = self._surface(self.source)
-        if found is None:
-            return None
-        H, self.info = found
-        return H
-
-    def _shape_changed(self) -> None:
-        stereo = self.source == "stereo"
-        self.sw_flip.setVisible(stereo)
-        self.methods.setVisible(not stereo)
-        if self.stereo_methods is not None:
-            self.stereo_methods.setVisible(stereo)
-        self.sw_compare.setText("둘 나란히 비교" if stereo else "셋 나란히 비교")
-        self.sw_compare.setToolTip("시차 · 시차 + 혈관 꺾임을 나란히 — 함께 돌아갑니다" if stereo
-                                   else "밝기 · 혈관 꺾임 · 하이브리드를 나란히 — 함께 돌아갑니다")
-        self.sw_bends.setVisible(self.sw_compare.isChecked()
-                                 or self.current_method() not in ("pallor", "parallax"))
-        self.heights()
-        if not self._tex:
-            self.status.setText("")
-        elif not stereo:
-            self.status.setText(s3_status(self.method, self.info))
-        else:
-            px = self.info.get("parallax", 0.0)
-            text = f"두 사진의 시차로 계산한 깊이입니다 (최대 시차 {px:.1f} px · 상대값, 길이 아님)."
-            if not self.info.get("enough", True):
-                text = (f"최대 시차 {px:.1f} px — 시차가 부족해 깊이가 믿을 만하지 않습니다. 두 사진 사이를 더 벌려 "
-                        "다시 찍거나 [사진 ①] 한 장 추정으로 보세요.")
-            elif self.follow_up:
-                text = ("두 사진이 서로 다른 날짜입니다 — 그 사이의 변화가 시차로 잡혀 스테레오 깊이는 맞지 않습니다. "
-                        "[사진 ①] · [사진 ②]로 보고, 날짜별 C/D는 아래 경과에 나옵니다.")
-            elif not self.stereo_ok:
-                text = "두 사진이 서로 다른 눈(OD · OS)입니다 — 스테레오 깊이는 같은 눈의 두 장에서만 맞습니다."
-            elif not self.info.get("reliable", True):
-                text = ("두 사진이 스테레오 쌍으로 맞지 않아 깊이가 믿을 만하지 않습니다 (유두 둘레가 고르게 나오지 않음). "
-                        "같은 곳을 보게 하고 카메라만 옆으로 조금 옮겨 찍은 두 장이 필요합니다 — [사진 ①] 한 장 추정으로 보세요.")
-            elif self.stereo_method == "parallax_vessels":
-                b = self.info.get("bends") or {}
-                found = f"꺾임 {len(b.get('r', ()))}곳 · 혈관 {b.get('vessels', 0)}개"
-                if self.info.get("support"):
-                    text += (f" 컵 경계는 혈관이 꺾이는 곳입니다 ({found} · 경계의 {self.info['support']:.0%}, "
-                             "두 사진 모두에서 찾은 꺾임일수록 무겁게) — 꺾임이 없는 쪽은 시차 그대로.")
-                elif self.info.get("no_hollow"):
-                    text += (f" 혈관 꺾임({found})은 찾았지만 시차에서 그 안쪽이 오목하지 않아 쓰지 않았습니다 "
-                             "([시차]와 같은 모양).")
-                else:
-                    text += f" 혈관 꺾임을 찾지 못해 ({found}) [시차]와 같은 모양입니다."
-            self.status.setText(text)
-        self._restart()
-        self._draw()
-
-    # -- the view --------------------------------------------------------------------------------
-    def set_view(self, yaw: float, pitch: float) -> None:
-        self.sw_auto.setChecked(False)
-        self.yaw = max(-self.LIMIT, min(self.LIMIT, yaw))
-        self.pitch = max(-self.LIMIT, min(self.LIMIT, pitch))
-        self._draw()
-
-    def _press(self, x: float, y: float) -> None:
-        angles = self._angles()
-        self.sw_auto.setChecked(False)
-        self.yaw, self.pitch = angles
-        self._drag = (x, y, self.yaw, self.pitch)
-
-    def _move(self, x: float, y: float) -> None:
-        if self._drag is not None:
-            x0, y0, yaw, pitch = self._drag
-            self.set_view(yaw + (x - x0) * 0.3, pitch - (y - y0) * 0.3)
-
-    def _angles(self) -> tuple[float, float]:
-        if not self.sw_auto.isChecked():
-            return self.yaw, self.pitch
-        a = 2 * math.pi * (time.monotonic() - self._t0) / self.ROCK_S
-        return self.ROCK_YAW * math.sin(a), self.pitch * 0.5 + self.ROCK_PITCH * math.cos(a)
-
-    def _flickering(self) -> bool:
-        return self.same_eye and len(self._tex) == 2 and self.sw_flick.isChecked()
-
-    def _pulsing(self) -> bool:
-        return self.sw_nerve.isChecked() and self.sw_pulse.isChecked()
-
-    def _restart(self) -> None:
-        self.speed.setVisible(self._flickering())
-        self.nerve_rows.setVisible(self.sw_nerve.isChecked())
-        if self._tex and self.isVisible() and (self.sw_auto.isChecked() or self._flickering() or self._pulsing()):
-            self._timer.start()
-        else:
-            self._timer.stop()
-        self._draw()
-
-    def _tick(self) -> None:
-        if not self.isVisible():
-            self._timer.stop()
-            return
-        if self._flickering():
-            self._phase = int((time.monotonic() - self._t0) * self.speed.value() * 2) & 1
-        self._draw()
-
-    def showEvent(self, e) -> None:
-        super().showEvent(e)
-        self._restart()
-
-    def hideEvent(self, e) -> None:
-        super().hideEvent(e)
-        self._timer.stop()
-
-    def shown_photo(self) -> int:
-        """Index of the photo drawn on the surface now."""
-        if self._flickering():
-            return self._phase
-        return 1 if self.source == "b" else 0
-
-    def depth_px(self) -> float:
-        return self.s_depth.value() / 100.0 * disc3d.DEPTH_DD * disc3d.TEX_PX / self._factor()
-
-    # -- C/D from the surface --------------------------------------------------------------------
-    def disc_outline(self) -> dict:
-        """The disc margin in texture pixels: the green outline of the 디스크 C/D tab (of the same
-        photo, whatever field that tab shows), or a disc of the expected size in the middle."""
-        c, r = (disc3d.TEX_PX - 1) / 2.0, disc3d.TEX_PX / self._factor() / 2.0
-        t = self.disc_tab
-        if t is not None and t.disc is not None and t.img is not None:
-            side = float(t.img.shape[0])
-            k = r / (side / {k: f for k, _, f in DISC_FIELDS}[t.field] / 2.0)
-            return G.moved(t.disc, k, c - side / 2.0 * k, c - side / 2.0 * k)
-        return {"pts": G.ring({"cx": c, "cy": c, "rx": r * 0.95, "ry": r * 1.05})}
-
-    def cup(self, source: str | None = None, method: str | None = None) -> tuple[dict, dict, np.ndarray] | None:
-        """(disc outline, cup outline, the cup's margin) in texture pixels — the cup as the surface
-        of ``source`` (the one shown, if None; one photo's by ``method``, the one chosen if None) has
-        it (``disc3d.cup_from_surface``) — or None: no surface, no cup seen in the photo, or a stereo
-        depth that is not to be trusted."""
-        source = source or self.source
-        method = method or self.current_method(source)
-        surface = self._surface(source, method)
-        if surface is None or not surface[1].get("cup", True) or not surface[1].get("reliable", True):
-            return None
-        if source == "stereo" and not self.stereo_ok:
-            return None
-        H = surface[0]
-        disc = self.disc_outline()
-        key = (source, method, self.sw_flip.isChecked(), self.field,
-               self.s_level.value(), np.round(G.ring(disc), 2).tobytes())
-        if key not in self._cup:
-            k = H.shape[0] / disc3d.TEX_PX                # (the surface is coarser than the texture)
-            small = G.moved(disc, k, 0.5 * k - 0.5, 0.5 * k - 0.5)
-            found = disc3d.cup_from_surface(H, small, self.s_level.value() / 100.0)
-            if found is not None:
-                cup, edge = found
-                found = (disc, G.moved(cup, 1.0 / k, 0.5 / k - 0.5, 0.5 / k - 0.5), (edge + 0.5) / k - 0.5)
-            if len(self._cup) > 12:                      # (a slider dragged: only the last ones are asked again)
-                self._cup.clear()
-            self._cup[key] = found
-        return self._cup[key]
-
-    def metrics(self, source: str | None = None, method: str | None = None) -> dict | None:
-        """C/D of the cup read off the surface (``G.cdr_metrics``) — of the one shown, or of
-        ``source`` (a · b · stereo) and one photo's ``method`` — or None."""
-        found = self.cup(source, method)
-        return G.cdr_metrics(found[0], found[1], self.eye() or "OD") if found else None
-
-    def by_method(self) -> dict:
-        """The vertical C/D of each way to the shape of the source shown (``family``), ``{method: value
-        or None}`` — the three one-photo estimates, or the stereo depth with and without the bends."""
-        return {k: (m["vertical"] if (m := self.metrics(self.source, k)) else None) for k, _, _ in self.family()}
-
-    def both(self) -> dict | None:
-        """With two photos: vertical C/D of each one's own estimate, of the stereo depth, the mean
-        of the two photos and how far they are apart — ``{"a", "b", "stereo", "mean", "spread"}``
-        (None where there is none)."""
-        if not self.same_eye:
-            return None
-        v = {k: (m["vertical"] if (m := self.metrics(k)) else None) for k in ("a", "b", "stereo")}
-        ab = [x for x in (v["a"], v["b"]) if x is not None]
-        v["mean"] = sum(ab) / 2 if len(ab) == 2 else None
-        v["spread"] = abs(ab[0] - ab[1]) if len(ab) == 2 else None
-        # two days: a follow-up — the older photo first, and the change to the newer one
-        days = [p.day for p in self.photos]
-        v["days"] = None
-        if days[0] and days[1] and days[0] != days[1]:
-            old, new = ("a", "b") if days[0] < days[1] else ("b", "a")
-            v["days"] = {"old": old, "new": new, "old_day": min(days), "new_day": max(days),
-                         "change": v[new] - v[old] if len(ab) == 2 else None}
-        return v
-
-    def apply_to_disc_tab(self) -> None:
-        """The cup found here — its line of equal depth — becomes the yellow outline of the 디스크 C/D tab
-        (its ``G.RING`` points on that line)."""
-        found, t = self.cup(), self.disc_tab
-        if self.source == "b" and not self.same_eye:
-            return
-        if not found or t is None or t.disc is None:
-            return
-        c, r = (disc3d.TEX_PX - 1) / 2.0, disc3d.TEX_PX / self._factor() / 2.0
-        side = float(t.img.shape[0])
-        k = (side / {k: f for k, _, f in DISC_FIELDS}[t.field] / 2.0) / r
-        t.set_outlines(t.disc, G.moved(found[1], k, side / 2.0 - c * k, side / 2.0 - c * k), given=True)
-
-    def _report(self) -> None:
-        m = self.metrics()
-        self.b_apply.setEnabled(m is not None and (self.source != "b" or self.same_eye))
-        if m is None:
-            self.lbl_cd.setText("–")
-            self.lbl_cd2.setText(f"<span style='color:{theme.TEXT2}'>{S3_NO_CUP if self._tex else ''}</span>"
-                                 + self._methods_text() + self._both_text())
-            return
-        v = m["vertical"]
-        band = "0.7 이상" if v >= 0.7 else "0.5~0.7" if v >= 0.5 else "0.5 미만"
-        self.lbl_cd.setText(f"{v:.2f}")
-        self.lbl_cd2.setText(f"<span style='color:{theme.TEXT2}'>{band}</span><br>"
-                             f"수평 C/D <b>{m['horizontal']:.2f}</b> &nbsp;·&nbsp; 면적 C/D <b>{m['area']:.2f}</b>"
-                             + self._methods_text() + self._both_text())
-
-    def _methods_text(self) -> str:
-        """The vertical C/D of each way to the shape side by side (the one shown in bold)."""
-        if not self._tex or (self.source == "stereo" and not self.stereo_ok):
-            return ""
-        v = self.by_method()
-        cells = []
-        for key, name, _ in self.family():
-            text = f"{name} {v[key]:.2f}" if v[key] is not None else f"{name} –"
-            cells.append(f"<b>{text}</b>" if key == self.current_method() else text)
-        title = "깊이 방식별 수직 C/D" if self.source == "stereo" else "추정 방식별 수직 C/D"
-        return f"<br><br>{title}<br>" + " &nbsp;·&nbsp; ".join(cells)
-
     def _both_text(self) -> str:
-        """Two photos: each one's vertical C/D side by side (the one shown in bold)."""
+        """Two photos of the eye: each one's vertical C/D on its own line of equal depth (the one chosen in
+        bold) — of two days, the older then the newer one and the change."""
         v = self.both()
         if not v:
             return ""
+
         def cell(key, name):
             text = f"{name} {v[key]:.2f}" if v[key] is not None else f"{name} –"
             return f"<b>{text}</b>" if key == self.source else text
         if v["days"]:                                     # a follow-up: then → now
             d = v["days"]
-            out = (f"<br><br>경과 (수직 C/D)<br>{cell(d['old'], d['old_day'])} &nbsp;→&nbsp; "
+            out = (f"<br><br>경과 (등고선 추정 수직 C/D)<br>{cell(d['old'], d['old_day'])} &nbsp;→&nbsp; "
                    f"{cell(d['new'], d['new_day'])}")
             if d["change"] is not None:
                 big = abs(d["change"]) > S3_SPREAD
@@ -1632,7 +1664,7 @@ class Surface3DTab(_Tab):
                 out += (f"<br><span style='color:{theme.TEXT2}'>같은 디스크 경계 · 같은 기준 깊이로 두 날짜를 잰 "
                         "값입니다. 밝기 · 초점이 다르면 달라질 수 있어 [경과 비교] 탭의 깜빡임과 함께 보세요.</span>")
             return out
-        out = "<br><br>수직 C/D — " + " &nbsp;·&nbsp; ".join(
+        out = "<br><br>등고선 추정 수직 C/D — " + " &nbsp;·&nbsp; ".join(
             cell(k, n) for k, n in (("a", "사진 ①"), ("b", "사진 ②"), ("stereo", "스테레오")))
         if v["mean"] is not None:
             out += f"<br>두 사진 평균 <b>{v['mean']:.2f}</b> (차이 {v['spread']:.2f})"
@@ -1640,154 +1672,6 @@ class Surface3DTab(_Tab):
                 out += (f"<br><span style='color:{theme.ORANGE}'>두 사진의 값이 많이 다릅니다 — 초점 · 밝기가 "
                         "다르거나 경계가 뚜렷하지 않습니다.</span>")
         return out
-
-    def bends(self, method: str | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """Where the vessels bend on the photo shown (texture pixels, (k, 2)) and whether each is
-        one the margin goes through (k,) — for 혈관 꺾임 · 하이브리드 · 시차 + 혈관 꺾임, else none
-        (the stereo depth's: found in either photo, the two laid on each other)."""
-        method = method or self.current_method()
-        none = np.zeros((0, 2), np.float32), np.zeros(0, bool)
-        if method in ("pallor", "parallax") or self._flickering():
-            return none
-        surface = self._surface(self.source, method)
-        b = surface[1].get("bends") if surface is not None else None
-        if b is None or not len(b["weight"]):
-            return none
-        return b["xy"] * disc3d.TEX_PX, b["weight"] >= 0.4 * float(b["weight"].max())
-
-    # -- the nerve behind the disc ---------------------------------------------------------------
-    def temporal(self) -> float:
-        """The direction from the disc to the macula in the picture (radians, y down): to the
-        marked fovea, or by the eye — the macula of a right eye lies to the left of its disc."""
-        ph = self.photos[self.shown_photo()]
-        if ph.fovea is not None and ph.disc is not None:
-            dx, dy = ph.fovea[0] - ph.disc[0], ph.fovea[1] - ph.disc[1]
-            if math.hypot(dx, dy) > ph.disc_px:
-                return math.atan2(dy, dx)
-        return 0.0 if ph.eye == "OS" else math.pi
-
-    def fibres(self) -> tuple[list, np.ndarray, dict] | None:
-        """(the strands, the photo with those over the retina drawn on it, the disc outline) for
-        what is shown now — ``disc3d.fibre_paths`` — or None: the option is off or nothing is shown."""
-        H = self.heights()
-        if H is None or not self.sw_nerve.isChecked() or self.comparing():       # (나란히 비교: the shapes only)
-            return None
-        i = self.shown_photo()
-        found = self.cup()
-        disc = found[0] if found else self.disc_outline()
-        if found:
-            cup = found[1]
-        else:                                             # (no cup to see: every strand)
-            mid = np.asarray(G.centre(disc))
-            cup = {"poly": mid + (G.curve(disc) - mid) * 0.3}
-        read = self.sw_read.isChecked()
-        key = (i, self.source, self.current_method(), self.sw_flip.isChecked(), self.field, G.curve(disc).round(2).tobytes(), G.curve(cup).round(2).tobytes(),
-               self.s_strands.value(), self.depth_px(), read, self.sw_rnfl.isChecked())
-        if self._fibres[0] != key:
-            tex = self._tex[i]
-            if read and i not in self._fields:
-                self._fields[i] = disc3d.fibre_field(tex, 1.0 / self._factor())
-            paths = disc3d.fibre_paths(disc, cup, H, self.depth_px(), disc3d.TEX_PX, int(self.s_strands.value()),
-                                       self.temporal(), self._fields[i] if read else None, tex.sum(axis=2) > 60)
-            drawn = disc3d.fibres_on_texture(tex, paths) if self.sw_rnfl.isChecked() else tex
-            self._fibres = (key, paths, drawn)
-        return self._fibres[1], self._fibres[2], disc
-
-    def _texture(self, method: str | None = None) -> np.ndarray:
-        """The photo to lay on the surface, with the disc (green) and cup (yellow) lines on it, and
-        where the vessels bend (혈관 꺾임 · 하이브리드) — and the nerve's strands over the retina, when
-        they are shown."""
-        tex = self._tex[self.shown_photo()]
-        nerve = self.fibres()
-        if nerve:
-            tex = nerve[1]
-            if self.sw_pulse.isChecked() and self.sw_rnfl.isChecked():
-                tex = tex.copy()
-                for x, y in disc3d.pulses(nerve[0], time.monotonic() - self._t0)[0]:
-                    cv2.circle(tex, (int(round(x * 8)), int(round(y * 8))), 20, (255, 250, 215), -1, cv2.LINE_AA, shift=3)
-        found = self.cup(method=method) if self.sw_lines.isChecked() else None
-        pts, used = self.bends(method) if self.sw_bends.isChecked() else (np.zeros((0, 2)), np.zeros(0, bool))
-        if not found and not len(pts):
-            return tex
-        tex = tex.copy()
-        lines = ((G.curve(found[0]), DISC_COLOR), (found[2], CUP_COLOR)) if found else ()
-        for line_pts, col in lines:
-            line = [np.round(line_pts * 8).astype(np.int32)]
-            cv2.polylines(tex, line, True, (20, 20, 20), 4, cv2.LINE_AA, shift=3)      # (seen on a pale cup too)
-            cv2.polylines(tex, line, True, (col.red(), col.green(), col.blue()), 2, cv2.LINE_AA, shift=3)
-        for (x, y), main in zip(pts, used):
-            c = (int(round(x * 8)), int(round(y * 8)))
-            cv2.circle(tex, c, 7 * 8, (20, 20, 20), 3, cv2.LINE_AA, shift=3)
-            cv2.circle(tex, c, 7 * 8, BEND_USED if main else BEND_INNER, 2, cv2.LINE_AA, shift=3)
-        return tex
-
-    def compose(self):
-        H = self.heights()
-        if H is None:
-            return None
-        yaw, pitch = self._angles()
-        kw = dict(light=1.0 if self.sw_light.isChecked() else 0.0, contours=self.sw_contour.isChecked(),
-                  perspective=disc3d.VIEW_DIST)
-        nerve = self.fibres()
-        if nerve:
-            dots = (disc3d.pulses(nerve[0], time.monotonic() - self._t0, self.sw_rnfl.isChecked())[1]
-                    if self.sw_pulse.isChecked() else None)
-            kw.update(behind=disc3d.fibres_behind(nerve[0], nerve[2], self.depth_px(), disc3d.TEX_PX, dots),
-                      sheet_alpha=0.62 if self.sw_xray.isChecked() else 1.0)
-        draw = disc3d.anaglyph if self.sw_ana.isChecked() else disc3d.render
-        if self.comparing():                             # 나란히: each way to the shape, turned alike
-            views = [draw(self._texture(key), self._surface(self.source, key)[0], self.depth_px(), yaw, pitch,
-                          out_px=S3_COMPARE_PX, **kw) for key, _, _ in self.family()]
-            gap = np.zeros((S3_COMPARE_PX, S3_GAP, 3), np.uint8)
-            row = [views[0]]
-            for v in views[1:]:
-                row += [gap, v]
-            return np.hstack(row)
-        return draw(self._texture(), H, self.depth_px(), yaw, pitch, **kw)
-
-    def _labels(self, p: QPainter) -> None:
-        """셋 나란히: each view's name and vertical C/D over it (the one chosen in orange)."""
-        if not self.comparing():
-            return
-        v = self.by_method()
-        f = QFont()
-        f.setPixelSize(17)
-        f.setBold(True)
-        p.setFont(f)
-        for i, (key, name, _) in enumerate(self.family()):
-            text = f"{name}   C/D {v[key]:.2f}" if v[key] is not None else f"{name}   C/D –"
-            rect = QRectF(i * (S3_COMPARE_PX + S3_GAP) + 12, 8, S3_COMPARE_PX - 24, 28)
-            p.setPen(QColor(0, 0, 0, 200))
-            p.drawText(rect.translated(1.5, 1.5), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
-            p.setPen(QColor(theme.ORANGE) if key == self.current_method() else QColor("#ffffff"))
-            p.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
-
-    def _draw(self) -> None:
-        self._report()
-        self.view.set_rgb(self.compose())
-        nerve = self.fibres()
-        if nerve:
-            text = f"그려진 가닥 <b>{len(nerve[0])}</b> / {self.s_strands.value():.0f}"
-            if self.sw_read.isChecked() and self.sw_rnfl.isChecked():
-                text += (f"<br>사진에서 방향을 읽은 구간 <b style='color:{theme.GREEN}'>"
-                         f"{disc3d.read_share(nerve[0]) * 100:.0f}%</b>")
-            self.lbl_nerve.setText(text)
-
-    def note(self) -> str:
-        stereo = self.source == "stereo"
-        if self.comparing():
-            v = self.by_method()
-            return ("녹내장 분석 — 유두 3D " + ("(2장 스테레오 · 둘 나란히)" if stereo else "(1장 추정 · 셋 나란히)")
-                    + " · 수직 C/D " + " · ".join(f"{name} {v[k]:.2f}" if v[k] is not None else f"{name} –"
-                                                 for k, name, _ in self.family()))
-        m = self.metrics()
-        if stereo:
-            kind = "(2장 스테레오)" if self.stereo_method == "parallax" else "(2장 스테레오 · 혈관 꺾임)"
-        else:
-            kind = ("(1장 추정)" if self.method == "pallor" else f"(1장 추정 · {S3_METHOD_NAMES[self.method]})")
-        return ("녹내장 분석 — 유두 3D " + kind
-                + (f" · 추정 수직 C/D {m['vertical']:.2f}" if m else "")
-                + self._both_note() + (" · 시신경 다발 그림 표시" if self.sw_nerve.isChecked() else ""))
 
     def _both_note(self) -> str:
         v = self.both()
@@ -1798,27 +1682,49 @@ class Surface3DTab(_Tab):
             return f" ({d['old_day']} {v[d['old']]:.2f} → {d['new_day']} {v[d['new']]:.2f})"
         return f" (두 사진 평균 {v['mean']:.2f})"
 
+    def note(self) -> str:
+        m = self.metrics()
+        if self.mode != "3d":
+            if not m:
+                return "녹내장 분석 — C/D"
+            return f"녹내장 분석 — 수직 C/D {m['vertical']:.2f}" + (" (2장 스테레오)" if self.source == "stereo" else "")
+        stereo = self.source == "stereo"
+        if self.comparing():
+            v = self.by_method()
+            return ("녹내장 분석 — 유두 3D " + ("(2장 스테레오 · 둘 나란히)" if stereo else "(1장 추정 · 셋 나란히)")
+                    + " · 수직 C/D " + " · ".join(f"{name} {v[k]:.2f}" if v.get(k) is not None else f"{name} –"
+                                                 for k, name, _ in self.family()))
+        if stereo:
+            kind = "(2장 스테레오)" if self.stereo_method == "parallax" else "(2장 스테레오 · 혈관 꺾임)"
+        else:
+            kind = ("(1장 추정)" if self.method == "pallor" else f"(1장 추정 · {S3_METHOD_NAMES[self.method]})")
+        return ("녹내장 분석 — 유두 3D " + kind + (f" · 수직 C/D {m['vertical']:.2f}" if m else "")
+                + self._both_note() + (" · 시신경 다발 그림 표시" if self.sw_nerve.isChecked() else ""))
+
     def image_ids(self) -> list[int]:
-        if self.source == "stereo" or self._flickering():
+        if self.photo is None:
+            return []
+        if self.source == "stereo" or (self.mode == "3d" and self._flickering()):
             return [p.image_id for p in self.photos]
-        return [self.photos[self.source == "b"].image_id] if self.photos else []
+        return [self.photo.image_id]
 
     def eye(self) -> str | None:
-        if not self.photos:
-            return None
-        if self.source == "stereo":
-            eyes = {p.eye for p in self.photos}
-            return eyes.pop() if len(eyes) == 1 else None
-        return self.photos[self.source == "b"].eye
+        return self.eye_key
 
 
-# -- wide field ------------------------------------------------------------------------------------
+# -- green filter ----------------------------------------------------------------------------------
 WD_KINDS = ["RNFL 결손", "디스크 출혈", "기타"]
+# 그린 필터 (0.13.26, before: 광각 분석): how the whole photo is shown
+WD_LOOKS = (("green", "그린 필터", "녹색 성분만 — 흑백 (사진 화면의 G 필터와 같음)"),
+            ("redfree", "레드프리", "녹색 성분 + 국소 대비 — 신경섬유층(RNFL)을 강조"),
+            ("color", "컬러", "찍힌 그대로"))
+WD_NAMES = {k: name for k, name, _ in WD_LOOKS}
 
 
 class WideTab(_Tab):
-    """The whole photo, red-free with the nerve fibre layer brought out; findings are marked
-    and named by clock hour, Garway-Heath sector and the visual field they match."""
+    """그린 필터: the whole photo through the green filter — the green channel alone, the picture of the
+    photo screen's G 필터 — or red-free (the nerve fibre layer brought out) or as taken; findings are
+    marked on it and named by clock hour, Garway-Heath sector and the visual field they match."""
 
     def __init__(self, photo: Photo | None, parent=None):
         super().__init__(NEED_ONE, parent)
@@ -1833,12 +1739,16 @@ class WideTab(_Tab):
                 self.fovea = (photo.fovea[0] * k, photo.fovea[1] * k)
         self.marks: list = []
         self.tool = "disc"
-        self.sw_rf = Switch("레드프리 (녹색 채널)")
-        self.sw_rf.setChecked(True)
-        self.sw_rf.toggled.connect(lambda _on: self._enhance())
+        self.look = "green"
+        self.looks = _Choice(WD_LOOKS)
+        self.looks.changed.connect(self.set_look)
         self.s_k = _Slider("RNFL 대비 강화", 0, 3, 1.5, 0.1, lambda v: f"{v:.1f}")
+        self.s_k.setToolTip("녹색 성분의 국소 대비 — 올리면 신경섬유층의 결 · 결손이 더 뚜렷합니다 "
+                            "(0.9 = 사진 화면의 Red-free 단추)")
         self.s_k.changed.connect(lambda _v: self._enhance())
-        self.side.addWidget(card("강조", self.sw_rf, self.s_k))
+        self.side.addWidget(card("필터", self.looks, self.s_k,
+                                 _note("그린 필터는 사진의 녹색 성분만 흑백으로 보여 줍니다 — 혈관 · 출혈 · 신경섬유층이 "
+                                       "컬러보다 뚜렷합니다. 레드프리는 여기에 국소 대비를 더합니다."), lines=False))
         self.tools = _Choice([("mark", "소견 표시"), ("disc", "유두 지정"), ("fovea", "황반 지정")])
         self.tools.changed.connect(self.set_tool)
         self.c_kind = QComboBox()
@@ -1846,10 +1756,10 @@ class WideTab(_Tab):
         self.b_clear = _button("표시 지우기")
         self.b_clear.clicked.connect(self.clear_marks)
         self.side.addWidget(card("사진을 눌러서", self.tools, _pair_row(self.c_kind, self.b_clear)))
+        # (off at first: the photo through the filter, nothing over it)
         self.sw_sec = Switch("디스크 구역 (Garway-Heath)")
         self.sw_vf = Switch("시야검사 24-2 격자")
         for sw in (self.sw_sec, self.sw_vf):
-            sw.setChecked(True)
             sw.toggled.connect(lambda _on: self._changed())
         self.lbl_geo = _note()
         self.side.addWidget(card("겹쳐 보기", self.sw_sec, self.sw_vf, self.lbl_geo))
@@ -1861,6 +1771,13 @@ class WideTab(_Tab):
         self.view.overlay = self._overlay
         self.view.pressed.connect(self.click)
         self.set_tool("disc" if self.disc is None else "fovea" if self.fovea is None else "mark")
+        self.set_look("green")
+
+    def set_look(self, look: str) -> None:
+        """``green`` 그린 필터 · ``redfree`` 레드프리 (with RNFL 대비 강화) · ``color`` 컬러."""
+        self.look = look if look in WD_NAMES else "green"
+        self.looks.set(self.look)
+        self.s_k.setVisible(self.look == "redfree")
         self._enhance()
 
     def set_tool(self, tool: str) -> None:
@@ -1887,10 +1804,20 @@ class WideTab(_Tab):
             return []
         return [dict(G.sector_info(self.disc, self.fovea, (x, y)), kind=kind) for x, y, kind in self.marks]
 
+    def picture(self) -> np.ndarray | None:
+        """The whole photo as the filter chosen shows it."""
+        if self.src is None:
+            return None
+        if self.look == "green":
+            return imaging.adjust(self.src, channel="green")
+        if self.look == "redfree":
+            return G.enhance_wide(self.src, True, self.s_k.value())
+        return self.src
+
     def _enhance(self) -> None:
         if self.src is None:
             return
-        self.view.set_rgb(G.enhance_wide(self.src, self.sw_rf.isChecked(), self.s_k.value()))
+        self.view.set_rgb(self.picture())
         self._changed()
 
     def _changed(self) -> None:
@@ -1949,7 +1876,8 @@ class WideTab(_Tab):
 
     def note(self) -> str:
         n = len(self.findings())
-        return f"녹내장 분석 — 광각 RNFL (소견 {n}곳)" if n else "녹내장 분석 — 광각 RNFL"
+        look = "" if self.look == "green" else f" ({WD_NAMES[self.look]})"
+        return f"녹내장 분석 — 그린 필터{look}" + (f" · 소견 {n}곳" if n else "")
 
     def image_ids(self) -> list[int]:
         return [self.photo.image_id] if self.photo is not None else []
@@ -2041,7 +1969,7 @@ class ExplainTab(_Tab):
         self.lbl_model = _note(G.NOTE_MODEL)
         self.lbl_model.setStyleSheet(f"color:{theme.ORANGE}; font-weight:600")
         self.side.addWidget(card("", self.lbl_model, _note(
-            "이 환자의 사진과 측정은 디스크 C/D · 광각 분석 · 경과 비교 탭에 있습니다."), lines=False))
+            "이 환자의 사진과 측정은 디스크 C/D · 3D · 그린 필터 · 경과 비교 탭에 있습니다."), lines=False))
         self.side.addStretch(1)
         self.set_stage(0)
 
@@ -2059,9 +1987,9 @@ class ExplainTab(_Tab):
 
 
 class GlaucomaDialog(QDialog):
-    """``current`` = the photo on screen (disc, wide field); ``second`` = the ② photo, which with
-    ``current`` makes the pair (stereo, progression). ``save_record(rgb, note, eye, image_ids)``
-    stores the shown picture in the patient record and returns its id."""
+    """``current`` = the photo on screen (disc, green filter); ``second`` = the ② photo, which with
+    ``current`` makes the pair (the disc's stereo depth, stereo viewing, progression).
+    ``save_record(rgb, note, eye, image_ids)`` stores the shown picture in the patient record and returns its id."""
 
     def __init__(self, current: Photo | None, second: Photo | None = None, *, title_line: str = "",
                  file_stem: str = "녹내장", save_record=None, parent=None, series=None, prefer=(),
@@ -2070,9 +1998,9 @@ class GlaucomaDialog(QDialog):
                  sheet=None):
         """``series``: the photos of this eye over time (``timeline.Shot`` — 시간별 비교), ``prefer``:
         those of them the user picked; ``start="timeline"`` · ``"stereo"`` opens on that tab.
-        ``sheet(parent)``: opens the 청구용 한 장 of the two photos (스테레오 보기 → 보험 청구용). ``method``: how the 3D
-        입체 tab estimates one photo's shape at first (``disc3d.METHODS``; 설정 → 일반), ``stereo_method``:
-        how it draws the stereo depth at first (``disc3d.STEREO_METHODS``; 설정 → 일반)."""
+        ``sheet(parent)``: opens the 청구용 한 장 of the two photos (스테레오 보기 → 보험 청구용). ``method``: how the
+        디스크 C/D · 3D tab estimates one photo's shape at first (``disc3d.METHODS``; 설정 → 일반),
+        ``stereo_method``: how it draws the stereo depth at first (``disc3d.STEREO_METHODS``; 설정 → 일반)."""
         super().__init__(parent)
         from .fellow_tab import FellowTab            # (they build on the widgets of this module)
         from .timeline_tab import TimelineTab
@@ -2092,16 +2020,14 @@ class GlaucomaDialog(QDialog):
         self.tabs = QTabWidget()
         self.tabs.setObjectName("views")
         self.tabs.setDocumentMode(True)
-        self.disc = DiscTab(current, method=method)
-        self.surface = Surface3DTab(current, second, disc_tab=self.disc, method=method, stereo_method=stereo_method)
-        self.surface.b_apply.clicked.connect(lambda: self.tabs.setCurrentWidget(self.disc))
+        self.disc = DiscTab(current, second, method=method, stereo_method=stereo_method)   # (2D · 3D)
         self.wide = WideTab(current)
         self.stereo = StereoTab(candidates)
         self.progress = ProgressTab(candidates)
         self.timeline = TimelineTab(series, current.image_id if current is not None else None, prefer)
         self.explain = ExplainTab()
         self.fellow = FellowTab(self.disc, fellow, method=method)      # the other eye (fellow.py)
-        for tab, text in ((self.disc, "디스크 C/D"), (self.surface, "3D 입체"), (self.wide, "광각 분석"),
+        for tab, text in ((self.disc, "디스크 C/D · 3D"), (self.wide, "그린 필터"),
                           (self.stereo, "스테레오 보기"), (self.progress, "경과 비교"), (self.timeline, "시간별 비교"),
                           (self.fellow, "OD · OS 비교"), (self.explain, "환자 설명")):
             self.tabs.addTab(tab, text)
@@ -2117,7 +2043,7 @@ class GlaucomaDialog(QDialog):
             self.stereo.b_sheet.clicked.connect(lambda: sheet(self))
         root.addWidget(self.tabs, 1)
         foot = _note("측정값은 참고용 추정값입니다. 진단은 의사가 사진을 보고 판단하세요. "
-                     "깊이 지도와 3D 입체는 상대값이며 절대 길이가 아닙니다.")
+                     "깊이 지도와 3D는 상대값이며 절대 길이가 아닙니다.")
         foot.setStyleSheet(f"color:{theme.TEXT3}")
         root.addWidget(foot)
         btns = QHBoxLayout()

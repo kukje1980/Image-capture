@@ -460,11 +460,17 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     assert DiscTab(None).metrics() is None
 
 
-def test_wide_tab_starts_from_the_photo_landmarks(app):
+def test_green_filter_tab_shows_the_photo_through_the_filter_and_marks_findings(app):
+    from fundusview import imaging
     from fundusview.ui.glaucoma_dialog import WideTab
 
     ph = _photo(1)
     tab = WideTab(ph)
+    # 그린 필터 (before: 광각 분석): the green channel alone — the photo screen's G 필터 — and nothing over it
+    assert tab.look == "green" and tab.looks.key() == "green" and tab.s_k.isHidden()
+    assert (tab.picture() == imaging.adjust(tab.src, channel="green")).all()
+    assert (tab.picture()[..., 0] == tab.src[..., 1]).all() and (tab.picture()[..., 2] == tab.src[..., 1]).all()
+    assert not tab.sw_sec.isChecked() and not tab.sw_vf.isChecked() and tab.note() == "녹내장 분석 — 그린 필터"
     assert tab.disc == pytest.approx(ph.disc) and tab.fovea == pytest.approx((400, 400))
     assert tab.tool == "mark" and tab.eye() == "OD"                 # nothing to point at first
     dx, dy = tab.disc
@@ -473,10 +479,19 @@ def test_wide_tab_starts_from_the_photo_landmarks(app):
     tab.click(dx - 60, dy)
     f = tab.findings()
     assert [x["hour"] for x in f] == [12, 9] and f[1]["kind"] == "디스크 출혈" and f[1]["sector"] == "이측"
-    assert "12시 방향" in tab.lbl_list.text() and "소견 2곳" in tab.note()
-    grey = tab.render()
-    tab.sw_rf.setChecked(False)
-    assert not (tab.render() == grey).all()
+    assert "12시 방향" in tab.lbl_list.text() and tab.note() == "녹내장 분석 — 그린 필터 · 소견 2곳"
+    plain = tab.render()
+    tab.sw_sec.setChecked(True)                                     # the sectors and the field grid, when asked
+    tab.sw_vf.setChecked(True)
+    assert not (tab.render() == plain).all()
+    # 레드프리: the green channel's local contrast raised — at 0.9 the photo screen's Red-free button
+    tab.looks.buttons[1].click()
+    assert tab.look == "redfree" and not tab.s_k.isHidden() and "레드프리" in tab.note()
+    assert (tab.picture() == G.enhance_wide(tab.src, True, 1.5)).all()
+    tab.s_k.slider.setValue(9)
+    assert (tab.picture() == imaging.rnfl_green(tab.src, 0.9)).all()
+    tab.set_look("color")                                           # … and the photo as taken
+    assert (tab.picture() == tab.src).all() and tab.s_k.isHidden() and "컬러" in tab.note()
     tab.clear_marks()
     assert tab.findings() == []
     # a photo without landmarks: point at the disc, then the fovea
@@ -621,7 +636,7 @@ def test_main_window_flow(app, demo_dir, tmp_path, monkeypatch, import_and_wait)
 
         show(first["id"])
         pair, why = w._build_glaucoma(second["id"])
-        assert why == "" and pair.disc.has_image() and pair.surface.has_image()
+        assert why == "" and pair.disc.has_image() and pair.wide.has_image()
         same_eye = first["laterality"] in ("OD", "OS") and first["laterality"] == second["laterality"]
         assert pair.stereo.has_image() == same_eye and pair.progress.has_image() == same_eye
         assert pair.stereo.image_ids() == ([first["id"], second["id"]] if same_eye else [])
@@ -686,7 +701,7 @@ def test_patient_explanation_tab(tmp_path):
         dlg.show()
         app.processEvents()
         names = [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())]
-        assert names == ["디스크 C/D", "3D 입체", "광각 분석", "스테레오 보기", "경과 비교", "시간별 비교",
+        assert names == ["디스크 C/D · 3D", "그린 필터", "스테레오 보기", "경과 비교", "시간별 비교",
                          "OD · OS 비교", "환자 설명"]
         assert dlg.tabs.currentWidget() is dlg.disc                  # the analysis still comes first
         tab = dlg.explain
@@ -886,6 +901,12 @@ def test_od_os_compare_puts_the_fellow_eye_next_to_and_over_this_one(app):
         dlg.disc.set_field("wide")
         tab.refresh()
         assert tab.other.field == "wide"
+        # 디스크 C/D · 3D left on its 3D view: this tab still shows the photo with its lines
+        flat = tab.compose().copy()
+        dlg.disc.set_mode("3d")
+        tab.refresh()
+        assert (tab.compose() == flat).all() and dlg.disc.render().shape != dlg.disc.render_2d().shape
+        dlg.disc.set_mode("2d")
         # 깜빡임: this eye, then the fellow turned left ↔ right, in the same place
         tab.modes.set("flick")
         tab._mode_changed()

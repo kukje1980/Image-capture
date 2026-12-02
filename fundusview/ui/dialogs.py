@@ -48,14 +48,14 @@ OPEN_BOOKS = (("latest", "최신 검사 — 가장 최근 검사일(오늘 찍�
 
 
 
-# 설정 → 일반 → 3D 입체 한 장 추정 (Settings.disc3d_method): 녹내장 분석 → 3D 입체 opens on this one
-# (and 디스크 C/D draws its lines of equal depth by it)
+# 설정 → 일반 → 유두 모양 한 장 추정 (Settings.disc3d_method): 녹내장 분석 → 디스크 C/D · 3D opens on this one
+# (its lines of equal depth, the cup put on one of them, and the surface turned in 3D)
 DISC3D_METHODS = (("hybrid", "하이브리드 — 경계는 혈관 꺾임, 혈관이 없는 쪽과 바닥 모양은 밝기"),
                   ("vessels", "혈관 꺾임 — 혈관이 꺾이는 곳 = 컵 경계 (색은 쓰지 않음)"),
                   ("pallor", "밝기 — 창백한 곳 = 깊은 곳"))
 
 
-# 설정 → 일반 → 3D 입체 두 장 스테레오 (Settings.disc3d_stereo_method): … and the stereo depth on this one
+# 설정 → 일반 → 유두 모양 두 장 스테레오 (Settings.disc3d_stereo_method): … and the stereo depth on this one
 DISC3D_STEREO_METHODS = (("parallax_vessels", "시차 + 혈관 꺾임 — 깊이는 시차, 컵 경계는 혈관이 꺾이는 곳"),
                          ("parallax", "시차 — 두 사진의 시차로 계산한 깊이 그대로"))
 
@@ -341,16 +341,16 @@ class SettingsDialog(QDialog):
                                   "전체: 모든 검사일의 사진을 한 목록에. 위의 큰 화면에는 어느 쪽이든 최신 OD | OS가 나옵니다.")
         f2.addRow("환자를 열면 사진 목록은", self.open_book)
         self.disc3d_method = _combo(DISC3D_METHODS, settings.disc3d_method)
-        self.disc3d_method.setToolTip("녹내장 분석 → 3D 입체에서 사진 한 장의 모양을 처음에 이 방법으로 추정합니다\n"
-                                      "(하이브리드가 처음 설정) — 디스크 C/D 탭의 등고선과 컵 자동 맞춤도 처음에 이 방법입니다.\n"
+        self.disc3d_method.setToolTip("녹내장 분석 → 디스크 C/D · 3D에서 사진 한 장의 모양을 처음에 이 방법으로 추정합니다\n"
+                                      "(하이브리드가 처음 설정) — 등고선 · 컵 자동 맞춤 · 3D로 돌려 보는 표면이 이 모양입니다.\n"
                                       "창에서는 언제나 밝기 · 혈관 꺾임 · 하이브리드를 바꿔 볼 수 있고, [셋 나란히 비교]로 함께\n"
                                       "볼 수 있습니다. 두 장 스테레오에는 쓰이지 않습니다.")
-        f2.addRow("3D 입체 한 장 추정", self.disc3d_method)
+        f2.addRow("유두 모양 한 장 추정", self.disc3d_method)
         self.disc3d_stereo_method = _combo(DISC3D_STEREO_METHODS, settings.disc3d_stereo_method)
-        self.disc3d_stereo_method.setToolTip("녹내장 분석 → 3D 입체의 2장 스테레오(같은 날 같은 눈의 두 장)를 처음에 이 방법으로\n"
+        self.disc3d_stereo_method.setToolTip("녹내장 분석 → 디스크 C/D · 3D의 2장 스테레오(같은 날 같은 눈의 두 장)를 처음에 이 방법으로\n"
                                              "그립니다 (시차 + 혈관 꺾임이 처음 설정). 창에서는 언제나 시차 · 시차 + 혈관 꺾임을\n"
                                              "바꿔 볼 수 있고, [둘 나란히 비교]로 함께 볼 수 있습니다.")
-        f2.addRow("3D 입체 두 장 스테레오", self.disc3d_stereo_method)
+        f2.addRow("유두 모양 두 장 스테레오", self.disc3d_stereo_method)
         # what is written on the photos of the photo list (also 보기 → 사진 목록 표시)
         self.thumb_date = QCheckBox("날짜")
         self.thumb_date.setChecked(bool(settings.thumb_date))

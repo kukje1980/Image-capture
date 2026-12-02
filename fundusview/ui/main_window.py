@@ -3453,7 +3453,7 @@ class MainWindow(QMainWindow):
         menu.addAction("환자 지정/정보 수정…", lambda: (self._show_image(iid), self._edit_image()))
         cur = self.current["id"] if self.current else None
         # 분석 ▸ (0.13.22: one sub-menu, as the 분석 menu). 녹내장 분석 is always there — one photo is enough
-        # (디스크 C/D · 3D 입체 · 광각 분석); with a ② photo or another photo of the same eye picked, 스테레오 ·
+        # (디스크 C/D · 3D · 그린 필터); with a ② photo or another photo of the same eye picked, 스테레오 ·
         # 경과 are in the same window
         sub = menu.addMenu("분석 (녹내장 · 시간별 · 변화 지도)")
         sub.setToolTipsVisible(True)

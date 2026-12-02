@@ -12,7 +12,7 @@ from fundusview import timeline as T
 from fundusview.config import Settings
 from fundusview.db import Database
 from fundusview.models import ExtractedMeta
-from fundusview.ui.glaucoma_dialog import DiscTab, Photo, ProgressTab, StereoTab, Surface3DTab
+from fundusview.ui.glaucoma_dialog import DiscTab, Photo, ProgressTab, StereoTab
 from fundusview.ui.main_window import MainWindow
 from fundusview.ui.timeline_tab import TimelineTab
 
@@ -129,20 +129,20 @@ def _photo(image_id, eye="OD", day="2026-11-22"):
 def test_pair_tabs_require_the_same_known_eye_but_allow_individual_viewing(app, other_eye):
     first, other = _photo(1), _photo(2, other_eye)
     stereo, progress = StereoTab((first, other)), ProgressTab((first, other))
-    surface = Surface3DTab(first, other)
+    disc = DiscTab(first, other)                # 디스크 C/D · 3D: the photo on its own, the other set aside
     try:
         assert not stereo.has_image() and not progress.has_image()
         assert stereo.pair is None and progress.pair is None
-        assert surface.has_image() and surface.source == "a"
-        surface.set_source("stereo")
-        assert surface.source == "a" and surface._surface("stereo") is None
-        surface.set_source("b")
-        assert surface.source == "b" and surface.has_image() and surface.eye() == other_eye
-        assert surface.both() is None
-        surface.sw_flick.setChecked(True)       # programmatic changes cannot bypass the disabled switch
-        assert not surface._flickering()
+        assert disc.has_image() and disc.source == "a" and not disc.same_eye and disc.sources is None
+        disc.set_source("stereo")
+        assert disc.source == "a" and disc._surface("stereo") is None and disc._surface("b") is None
+        assert disc.both() is None and disc.image_ids() == [1] and disc.eye() == "OD"
+        disc.set_mode("3d")
+        assert disc.has_image() and disc.compose() is not None
+        disc.sw_flick.setChecked(True)          # programmatic changes cannot bypass the disabled switch
+        assert not disc._flickering() and disc.image_ids() == [1]
     finally:
-        for tab in (stereo, progress, surface):
+        for tab in (stereo, progress, disc):
             tab._timer.stop()
             tab.close()
             tab.deleteLater()
@@ -186,7 +186,7 @@ def test_explicit_odos_builder_keeps_individual_tools_and_only_same_eye_timeline
     _show(w, a, ids["od"])
     dlg, why = w._build_glaucoma(ids["os"], start="timeline")
     try:
-        assert not why and dlg.disc.has_image() and dlg.surface.has_image()
+        assert not why and dlg.disc.has_image() and dlg.wide.has_image()
         assert not dlg.stereo.has_image() and not dlg.progress.has_image()
         dlg.timeline.ensure_loaded()
         assert {s.eye for s in dlg.timeline.shots} == {"OD"}
@@ -196,7 +196,7 @@ def test_explicit_odos_builder_keeps_individual_tools_and_only_same_eye_timeline
         assert saved["laterality"] == "OD"
         assert "시간별 비교" in saved["note"]
     finally:
-        for tab in (dlg.stereo, dlg.progress, dlg.surface, dlg.timeline):
+        for tab in (dlg.stereo, dlg.progress, dlg.disc, dlg.timeline):
             tab._timer.stop()
         dlg.close()
         dlg.deleteLater()
@@ -230,7 +230,7 @@ def test_open_analysis_does_not_save_after_sources_move_to_another_patient(windo
         assert "환자 소속" in dlg.status.text()
         assert len(w.db.images_for_patient(b)) == before + 1      # moved source only, no derived image
     finally:
-        for tab in (dlg.stereo, dlg.progress, dlg.surface, dlg.timeline):
+        for tab in (dlg.stereo, dlg.progress, dlg.disc, dlg.timeline):
             tab._timer.stop()
         dlg.close()
         dlg.deleteLater()
@@ -272,7 +272,7 @@ def test_shared_file_change_invalidates_cached_pixels(window, tmp_path):
 
 
 def _close_analysis(dlg):
-    for tab in (dlg.stereo, dlg.progress, dlg.surface, dlg.timeline):
+    for tab in (dlg.stereo, dlg.progress, dlg.disc, dlg.timeline):
         tab._timer.stop()
     dlg.close()
     dlg.deleteLater()

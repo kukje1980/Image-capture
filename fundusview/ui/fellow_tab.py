@@ -38,7 +38,7 @@ class FellowTab(_Tab):
         self.lbl = _note()
         self.lbl.setTextFormat(Qt.TextFormat.RichText)
         self.side.addWidget(card("두 눈의 C/D", self.lbl,
-                                 _note("이 눈의 선은 디스크 C/D 탭에서 맞춘 그대로, 반대쪽 눈의 선은 자동 맞춤입니다 — "
+                                 _note("이 눈의 선은 디스크 C/D · 3D 탭에서 맞춘 그대로, 반대쪽 눈의 선은 자동 맞춤입니다 — "
                                        "반대쪽 눈을 고치려면 그 눈의 사진으로 녹내장 분석을 여세요. "
                                        f"수직 C/D 차이 {F.ASYMMETRY:.1f} 이상은 녹내장을 의심하는 단서 중 하나입니다 (참고용).")))
         self.side.addStretch(1)
@@ -67,10 +67,10 @@ class FellowTab(_Tab):
             return
         if self.other.field != self.mine.field:
             self.other.set_field(self.mine.field)        # the same number of disc diameters in both
-        a, b = self.mine.render(), self.other.render()
+        a, b = self.mine.render_2d(), self.other.render_2d()          # (the photos with their lines, 2D or 3D shown)
         self.other.letters = False                       # the one turned left ↔ right: no S · N · I · T on it
         try:
-            plain = self.other.render()
+            plain = self.other.render_2d()
         finally:
             self.other.letters = True
         if a is None or b is None or plain is None:
