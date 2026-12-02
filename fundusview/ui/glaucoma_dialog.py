@@ -358,9 +358,8 @@ class _PairTab(_Tab):
         self._timer.timeout.connect(self._tick)
         self.regions = _Choice(REGIONS)
         self.regions.changed.connect(self.set_region)
-        self.b_auto = _button("자동 맞춤", primary=True, icon="align",
-                              tip="두 사진의 혈관을 맞춰 회전 · 크기 · 좌우 · 상하를 찾습니다")
-        self.b_zero = _button("맞춤 해제", icon="undo", tip="맞춘 것과 기준점을 지우고 사진 그대로")
+        self.b_auto = _button("자동 맞춤", primary=True, icon="align", tip="혈관으로 두 사진 맞추기")
+        self.b_zero = _button("맞춤 해제", icon="undo", tip="맞춤 · 기준점 지우기")
         self.b_auto.clicked.connect(self.auto_align)
         self.b_zero.clicked.connect(self.clear_alignment)
         self.s_dx = _Slider("좌우", -self.LIMIT_X, self.LIMIT_X, 0, 0.5, _px)
@@ -481,12 +480,11 @@ class _PairTab(_Tab):
 
 
 # -- stereo ----------------------------------------------------------------------------------------
-ST_MODES = [("wiggle", "위글", "두 장을 번갈아 — 컵 바닥과 림이 다르게 움직이는 만큼이 깊이.\n"
-                              "사진을 누르면 그곳이 기준점 (그 점에 두 사진을 딱 맞춤)"),
-            ("sbs", "평행", "나란히 — 평행법 · 간이 입체경 (왼쪽 눈 → 왼쪽 사진)"),
-            ("cross", "교차", "나란히 — 교차법 (눈을 모아 왼쪽 눈 → 오른쪽 사진)"),
-            ("ana", "적청", "적청 안경 (왼쪽 빨강 · 오른쪽 청록) — 사진을 누르면 그곳이 기준점(화면 깊이)"),
-            ("depth", "깊이", "깊이 지도 — 파랑 = 깊은 곳(컵) · 빨강 = 솟은 곳. 사진을 누르면 그 높이의 단면")]
+ST_MODES = [("wiggle", "위글", "두 장 번갈아 · 누른 곳 = 기준점"),
+            ("sbs", "평행", "평행법 · 입체경"),
+            ("cross", "교차", "교차법"),
+            ("ana", "적청", "적청 안경 · 누른 곳 = 기준점"),
+            ("depth", "깊이", "파랑 = 깊음 · 빨강 = 솟음 · 누른 곳 단면")]
 ST_NAMES = {"wiggle": "위글", "sbs": "나란히(평행)", "cross": "나란히(교차)", "ana": "적청", "depth": "깊이 지도"}
 
 
@@ -504,15 +502,14 @@ class StereoTab(_PairTab):
         self.modes.changed.connect(self.set_mode)
         self.speed = _Slider("위글 속도", 1, 10, 5, 1, lambda v: f"{v:.0f} Hz")
         self.speed.changed.connect(lambda _v: self._restart())
-        self.sw_swap = _Chip("swap", "좌우 바꾸기", "깊이가 뒤집혀 보이면(컵이 솟아 보이면) 켭니다", beside=True)
+        self.sw_swap = _Chip("swap", "좌우 바꾸기", "컵이 솟아 보이면 켜기", beside=True)
         self.sw_swap.toggled.connect(self.set_swap)
         self.side.addWidget(card("보기 방식", self.modes, self.speed, self.sw_swap, lines=False))
         self.side.addWidget(self.align_card("정렬"))
         # 청구용 한 장: the two discs on a white sheet with the patient's name and the dates (disc_pair.py)
         # — the dialog connects it; it also takes an OD · OS pair, which is no stereo pair
         self.b_sheet = _button("청구용 한 장…", icon="print",
-                               tip="두 사진의 시신경 유두만 확대해 환자 이름 · 검사일과 함께 흰 종이 한 장으로 — 보험 청구용\n"
-                                   "환자 기록에 저장 · 파일로 저장 · 인쇄 · 복사")
+                               tip="두 유두 + 환자 정보 · 흰 종이 한 장")
         self.b_sheet.setEnabled(False)
         self.side.addWidget(card("보험 청구용", self.b_sheet, lines=False))
         self.side.addStretch(1)
