@@ -185,6 +185,9 @@ QListWidget#thumbStrip::item { padding: 0; border-radius: 6px; }
 /* the photo shown is not framed in blue — only the picks are marked (yellow frame, number) */
 QListWidget#thumbStrip::item:selected { background: transparent; }
 QWidget#eyeRail { background: transparent; }
+/* 사진 목록 내리기 · 올리기: at the right end of the 날짜 책갈피, as low as the bookmarks */
+QToolButton#stripFold { color: @TEXT2@; font-size: 12px; padding: 2px 12px; margin: 0 6px 0 0; }
+QToolButton#stripFold:hover { color: @TEXT@; background: @FILL@; }
 QWidget#gridBar QToolButton:disabled { color: @TEXT4@; background: transparent; }
 QWidget#leftPane { background: @BG@; border-right: 1px solid @CARD@; }
 

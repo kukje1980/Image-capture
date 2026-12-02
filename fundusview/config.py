@@ -146,6 +146,9 @@ class Settings:
     # Photo list under the views: 1 = one line; otherwise by eye — OD row on top, OS row under it
     # (newest first in each; an older 3 means by eye too)
     thumb_rows: int = 2
+    # … lowered (보기 → 사진 목록 내리기, the ▼ at the right of the 날짜 책갈피 · Ctrl+T): only the bookmarks
+    # stay, the photos above get the room of its rows; ▲ brings them up again
+    thumbs_folded: bool = False
     # where the command toolbar is (dragged by the handle at its top): "left", "right", "top" — or "under"
     # (its right-click menu: in a row under the large photos, over the photo list)
     cmdbar_area: str = "left"

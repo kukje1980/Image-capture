@@ -592,3 +592,85 @@ def test_the_list_opens_on_the_newest_exam_or_on_all_as_set(win, monkeypatch):
     _open(app, w, refs[other])
     _open(app, w, refs["kim"])
     assert w._book == "2026-03-02" and w.thumbs.count() == 3
+
+
+def test_the_photo_rows_go_down_and_come_up_again(win):
+    """사진 목록 내리기 · 올리기 (0.13.26): the ▼ at the right end of the 날짜 책갈피 takes the OD · OS rows
+    down out of sight — the bookmarks and ▲ stay, the photos above get the room — and ▲ (보기 →
+    사진 목록 내리기 · Ctrl+T) brings them up again, as high as before; remembered."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtTest import QTest
+
+    from fundusview.ui.main_window import FOLD_KEY, FOLD_TEXT
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    od3, os3, od2, os2 = (ids[k] for k in ("od3", "os3", "od2", "os2"))
+    assert not w.settings.thumbs_folded and not w.act_thumbs_fold.isChecked()
+    assert w.btn_fold.isVisible() and w.btn_fold.text() == FOLD_TEXT[0]
+    assert w.thumbs.isVisible() and w.eye_rail.isVisible() and w.book_bar.isVisible()
+    # at the right end of the bookmarks' row, no higher than the bookmarks
+    assert w.btn_fold.geometry().left() >= w.book_bar.geometry().right()
+    assert w.btn_fold.geometry().bottom() <= w.thumbs.geometry().top() and w.btn_fold.height() <= 32
+    app.processEvents()                                  # (the window settled after opening)
+    high, views, strip = w.thumbs.height(), w.tabs.height(), w.strip_w.height()
+
+    # ▼: the rows go down — the bookmarks and ▲ stay, the photos above take the room
+    QTest.mouseClick(w.btn_fold, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert not w.thumbs.isVisible() and not w.eye_rail.isVisible()
+    assert w.book_bar.isVisible() and w.btn_fold.isVisible() and w.btn_fold.text() == FOLD_TEXT[1]
+    assert w.act_thumbs_fold.isChecked() and w.settings.thumbs_folded
+    assert w.tabs.height() >= views + high and w.strip_w.height() <= strip - high
+    assert w.picks() == [od3, os3]                       # the photos above stay as they were
+    # the bookmarks still turn the exam while the rows are down (and they stay down)
+    w.book_bar.setCurrentIndex(2)
+    app.processEvents()
+    assert w._book == "2025-12-01" and w.picks() == [od2, os2] and not w.thumbs.isVisible()
+
+    # ▲ (here the menu's Ctrl+T): up again, as high as before, the views as before
+    assert w.act_thumbs_fold.shortcut() == QKeySequence(FOLD_KEY)
+    w.act_thumbs_fold.trigger()
+    app.processEvents()
+    assert w.thumbs.isVisible() and w.eye_rail.isVisible() and w.btn_fold.text() == FOLD_TEXT[0]
+    assert w.thumbs.height() == high and w.tabs.height() == views and w.strip_w.height() == strip
+    assert w._strip_ids() == [od2, os2] and not w.settings.thumbs_folded and not w.act_thumbs_fold.isChecked()
+
+    # down again with the menu, up with the button; 16장 보기 has no list rows and no ▼ / ▲
+    w.act_thumbs_fold.setChecked(True)
+    app.processEvents()
+    assert not w.thumbs.isVisible() and w.btn_fold.text() == FOLD_TEXT[1]
+    _press(w, "view:multi")
+    assert w._tab() == "grid" and not w.btn_fold.isVisible() and not w.thumbs.isVisible()
+    _press(w, "view:simple")
+    assert w.btn_fold.isVisible() and not w.thumbs.isVisible()          # (still down, as left)
+    QTest.mouseClick(w.btn_fold, Qt.MouseButton.LeftButton)
+    app.processEvents()
+    assert w.thumbs.isVisible() and not w.act_thumbs_fold.isChecked() and not w.settings.thumbs_folded
+
+
+def test_the_photo_rows_open_down_when_left_down(tmp_path):
+    """Down when the viewer was closed: down when it opens again (the bookmarks and ▲ there)."""
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.main_window import FOLD_TEXT, MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    db = Database(tmp_path / "fundus.db")
+    s = Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False, last_patient="",
+                 thumbs_folded=True, ui_version=MainWindow.UI_VERSION)
+    w = MainWindow(s, db)
+    try:
+        w.show()
+        app.processEvents()
+        assert w.act_thumbs_fold.isChecked() and not w.thumbs.isVisible()
+        assert w.btn_fold.isVisible() and w.btn_fold.text() == FOLD_TEXT[1]
+        w.set_strip_folded(False, save=False)
+        app.processEvents()
+        assert w.thumbs.isVisible() and not w.act_thumbs_fold.isChecked() and s.thumbs_folded
+    finally:
+        w.close()
+        db.close()
