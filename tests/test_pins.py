@@ -60,6 +60,9 @@ def test_pins_are_kept_in_the_photos_meta_and_bad_entries_are_left_out():
     assert pins.from_meta(None) == [] and pins.from_meta({"pins": "junk"}) == []
     assert len(pins.from_meta({"pins": [{"x": i, "y": i} for i in range(100)]})) == pins.MAX_PINS
     assert pins.nearest(back, 6, 7, 5) == 1 and pins.nearest(back, 100, 100, 5) is None
+    # "핀 1을 · 2를 · 3을 · 4를 · 5를 · 6을 · 7을 · 8을 · 9를 · 10을 · 12를"
+    assert [pins.eul(n) for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 20, 25)] == \
+        ["을", "를", "을", "를", "를", "을", "을", "을", "를", "을", "를", "을", "를"]
 
 
 pytest.importorskip("PySide6")
@@ -89,8 +92,13 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         write_demo_folder(demo)
         w.service.import_paths([str(demo / "RetiCam")])
         import time
+
+        def both_eyes_in() -> bool:      # (the import runs behind the window: not only the first patient)
+            return any({r["laterality"] for r in db.images_for_patient(p["id"]) if r["circle_r"] and r["disc_x"]
+                        is not None} >= {"OD", "OS"} for p in db.list_patients())
+
         t = time.time()
-        while time.time() - t < 30 and not db.list_patients():
+        while time.time() - t < 60 and not both_eyes_in():
             app.processEvents()
             time.sleep(0.02)
         for _ in range(100):
@@ -104,7 +112,10 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         app.processEvents()
         assert w._tab() == "all" and w.current["id"] == row["id"]
         # the button is on the 영상 처리 toolbar, with its ▾ entries
-        assert any(sp and sp[0] == "tool:pin" for sp in PROCBAR) and len(MENUS["tool:pin"]) == 5
+        assert any(sp and sp[0] == "tool:pin" for sp in PROCBAR) and len(MENUS["tool:pin"]) == 6
+        assert [k for k, _ in MENUS["tool:pin"]].index("pin_restore") == 4
+        # (+ 핀 골라 지우기 ▸ before 모두 지우기, filled when it opens)
+        assert w.menus["tool:pin"].actions()[3].menu() is w.menu_pin_pick
         w._on_action("tool:pin", True)
         v = w.view2d
         assert v.tool == "pin" and w.acts["tool:pin"].isChecked()
@@ -139,13 +150,71 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         back = cam.pixel(eye.placement.matrix.T @ (pts[0][0] / (pts[0][0] @ pts[0][0]) ** 0.5))
         assert back == pytest.approx((kept[0]["x"], kept[0]["y"]), abs=1.0)
         # a memo on the last pin, a click on a pin takes it away, ▾ clears
-        monkeypatch.setattr(w, "_ask_pin_note", lambda old="": "열공")
+        monkeypatch.setattr(w, "_ask_pin_note", lambda old="", n=None: "열공")
         w._on_action("pin_note")
         assert v._pins[1][2].endswith("— 열공") and json.loads(db.get_image(row["id"])["meta_json"])["pins"][1]["note"] == "열공"
         click(cx, cy - 0.5 * r)                                         # on pin 1
         assert len(v._pins) == 1 and v._pins[0][2].endswith("— 열공")
+        assert "지웠습니다: 핀 1" in w.lbl_status.text() and "Ctrl+Z" in w.lbl_status.text()
+        # Ctrl+Z (the pins were changed last): pin 1 comes back as pin 1
+        w._on_action("undo")
+        assert len(v._pins) == 2 and not v._pins[0][2].endswith("열공") and v._pins[1][2].endswith("— 열공")
+        assert "지운 핀 1을 되살렸습니다" in w.lbl_status.text()
+        # in the pin tool the mouse on a pin says what a click does
+        said = []
+        v.hovered.connect(said.append)
+        v._hover(QPointF(cx + 0.4 * r, cy))
+        assert said[-1].startswith("핀 2 — 클릭: 지우기")
+        # a right click on a pin (any tool): that pin's own menu — its memo, take it away
+        menus = []
+        monkeypatch.setattr(w, "_popup_pin_menu", lambda menu, gpos: menus.append(menu))
+        QTest.mouseClick(v.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier,
+                         v.mapFromScene(QPointF(cx + 0.4 * r, cy)))
+        app.processEvents()
+        texts = [a.text() for a in menus[-1].actions()]
+        assert texts[0].startswith("핀 2  ") and texts[0].endswith("— 열공") and "핀 2 지우기" in texts
+        assert "이 사진의 핀 모두 지우기 (2개)" in texts
+
+        def entry(menu, start):
+            return next(a for a in menu.actions() if a.text().startswith(start))
+
+        monkeypatch.setattr(w, "_ask_pin_note", lambda old="", n=None: f"{old} 레이저 예정" if n == 2 else None)
+        entry(menus[-1], "메모").trigger()
+        assert v._pins[1][2].endswith("— 열공 레이저 예정")
+        w._on_action("undo")                                            # Ctrl+Z: the memo as it was
+        assert v._pins[1][2].endswith("— 열공") and "메모를 되돌렸습니다" in w.lbl_status.text()
+        entry(menus[-1], "핀 2 지우기").trigger()
+        assert len(v._pins) == 1 and not v._pins[0][2].endswith("열공")
+        w._on_action("undo")
+        assert len(v._pins) == 2
+        # ▾ 핀 골라 지우기: every pin by its number and place
+        w._fill_pin_pick()
+        picks = w.menu_pin_pick.actions()
+        assert [a.text()[:3] for a in picks] == ["1  ", "2  "] and picks[1].text().endswith("— 열공")
+        picks[0].trigger()
+        assert len(v._pins) == 1 and v._pins[0][2].endswith("— 열공")
+        w._on_action("undo")
+        # Delete in the pin tool: the last pin
+        QTest.keyClick(v, Qt.Key.Key_Delete)
+        assert len(v._pins) == 1 and not v._pins[0][2].endswith("열공")
+        w._on_action("undo")
+        assert len(v._pins) == 2
+        click(cx, cy - 0.5 * r)                                         # pin 1 again: it goes
+        assert len(v._pins) == 1 and v._pins[0][2].endswith("— 열공")
+        assert w.pin_acts["pin_clear"].text() == "이 사진의 핀 모두 지우기 (1개)"
         w._on_action("pin_clear")
         assert v._pins == [] and "pins" not in json.loads(db.get_image(row["id"])["meta_json"])
+        assert not w.pin_acts["pin_clear"].isEnabled() and w.pin_acts["pin_restore"].isEnabled()
+        # processing after it: Ctrl+Z takes the processing back first, then the pins
+        w._on_action("op:sharpen")
+        w._on_action("undo")
+        assert w._ops == [] and v._pins == []
+        w._on_action("undo")
+        assert len(v._pins) == 1 and "되살렸습니다" in w.lbl_status.text()
+        w._on_action("pin_clear")
+        w._on_action("pin_restore")                                     # ▾ 되돌리기: the same
+        assert len(v._pins) == 1
+        w._on_action("pin_clear")
         w._on_action("pin_undo")
         assert "핀이 없습니다" in w.lbl_status.text()
         # outside the image circle: none
@@ -167,6 +236,32 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         kept = json.loads(db.get_image(row["id"])["meta_json"])["pins"]
         assert len(kept) == 1 and (kept[0]["x"], kept[0]["y"]) == pytest.approx(px, abs=0.2)
         assert len(eye.pin_points()) == 1 and len(v._pins) == 1
+        # a click on that pin takes it away (Ctrl+Z: back) — beside it, another pin
+        assert eye.pin_at(centre) == 0 and eye.pin_at(QPointF(centre.x() + 40, centre.y())) is None
+        eye._clicked(centre)
+        app.processEvents()
+        assert eye.pin_points() == [] and v._pins == []
+        w._on_action("undo")
+        assert len(eye.pin_points()) == 1
+        # the mouse on it: it is the one a click takes away (said, and drawn larger)
+        hovered = []
+        eye.pinHovered.connect(hovered.append)
+        QTest.mouseMove(eye, centre.toPoint())
+        app.processEvents()
+        assert hovered[-1] == 0 and eye._pin_hover == 0
+        # a right click on it: its menu
+        menus.clear()
+        eye._right_clicked(centre)
+        assert menus and [a.text() for a in menus[-1].actions()][0].startswith("핀 1  ")
+        # the ▾ beside 병변 핀: the same entries as the toolbar's (without 꽂기, which is 2D)
+        keys3d = [a.text() for a in w.menu_pin3d.actions()]
+        assert "마지막 핀 지우기" in keys3d and "핀 골라 지우기" in keys3d and "병변 핀 꽂기" not in keys3d
+        # Delete: the last pin
+        eye.setFocus()
+        QTest.keyClick(eye, Qt.Key.Key_Delete)
+        assert eye.pin_points() == []
+        w._on_action("undo")
+        assert len(eye.pin_points()) == 1
         # from outside, on the closed eye: the sclera — no pin, and said so
         eye.set_mode("outside")
         w.s_cut.setValue(100)

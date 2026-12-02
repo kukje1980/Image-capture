@@ -52,7 +52,8 @@ TOOLS = {
     "profile": "회색조 분석", "pin": "병변 핀",
 }
 TOOL_HINTS = {
-    "pin": "클릭한 곳에 핀 — 시계 방향과 유두에서의 거리가 붙습니다 · 핀을 다시 클릭하면 지워집니다",
+    "pin": "클릭한 곳에 핀 — 시계 방향과 유두에서의 거리가 붙습니다 · 핀을 다시 클릭하면 지워집니다 "
+           "(Ctrl+Z: 되돌리기) · 핀을 오른쪽 클릭: 메모 · 지우기",
     "pan": "드래그: 이동 · 휠: 확대·축소 · 더블클릭: 돋보기 켜기·끄기 · 0: 화면 맞춤",
     "zoom": "휠: 확대·축소 (커서 위치 중심) · 드래그: 이동 · 더블클릭: 돋보기 켜기·끄기 · 0: 화면 맞춤",
     "loupe": "누르고 있는 동안 돋보기 · 누른 채 휠: 배율",
@@ -170,7 +171,8 @@ class ImageView(QGraphicsView):
     activated = Signal()         # double click
     stepped = Signal(int)        # ← (-1) / → (+1) while ``step_keys``: the photo before / after
     pinPlaced = Signal(float, float)   # 병변 핀: a click on the photo (image pixel)
-    pinPicked = Signal(int)            # … on the pin of that index
+    pinPicked = Signal(int)            # … on the pin of that index (it goes) · Delete: the last one
+    pinMenu = Signal(int, QPoint)      # a right click on a pin (any tool): its index, where (global) — 메모 · 지우기
     menuOpening = Signal(object)  # the right-click QMenu, still empty: the owner puts its own entries first
 
     def __init__(self, parent=None):
@@ -1009,6 +1011,8 @@ class ImageView(QGraphicsView):
             self.set_loupe(False)
         elif k in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.tool == "cd_area" and len(self._pts) >= 3:
             self._close_polygon()
+        elif k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self.tool == "pin" and self._pins and not self._work:
+            self.pinPicked.emit(len(self._pins) - 1)  # 병변 핀: the last pin goes
         elif k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             self.undo_annotation()
         elif k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
@@ -1032,6 +1036,13 @@ class ImageView(QGraphicsView):
     def _hover(self, sp: QPointF) -> None:
         if self._rgb is None:
             return
+        if self.tool == "pin":                        # 병변 핀: the pin under the mouse is the one a click takes away
+            i = self.pin_at(sp.x(), sp.y())
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if i is not None
+                                      else Qt.CursorShape.CrossCursor)
+            if i is not None:
+                self.hovered.emit(f"핀 {i + 1} — 클릭: 지우기 · 오른쪽 클릭: 메모 · 지우기")
+                return
         h, w = self._rgb.shape[:2]
         x, y = int(sp.x()), int(sp.y())
         if not (0 <= x < w and 0 <= y < h):
@@ -1147,6 +1158,10 @@ class ImageView(QGraphicsView):
     # -- menu ----------------------------------------------------------------------------
     def _context_menu(self, gpos: QPoint, sp: QPointF) -> None:
         if not self.has_image():
+            return
+        i = self.pin_at(sp.x(), sp.y())
+        if i is not None:                             # on a 병변 핀: that pin's menu (메모 · 지우기)
+            self.pinMenu.emit(i, gpos)
             return
         menu = QMenu(self)
         self.menuOpening.emit(menu)                   # (a cell of Simple · Multi: 3D · Montage · Glaucoma …)

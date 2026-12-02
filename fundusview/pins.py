@@ -139,6 +139,12 @@ def where(x: float, y: float, cam: placement.Camera | None, *, fovea=None, disc=
     return out
 
 
+def eul(n: int) -> str:
+    """The object particle after the number ``n`` read aloud: "핀 3을" · "핀 2를" (이 · 사 · 오 · 구 end
+    in a vowel; 십 · 일 · 삼 · 육 · 칠 · 팔 do not)."""
+    return "를" if abs(int(n)) % 10 in (2, 4, 5, 9) else "을"
+
+
 def nearest(pins: list[Pin], x: float, y: float, radius: float) -> int | None:
     """The pin within ``radius`` pixels of ``(x, y)`` (the nearest), or None."""
     best, at = None, radius

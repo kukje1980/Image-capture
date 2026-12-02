@@ -168,6 +168,15 @@ def test_the_page_is_drawn_with_each_part_and_written_as_a_pdf(tmp_path):
         write_pdf(tmp_path / "no" / "such" / "folder" / "page.pdf", full)
 
 
+def _both_eyes_in(db) -> bool:
+    """Is a patient's OD and OS photo in the library, with its image circle and disc found?"""
+    for p in db.list_patients():
+        if {r["laterality"] for r in db.images_for_patient(p["id"])
+                if r["circle_r"] and r["disc_x"] is not None} >= {"OD", "OS"}:
+            return True
+    return False
+
+
 def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
     from PySide6.QtWidgets import QApplication
 
@@ -190,7 +199,9 @@ def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
         write_demo_folder(demo)
         w.service.import_paths([str(demo / "RetiCam")])
         t = time.time()
-        while time.time() - t < 30 and not db.list_patients():
+        # the import runs behind the window: wait for a patient with both eyes in (circle and disc found), not
+        # only for the first patient — a slow runner had one eye of the patient in and the other not yet
+        while time.time() - t < 60 and not _both_eyes_in(db):
             app.processEvents()
             time.sleep(0.02)
         for _ in range(100):
