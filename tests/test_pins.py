@@ -92,8 +92,13 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         write_demo_folder(demo)
         w.service.import_paths([str(demo / "RetiCam")])
         import time
+
+        def both_eyes_in() -> bool:      # (the import runs behind the window: not only the first patient)
+            return any({r["laterality"] for r in db.images_for_patient(p["id"]) if r["circle_r"] and r["disc_x"]
+                        is not None} >= {"OD", "OS"} for p in db.list_patients())
+
         t = time.time()
-        while time.time() - t < 30 and not db.list_patients():
+        while time.time() - t < 60 and not both_eyes_in():
             app.processEvents()
             time.sleep(0.02)
         for _ in range(100):
