@@ -1,4 +1,4 @@
-"""유두 3D (3D 입체): the shape from one photo and from a stereo pair, the turned view, the tab."""
+"""유두 3D (디스크 C/D · 3D): the shape from one photo and from a stereo pair, the turned view, the tab."""
 import os
 
 import cv2
@@ -170,10 +170,19 @@ def test_tab_with_one_photo(app):
 
     saved = []
     dlg = GlaucomaDialog(_photo(1, _disc_picture()), save_record=lambda *a: saved.append(a) or 5)
-    tab = dlg.surface
-    assert tab.has_image() and tab.sources is None and tab.source == "a" and not tab._timer.isActive()
-    assert tab.method == "hybrid"                                   # (설정 → 일반: 하이브리드 at first)
-    assert "추정" in tab.status.text() and tab.note().startswith("녹내장 분석 — 유두 3D (1장 추정 · 하이브리드)")
+    tab = dlg.disc                                                  # 디스크 C/D · 3D: one tab, 2D first
+    assert tab.mode == "2d" and tab.views.key() == "2d" and tab.card3d.isHidden() and tab.card_nerve.isHidden()
+    assert tab.sources is None and tab.source == "a" and not tab._timer.isActive()
+    assert tab.method == "hybrid" and "추정" in tab.status.text()   # (설정 → 일반: 하이브리드 at first)
+    # nothing written round the picture: the explanations are in the buttons' tips, the switches are icons
+    assert tab.hint.isHidden() and tab.status.isHidden() and "점을 끌어" in tab.views.buttons[0].toolTip()
+    assert not tab.sw_auto.icon().isNull() and tab.sw_auto.toolTip() and tab.sw_auto.isChecked()
+    flat = tab.render()
+    assert flat.shape == tab.img.shape and tab.note().startswith("녹내장 분석 — 수직 C/D")
+    tab.views.buttons[1].click()                                    # 3D: the same photo turned as a surface
+    assert tab.mode == "3d" and not tab.card3d.isHidden() and not tab.card_nerve.isHidden()
+    assert tab.view.overlay == tab._labels and tab.has_image()
+    assert tab.note().startswith("녹내장 분석 — 유두 3D (1장 추정 · 하이브리드) · 수직 C/D")
     assert tab.image_ids() == [1] and tab.eye() == "OD"
     tab.set_view(0, 0)                                              # (stops the rocking)
     assert not tab.sw_auto.isChecked()
@@ -182,52 +191,69 @@ def test_tab_with_one_photo(app):
     turned = tab.compose()
     assert front.shape == turned.shape == (disc3d.TEX_PX, disc3d.TEX_PX, 3) and not (front == turned).all()
     tab._press(100, 100)
-    tab._move(140, 100)                                             # dragging turns it
-    assert tab.yaw == pytest.approx(42) and tab.pitch == pytest.approx(10)
+    tab._move(140, 100)                                             # dragging turns it — the lines stay as they are
+    tab._release()
+    assert tab.yaw == pytest.approx(42) and tab.pitch == pytest.approx(10) and tab.state["cup"] == "auto"
     tab.s_depth.set(0)
     tab.sw_light.setChecked(False)
-    flat = tab.compose()
+    flat3d = tab.compose()
     tab.s_depth.set(200)
-    assert not (tab.compose() == flat).all()
+    assert not (tab.compose() == flat3d).all()
     tab.set_field("wide")
     assert tab.depth_px() == pytest.approx(2.0 * disc3d.DEPTH_DD * disc3d.TEX_PX / 5.0)
     dlg.tabs.setCurrentWidget(tab)
     assert dlg.save_to_record() == 5 and saved[-1][1] == tab.note() and saved[-1][3] == [1]
-    empty = GlaucomaDialog(None).surface
+    assert saved[-1][0].shape == (disc3d.TEX_PX, disc3d.TEX_PX, 3)  # (what is shown: the surface)
+    tab.set_mode("2d")                                              # back: the photo with its lines
+    assert tab.view.overlay == tab._overlay and tab.render().shape == tab.img.shape
+    assert dlg.save_to_record() == 5 and saved[-1][0].shape == tab.img.shape and "유두 3D" not in saved[-1][1]
+    nothing = GlaucomaDialog(None)
+    empty = nothing.disc
     assert not empty.has_image() and empty.compose() is None and empty.image_ids() == [] and empty.eye() is None
+    empty.set_mode("3d")                                            # nothing to turn
+    assert not empty.has_image() and empty.compose() is None and not empty._timer.isActive()
 
 
 def test_tab_with_two_photos_stereo_and_flicker(app):
-    from fundusview.ui.glaucoma_dialog import GlaucomaDialog
+    from fundusview.ui.glaucoma_dialog import NEED_SAME_EYE, GlaucomaDialog
 
     left, right = _stereo_pair()
     dlg = GlaucomaDialog(_photo(1, left), _photo(2, right))
     dlg.stereo._timer.stop()
     dlg.progress._timer.stop()
-    tab = dlg.surface
-    assert tab.source == "stereo" and tab.stereo_ok and "시차" in tab.status.text()
-    assert tab.note().startswith("녹내장 분석 — 유두 3D (2장 스테레오 · 혈관 꺾임)") and tab.image_ids() == [1, 2]
+    tab = dlg.disc
+    assert tab.source == "stereo" and tab.stereo_ok and tab.sources.key() == "stereo" and "시차" in tab.status.text()
+    assert tab.methods.isHidden() and not tab.stereo_methods.isHidden() and not tab.sw_flip.isHidden()
     assert tab.eye() == "OD" and "혈관 꺾임을 찾지 못해" in tab.status.text()     # (a straight vessel: no bend)
+    assert tab.image_ids() == [1, 2] and tab.note().endswith("(2장 스테레오)")    # the lines stand on both photos
+    tab.set_mode("3d")
+    assert tab.note().startswith("녹내장 분석 — 유두 3D (2장 스테레오 · 혈관 꺾임)")
     H = tab.heights()
     assert H[H.shape[0] // 2, H.shape[1] // 2] < -0.4
     tab.sw_flip.setChecked(True)
     assert tab.heights()[H.shape[0] // 2, H.shape[1] // 2] > 0.4
     tab.sw_flip.setChecked(False)
     tab.set_view(20, 10)
+    assert not tab.sw_flick.isHidden() and tab.speed.isHidden()
     tab.sw_flick.setChecked(True)                                   # the two photos in turn on one surface
+    assert not tab.speed.isHidden()
     one = tab.compose()
     tab._phase = 1
     assert tab.shown_photo() == 1 and not (tab.compose() == one).all()
     tab.sw_flick.setChecked(False)
-    tab.set_source("b")
-    assert tab.shown_photo() == 1 and tab.image_ids() == [2] and "추정" in tab.status.text()
-    assert tab.sw_flip.isHidden()
-    dlg.show()                                                      # the rocking runs only while the tab is seen
+    tab.set_source("a")                                             # the photo shown alone
+    assert tab.shown_photo() == 0 and tab.image_ids() == [1] and "추정" in tab.status.text()
+    assert tab.sw_flip.isHidden() and not tab.methods.isHidden() and tab.stereo_methods.isHidden()
+    dlg.show()                                                      # the rocking runs only while the 3D is seen
     dlg.tabs.setCurrentWidget(tab)
     app.processEvents()
     tab.sw_auto.setChecked(True)
     assert tab._timer.isActive()
-    dlg.tabs.setCurrentWidget(dlg.disc)
+    tab.set_mode("2d")
+    assert not tab._timer.isActive()
+    tab.set_mode("3d")
+    assert tab._timer.isActive()
+    dlg.tabs.setCurrentWidget(dlg.wide)
     app.processEvents()
     assert not tab._timer.isActive()
     dlg.close()
@@ -235,16 +261,17 @@ def test_tab_with_two_photos_stereo_and_flicker(app):
     lone = GlaucomaDialog(_photo(1, left), _photo(2, stranger))     # two photos that are no stereo pair
     lone.stereo._timer.stop()
     lone.progress._timer.stop()
-    assert lone.surface.source == "a" and lone.surface.stereo_ok
-    lone.surface.set_source("stereo")
-    assert "맞지 않아" in lone.surface.status.text() or "부족" in lone.surface.status.text()
+    assert lone.disc.source == "a" and lone.disc.stereo_ok
+    lone.disc.set_source("stereo")
+    assert "맞지 않아" in lone.disc.status.text() or "부족" in lone.disc.status.text()
     odos = GlaucomaDialog(_photo(1, left, "OD"), _photo(2, right, "OS"))
     odos.stereo._timer.stop()
     odos.progress._timer.stop()
-    assert odos.surface.source == "a" and not odos.surface.stereo_ok
-    odos.surface.set_source("stereo")
-    assert "다른 눈" in odos.surface.status.text() and odos.surface.source == "a"
-    assert odos.surface.eye() == "OD" and not odos.stereo.has_image() and not odos.progress.has_image()
+    assert odos.disc.source == "a" and not odos.disc.stereo_ok and odos.disc.sources is None
+    odos.disc.set_source("stereo")
+    assert odos.disc.status.text() == NEED_SAME_EYE and odos.disc.source == "a"
+    assert odos.disc.eye() == "OD" and odos.disc.image_ids() == [1]
+    assert not odos.stereo.has_image() and not odos.progress.has_image()
 
 
 def test_cup_read_off_the_surface_follows_the_cup():
@@ -297,42 +324,55 @@ def test_lines_of_equal_depth_are_nested_and_the_cup_is_one_of_them():
     assert G.cdr_metrics(disc, as_pts)["vertical"] == pytest.approx(G.cdr_metrics(disc, cup)["vertical"], abs=0.01)
 
 
-def test_tab_estimates_the_cd_ratio_and_hands_the_cup_to_the_disc_tab(app):
-    from fundusview.ui.glaucoma_dialog import GlaucomaDialog
+def test_tab_draws_the_lines_fitted_in_2d_on_the_surface_in_3d(app):
+    from fundusview.ui.glaucoma_dialog import CUP_COLOR, GlaucomaDialog
 
     dlg = GlaucomaDialog(_photo(1, _disc_picture(cup=0.6)))
-    tab = dlg.surface
-    tab.set_view(0, 0)
+    tab = dlg.disc
     m = tab.metrics()
-    assert m["vertical"] == pytest.approx(0.6, abs=0.08)            # (the disc tab's outline: on the disc's margin)
-    assert tab.lbl_cd.text() == f"{m['vertical']:.2f}" and "수평 C/D" in tab.lbl_cd2.text()
-    assert tab.note().endswith(f"추정 수직 C/D {m['vertical']:.2f}")
+    assert m["vertical"] == pytest.approx(0.6, abs=0.08) and tab.state == {"disc": "auto", "cup": "auto"}
+    tab.set_mode("3d")
+    tab.set_view(0, 0)
+    assert tab.lbl_v.text() == f"{m['vertical']:.2f}" and "수평" in tab.lbl_ratio.text()     # one C/D for both
+    assert tab.note().endswith(f"수직 C/D {m['vertical']:.2f}")
+
+    def yellow_at(i):                                               # the cup's i-th point on the surface's photo
+        k, sh = tab._to_display()
+        x, y = np.round(tab.cup["pts"][i] * k + sh).astype(int)
+        near = tab._texture3d()[y - 2:y + 3, x - 2:x + 3].reshape(-1, 3).astype(int)
+        want = np.array([CUP_COLOR.red(), CUP_COLOR.green(), CUP_COLOR.blue()])
+        return int(np.abs(near - want).sum(axis=1).min()) < 60
+    assert all(yellow_at(i) for i in range(G.RING))
     lines = tab.compose()
     tab.sw_lines.setChecked(False)
-    assert not (tab.compose() == lines).all()                       # the disc and cup lines are on the surface
-    tab.s_level.set(60)
-    assert tab.metrics()["vertical"] < m["vertical"]
-    tab.s_level.set(30)
-    assert dlg.disc.metrics()["vertical"] == pytest.approx(m["vertical"], abs=0.02)   # both tabs: the same cup
-    pts, mid = dlg.disc.disc["pts"], G.centre(dlg.disc.disc)        # the disc margin is the disc tab's green line
-    tall = pts.copy()
-    tall[:, 1] = mid[1] + (pts[:, 1] - mid[1]) * 1.25
-    dlg.disc.set_outlines({"pts": tall}, dlg.disc.cup)
-    assert tab.metrics()["vertical"] == pytest.approx(m["vertical"] / 1.25, abs=0.02)
-    dlg.disc.set_field("wide")                                      # … whatever field either tab shows
-    tab.set_field("near")
-    assert tab.metrics()["vertical"] == pytest.approx(m["vertical"] / 1.25, abs=0.04)
-    tab.b_apply.click()                                             # the cup's line as the disc tab's eight points
-    assert dlg.tabs.currentWidget() is dlg.disc and dlg.disc.cup["pts"].shape == (G.RING, 2)
-    assert dlg.disc.state == {"disc": "hand", "cup": "given"} and "3D 입체 탭" in dlg.disc.lbl_auto.text()
-    assert dlg.disc.metrics()["vertical"] == pytest.approx(tab.metrics()["vertical"], abs=0.01)
-    assert dlg.disc.metrics()["area"] == pytest.approx(tab.metrics()["area"], abs=0.01)
-    blank = GlaucomaDialog(_photo(1, np.full((N, N, 3), 120, np.uint8))).surface    # no cup to see
-    assert blank.metrics() is None and blank.lbl_cd.text() == "–" and "추정하지 못했습니다" in blank.lbl_cd2.text()
-    assert not blank.b_apply.isEnabled() and blank.note() == "녹내장 분석 — 유두 3D (1장 추정 · 하이브리드)"
+    assert not (tab.compose() == lines).all() and not yellow_at(0)  # the disc and cup lines are on the surface
+    tab.sw_lines.setChecked(True)
+    tab.s_level.slider.setValue(round(60 / 5))                      # a deeper level: a smaller cup — on the surface too
+    assert tab.metrics()["vertical"] < m["vertical"] - 0.02 and all(yellow_at(i) for i in range(G.RING))
+    assert not (tab.compose() == lines).all()
+    tab.s_level.slider.setValue(round(30 / 5))
+    assert tab.metrics()["vertical"] == pytest.approx(m["vertical"], abs=1e-6)
+    tab.set_mode("2d")                                              # a point moved by hand in 2D …
+    p = tab.cup["pts"][4].copy()
+    tab._press(*p)
+    tab._move(p[0], p[1] + 15)
+    tab._release()
+    v = tab.metrics()["vertical"]
+    assert tab.state["cup"] == "hand" and v > m["vertical"] + 0.02
+    tab.set_mode("3d")                                              # … is where the surface has it
+    assert yellow_at(4) and tab.note().endswith(f"수직 C/D {v:.2f}")
+    tab.set_field("near")                                           # another field: the same lines on the photo
+    assert tab.metrics()["vertical"] == pytest.approx(v, abs=1e-6) and yellow_at(4)
+    assert tab.compose().shape == (disc3d.TEX_PX, disc3d.TEX_PX, 3)
+    grey = GlaucomaDialog(_photo(1, np.full((N, N, 3), 120, np.uint8)))          # no cup to see
+    blank = grey.disc
+    assert blank.state == {"disc": "none", "cup": "none"} and "못 찾음" in blank.lbl_state.text()
+    blank.set_mode("3d")
+    assert blank.compose() is not None
+    assert blank.note().startswith("녹내장 분석 — 유두 3D (1장 추정 · 하이브리드) · 수직 C/D")
     blank.set_method("pallor")
-    assert blank.note() == "녹내장 분석 — 유두 3D (1장 추정)"
-    assert GlaucomaDialog(None).surface.metrics() is None
+    assert blank.note().startswith("녹내장 분석 — 유두 3D (1장 추정) · 수직 C/D")
+    assert GlaucomaDialog(None).disc.metrics() is None
 
 
 def test_tab_with_two_photos_gives_the_cd_of_each_and_the_change_between_two_days(app):
@@ -342,39 +382,42 @@ def test_tab_with_two_photos_gives_the_cd_of_each_and_the_change_between_two_day
     dlg = GlaucomaDialog(_photo(1, left), _photo(2, right))         # one day: two estimates and the stereo depth
     dlg.stereo._timer.stop()
     dlg.progress._timer.stop()
-    tab = dlg.surface
+    tab = dlg.disc
     v = tab.both()
     assert v["days"] is None and None not in (v["a"], v["b"], v["stereo"])
     assert v["mean"] == pytest.approx((v["a"] + v["b"]) / 2) and v["spread"] == pytest.approx(abs(v["a"] - v["b"]))
-    text = tab.lbl_cd2.text()
+    assert tab.metrics()["vertical"] == pytest.approx(v["stereo"], abs=0.01)      # the yellow line: the stereo's
+    text = tab.lbl_ratio.text()
     assert f"사진 ① {v['a']:.2f}" in text and f"<b>스테레오 {v['stereo']:.2f}</b>" in text and "두 사진 평균" in text
+    tab.set_mode("3d")
     assert tab.note().endswith(f"(두 사진 평균 {v['mean']:.2f})")
-    tab.set_source("b")
-    assert tab.metrics()["vertical"] == v["b"] and f"<b>사진 ② {v['b']:.2f}</b>" in tab.lbl_cd2.text()
+    tab.set_source("a")
+    assert tab.metrics()["vertical"] == pytest.approx(v["a"], abs=0.01)
+    assert f"<b>사진 ① {v['a']:.2f}</b>" in tab.lbl_ratio.text()
     # two days: the older one first, whichever was picked first, and the change to the newer one
     then, now = _disc_picture(cup=0.4), _disc_picture(cup=0.7)
     dlg = GlaucomaDialog(_photo(1, now, when="2026-01-15 10:00:00"), _photo(2, then, when="2024-03-02 09:00:00"))
     dlg.stereo._timer.stop()
     dlg.progress._timer.stop()
-    tab = dlg.surface
+    tab = dlg.disc
     assert tab.follow_up and not tab.stereo_ok and tab.source == "a"   # two days are no stereo pair
+    assert not tab.sources.buttons[1].isEnabled()
     tab.set_source("stereo")
-    assert "다른 날짜" in tab.status.text() and tab.source == "a" and tab.metrics() is not None
-    tab.set_source("a")
+    assert "날짜가 달라" in tab.status.text() and tab.source == "a" and tab.metrics() is not None
     v = tab.both()
     assert v["stereo"] is None
     d = v["days"]
     assert (d["old"], d["new"], d["old_day"], d["new_day"]) == ("b", "a", "2024-03-02", "2026-01-15")
     assert d["change"] == pytest.approx(v["a"] - v["b"]) and 0.15 < d["change"] < 0.4
-    text = tab.lbl_cd2.text()
+    text = tab.lbl_ratio.text()
     assert text.index("2024-03-02") < text.index("2026-01-15") and f"{d['change']:+.2f}" in text
     assert "오차 범위" not in text and "두 사진 평균" not in text
-    tab.set_source("a")
+    tab.set_mode("3d")
     assert tab.note().endswith(f"(2024-03-02 {v['b']:.2f} → 2026-01-15 {v['a']:.2f})")
     same = GlaucomaDialog(_photo(1, now, when="2026-01-15 10:00:00"), _photo(2, now, when="2025-01-15 10:00:00"))
     same.stereo._timer.stop()
     same.progress._timer.stop()
-    assert "오차 범위" in same.surface.lbl_cd2.text() and GlaucomaDialog(_photo(1, now)).surface.both() is None
+    assert "오차 범위" in same.disc.lbl_ratio.text() and GlaucomaDialog(_photo(1, now)).disc.both() is None
 
 
 def test_the_flat_retina_keeps_its_brightness_however_far_the_surface_is_turned():
@@ -517,29 +560,34 @@ def test_tab_shows_the_three_estimates_alone_and_side_by_side(app):
     from fundusview.ui.glaucoma_dialog import (GlaucomaDialog, S3_COMPARE_PX, S3_GAP, S3_ONE)
 
     dlg = GlaucomaDialog(_big_photo(1, _cupped_picture()))
-    tab = dlg.surface
+    tab = dlg.disc
+    tab.set_mode("3d")
     tab.set_view(-20, 10)                                           # (stops the rocking)
     assert tab.method == "hybrid" and tab.methods.key() == "hybrid" and not tab.sw_bends.isHidden()
-    tab.set_method("pallor")
+    tab.set_method("pallor")                                        # the shape, its lines and the cup: one choice
     assert tab.status.text() == S3_ONE and not tab.methods.isHidden()
-    assert tab.sw_bends.isHidden() and not len(tab.bends()[0])
     v = tab.by_method()
     assert v["pallor"] < 0.55 and 0.5 < v["vessels"] < 0.78 and v["vessels"] > v["pallor"] + 0.05
     assert v["hybrid"] == pytest.approx(v["vessels"], abs=0.06)
-    assert "추정 방식별 수직 C/D" in tab.lbl_cd2.text() and f"<b>밝기 {v['pallor']:.2f}</b>" in tab.lbl_cd2.text()
+    assert tab.metrics()["vertical"] == pytest.approx(v["pallor"], abs=0.01)        # the cup went onto its line
+    assert tab.values.texts() == [f"{v[k]:.2f}" for k in ("pallor", "vessels", "hybrid")]   # under the buttons
+    assert "추정 방식별 수직 C/D" in tab.values.toolTip() and "600" in tab.values.labels[0].styleSheet()
+    pts, _used = tab.bends()                                        # (밝기 does not use the bends: the hybrid's shown)
+    assert len(pts) >= 8 and np.array_equal(pts, tab.bends("hybrid")[0])
     tab.set_method("vessels")
-    assert tab.metrics()["vertical"] == v["vessels"] and f"<b>혈관 꺾임 {v['vessels']:.2f}</b>" in tab.lbl_cd2.text()
+    assert tab.metrics()["vertical"] == pytest.approx(v["vessels"], abs=0.01)
+    assert "600" in tab.values.labels[1].styleSheet() and "600" not in tab.values.labels[0].styleSheet()
     assert "혈관이 지나는 모양으로 읽은 컵 경계" in tab.status.text() and "점으로 표시" in tab.status.text()
-    assert tab.note().startswith("녹내장 분석 — 유두 3D (1장 추정 · 혈관 꺾임) · 추정 수직 C/D")
+    assert tab.note().startswith("녹내장 분석 — 유두 3D (1장 추정 · 혈관 꺾임) · 수직 C/D")
     pts, used = tab.bends()
-    assert len(pts) >= 8 and used.sum() >= 7 and not tab.sw_bends.isHidden()
+    assert len(pts) >= 8 and used.sum() >= 7
     marked = tab.compose()
     tab.sw_bends.setChecked(False)                                  # the bends drawn on the photo
     assert not (tab.compose() == marked).all()
+    tab.sw_bends.setChecked(True)
     tab.set_method("hybrid")
     assert "하이브리드" in tab.note() and "밝기로 추정" in tab.status.text()
-    tab.b_apply.click()                                             # the hybrid's cup to the disc tab
-    assert dlg.disc.metrics()["vertical"] == pytest.approx(v["hybrid"], abs=0.01)
+    assert tab.metrics()["vertical"] == pytest.approx(v["hybrid"], abs=0.01)
     tab.sw_compare.setChecked(True)
     assert tab.comparing() and not tab.sw_bends.isHidden()
     three = tab.compose()
@@ -548,16 +596,23 @@ def test_tab_shows_the_three_estimates_alone_and_side_by_side(app):
     assert shown.shape == three.shape and not (shown[:40] == three[:40]).all()
     assert tab.note() == ("녹내장 분석 — 유두 3D (1장 추정 · 셋 나란히) · 수직 C/D "
                           f"밝기 {v['pallor']:.2f} · 혈관 꺾임 {v['vessels']:.2f} · 하이브리드 {v['hybrid']:.2f}")
+    tab.set_mode("2d")                                              # (2D: the photo and its lines, not three)
+    assert not tab.comparing() and tab.render().shape == tab.img.shape
+    tab.set_mode("3d")
     tab.sw_compare.setChecked(False)
     assert tab.compose().shape == (disc3d.TEX_PX, disc3d.TEX_PX, 3)
     # straight vessels (0.13.21): their pattern is read all the same — said without bends to show
-    plain = GlaucomaDialog(_big_photo(1, _cupped_picture(bend=False))).surface
+    straight = GlaucomaDialog(_big_photo(1, _cupped_picture(bend=False)))
+    plain = straight.disc
     plain.set_method("vessels")
-    assert "뚜렷한 꺾임은 찾지 못함" in plain.status.text() and plain.metrics() is not None
+    assert "뚜렷한 꺾임은 찾지 못함" in plain.status.text() and plain.state["cup"] == "auto"
     # a picture with nothing on it: no cup from the vessels, the hybrid as the brightness
-    blank = GlaucomaDialog(_big_photo(1, np.full((400, 400, 3), 120, np.uint8))).surface
+    grey = GlaucomaDialog(_big_photo(1, np.full((400, 400, 3), 120, np.uint8)))
+    blank = grey.disc
     blank.set_method("vessels")
-    assert "충분히 찾지 못했습니다" in blank.status.text() and blank.metrics() is None and blank.lbl_cd.text() == "–"
+    assert "충분히 찾지 못했습니다" in blank.status.text() and blank.state["cup"] == "none"
+    assert blank.by_method()["vessels"] is None and blank.values.texts()[1] == "–"
+    assert not blank.status.isHidden()                             # (a warning: said under the choice)
     blank.set_method("hybrid")
     assert "[밝기]와 같은 모양" in blank.status.text()
 
@@ -568,10 +623,11 @@ def test_the_window_opens_on_the_estimate_set_in_the_settings(app):
 
     assert Settings().disc3d_method == "hybrid"
     for method in disc3d.METHODS:
-        tab = GlaucomaDialog(_big_photo(1, _cupped_picture()), method=method).surface
+        dlg = GlaucomaDialog(_big_photo(1, _cupped_picture()), method=method)
+        tab = dlg.disc
         assert tab.method == method and tab.methods.key() == method
-        assert tab.metrics()["vertical"] == tab.by_method()[method]
-    assert GlaucomaDialog(_big_photo(1, _cupped_picture()), method="what").surface.method == "hybrid"
+        assert tab.metrics()["vertical"] == pytest.approx(tab.by_method()[method], abs=0.01)
+    assert GlaucomaDialog(_big_photo(1, _cupped_picture()), method="what").disc.method == "hybrid"
     # … and the stereo depth on the one set there too (처음 설정: 시차 + 혈관 꺾임)
     assert Settings().disc3d_stereo_method == "parallax_vessels"
     left, right = _cupped_stereo_pair()
@@ -579,10 +635,10 @@ def test_the_window_opens_on_the_estimate_set_in_the_settings(app):
         dlg = GlaucomaDialog(_big_photo(1, left), _big_photo(2, right), stereo_method=method)
         dlg.stereo._timer.stop()
         dlg.progress._timer.stop()
-        tab = dlg.surface
+        tab = dlg.disc
         assert tab.source == "stereo" and tab.stereo_method == method and tab.stereo_methods.key() == method
-        assert tab.metrics()["vertical"] == tab.by_method()[method]
-    assert GlaucomaDialog(_big_photo(1, left), stereo_method="what").surface.stereo_method == "parallax_vessels"
+        assert tab.metrics()["vertical"] == pytest.approx(tab.by_method()[method], abs=0.01)
+    assert GlaucomaDialog(_big_photo(1, left), stereo_method="what").disc.stereo_method == "parallax_vessels"
 
 
 def _cupped_stereo_pair(bend=True, cup=0.7, shift=8.0):
@@ -629,34 +685,39 @@ def test_tab_stereo_depth_with_or_without_the_bends(app):
     dlg = GlaucomaDialog(_big_photo(1, left), _big_photo(2, right))
     dlg.stereo._timer.stop()
     dlg.progress._timer.stop()
-    tab = dlg.surface
-    tab.set_view(-20, 10)
+    tab = dlg.disc
     assert tab.source == "stereo" and tab.stereo_method == "parallax_vessels"       # (처음: 시차 + 혈관 꺾임)
     assert tab.methods.isHidden() and not tab.stereo_methods.isHidden() and not tab.sw_bends.isHidden()
     assert "컵 경계는 혈관이 꺾이는 곳" in tab.status.text() and "시차" in tab.status.text()
     v = tab.by_method()
     assert set(v) == {"parallax", "parallax_vessels"} and v["parallax_vessels"] == pytest.approx(0.7 / 1.05, abs=0.08)
-    assert tab.metrics()["vertical"] == v["parallax_vessels"] and tab.both()["stereo"] == v["parallax_vessels"]
-    assert "깊이 방식별 수직 C/D" in tab.lbl_cd2.text() and f"<b>시차 + 혈관 꺾임 {v['parallax_vessels']:.2f}</b>" in tab.lbl_cd2.text()
-    assert tab.note().startswith("녹내장 분석 — 유두 3D (2장 스테레오 · 혈관 꺾임) · 추정 수직 C/D")
+    assert tab.metrics()["vertical"] == pytest.approx(v["parallax_vessels"], abs=0.01)
+    assert tab.both()["stereo"] == v["parallax_vessels"]
+    assert tab.values.texts() == [f"{v['parallax']:.2f}", f"{v['parallax_vessels']:.2f}"]   # two buttons, two values
+    assert "깊이 방식별 수직 C/D" in tab.values.toolTip() and "컵 스테레오 시차 + 혈관 꺾임 30%" in tab.lbl_state.text()
+    assert tab.status.isHidden() and "시차" in tab.stereo_methods.toolTip()   # (no warning: the text is in the tip)
     pts, used = tab.bends()
     assert len(pts) >= 8 and used.any()
+    tab.set_mode("3d")
+    tab.set_view(-20, 10)
+    assert tab.note().startswith("녹내장 분석 — 유두 3D (2장 스테레오 · 혈관 꺾임) · 수직 C/D")
     tab.set_stereo_method("parallax")                               # the parallax alone, as before
-    assert tab.note().startswith("녹내장 분석 — 유두 3D (2장 스테레오) · 추정 수직 C/D") and not len(tab.bends()[0])
-    assert tab.sw_bends.isHidden() and tab.metrics()["vertical"] == v["parallax"] and "꺾임" not in tab.status.text()
+    assert tab.note().startswith("녹내장 분석 — 유두 3D (2장 스테레오) · 수직 C/D") and "꺾임" not in tab.status.text()
+    assert tab.metrics()["vertical"] == pytest.approx(v["parallax"], abs=0.01)
     tab.set_stereo_method("parallax_vessels")
     tab.sw_flip.setChecked(True)                                    # raised: the bends are not used
     assert "쓰지 않았습니다" in tab.status.text()
     tab.sw_flip.setChecked(False)
+    assert tab.metrics()["vertical"] == pytest.approx(v["parallax_vessels"], abs=0.01)
     tab.set_stereo_method("parallax")
     tab.sw_compare.setChecked(True)                                 # 둘 나란히: the two, turned alike
-    assert tab.comparing() and tab.sw_compare.text() == "둘 나란히 비교"
+    assert tab.comparing() and tab.sw_compare.toolTip().startswith("둘 나란히")
     two = tab.compose()
     assert two.shape == (S3_COMPARE_PX, 2 * S3_COMPARE_PX + S3_GAP, 3)
     assert tab.note() == ("녹내장 분석 — 유두 3D (2장 스테레오 · 둘 나란히) · 수직 C/D "
                           f"시차 {v['parallax']:.2f} · 시차 + 혈관 꺾임 {v['parallax_vessels']:.2f}")
-    tab.set_source("a")                                             # one photo of the two: its three estimates
-    assert not tab.methods.isHidden() and tab.stereo_methods.isHidden() and tab.sw_compare.text() == "셋 나란히 비교"
+    tab.set_source("a")                                             # the photo alone: its three estimates
+    assert not tab.methods.isHidden() and tab.stereo_methods.isHidden() and tab.sw_compare.toolTip().startswith("셋 나란히")
     assert tab.compose().shape == (S3_COMPARE_PX, 3 * S3_COMPARE_PX + 2 * S3_GAP, 3)
     tab.sw_compare.setChecked(False)
     tab.set_method("vessels")
@@ -752,8 +813,11 @@ def test_tab_shows_the_nerve_only_when_asked(app):
     from fundusview.ui.glaucoma_dialog import GlaucomaDialog
 
     dlg = GlaucomaDialog(_photo(1, _disc_picture(), eye="OS"))
-    tab = dlg.surface
+    tab = dlg.disc
+    assert tab.card_nerve.isHidden()                                # (a 3D picture: shown with the 3D)
+    tab.set_mode("3d")
     tab.set_view(-50, 10)
+    assert not tab.card_nerve.isHidden()
     assert not tab.sw_nerve.isChecked() and tab.fibres() is None and tab.nerve_rows.isHidden()
     before = tab.compose()
     assert not tab._timer.isActive() and "시신경" not in tab.note()

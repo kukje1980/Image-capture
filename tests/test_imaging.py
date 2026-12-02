@@ -124,7 +124,7 @@ def test_fovea_tells_an_unknown_eye(eye):
 
 
 def test_green_with_rnfl_contrast_is_the_wide_analysis_picture():
-    """Red-free: the green channel with the local contrast of 녹내장 분석 → 광각 분석 at 0.9 — the same
+    """Red-free: the green channel with the local contrast of 녹내장 분석 → 그린 필터 → 레드프리 at 0.9 — the same
     picture there and here; grey; outside the image circle the photo as it is. The G 필터 is the green
     channel alone."""
     import cv2
@@ -135,7 +135,7 @@ def test_green_with_rnfl_contrast_is_the_wide_analysis_picture():
     out = imaging.rnfl_green(rgb)
     assert imaging.RNFL_K == 0.9
     assert out.shape == rgb.shape and out.dtype == np.uint8
-    assert (out == G.enhance_wide(rgb, True, 0.9)).all()                  # 광각 분석's 레드프리 at 0.9
+    assert (out == G.enhance_wide(rgb, True, 0.9)).all()                  # 그린 필터 탭의 레드프리 at 0.9
     lit = rgb.astype(int).sum(axis=2) > 24
     assert (out[lit][:, 0] == out[lit][:, 1]).all() and (out[lit][:, 1] == out[lit][:, 2]).all()
     assert (out[~lit] == rgb[~lit]).all()
@@ -146,4 +146,4 @@ def test_green_with_rnfl_contrast_is_the_wide_analysis_picture():
     assert hp(out[..., 1].astype(float))[lit].std() > 1.3 * hp(plain)[lit].std()
     assert (plain[..., None] == rgb[..., 1:2]).all() and "rnfl" not in imaging.CHANNELS
     assert "0.9" in imaging.CHANNEL_LABELS["redfree"]
-    assert (imaging.rnfl_green(rgb, 0.5) != out).any()                    # (광각 분석 can set it weaker)
+    assert (imaging.rnfl_green(rgb, 0.5) != out).any()                    # (그린 필터 탭 can set it weaker)

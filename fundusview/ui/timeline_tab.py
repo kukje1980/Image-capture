@@ -23,22 +23,16 @@ from PySide6.QtWidgets import QApplication, QListWidget, QListWidgetItem
 from .. import glaucoma as G
 from .. import timeline as T
 from . import theme
-from .glaucoma_dialog import _Choice, _Slider, _Tab, _button, _note, _pair_row, _px
-from .widgets import Switch, card
+from .glaucoma_dialog import _Chip, _Choice, _Slider, _Tab, _button, _note, _pair_row, _px
+from .widgets import card
 
 NEED = ("시간별로 비교할 사진이 없습니다.\n\n같은 환자 · 같은 눈의 사진이 두 장 이상 있어야 합니다\n"
         "(시신경 유두가 찍힌 사진 — 가져올 때 유두를 찾은 사진).")
-MODES = [("grid", "나란히", "모든 사진을 시간순으로 한 화면에"),
-         ("overlay", "겹치기", "겹쳐 놓고 시간 슬라이더로 넘기기"),
-         ("flick", "넘겨 보기", "제자리에서 차례로 바꿔 보기 (깜빡임)"),
-         ("diff", "변화 지도", "처음 사진과 달라진 곳")]
-HINT = {
-    "grid": "왼쪽 위가 가장 오래된 사진입니다. 사진을 누르면 그 사진이 선택됩니다 (파란 테두리).",
-    "overlay": "시간 슬라이더를 움직이면 한 사진에서 다음 사진으로 서서히 바뀝니다. 달라지는 곳이 변화입니다.",
-    "flick": "맞춘 사진을 제자리에서 차례로 보여 줍니다. 움직이거나 나타나는 부분이 변화입니다.",
-    "diff": "처음 사진과 선택한 사진의 밝기 차이가 큰 곳을 분홍색으로 표시합니다. 조명 차이도 함께 잡히므로 "
-            "넘겨 보기로 확인하세요.",
-}
+# (what each does is in its button's tip: nothing is written under the picture)
+MODES = [("grid", "나란히", "모든 사진을 시간순으로 한 화면에 — 왼쪽 위가 가장 오래된 사진, 누르면 선택(파란 테두리)"),
+         ("overlay", "겹치기", "겹쳐 놓고 시간 슬라이더로 한 사진에서 다음 사진으로 — 달라지는 곳이 변화"),
+         ("flick", "넘겨 보기", "제자리에서 차례로 (깜빡임) — 움직이거나 나타나는 곳이 변화"),
+         ("diff", "변화 지도", "처음 사진과 선택한 사진의 밝기 차이를 분홍색으로 (조명 차이도 잡히니 넘겨 보기로 확인)")]
 ROLE = Qt.ItemDataRole.UserRole
 
 
@@ -75,12 +69,12 @@ class TimelineTab(_Tab):
         self.modes.changed.connect(self.set_mode)
         self.s_time = _Slider("시간", 0, 1, 0, 0.05, lambda _v: self._pos_text())
         self.s_time.changed.connect(self.set_pos)
-        self.b_play = _button("▶ 자동으로 넘기기", tip="시간 슬라이더를 처음에서 끝까지 저절로 오가게 합니다")
+        self.b_play = _button("자동 재생", icon="loop", tip="시간 슬라이더를 처음에서 끝까지 저절로 오가게 합니다")
         self.b_play.setCheckable(True)
         self.b_play.toggled.connect(lambda _on: self._restart())
         self.speed = _Slider("속도", 1, 6, 2, 1, lambda v: f"{v:.0f} Hz")
         self.speed.changed.connect(lambda _v: self._restart())
-        self.sw_two = Switch("처음 ↔ 선택한 사진 두 장만")
+        self.sw_two = _Chip("flick", "두 장만", "처음 사진 ↔ 선택한 사진 두 장만 번갈아", beside=True)
         self.sw_two.toggled.connect(lambda _on: self._draw())
         self.lbl_span = _note()
         self.side.addWidget(card("보는 방식", self.modes, self.s_time, self.b_play, self.speed, self.sw_two,
@@ -101,10 +95,10 @@ class TimelineTab(_Tab):
 
         self.regions = _Choice(T.REGIONS)
         self.regions.changed.connect(self.set_region)
-        self.sw_align = Switch("혈관에 맞춰 겹치기")
+        self.sw_align = _Chip("align", "혈관에 맞춤", "사진마다 혈관을 맞춰 처음 사진에 겹칩니다", beside=True)
         self.sw_align.setChecked(True)
         self.sw_align.toggled.connect(self.set_aligned)
-        self.b_auto = _button("선택한 사진 다시 맞춤", tip="선택한 사진을 처음 사진에 다시 자동으로 맞춥니다 (손으로 옮긴 것은 지움)")
+        self.b_auto = _button("다시 맞춤", icon="align", tip="선택한 사진을 처음 사진에 다시 자동으로 맞춥니다 (손으로 옮긴 것은 지움)")
         self.b_auto.clicked.connect(self.realign)
         self.s_dx = _Slider("좌우", -T.LIMIT, T.LIMIT, 0, 0.5, _px)
         self.s_dy = _Slider("상하", -T.LIMIT, T.LIMIT, 0, 0.5, _px)
@@ -346,7 +340,6 @@ class TimelineTab(_Tab):
     def set_mode(self, mode: str) -> None:
         self.mode = mode
         self.modes.set(mode)
-        self.hint.setText(HINT[mode])
         self.s_time.setVisible(mode == "overlay")
         self.b_play.setVisible(mode == "overlay")
         self.speed.setVisible(mode in ("overlay", "flick"))

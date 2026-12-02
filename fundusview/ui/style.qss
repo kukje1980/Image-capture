@@ -254,3 +254,10 @@ QPushButton#timelineDate { background: transparent; color: @TEXT2@; border: 0; p
     font-weight: 600; text-align: left; }
 QPushButton#timelineDate:hover { color: @TEXT@; }
 QPushButton#timelineDate[current="true"] { color: @ACCENT_HI@; }
+/* 녹내장 분석: on/off buttons with a picture (glaucoma_dialog._Chip) */
+QToolButton#chip { background: @FILL@; color: @TEXT2@; border: 0; border-radius: 9px; padding: 6px 2px 5px 2px;
+    font-size: 11px; }
+QToolButton#chip:hover { background: @FILL2@; color: @TEXT@; }
+QToolButton#chip:checked { background: #17365c; color: #7fc0ff; }
+QToolButton#chip:checked:hover { background: #1d4373; }
+QToolButton#chip:disabled { background: #252527; color: @TEXT4@; }
