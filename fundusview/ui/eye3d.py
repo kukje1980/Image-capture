@@ -70,7 +70,7 @@ import threading
 import time
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
@@ -1128,6 +1128,9 @@ class EyeView(QOpenGLWidget):
     walkChanged = Signal(bool)         # 휠로 들어가기: the anterior segment picked (the wheel walks in) or let go
     pinPlaced = Signal(float, float)   # 병변 핀 (``pin_mode``): a click on the photo's retina — the photo's pixel
     pinMissed = Signal()               # … a click where the photo is not
+    pinPicked = Signal(int)            # … a click on a pin (its index): take it away · Delete: the last one
+    pinMenu = Signal(int, QPoint)      # a right click (no drag) on a pin: its index, where (global) — 메모 · 지우기
+    pinHovered = Signal(int)           # ``pin_mode``: the pin under the mouse now (-1: none)
 
     DETAILS = ("simple", "detailed")
     SPIN_WAIT = 3.0                    # seconds left alone before 자동 회전 starts turning again
@@ -1171,8 +1174,10 @@ class EyeView(QOpenGLWidget):
         # depth (depthWheel; outside only, inside it zooms); "walk" — in from the cornea to the retina and
         # back out (휠로 들어가기, the anterior segment picked by the wheel itself). Ctrl+wheel zooms in all
         self.wheel_mode = "zoom"
-        self.pin_mode = False          # 병변 핀: a left click on the retina asks for a pin there (``pinPlaced``)
+        self._pin_mode = False         # 병변 핀: a left click on the retina asks for a pin there (``pinPlaced``)
         self._pin_px: list[tuple[float, float, str]] = []   # the pins of the photo: pixel and number
+        self._pin_hover: int | None = None                  # (pin_mode) the pin under the mouse: drawn larger
+        self._rclick = False                                # a right press that may still be a click (no drag)
         self.pick_walk = True          # a click on the cornea picks the anterior segment: then the wheel walks
         self.mode = "outside"
         self.cut = 0.25
@@ -1326,9 +1331,50 @@ class EyeView(QOpenGLWidget):
     # -- 병변 핀 (pins.py): the photo's pins on the retina, and a click there for a new one ---------------
     PIN_COLOR = QColor(255, 92, 138)
 
+    PIN_HIT = 11.0                     # widget pixels round a pin's dot that are "on" the pin
+
+    @property
+    def pin_mode(self) -> bool:
+        return self._pin_mode
+
+    @pin_mode.setter
+    def pin_mode(self, on: bool) -> None:
+        """병변 핀 on: a click on the retina puts a pin there, a click on a pin takes it away (the mouse is
+        followed, so that the pin under it is shown as the one a click takes away)."""
+        self._pin_mode = bool(on)
+        self.setMouseTracking(self._pin_mode)
+        self._set_pin_hover(None)
+        if self._pin_mode:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self.unsetCursor()
+
     def set_pins(self, pins) -> None:
         """The pins of the photo on the eye: ``[(x, y, text), …]`` in the photo's pixels."""
         self._pin_px = [(float(x), float(y), str(text)) for x, y, text in (pins or [])]
+        self._set_pin_hover(None)          # (the numbers may have moved up: found again as the mouse moves)
+        self.update()
+
+    def pin_at(self, pos: QPointF) -> int | None:
+        """The pin whose dot is seen under the widget position ``pos`` (the nearest within ``PIN_HIT``
+        pixels) — its index in the photo's pins — or None."""
+        if not self._pin_px:
+            return None
+        mvp, _ = self._camera(max(self.width(), 1) / max(self.height(), 1))
+        best, at = None, self.PIN_HIT
+        for i, pt, _text in self.pins_on_screen(mvp):
+            d = math.hypot(pt.x() - pos.x(), pt.y() - pos.y())
+            if d <= at:
+                best, at = i, d
+        return best
+
+    def _set_pin_hover(self, index: int | None) -> None:
+        if index == self._pin_hover:
+            return
+        self._pin_hover = index
+        if self._pin_mode:
+            self.setCursor(Qt.CursorShape.PointingHandCursor if index is not None else Qt.CursorShape.CrossCursor)
+        self.pinHovered.emit(-1 if index is None else index)
         self.update()
 
     def _retina_radius(self) -> float:
@@ -1336,15 +1382,19 @@ class EyeView(QOpenGLWidget):
 
     def pin_points(self) -> list[tuple[np.ndarray, str]]:
         """Where the pins are on the retina (eye coordinates) — those inside the photo's field."""
+        return [(p, text) for _i, p, text in self._pin_points()]
+
+    def _pin_points(self) -> list[tuple[int, np.ndarray, str]]:
+        """:meth:`pin_points`, each with its index in the photo's pins."""
         circle = self._marks[2]
         if not self._pin_px or circle is None or not circle[2]:
             return []
         cam, m, r = self.photo_camera(circle), self.placement.matrix, self._retina_radius()
         out = []
-        for x, y, text in self._pin_px:
+        for i, (x, y, text) in enumerate(self._pin_px):
             q = cam.direction(x, y)
             if q is not None:
-                out.append((m @ q * r, text))
+                out.append((i, m @ q * r, text))
         return out
 
     def photo_pixel_at(self, pos: QPointF) -> tuple[float, float] | None:
@@ -1837,6 +1887,10 @@ class EyeView(QOpenGLWidget):
         the anterior segment is picked (휠로 들어가기, while ``pick_walk``) — a click anywhere else lets
         it go."""
         if self.pin_mode:                      # (also inside the eye, where a click else looks that way)
+            i = self.pin_at(pos)
+            if i is not None:                  # on a pin: it goes (the window keeps it for Ctrl+Z)
+                self.pinPicked.emit(i)
+                return
             px = self.photo_pixel_at(pos)
             if px is None:
                 self.pinMissed.emit()
@@ -2191,6 +2245,10 @@ class EyeView(QOpenGLWidget):
         gl.glTexParameteri(gl.GL_TEXTURE_2D, gl.GL_TEXTURE_MIN_FILTER,
                            gl.GL_LINEAR_MIPMAP_LINEAR if mip else gl.GL_LINEAR)
         gl.glTexImage2D(gl.GL_TEXTURE_2D, 0, fmt, w, h, 0, fmt, gl.GL_UNSIGNED_BYTE, data)
+        # back to GL's default: QPainter's glyph cache uploads its 8-bit glyph rows 4-byte aligned and
+        # counts on it — left at 1, every glyph whose width is not a multiple of 4 comes out sheared
+        # (the 병변 핀 labels on the eye: "유두에서 … mm" as hatching)
+        gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 4)
         return tex
 
     def _ensure_model_textures(self) -> None:
@@ -2478,6 +2536,7 @@ class EyeView(QOpenGLWidget):
         gl.glUseProgram(0)
         gl.glDisable(gl.GL_DEPTH_TEST)
         gl.glActiveTexture(gl.GL_TEXTURE0)
+        gl.glPixelStorei(gl.GL_UNPACK_ALIGNMENT, 4)      # (the glyph cache's text: see _make_texture)
 
     def _mapping_uniforms(self) -> dict:
         """Uniforms of MAPPING_LIB: how the photo lies on the retina, the slit and the field edge."""
@@ -3073,13 +3132,13 @@ class EyeView(QOpenGLWidget):
             painter.setPen(pen)
             painter.drawPath(path)
 
-    def pins_on_screen(self, mvp: np.ndarray) -> list[tuple[QPointF, str]]:
-        """Where the pins that can be seen are in the widget, each with its text: a pin is seen when the
-        view ray to it meets nothing before it (the coats, the section face, the far side of the eye)."""
+    def pins_on_screen(self, mvp: np.ndarray) -> list[tuple[int, QPointF, str]]:
+        """Where the pins that can be seen are in the widget, each with its index and text: a pin is seen
+        when the view ray to it meets nothing before it (the coats, the section face, the far side of the eye)."""
         w, h = self.width(), self.height()
         eye = self._view_basis()[0]
         out = []
-        for p, text in self.pin_points():
+        for i, p, text in self._pin_points():
             v = mvp @ np.array([p[0], p[1], p[2], 1.0], np.float32)
             if v[3] <= 1e-6:
                 continue
@@ -3090,7 +3149,7 @@ class EyeView(QOpenGLWidget):
             first = self._pick(eye, ray / dist)
             if first is None or float(np.linalg.norm(first - p)) > 0.04:
                 continue                                   # (something else is in front of it)
-            out.append((QPointF((v[0] / v[3] + 1.0) * 0.5 * w, (1.0 - v[1] / v[3]) * 0.5 * h), text))
+            out.append((i, QPointF((v[0] / v[3] + 1.0) * 0.5 * w, (1.0 - v[1] / v[3]) * 0.5 * h), text))
         return out
 
     def _paint_pins(self, painter: QPainter, mvp: np.ndarray) -> None:
@@ -3103,12 +3162,12 @@ class EyeView(QOpenGLWidget):
         f.setPixelSize(13)
         f.setBold(True)
         painter.setFont(f)
-        r = 6.5
-        for pt, text in shown:
+        for i, pt, text in shown:
+            r = 9.0 if i == self._pin_hover else 6.5      # (the one a click takes away: larger, ringed)
             painter.setPen(QPen(QColor(0, 0, 0, 170), 3.0))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(pt, r + 1.5, r + 1.5)
-            painter.setPen(QPen(QColor(255, 255, 255), 1.6))
+            painter.setPen(QPen(QColor(255, 255, 255), 2.4 if i == self._pin_hover else 1.6))
             painter.setBrush(self.PIN_COLOR)
             painter.drawEllipse(pt, r, r)
             if text:
@@ -3173,6 +3232,7 @@ class EyeView(QOpenGLWidget):
         self._vel.add(self._drag.x(), self._drag.y())
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._click =e.button() == Qt.MouseButton.LeftButton and not shift and not busy
+        self._rclick = e.button() == Qt.MouseButton.RightButton and not busy    # (a pin's menu, unless dragged)
         if e.button() == Qt.MouseButton.RightButton:
             self._drag_kind = "zoom"
         elif e.button() == Qt.MouseButton.MiddleButton or shift:
@@ -3184,8 +3244,11 @@ class EyeView(QOpenGLWidget):
         was, self._drag = self._drag, None
         self._touched = time.perf_counter()
         click, self._click = self._click and was is not None, False
+        rclick, self._rclick = self._rclick and was is not None, False
         if click:
             self._clicked(e.position())
+        elif rclick:
+            self._right_clicked(e.position())
         elif was is not None and self._drag_kind in ("rotate", "pan"):
             self._fling.start(*self._vel.get())           # let go while moving: it turns on and settles
         if not self.moving():
@@ -3193,12 +3256,14 @@ class EyeView(QOpenGLWidget):
 
     def mouseMoveEvent(self, e):
         if self._drag is None:
+            if self._pin_mode:                            # (병변 핀: the mouse is followed)
+                self._set_pin_hover(self.pin_at(e.position()))
             return
-        if self._click:
+        if self._click or self._rclick:
             moved = e.position() - self._press
             if math.hypot(moved.x(), moved.y()) <= self.CLICK_SLOP:
                 return                                    # (still a click: the eye stays put)
-            self._click = False
+            self._click = self._rclick = False
             self._drag = self._press                      # the drag starts where the button went down
         d = e.position() - self._drag
         self._drag = e.position()
@@ -3254,6 +3319,16 @@ class EyeView(QOpenGLWidget):
             return True
         return super().event(e)
 
+    def _right_clicked(self, pos: QPointF) -> None:
+        """A right click (no drag): on a pin, that pin's menu (메모 · 지우기)."""
+        i = self.pin_at(pos)
+        if i is not None:
+            self.pinMenu.emit(i, self.mapToGlobal(pos.toPoint()))
+
+    def leaveEvent(self, e):
+        self._set_pin_hover(None)
+        super().leaveEvent(e)
+
     def mouseDoubleClickEvent(self, e):
         self.interacted.emit()
         self._drag = None
@@ -3292,5 +3367,7 @@ class EyeView(QOpenGLWidget):
         elif k == Qt.Key.Key_Escape and self.walk:        # let the anterior segment go (the eye stays)
             self.interacted.emit()
             self.set_walk(False)
+        elif k in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace) and self._pin_mode and self._pin_px:
+            self.pinPicked.emit(len(self._pin_px) - 1)    # 병변 핀: the last one goes
         else:
             super().keyPressEvent(e)

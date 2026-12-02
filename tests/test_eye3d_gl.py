@@ -676,3 +676,26 @@ def test_the_photos_pins_are_drawn_on_the_retina_and_hidden_behind_the_coats(eye
         assert pink < 4, pink
     finally:
         v.set_pins([])
+
+
+def test_the_pin_labels_text_is_not_sheared_by_the_photos_texture_upload(eye):
+    """The photo's texture goes up with GL_UNPACK_ALIGNMENT 1; QPainter's glyph cache (the 병변 핀
+    labels) counts on GL's default 4 — left at 1, a glyph whose width is not a multiple of 4 comes out
+    as slanted hatching ("유두에서 10.8 mm" unreadable on the eye)."""
+    v, app, errors = eye
+    circle = v._marks[2]
+    try:
+        v.set_image(v._rgba[..., :3].copy(), v._rgba[..., 3].copy(), circle)   # (a new upload in this paint)
+        v.set_pins([(circle[0], circle[1], "1  황반 중심 · 유두에서 10.8 mm — 열공")])
+        v.set_mode("inside")
+        v.reset_view()
+        v.update()
+        _settle(app, 0.2)
+        assert not errors, errors
+        v.makeCurrent()
+        try:
+            assert int(v.gl.glGetIntegerv(v.gl.GL_UNPACK_ALIGNMENT)) == 4
+        finally:
+            v.doneCurrent()
+    finally:
+        v.set_pins([])
