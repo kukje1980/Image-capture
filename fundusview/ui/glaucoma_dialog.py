@@ -617,7 +617,7 @@ class StereoTab(_PairTab):
 #   disc's size, and the rim tells more than the ratio (ISNT, the narrowest rim: DDLS);
 # * from one photo the cup is an estimate — experts reading the same photo differ by up to 0.2 — so the
 #   outlines start where the photo puts them and every point is then the examiner's to move.
-# One tab (0.13.26, before two: 디스크 C/D and 3D 입체): the lines are fitted on the photo (2D) and the same
+# One tab (0.13.27, before two: 디스크 C/D and 3D 입체): the lines are fitted on the photo (2D) and the same
 # lines lie on the disc turned as a surface (3D) — one shape, one choice of how it is estimated, one C/D.
 DT_GRAB = 14.0           # a point is taken from this near (screen px)
 DT_CUP_DOT = 6.0         # … the cup's centre dot, inside the disc's centre ring, from this near
@@ -1781,7 +1781,7 @@ class DiscTab(_Tab):
 
 # -- green filter ----------------------------------------------------------------------------------
 WD_KINDS = ["RNFL 결손", "디스크 출혈", "기타"]
-# 그린 필터 (0.13.26, before: 광각 분석): how the whole photo is shown
+# 그린 필터 (0.13.27, before: 광각 분석): how the whole photo is shown
 WD_LOOKS = (("green", "그린 필터", "녹색 성분만 — 흑백 (사진 화면의 G 필터와 같음): 혈관 · 출혈 · 신경섬유층이 "
                                    "컬러보다 뚜렷합니다", "green"),
             ("redfree", "레드프리", "녹색 성분 + 국소 대비 — 신경섬유층(RNFL)을 더 강조", "redfree"),
