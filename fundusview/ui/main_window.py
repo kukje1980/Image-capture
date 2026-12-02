@@ -61,7 +61,7 @@ from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, pi
 from .. import projection as proj
 from ..config import Settings
 from ..db import Database
-from ..importer import ImportResult, safe_component
+from ..importer import ImportResult, configure_reading, safe_component
 from ..models import MODALITY_LABELS
 from ..profiles import get_profile, set_lens_curves
 from ..review import EYES, eye_series
@@ -286,6 +286,7 @@ class MainWindow(QMainWindow):
         self.settings = settings
         self.db = db
         set_lens_curves(settings.lens_curves)         # 카메라 각도 보정: the measured lens of the camera
+        configure_reading(settings)                   # 설정 → 파일명 · 정보 파일: 날짜 순서 · 정보 파일 키 이름
         if not settings.smooth_motion:        # 보기 → 부드러운 움직임 (off: everything changes at once)
             motion.set_enabled(False)
         if settings.ui_version < self.UI_VERSION:     # a new look: its 3D defaults, once
@@ -2024,6 +2025,7 @@ class MainWindow(QMainWindow):
             before = list(self.settings.watch_folders)
             old_view = self._grid_mode()
             dlg.apply()
+            configure_reading(self.settings)          # (날짜 순서 · 정보 파일 키 이름: from the next photo)
             self._apply_buttons()
             self.set_patient_monitor(bool(self.settings.patient_monitor))
             self._set_3d_detail(self.settings.view3d_detail, save=False)

@@ -32,6 +32,15 @@ def _multi_view_on(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _reading_as_at_first():
+    """설정 → 파일명 · 정보 파일 (날짜 순서 · 정보 파일 키 이름) holds for the whole program once an import
+    or the window set it: back to the first settings after each test, so none reads with another's."""
+    yield
+    from fundusview.extract.normalize import configure
+    configure()
+
+
+@pytest.fixture(autouse=True)
 def _no_blocking_message_boxes(monkeypatch):
     """A message box waits for a click that never comes on a headless runner, so one shown
     by mistake hung the whole CI job until its time limit. Here every QMessageBox.warning /

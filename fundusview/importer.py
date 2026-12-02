@@ -53,7 +53,7 @@ from .config import ACTION_MOVE, ACTION_REFERENCE, Settings, WatchFolder
 from .db import Database
 from .extract import extract_metadata, is_dicom
 from .extract.embedded_meta import find_sidecars, images_of_sidecar, is_sidecar, read_sidecar, sidecar_meta
-from .extract.normalize import UNREAD
+from .extract.normalize import UNREAD, configure
 from .models import FIELD_LABELS, ExtractedMeta, PatientAssign
 from .profiles import IGNORED_EXTS, IMAGE_EXTS, get_profile
 from .projection import theta_max
@@ -224,6 +224,13 @@ def wait_until_stable(path: Path, seconds: float, timeout: float = 180.0) -> boo
 _IMPORT_LOCK = threading.RLock()
 
 
+def configure_reading(settings: Settings) -> list[str]:
+    """Dates and keys read as 설정 → 파일명 · 정보 파일 says (날짜 순서 · 정보 파일 키 이름), from now on — every
+    import does this first, so a change there counts from the next photo. Returns the key lines that
+    could not be read."""
+    return configure(settings.date_order, settings.custom_sidecar_keys)
+
+
 class Importer:
     def __init__(self, db: Database, settings: Settings):
         self.db = db
@@ -315,6 +322,7 @@ class Importer:
 
     def preview(self, path: Path | str, folder: WatchFolder | None = None) -> PreviewItem:
         """What :meth:`import_file` would read from ``path`` — nothing is stored."""
+        configure_reading(self.settings)
         path = Path(path)
         spath = str(path)
         try:
@@ -341,6 +349,7 @@ class Importer:
     def import_file(self, path: Path | str, folder: WatchFolder | None = None, *,
                     force: bool = False, wait: bool = True,
                     assign: PatientAssign | None = None) -> ImportResult:
+        configure_reading(self.settings)
         path = Path(path)
         spath = str(path)
         if not path.is_file() or not is_candidate(path) or self._in_library(path):
@@ -542,6 +551,7 @@ class Importer:
 
         ``None``: not a late sidecar — its photo is still to be imported (and reads it then), it was
         imported after the sidecar came, or longer ago (another delivery of that name)."""
+        configure_reading(self.settings)
         side = Path(side)
         noticed = time.time() if noticed is None else noticed
         if not is_sidecar(side) or not side.is_file():

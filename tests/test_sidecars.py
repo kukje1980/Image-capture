@@ -306,3 +306,85 @@ def test_an_unread_exam_date_is_said_in_the_log(lib):
     row = db.get_image(r.image_id)
     assert json.loads(row["meta_json"])["sources"]["exam_date"] == "file-time"
     assert any("03/10/2026" in r["message"] and r["level"] == "warn" for r in db.recent_logs())
+
+
+# -- 설정 → 파일명 · 정보 파일: the clinic's own key names, the day and month of 03/10/2026 ----------
+def test_custom_key_lines():
+    from fundusview.extract.normalize import parse_custom_keys
+
+    keys, bad = parse_custom_keys(["PtNo = 환자 ID", "Shot_Date: 검사일", "# 메모", "", "촬영 눈 → 눈",
+                                   "Date = 무시", "Foo = 키", "아무 말"])
+    assert keys == {"ptno": "patient_id", "shotdate": "exam_date", "촬영눈": "laterality", "date": ""}
+    assert bad == ["Foo = 키", "아무 말"]
+
+
+def test_the_clinics_own_keys_are_read(lib):
+    s, db, tmp = lib
+    s.custom_sidecar_keys = ["PtNo = 환자 ID", "PtName = 이름", "ShotDate = 검사일", "Date = 무시", "WhichEye = 눈"]
+    drop, folder = inbox(tmp, ACTION_COPY)
+    sidecar(drop / "IMG_0020.json", PtNo="20020", PtName="키설정", Date="2026-12-01", ShotDate="2026-03-10",
+            WhichEye="좌안")
+    r = Importer(db, s).import_file(photo(drop / "IMG_0020.jpg", 20), folder, wait=False)
+    row = db.get_image(r.image_id)
+    assert who(db, r.image_id) == "20020" and db.find_patient("20020")["name"] == "키설정"
+    assert (row["exam_date"], row["laterality"]) == ("2026-03-10", "OS")
+    # without them: 미분류, and the export's own Date taken for the exam date
+    s.custom_sidecar_keys = []
+    sidecar(drop / "IMG_0021.json", PtNo="20021", Date="2026-12-01")
+    r2 = Importer(db, s).import_file(photo(drop / "IMG_0021.jpg", 21), folder, wait=False)
+    assert who(db, r2.image_id) is None and db.get_image(r2.image_id)["exam_date"] == "2026-12-01"
+
+
+@pytest.mark.parametrize("order,expected", [("dmy", "2026-10-03"), ("mdy", "2026-03-10"), ("auto", None)])
+def test_the_day_and_month_order_the_clinic_set(lib, order, expected):
+    s, db, tmp = lib
+    s.date_order = order
+    drop, folder = inbox(tmp, ACTION_COPY)
+    sidecar(drop / "IMG_0022.json", PatientID="22022", ExamDate="03/10/2026", BirthDate="05/01/1960")
+    r = Importer(db, s).import_file(photo(drop / "IMG_0022.jpg", 22), folder, wait=False)
+    row = db.get_image(r.image_id)
+    source = json.loads(row["meta_json"])["sources"]["exam_date"]
+    if expected is None:
+        assert source == "file-time" and db.find_patient("22022")["birth_date"] is None
+    else:
+        assert row["exam_date"] == expected and source == "sidecar.json"
+        assert db.find_patient("22022")["birth_date"] == ("1960-01-05" if order == "dmy" else "1960-05-01")
+    # unambiguous dates are read the same whatever was set; dots are day first unless 월/일/연 was set
+    assert norm_date("25/03/2026", order=order) == "2026-03-25" == norm_date("03/25/2026", order=order)
+    assert norm_date("05.03.2024", order=order) == ("2024-05-03" if order == "mdy" else "2024-03-05")
+
+
+def test_the_settings_are_kept(tmp_path):
+    s = Settings(custom_sidecar_keys=["PtNo = 환자 ID"], date_order="mdy")
+    s.save(tmp_path / "settings.json")
+    back = Settings.load(tmp_path / "settings.json")
+    assert back.custom_sidecar_keys == ["PtNo = 환자 ID"] and back.date_order == "mdy"
+    (tmp_path / "old.json").write_text(json.dumps({"stable_seconds": 2}), encoding="utf-8")
+    old = Settings.load(tmp_path / "old.json")              # a settings file from before: as at first
+    assert old.custom_sidecar_keys == [] and old.date_order == "auto"
+
+
+def test_the_settings_tab_tries_and_saves_them():
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.ui.dialogs import SettingsDialog
+
+    QApplication.instance() or QApplication([])
+    s = Settings(custom_sidecar_keys=["Foo = 키"])
+    dlg = SettingsDialog(s)
+    try:
+        assert "알 수 없는 줄" in dlg.test_sidecar_out.text() and "Foo = 키" in dlg.test_sidecar_out.text()
+        dlg.sidecar_keys.setPlainText("PtNo = 환자 ID\nShotDate = 검사일")
+        dlg.test_sidecar.setText("PtNo=12345; ShotDate=03/10/2026; Eye=R")
+        out = dlg.test_sidecar_out.text()
+        assert "12345" in out and "읽지 못한 검사일" in out and "03/10/2026" in out and "알 수 없는 줄" not in out
+        dlg.date_order.setCurrentIndex(dlg.date_order.findData("mdy"))
+        out = dlg.test_sidecar_out.text()
+        assert "2026-03-10" in out and "읽지 못한" not in out
+        from fundusview.extract.normalize import norm_date as current
+        assert current("03/10/2026") is None                # only tried: nothing changes until 확인
+        dlg.apply()
+        assert s.custom_sidecar_keys == ["PtNo = 환자 ID", "ShotDate = 검사일"] and s.date_order == "mdy"
+    finally:
+        dlg.deleteLater()

@@ -13,13 +13,75 @@ def has_hangul(s: str) -> bool:
     return bool(_HANGUL.search(s or ""))
 
 
-def norm_date(s: str | None, *, min_year: int = 1900, max_year: int = 2100) -> str | None:
+# -- what the clinic set (설정 → 파일명 · 정보 파일; Settings.date_order · custom_sidecar_keys) ---------
+# The day and month of a date written with the year last (03/10/2026): "auto" — 05.03.2024 (dots) day
+# first, with / or - not read when both could be the month; "dmy" / "mdy" — always day / month first.
+DATE_ORDERS = ("auto", "dmy", "mdy")
+_DATE_ORDER = "auto"
+# Key names of the clinic's own records: normalised key -> field ("" = the key is not read)
+_CUSTOM_KEYS: dict[str, str] = {}
+
+# What a custom key may be set to (설정 → 파일명 · 정보 파일 → 정보 파일 키 이름): the words → field
+_FIELD_WORDS = {
+    "patient_id": ("환자id", "환자번호", "id", "patientid", "pid"),
+    "name": ("이름", "환자이름", "성명", "name"),
+    "birth_date": ("생년월일", "birthdate", "birth"),
+    "sex": ("성별", "sex"),
+    "exam_date": ("검사일", "촬영일", "검사일시", "촬영일시", "examdate", "date"),
+    "exam_time": ("검사시각", "촬영시각", "시각", "examtime", "time"),
+    "laterality": ("눈", "좌우", "laterality", "eye"),
+    "modality": ("촬영종류", "종류", "modality"),
+    "device": ("장비", "device"),
+    "description": ("설명", "메모", "description"),
+    "": ("무시", "읽지않음", "ignore", "-"),
+}
+_FIELD_OF_WORD = {w: f for f, words in _FIELD_WORDS.items() for w in words}
+_KEY_LINE = re.compile(r"^\s*(?P<key>.+?)\s*(?:=|→|->|:)\s*(?P<field>.+?)\s*$")
+
+
+def _norm_key(key: str) -> str:
+    return re.sub(r"[\s_.\-/]", "", key).lower()
+
+
+def parse_custom_keys(lines) -> tuple[dict[str, str], list[str]]:
+    """``({key: field}, lines not understood)`` of ``키 = 항목`` lines (``PtNo = 환자 ID``,
+    ``ShotDate = 검사일``, ``Date = 무시``); empty lines and ``#`` notes are left out."""
+    keys: dict[str, str] = {}
+    bad: list[str] = []
+    for line in lines or ():
+        if not isinstance(line, str) or not line.strip() or line.strip().startswith("#"):
+            continue
+        m = _KEY_LINE.match(line)
+        field = _FIELD_OF_WORD.get(re.sub(r"\s+", "", m.group("field")).lower()) if m else None
+        key = _norm_key(m.group("key")) if m else ""
+        if field is None or not key:
+            bad.append(line.strip())
+        else:
+            keys[key] = field
+    return keys, bad
+
+
+def configure(date_order: str = "auto", custom_keys=()) -> list[str]:
+    """Read dates and keys as the clinic set (설정 → 파일명 · 정보 파일) from now on; returns the key lines
+    that could not be read. ``configure()`` goes back to the first settings."""
+    global _DATE_ORDER
+    _DATE_ORDER = date_order if date_order in DATE_ORDERS else "auto"
+    keys, bad = parse_custom_keys(custom_keys)
+    _CUSTOM_KEYS.clear()
+    _CUSTOM_KEYS.update(keys)
+    return bad
+
+
+def norm_date(s: str | None, *, min_year: int = 1900, max_year: int = 2100,
+              order: str | None = None) -> str | None:
     """Return ``YYYY-MM-DD`` for the usual spellings, else ``None``.
 
     Accepts YYYYMMDD, YYYY-MM-DD / . / / / _ separators, EXIF
     ``YYYY:MM:DD[ hh:mm:ss]``, DICOM DA and ISO datetimes. Two-digit years
-    (YYMMDD) are only accepted when ``min_year`` allows it.
+    (YYMMDD) are only accepted when ``min_year`` allows it. ``order``: the day and month of
+    ``03/10/2026`` (``DATE_ORDERS``; default: as :func:`configure` set).
     """
+    order = _DATE_ORDER if order is None else order
     if not s:
         return None
     s = str(s).strip()
@@ -37,10 +99,14 @@ def norm_date(s: str | None, *, min_year: int = 1900, max_year: int = 2100) -> s
             if not m2:
                 return None
             a, sep, b, y = int(m2.group(1)), m2.group(2), int(m2.group(3)), int(m2.group(4))
-            if sep == "." or a == b or a > 12 >= b:     # 05.03.2024 is written day first (Europe)
+            if a == b or a > 12 >= b:                   # 25/03/2024: day first
                 d, mo = a, b
             elif b > 12 >= a:                           # 03/25/2024: month first (US)
                 mo, d = a, b
+            elif order == "mdy":                        # 03/10/2026 as the clinic said: March 10
+                mo, d = a, b
+            elif order == "dmy" or sep == ".":          # … 3 October; 05.03.2024 is written day first (Europe)
+                d, mo = a, b
             else:                                       # 03/10/2026: 3 October or March 10 — not guessed
                 return None
         else:
@@ -174,8 +240,13 @@ _PATIENT_FIELDS = ("patient_id", "name", "_last", "_first", "birth_date", "sex")
 _KV = re.compile(r"(?P<key>[A-Za-z가-힣][A-Za-z가-힣0-9 _.()/-]{0,30}?)\s*[:=]\s*(?P<val>[^;\n\r|&]*)")
 
 
-def canonical_key(key: str) -> str | None:
-    k = re.sub(r"[\s_.\-/]", "", key).lower()
+def canonical_key(key: str, custom: dict[str, str] | None = None) -> str | None:
+    """The field ``key`` names: the clinic's own key names first (``custom``, default: as
+    :func:`configure` set; a key set to 무시 names none), then the known ones."""
+    k = _norm_key(key)
+    custom = _CUSTOM_KEYS if custom is None else custom
+    if k in custom:
+        return custom[k] or None
     return _KEYLOOKUP.get(k)
 
 
@@ -214,19 +285,20 @@ def weak_key(key: str) -> bool:
     return re.sub(r"[\s_.\-/]", "", key).lower() in _WEAK_KEYS
 
 
-def apply_field(meta, field: str, value: str, source: str) -> None:
-    """Normalise ``value`` for ``field`` and store it on ``meta`` if empty."""
+def apply_field(meta, field: str, value: str, source: str, *, order: str | None = None) -> None:
+    """Normalise ``value`` for ``field`` and store it on ``meta`` if empty. ``order``: see
+    :func:`norm_date`."""
     value = (value or "").strip().strip('"').strip()
     if not value:
         return
     if field in _DATE_LABELS and getattr(meta, field) is None:
-        day = norm_date(value, min_year=1990) if field == "exam_date" else norm_date(value)
+        day = norm_date(value, min_year=1990, order=order) if field == "exam_date" else norm_date(value, order=order)
         if day is None:                 # 03/10/2026 (day and month cannot be told apart), 2026-13-45 …
             meta.raw.setdefault(UNREAD + _DATE_LABELS[field], value[:60])
     if field == "birth_date":
-        meta.set(field, norm_date(value), source)
+        meta.set(field, norm_date(value, order=order), source)
     elif field == "exam_date":
-        meta.set(field, norm_date(value, min_year=1990), source)
+        meta.set(field, norm_date(value, min_year=1990, order=order), source)
         if not meta.exam_time and meta.exam_date:
             # "2024-03-05 10:22:01", and run together as in DICOM: 20240305102201(.123+0900)
             m = re.search(r"[ T](\d{1,2}:\d{2}(?::\d{2})?)", value) or \
@@ -249,7 +321,8 @@ def apply_field(meta, field: str, value: str, source: str) -> None:
         meta.set(field, value, source)
 
 
-def parse_key_values(text: str, meta, source: str, *, strict: bool = False) -> int:
+def parse_key_values(text: str, meta, source: str, *, strict: bool = False,
+                     custom: dict[str, str] | None = None, order: str | None = None) -> int:
     """Pull recognised ``key: value`` / ``key=value`` pairs out of ``text``.
 
     Returns the number of fields filled. Split family/given names are joined.
@@ -265,7 +338,7 @@ def parse_key_values(text: str, meta, source: str, *, strict: bool = False) -> i
     parts: dict[str, str] = {}
     pairs = []
     for m in _KV.finditer(text):
-        field = canonical_key(m.group("key"))
+        field = canonical_key(m.group("key"), custom)
         if not field:
             continue
         val = m.group("val").strip().strip('"').strip()
@@ -284,7 +357,8 @@ def parse_key_values(text: str, meta, source: str, *, strict: bool = False) -> i
         if field.startswith("_"):
             parts[field] = val
         else:
-            apply_field(meta, field, val, source)
+            apply_field(meta, field, val, source, order=order)
     if parts and not meta.name:
-        apply_field(meta, "name", " ".join(p for p in (parts.get("_last"), parts.get("_first")) if p), source)
+        apply_field(meta, "name", " ".join(p for p in (parts.get("_last"), parts.get("_first")) if p), source,
+                    order=order)
     return sum(1 for v in meta.sources) - before
