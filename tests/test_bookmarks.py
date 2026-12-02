@@ -595,7 +595,7 @@ def test_the_list_opens_on_the_newest_exam_or_on_all_as_set(win, monkeypatch):
 
 
 def test_the_photo_rows_go_down_and_come_up_again(win):
-    """사진 목록 내리기 · 올리기 (0.13.26): the ▼ at the right end of the 날짜 책갈피 takes the OD · OS rows
+    """사진 목록 내리기 · 올리기 (0.13.26): the ▼ left of the 날짜 책갈피 (before 전체) takes the OD · OS rows
     down out of sight — the bookmarks and ▲ stay, the photos above get the room — and ▲ (보기 →
     사진 목록 내리기 · Ctrl+T) brings them up again, as high as before; remembered."""
     from PySide6.QtCore import Qt
@@ -610,8 +610,9 @@ def test_the_photo_rows_go_down_and_come_up_again(win):
     assert not w.settings.thumbs_folded and not w.act_thumbs_fold.isChecked()
     assert w.btn_fold.isVisible() and w.btn_fold.text() == FOLD_TEXT[0]
     assert w.thumbs.isVisible() and w.eye_rail.isVisible() and w.book_bar.isVisible()
-    # at the right end of the bookmarks' row, no higher than the bookmarks
-    assert w.btn_fold.geometry().left() >= w.book_bar.geometry().right()
+    # left of the bookmarks (before 전체), no higher than they are
+    assert w.btn_fold.geometry().right() < w.book_bar.geometry().left() and w.book_bar.tabText(0).startswith("전체")
+    assert abs(w.btn_fold.geometry().center().y() - w.book_bar.geometry().center().y()) <= 2
     assert w.btn_fold.geometry().bottom() <= w.thumbs.geometry().top() and w.btn_fold.height() <= 32
     app.processEvents()                                  # (the window settled after opening)
     high, views, strip = w.thumbs.height(), w.tabs.height(), w.strip_w.height()
@@ -668,9 +669,134 @@ def test_the_photo_rows_open_down_when_left_down(tmp_path):
         app.processEvents()
         assert w.act_thumbs_fold.isChecked() and not w.thumbs.isVisible()
         assert w.btn_fold.isVisible() and w.btn_fold.text() == FOLD_TEXT[1]
+        assert not w.act_thumbs_auto.isChecked() and not w.rows_popup.armed
         w.set_strip_folded(False, save=False)
         app.processEvents()
         assert w.thumbs.isVisible() and not w.act_thumbs_fold.isChecked() and s.thumbs_folded
     finally:
         w.close()
+    # … and 마우스를 올리면 보이기 left on: on again, the rows waiting for the mouse
+    s = Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False, last_patient="",
+                 thumbs_folded=True, thumbs_autoshow=True, ui_version=MainWindow.UI_VERSION)
+    w = MainWindow(s, db)
+    try:
+        w.show()
+        app.processEvents()
+        assert w.act_thumbs_auto.isChecked() and w.rows_popup.armed and not w.rows_popup.isVisible()
+        assert w.thumbs.parentWidget() is w.rows_popup and not w.thumbs.isVisible()
+    finally:
+        w.close()
         db.close()
+
+
+def _wait(app, cond, seconds=3.0):
+    import time
+
+    end = time.monotonic() + seconds
+    while not cond() and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    return cond()
+
+
+def test_the_rows_lowered_come_up_while_the_mouse_is_on_the_bookmarks(win):
+    """내린 사진 목록: 마우스를 올리면 보이기 (0.13.26, an option — ▾ of the 내리기 button, 보기 menu): the rows
+    lowered come up over the bottom of the photos while the mouse is on the bookmarks' row or on the rows
+    (the photos above keep their size, the bookmarks stay where they are) and go down again when it
+    leaves; ▲ puts them back up for good, the option off leaves them down; remembered."""
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QCursor, QEnterEvent
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.ui.main_window import FOLD_TEXT
+
+    app, w, db, refs, ids = win
+    w.move(0, 0)                         # (the whole window on the test screen: the mouse is looked up there)
+    w.resize(790, 780)
+    _open(app, w, refs["kim"])
+    w.patient_list.hide()
+    od3, os3, od2, os2 = (ids[k] for k in ("od3", "os3", "od2", "os2"))
+    app.processEvents()
+    app.processEvents()
+    pop = w.rows_popup
+    assert not w.settings.thumbs_autoshow and not w.act_thumbs_auto.isChecked() and not pop.armed
+    # the option is under the ▾ of the 내리기 button too (with 내리기 itself)
+    assert w.btn_fold.menu().actions() == [w.act_thumbs_fold, w.act_thumbs_auto]
+    high = w.thumbs.height()
+
+    # switched on: the rows go down (that is when it does anything), the bookmarks stay
+    w.act_thumbs_auto.setChecked(True)
+    app.processEvents()
+    assert w.settings.thumbs_autoshow and w.settings.thumbs_folded and w.act_thumbs_fold.isChecked()
+    assert pop.armed and not pop.isVisible() and not w.thumbs.isVisible() and w.book_bar.isVisible()
+    assert w.btn_fold.text() == FOLD_TEXT[1]
+    views, books = w.tabs.geometry(), w.book_bar.mapTo(w, QPoint(0, 0))
+
+    was = QCursor.pos()
+    try:
+        # the mouse comes onto the bookmarks' row and rests: the rows come up over the photos
+        left = w.strip_w.mapToGlobal(QPoint(0, 0)).x()                     # (on the test screen, 800 wide)
+        at = QPoint(min(w.strip_w.width() - 40, 780 - left), w.strip_w.height() // 2)
+        QCursor.setPos(w.strip_w.mapToGlobal(at))
+        QApplication.sendEvent(w.strip_w, QEnterEvent(QPointF(at), QPointF(at), QPointF(w.strip_w.mapToGlobal(at))))
+        assert _wait(app, pop.is_up) and _wait(app, lambda: pop.height() == high)
+        assert w.thumbs.isVisible() and w.eye_rail.isVisible() and w.thumbs.height() == high
+        assert pop.geometry().bottom() + 1 == w.strip_w.geometry().top()          # right over the bookmarks
+        assert pop.geometry().top() >= views.top() and pop.width() == w.strip_w.width()
+        assert w.tabs.geometry() == views and w.book_bar.mapTo(w, QPoint(0, 0)) == books   # nothing moved
+        assert w.thumbs.row_eyes() == ["OD", "OS"] and [e for e, _ in w.eye_rail.badge_rects()] == ["OD", "OS"]
+        # … a click on a photo there pins it as on the list under the bookmarks; the rows stay up under the mouse
+        QCursor.setPos(w.thumbs.viewport().mapToGlobal(w.thumbs.visualItemRect(_item(w, os3)).center()))
+        _click(app, w, os3)
+        assert w.picks() == [os3] and pop.is_up()
+        # the mouse goes away (onto the photos): the rows go down again after a moment, nothing moving
+        app.processEvents()
+        views = w.tabs.geometry()                  # (a photo pinned: its count in the top bar — the views settle)
+        QCursor.setPos(w.tabs.mapToGlobal(w.tabs.rect().center()))
+        assert _wait(app, lambda: not pop.is_up()) and _wait(app, lambda: not pop.isVisible())
+        assert not w.thumbs.isVisible() and w.tabs.geometry() == views and w.picks() == [os3]
+        # a quick pass over the bookmarks (no rest) brings nothing up
+        QCursor.setPos(w.strip_w.mapToGlobal(at))
+        QApplication.sendEvent(w.strip_w, QEnterEvent(QPointF(at), QPointF(at), QPointF(w.strip_w.mapToGlobal(at))))
+        QCursor.setPos(w.tabs.mapToGlobal(w.tabs.rect().center()))
+        QApplication.sendEvent(w.strip_w, QEvent_leave())
+        assert not _wait(app, pop.is_up, 0.4)
+
+        # up again; ▲ (pressed there) puts the rows back under the bookmarks for good
+        QCursor.setPos(w.strip_w.mapToGlobal(at))
+        QApplication.sendEvent(w.strip_w, QEnterEvent(QPointF(at), QPointF(at), QPointF(w.strip_w.mapToGlobal(at))))
+        assert _wait(app, pop.is_up)
+        w.btn_fold.click()
+        app.processEvents()
+        assert not w._strip_folded and not pop.isVisible() and not pop.armed
+        assert w.thumbs.isVisible() and w.thumbs.parentWidget() is w.strip_w and w.thumbs.height() == high
+        assert w.thumbs.geometry().top() > w.book_bar.geometry().bottom() - 1      # under the bookmarks again
+        assert w.settings.thumbs_autoshow                                          # (the option stays on)
+        # down again (Ctrl+T): the rows wait for the mouse again
+        w.act_thumbs_fold.trigger()
+        app.processEvents()
+        assert pop.armed and not w.thumbs.isVisible()
+        # 16장 보기: no rows, nothing comes up; back on Simple it is as it was
+        _press(w, "view:multi")
+        assert w._tab() == "grid" and not pop.armed and not pop.isVisible()
+        _press(w, "view:simple")
+        assert pop.armed and not pop.isVisible()
+        # the option off: the rows stay down, the mouse on the bookmarks brings nothing up
+        w.act_thumbs_auto.setChecked(False)
+        app.processEvents()
+        assert not w.settings.thumbs_autoshow and w._strip_folded and not pop.armed
+        assert w.thumbs.parentWidget() is w.strip_w and not w.thumbs.isVisible()
+        QCursor.setPos(w.strip_w.mapToGlobal(at))
+        QApplication.sendEvent(w.strip_w, QEnterEvent(QPointF(at), QPointF(at), QPointF(w.strip_w.mapToGlobal(at))))
+        assert not _wait(app, pop.is_up, 0.4)
+    finally:
+        QCursor.setPos(was)
+        w.set_strip_autoshow(False)
+        w.set_strip_folded(False)
+        app.processEvents()
+
+
+def QEvent_leave():
+    from PySide6.QtCore import QEvent
+
+    return QEvent(QEvent.Type.Leave)

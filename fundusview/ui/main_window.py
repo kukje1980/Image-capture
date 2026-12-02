@@ -93,7 +93,7 @@ from .photo_grid import GridPhoto, PhotoGrid
 from .landmarks_view import LandmarkPhoto
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
 from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SECOND_COLOR, SECOND_ROLE, SHOWN, EyeRail,
-                     ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
+                     RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
 from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, MENU_HIDDEN, MENUS, PROCBAR, PROCESSING, FitToolBar, GammaPopup, SliderPopup,
                        icon_for)
 from .widgets import ElidedLabel, Segmented, Switch, card, segment
@@ -122,7 +122,7 @@ GRID_MODE, SIMPLE_MODE = "grid", "odos"      # Settings.open_view: a patient ope
 GONE_VIEWS = {"review": "all", "2d": "all", "cmp": "all"}
 PATIENT_LIST_KEY = "Ctrl+0"                  # the 환자 목록 window
 FOLD_KEY = "Ctrl+T"                          # 사진 목록 내리기 · 올리기 (the photo rows under the views)
-FOLD_TEXT = ("▼ 사진 목록 내리기", "▲ 사진 목록 올리기")   # the button right of the 날짜 책갈피, rows up · down
+FOLD_TEXT = ("▼ 사진 목록 내리기", "▲ 사진 목록 올리기")   # the button left of the 날짜 책갈피, rows up · down
 THUMB_GRID = (94, 72)                        # 사진 목록(아래): a cell — the photo fills it (a 4:3 photo: 84 × 63),
                                              # the date lies on the photo (thumbs.py)
 LATEST = "latest"                            # 날짜 책갈피 of a patient just opened: its newest exam
@@ -543,6 +543,19 @@ class MainWindow(QMainWindow):
         self.act_thumbs_fold.setToolTip(keys(f"아래 OD · OS 사진 줄을 내려 큰 사진을 더 크게 — 날짜 책갈피 줄의 ▲ 또는 "
                                              f"{FOLD_KEY}로 다시 올립니다"))
         self.act_thumbs_fold.toggled.connect(lambda on: self.set_strip_folded(on))
+        self.act_thumbs_auto = m.addAction("내린 사진 목록: 마우스를 올리면 보이기")
+        self.act_thumbs_auto.setCheckable(True)
+        self.act_thumbs_auto.setChecked(self._strip_auto)
+        self.act_thumbs_auto.setToolTip("사진 목록을 내린 동안 아래 날짜 책갈피 줄에 마우스를 올리면 OD · OS 사진 줄이 큰 사진 위로 "
+                                        "올라오고, 마우스가 벗어나면 다시 내려갑니다 (큰 사진 크기는 그대로) — 켜면 사진 목록을 내립니다")
+        self.act_thumbs_auto.toggled.connect(lambda on: self.set_strip_autoshow(on))
+        # the same two under the ▾ of the 내리기 · 올리기 button, left of the bookmarks
+        fold_menu = QMenu(self.btn_fold)
+        fold_menu.addAction(self.act_thumbs_fold)
+        fold_menu.addAction(self.act_thumbs_auto)
+        fold_menu.setToolTipsVisible(True)
+        self.btn_fold.setMenu(fold_menu)
+        self.btn_fold.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         # what is written on the photos of the list, and how they are lined up
         sub = m.addMenu("사진 목록 표시")
         self.act_thumb_date = sub.addAction("날짜")
@@ -807,8 +820,10 @@ class MainWindow(QMainWindow):
             f"QTabBar#bookBar::tab:selected {{ background:{theme.ACCENT}; color:#ffffff; font-weight:600; "
             f"border-color:{theme.ACCENT}; }}")
         self.book_bar.currentChanged.connect(self._on_book_tab)
-        # 내리기 · 올리기: at the right end of the bookmarks' row — it stays when the photo rows are down
+        # 내리기 · 올리기: left of the bookmarks (before 전체) — it stays when the photo rows are down;
+        # ▾: 마우스를 올리면 보이기 (the rows lowered come up while the mouse is on the bookmarks' row)
         self._strip_folded = bool(getattr(self.settings, "thumbs_folded", False))
+        self._strip_auto = bool(getattr(self.settings, "thumbs_autoshow", False))
         self.btn_fold = QToolButton()
         self.btn_fold.setObjectName("stripFold")
         self.btn_fold.setAutoRaise(True)
@@ -937,7 +952,7 @@ class MainWindow(QMainWindow):
         # under the photos: the photo list over the whole width, the eye of each row at its left
         # (both straight in this row: a box of their own around them made the photos above settle
         # one round of the event loop later whenever the list changed height)
-        strip = QHBoxLayout()
+        strip = self._strip_row = QHBoxLayout()
         strip.setSpacing(0)
         strip.addWidget(self.eye_rail)
         strip.addWidget(self.thumbs, 1)
@@ -947,15 +962,18 @@ class MainWindow(QMainWindow):
         books = QVBoxLayout(self.strip_w)            # the 날짜 책갈피 over the list they sort
         books.setContentsMargins(0, 0, 0, 0)
         books.setSpacing(0)
-        tabs_row = QHBoxLayout()                     # the bookmarks, and at the right end 내리기 · 올리기
+        tabs_row = QHBoxLayout()                     # 내리기 · 올리기, then the bookmarks (전체 first)
         tabs_row.setContentsMargins(0, 0, 0, 0)
         tabs_row.setSpacing(0)
+        tabs_row.addWidget(self.btn_fold)
         tabs_row.addWidget(self.book_bar)
         tabs_row.addStretch(1)
-        tabs_row.addWidget(self.btn_fold)
         books.addLayout(tabs_row)
         books.addLayout(strip)
         cl.addWidget(self.strip_w)
+        # 마우스를 올리면 보이기: the rows lowered come up over the photos from the bookmarks' row
+        self.rows_popup = RowsPopup(self.strip_w, centre)
+        self.rows_popup.toggled.connect(self._rows_popped)
         self._place_overview(True)       # (the page on top until a patient is opened)
 
         self.setCentralWidget(centre)
@@ -1724,7 +1742,7 @@ class MainWindow(QMainWindow):
             "← / → 또는 PageUp / PageDown: 이전 / 다음 사진 · Ctrl+1: Simple · Ctrl+2: Multi (16장) · Ctrl+3: 3D · "
             "Ctrl+5: Detail · Ctrl+0: 환자 목록 · Ctrl+L: 워크리스트<br>"
             "Ctrl+Z: 처리 실행 취소 · Delete: 마지막 측정 지우기 · Ctrl+C: 화면 복사<br>"
-            "Ctrl+F: 환자 검색 · Ctrl+P: 인쇄 · Ctrl+T: 아래 사진 목록 내리기 / 올리기<br><br>"
+            "Ctrl+F: 환자 검색 · Ctrl+P: 인쇄 · Ctrl+T: 아래 사진 목록 내리기 / 올리기 (▾: 마우스를 올리면 보이기)<br><br>"
             "<b>환자 목록 (따로 뜨는 창, 처음에 나옴)</b><br>"
             "검색 조건: 환자 ID · 이름 · 생년월일 · 검사일(전체 · 오늘 · 최근 7일 · 기간) · 열 제목을 누르면 정렬<br>"
             "환자를 한 번 누르면 아래에 검사 목록, 오른쪽에 환자 정보 · 두 번 누르거나 Enter: 사진 보기 "
@@ -3048,20 +3066,81 @@ class MainWindow(QMainWindow):
         """The photo list and the eyes of its rows (by eye) are on screen together — not on 16장 보기
         (the grid is the photo list there), not when 보기 → 사진 목록 is off."""
         on = self._tab() != "grid" and self.act_thumbs.isChecked()
-        rows = on and not self._strip_folded          # 내리기: the photo rows down, the bookmarks stay
+        # 내리기: the photo rows down, the bookmarks stay — with 마우스를 올리면 보이기 the rows wait in the
+        # RowsPopup, on screen while it is up
+        popup = on and self._strip_folded and self._strip_auto
+        self._host_rows(popup)
+        rows = on and (not self._strip_folded or popup)
         self.thumbs.setVisible(rows)
         self.book_bar.setVisible(on and self.book_bar.count() > 0)
         self.eye_rail.setVisible(rows and self._thumb_rows != 1)
+        self.rows_popup.armed = popup
+        if popup:
+            self.rows_popup.place()
         self.btn_fold.setVisible(on)
         self.btn_fold.setText(FOLD_TEXT[self._strip_folded])
         self.btn_fold.setToolTip(keys(
-            f"아래 OD · OS 사진 줄을 다시 올립니다 ({FOLD_KEY})" if self._strip_folded else
-            f"아래 OD · OS 사진 줄을 내려 큰 사진을 더 크게 봅니다 — 날짜 책갈피는 남습니다 ({FOLD_KEY})"))
+            (f"아래 OD · OS 사진 줄을 다시 올려 늘 보이게 합니다 ({FOLD_KEY}) — 지금은 날짜 책갈피 줄에 마우스를 "
+             "올리면 잠깐 보입니다" if popup else f"아래 OD · OS 사진 줄을 다시 올립니다 ({FOLD_KEY})")
+            if self._strip_folded else
+            f"아래 OD · OS 사진 줄을 내려 큰 사진을 더 크게 봅니다 — 날짜 책갈피는 남습니다 ({FOLD_KEY})"
+        ) + "\n▾: 마우스를 올리면 보이기")
+
+    def _host_rows(self, popup: bool) -> None:
+        """The photo rows (OD · OS and the eye of each) in their row under the bookmarks, or held by the
+        RowsPopup (마우스를 올리면 보이기 with the rows down)."""
+        if (self.thumbs.parentWidget() is self.rows_popup) == popup:
+            return
+        if popup:
+            for w in (self.eye_rail, self.thumbs):
+                self._strip_row.removeWidget(w)
+            self.rows_popup.hold(self.eye_rail, self.thumbs)
+        else:
+            self.rows_popup.let_go()
+            self._strip_row.insertWidget(0, self.eye_rail)
+            self._strip_row.insertWidget(1, self.thumbs, 1)
+
+    def _rows_popped(self, up: bool) -> None:
+        """마우스를 올리면 보이기: the rows came up over the photos, or went down again."""
+        if up:
+            cur = self.thumbs.currentItem()
+            if cur is not None:
+                self.thumbs.scrollToItem(cur)
+        else:
+            self._end_peek()                    # (미리 보기: the rows are gone from under the mouse)
+
+    def set_strip_autoshow(self, on: bool, save: bool = True) -> None:
+        """내린 사진 목록: 마우스를 올리면 보이기 — with the photo rows down, the mouse on the bookmarks'
+        row brings them up over the photos (their size stays), and they go down when it leaves. Switched
+        on, the rows go down (that is when it does anything). Remembered."""
+        on = bool(on)
+        changed = on != self._strip_auto
+        self._strip_auto = on
+        if self.act_thumbs_auto.isChecked() != on:
+            was = self.act_thumbs_auto.blockSignals(True)
+            self.act_thumbs_auto.setChecked(on)
+            self.act_thumbs_auto.blockSignals(was)
+        if save and getattr(self.settings, "thumbs_autoshow", None) != on:
+            self.settings.thumbs_autoshow = on
+            try:
+                self.settings.save()
+            except OSError:
+                pass
+        if not changed:
+            return
+        if on and not self._strip_folded:
+            self.set_strip_folded(True, save=save)       # (-> _sync_strip)
+        else:
+            self._sync_strip()
+        self.lbl_status.setText(
+            "사진 목록: 날짜 책갈피 줄에 마우스를 올리면 사진 줄이 큰 사진 위로 올라오고, 벗어나면 내려갑니다" if on else
+            "사진 목록: 마우스를 올리면 보이기를 껐습니다")
 
     def set_strip_folded(self, folded: bool, save: bool = True) -> None:
         """사진 목록 내리기 · 올리기: the photo rows under the views (OD · OS) go down out of sight —
-        the 날짜 책갈피 and the ▲ at their right stay, and the photos above get the room — or come up
-        again. (The ▼ / ▲ at the right of the bookmarks, 보기 → 사진 목록 내리기, Ctrl+T; remembered.)"""
+        the 날짜 책갈피 and the ▲ left of them stay, and the photos above get the room — or come up
+        again. (The ▼ / ▲ left of the bookmarks, 보기 → 사진 목록 내리기, Ctrl+T; remembered.) Down, with
+        마우스를 올리면 보이기 on, they come up over the photos while the mouse is on the bookmarks' row."""
         folded = bool(folded)
         if folded != self._strip_folded:
             self._strip_folded = folded
@@ -3080,7 +3159,8 @@ class MainWindow(QMainWindow):
                     self.thumbs.scrollToItem(cur)
                 QTimer.singleShot(0, self._grow_under_resting_mouse)
             self.lbl_status.setText(keys(
-                f"사진 목록을 내렸습니다 — 날짜 책갈피 오른쪽의 [▲ 사진 목록 올리기] 또는 {FOLD_KEY}로 다시 올립니다"
+                (("사진 목록을 내렸습니다 — 날짜 책갈피 줄에 마우스를 올리면 잠깐 보이고, " if self._strip_auto else
+                  "사진 목록을 내렸습니다 — ") + f"날짜 책갈피 왼쪽의 [▲ 사진 목록 올리기] 또는 {FOLD_KEY}로 다시 올립니다")
                 if folded else "사진 목록을 올렸습니다"))
         if self.act_thumbs_fold.isChecked() != folded:     # (the menu's check mark: no second round here)
             was = self.act_thumbs_fold.blockSignals(True)
