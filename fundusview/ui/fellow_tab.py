@@ -33,14 +33,14 @@ class FellowTab(_Tab):
         self.modes.changed.connect(lambda _k: self._mode_changed())
         self.s_blend = _Slider("겹치는 정도", 0, 100, 50, 5, lambda v: f"{v:.0f}%")
         self.s_blend.changed.connect(lambda _v: self._draw())
-        self.side.addWidget(card("보기", self.modes, self.s_blend,
-                                 _note("깜빡임 · 겹치기에서는 반대쪽 눈을 좌우로 뒤집어 코쪽이 같은 쪽에 오게 합니다.")))
+        self.modes.setToolTip("깜빡임 · 겹치기에서는 반대쪽 눈을 좌우로 뒤집어 코쪽이 같은 쪽에 오게 합니다")
+        self.side.addWidget(card("보기", self.modes, self.s_blend, lines=False))
         self.lbl = _note()
         self.lbl.setTextFormat(Qt.TextFormat.RichText)
-        self.side.addWidget(card("두 눈의 C/D", self.lbl,
-                                 _note("이 눈의 선은 디스크 C/D · 3D 탭에서 맞춘 그대로, 반대쪽 눈의 선은 자동 맞춤입니다 — "
-                                       "반대쪽 눈을 고치려면 그 눈의 사진으로 녹내장 분석을 여세요. "
-                                       f"수직 C/D 차이 {F.ASYMMETRY:.1f} 이상은 녹내장을 의심하는 단서 중 하나입니다 (참고용).")))
+        self.lbl.setToolTip("이 눈의 선은 디스크 C/D · 3D 탭에서 맞춘 그대로, 반대쪽 눈의 선은 자동 맞춤입니다 — "
+                            "반대쪽 눈을 고치려면 그 눈의 사진으로 녹내장 분석을 여세요.\n"
+                            f"수직 C/D 차이 {F.ASYMMETRY:.1f} 이상은 녹내장을 의심하는 단서 중 하나입니다 (참고용).")
+        self.side.addWidget(card("두 눈의 C/D", self.lbl))
         self.side.addStretch(1)
         self._timer = QTimer(self)
         self._timer.setInterval(FLICK_MS)
@@ -150,7 +150,7 @@ class FellowTab(_Tab):
         me, it = self.mine.eye_key, F.other_eye(self.mine.eye_key)
         mode = self.modes.key()
         if mode == "side":
-            self.hint.setText("왼쪽 OD · 오른쪽 OS — 초록 선: 디스크, 노란 선: 컵")
+            self.hint.setText("OD  |  OS")
         elif mode == "flick":
             self.hint.setText(f"지금: {it} (좌우 뒤집음)" if self._flip else f"지금: {me}")
         else:

@@ -174,6 +174,9 @@ def test_tab_with_one_photo(app):
     assert tab.mode == "2d" and tab.views.key() == "2d" and tab.card3d.isHidden() and tab.card_nerve.isHidden()
     assert tab.sources is None and tab.source == "a" and not tab._timer.isActive()
     assert tab.method == "hybrid" and "추정" in tab.status.text()   # (설정 → 일반: 하이브리드 at first)
+    # nothing written round the picture: the explanations are in the buttons' tips, the switches are icons
+    assert tab.hint.isHidden() and tab.status.isHidden() and "점을 끌어" in tab.views.buttons[0].toolTip()
+    assert not tab.sw_auto.icon().isNull() and tab.sw_auto.toolTip() and tab.sw_auto.isChecked()
     flat = tab.render()
     assert flat.shape == tab.img.shape and tab.note().startswith("녹내장 분석 — 수직 C/D")
     tab.views.buttons[1].click()                                    # 3D: the same photo turned as a surface
@@ -330,7 +333,7 @@ def test_tab_draws_the_lines_fitted_in_2d_on_the_surface_in_3d(app):
     assert m["vertical"] == pytest.approx(0.6, abs=0.08) and tab.state == {"disc": "auto", "cup": "auto"}
     tab.set_mode("3d")
     tab.set_view(0, 0)
-    assert tab.lbl_v.text() == f"{m['vertical']:.2f}" and "수평 C/D" in tab.lbl_ratio.text()   # one C/D for both
+    assert tab.lbl_v.text() == f"{m['vertical']:.2f}" and "수평" in tab.lbl_ratio.text()     # one C/D for both
     assert tab.note().endswith(f"수직 C/D {m['vertical']:.2f}")
 
     def yellow_at(i):                                               # the cup's i-th point on the surface's photo
@@ -363,7 +366,7 @@ def test_tab_draws_the_lines_fitted_in_2d_on_the_surface_in_3d(app):
     assert tab.compose().shape == (disc3d.TEX_PX, disc3d.TEX_PX, 3)
     grey = GlaucomaDialog(_photo(1, np.full((N, N, 3), 120, np.uint8)))          # no cup to see
     blank = grey.disc
-    assert blank.state == {"disc": "none", "cup": "none"} and "찾지 못함" in blank.lbl_auto.text()
+    assert blank.state == {"disc": "none", "cup": "none"} and "못 찾음" in blank.lbl_state.text()
     blank.set_mode("3d")
     assert blank.compose() is not None
     assert blank.note().startswith("녹내장 분석 — 유두 3D (1장 추정 · 하이브리드) · 수직 C/D")
@@ -567,12 +570,13 @@ def test_tab_shows_the_three_estimates_alone_and_side_by_side(app):
     assert v["pallor"] < 0.55 and 0.5 < v["vessels"] < 0.78 and v["vessels"] > v["pallor"] + 0.05
     assert v["hybrid"] == pytest.approx(v["vessels"], abs=0.06)
     assert tab.metrics()["vertical"] == pytest.approx(v["pallor"], abs=0.01)        # the cup went onto its line
-    assert "추정 방식별 수직 C/D" in tab.lbl_auto.text() and f"<b>밝기 {v['pallor']:.2f}</b>" in tab.lbl_auto.text()
+    assert tab.values.texts() == [f"{v[k]:.2f}" for k in ("pallor", "vessels", "hybrid")]   # under the buttons
+    assert "추정 방식별 수직 C/D" in tab.values.toolTip() and "600" in tab.values.labels[0].styleSheet()
     pts, _used = tab.bends()                                        # (밝기 does not use the bends: the hybrid's shown)
     assert len(pts) >= 8 and np.array_equal(pts, tab.bends("hybrid")[0])
     tab.set_method("vessels")
     assert tab.metrics()["vertical"] == pytest.approx(v["vessels"], abs=0.01)
-    assert f"<b>혈관 꺾임 {v['vessels']:.2f}</b>" in tab.lbl_auto.text()
+    assert "600" in tab.values.labels[1].styleSheet() and "600" not in tab.values.labels[0].styleSheet()
     assert "혈관이 지나는 모양으로 읽은 컵 경계" in tab.status.text() and "점으로 표시" in tab.status.text()
     assert tab.note().startswith("녹내장 분석 — 유두 3D (1장 추정 · 혈관 꺾임) · 수직 C/D")
     pts, used = tab.bends()
@@ -607,7 +611,8 @@ def test_tab_shows_the_three_estimates_alone_and_side_by_side(app):
     blank = grey.disc
     blank.set_method("vessels")
     assert "충분히 찾지 못했습니다" in blank.status.text() and blank.state["cup"] == "none"
-    assert blank.by_method()["vessels"] is None and "혈관 꺾임 –" in blank.lbl_auto.text()
+    assert blank.by_method()["vessels"] is None and blank.values.texts()[1] == "–"
+    assert not blank.status.isHidden()                             # (a warning: said under the choice)
     blank.set_method("hybrid")
     assert "[밝기]와 같은 모양" in blank.status.text()
 
@@ -688,8 +693,9 @@ def test_tab_stereo_depth_with_or_without_the_bends(app):
     assert set(v) == {"parallax", "parallax_vessels"} and v["parallax_vessels"] == pytest.approx(0.7 / 1.05, abs=0.08)
     assert tab.metrics()["vertical"] == pytest.approx(v["parallax_vessels"], abs=0.01)
     assert tab.both()["stereo"] == v["parallax_vessels"]
-    assert "깊이 방식별 수직 C/D" in tab.lbl_auto.text() and f"<b>시차 + 혈관 꺾임 {v['parallax_vessels']:.2f}</b>" in tab.lbl_auto.text()
-    assert "컵: 스테레오 시차 + 혈관 꺾임 등고선 30%" in tab.lbl_auto.text()
+    assert tab.values.texts() == [f"{v['parallax']:.2f}", f"{v['parallax_vessels']:.2f}"]   # two buttons, two values
+    assert "깊이 방식별 수직 C/D" in tab.values.toolTip() and "컵 스테레오 시차 + 혈관 꺾임 30%" in tab.lbl_state.text()
+    assert tab.status.isHidden() and "시차" in tab.stereo_methods.toolTip()   # (no warning: the text is in the tip)
     pts, used = tab.bends()
     assert len(pts) >= 8 and used.any()
     tab.set_mode("3d")
@@ -705,13 +711,13 @@ def test_tab_stereo_depth_with_or_without_the_bends(app):
     assert tab.metrics()["vertical"] == pytest.approx(v["parallax_vessels"], abs=0.01)
     tab.set_stereo_method("parallax")
     tab.sw_compare.setChecked(True)                                 # 둘 나란히: the two, turned alike
-    assert tab.comparing() and tab.sw_compare.text() == "둘 나란히 비교"
+    assert tab.comparing() and tab.sw_compare.toolTip().startswith("둘 나란히")
     two = tab.compose()
     assert two.shape == (S3_COMPARE_PX, 2 * S3_COMPARE_PX + S3_GAP, 3)
     assert tab.note() == ("녹내장 분석 — 유두 3D (2장 스테레오 · 둘 나란히) · 수직 C/D "
                           f"시차 {v['parallax']:.2f} · 시차 + 혈관 꺾임 {v['parallax_vessels']:.2f}")
     tab.set_source("a")                                             # the photo alone: its three estimates
-    assert not tab.methods.isHidden() and tab.stereo_methods.isHidden() and tab.sw_compare.text() == "셋 나란히 비교"
+    assert not tab.methods.isHidden() and tab.stereo_methods.isHidden() and tab.sw_compare.toolTip().startswith("셋 나란히")
     assert tab.compose().shape == (S3_COMPARE_PX, 3 * S3_COMPARE_PX + 2 * S3_GAP, 3)
     tab.sw_compare.setChecked(False)
     tab.set_method("vessels")

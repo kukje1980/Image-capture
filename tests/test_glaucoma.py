@@ -305,7 +305,7 @@ def test_disc_tab_cuts_around_the_disc_and_each_point_moves_on_its_own(app):
     # the outlines at the disc's own size: 3.5 disc diameters across the picture
     assert np.ptp(G.curve(tab.disc)[:, 1]) == pytest.approx(side / 3.5 * 1.05, rel=0.01)
     assert tab.metrics()["vertical"] == pytest.approx(0.50 / 1.05, abs=0.01)
-    assert tab.state == {"disc": "default", "cup": "default"} and "기본 크기" in tab.lbl_auto.text()
+    assert tab.state == {"disc": "default", "cup": "default"} and "디스크 기본 크기" in tab.lbl_state.text()
     u = 1.0 / tab.view.scale()                                      # one screen pixel in the picture's
     mid = side / 2.0
     # the two middles lie on each other: the dot in the middle is the cup's, the ring round it the disc's
@@ -315,7 +315,7 @@ def test_disc_tab_cuts_around_the_disc_and_each_point_moves_on_its_own(app):
     tab._move(mid + 0.5 * DT_CUP_DOT * u + 10, mid + 4)
     tab._release()
     assert tab.cup["pts"] == pytest.approx(cup0 + (10, 4)) and (tab.disc["pts"] == disc0).all()
-    assert tab.state == {"disc": "default", "cup": "hand"} and "컵: 직접 맞춤" in tab.lbl_auto.text()
+    assert tab.state == {"disc": "default", "cup": "hand"} and "컵 직접" in tab.lbl_state.text()
     tab._press(mid - 0.6 * DT_GRAB * u, mid)                        # (nearer the disc's middle than the cup's now)
     tab._move(mid - 0.6 * DT_GRAB * u - 6, mid + 8)
     tab._release()
@@ -408,10 +408,12 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     assert G.centre(tab.disc) == pytest.approx((side / 2 + 14 * k, side / 2 - 9 * k), abs=4)
     m = tab.metrics()
     assert m["vertical"] == pytest.approx(0.5, abs=0.06) and m["horizontal"] == pytest.approx(0.5, abs=0.08)
-    assert "사진에서 찾음" in tab.lbl_auto.text() and "하이브리드 등고선 30%" in tab.lbl_auto.text()
+    assert "디스크 자동" in tab.lbl_state.text() and "컵 하이브리드 30%" in tab.lbl_state.text()
     v = tab.by_method()                                             # each way of estimating, on its own line
     assert set(v) == set(disc3d.METHODS) and v["hybrid"] == pytest.approx(m["vertical"], abs=0.01)
-    assert "추정 방식별 수직 C/D" in tab.lbl_auto.text() and f"<b>하이브리드 {v['hybrid']:.2f}</b>" in tab.lbl_auto.text()
+    # … each one's value under its button (밝기 · 혈관 꺾임 · 하이브리드), the chosen one bright
+    assert tab.values.texts() == [f"{v[k]:.2f}" for k in ("pallor", "vessels", "hybrid")]
+    assert "추정 방식별 수직 C/D" in tab.values.toolTip() and "600" in tab.values.labels[2].styleSheet()
     # the lines of equal depth drawn over the photo: nested, the cup's among them
     lines = tab.contours()
     levels = [lv for lv, _ in lines]
@@ -424,7 +426,7 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     assert not (tab.render() == shown).all()
     # 컵 기준 깊이: a deeper line of equal depth is a smaller cup — the cup goes there
     tab.s_level.slider.setValue(round(60 / 5))
-    assert tab.metrics()["vertical"] < m["vertical"] - 0.03 and "등고선 60%" in tab.lbl_auto.text()
+    assert tab.metrics()["vertical"] < m["vertical"] - 0.03 and "하이브리드 60%" in tab.lbl_state.text()
     tab.s_level.slider.setValue(round(30 / 5))
     assert tab.metrics()["vertical"] == pytest.approx(m["vertical"], abs=1e-6)
     # a point moved by hand stays until the cup is put back on its line
@@ -436,7 +438,7 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     tab.b_cup.click()
     assert tab.state["cup"] == "auto" and tab.metrics()["vertical"] == pytest.approx(m["vertical"], abs=1e-6)
     tab.set_method("pallor")
-    assert tab.methods.key() == "pallor" and "밝기 등고선 30%" in tab.lbl_auto.text()
+    assert tab.methods.key() == "pallor" and "컵 밝기 30%" in tab.lbl_state.text()
     assert tab.metrics()["vertical"] == pytest.approx(v["pallor"], abs=0.01)
     # the green line moved by hand, then 자동 맞춤: both back where the photo puts them
     tab.set_method("hybrid")
@@ -451,7 +453,7 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     big = DiscTab(_disc_photo(cup=0.8))
     assert big.metrics()["vertical"] == pytest.approx(0.8, abs=0.09) and big.disc_mm() is None
     flat = DiscTab(_disc_photo(rgb=np.full((630, 630, 3), 120, np.uint8)))
-    assert flat.state == {"disc": "none", "cup": "none"} and "찾지 못함" in flat.lbl_auto.text()
+    assert flat.state == {"disc": "none", "cup": "none"} and "못 찾음" in flat.lbl_state.text()
     assert flat.metrics()["vertical"] == pytest.approx(0.50 / 1.05, abs=0.01)
     lost = DiscTab(_disc_photo(found=False))                        # the disc's place is only a guess: not fitted
     assert lost.state == {"disc": "default", "cup": "default"} and lost.warn.isVisibleTo(lost)
@@ -704,6 +706,7 @@ def test_patient_explanation_tab(tmp_path):
         assert names == ["디스크 C/D · 3D", "그린 필터", "스테레오 보기", "경과 비교", "시간별 비교",
                          "OD · OS 비교", "환자 설명"]
         assert dlg.tabs.currentWidget() is dlg.disc                  # the analysis still comes first
+        assert all(not dlg.tabs.tabIcon(i).isNull() for i in range(dlg.tabs.count()))   # each tab: its icon
         tab = dlg.explain
         dlg.tabs.setCurrentWidget(tab)
         app.processEvents()

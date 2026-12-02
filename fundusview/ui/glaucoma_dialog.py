@@ -21,19 +21,20 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
-    QSlider, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QSizePolicy, QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .. import disc3d, discpair, imaging
 from .. import glaucoma as G
 from ..timeline import common_eye
 from . import theme
+from .icons import icon as _icon
 from .image_view import from_qimage, to_qimage
-from .widgets import RoundCorners, Segmented, Switch, card, segment
+from .widgets import RoundCorners, Segmented, card, segment
 
 DISC_COLOR, CUP_COLOR = QColor(theme.GREEN), QColor(theme.YELLOW)
 NEED_PAIR = ("사진 두 장이 필요합니다.\n\n사진 목록에서 같은 눈의 사진 두 장을 차례로 클릭해 고른 뒤 (몽타주처럼)\n"
@@ -155,13 +156,64 @@ def _note(text: str = "") -> QLabel:
     return lb
 
 
-def _button(text: str, primary: bool = False, tip: str = "") -> QPushButton:
+def glyph(name: str):
+    """The icon of the buttons here: the toolbar's line drawing, colour on the part that says what it is."""
+    return _icon(name, style="accent")
+
+
+def _button(text: str, primary: bool = False, tip: str = "", icon: str = "") -> QPushButton:
     b = QPushButton(text)
     if primary:
         b.setObjectName("primary")
+    if icon:
+        b.setIcon(glyph(icon))
+        b.setIconSize(QSize(18, 18))
     if tip:
         b.setToolTip(tip)
     return b
+
+
+class _Hint(QLabel):
+    """The line under the picture: there only while it has something to say."""
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.setVisible(bool(text))
+
+
+class _Chip(QToolButton):
+    """An on/off button: its picture above a short name — what it does is in its tooltip (no text around
+    it). ``beside``: the name beside the picture, for a row of its own."""
+
+    def __init__(self, icon: str, text: str, tip: str = "", checked: bool = False, beside: bool = False,
+                 parent=None):
+        super().__init__(parent)
+        self.setObjectName("chip")
+        self.setText(text)
+        self.setIcon(glyph(icon))
+        self.setIconSize(QSize(20, 20) if beside else QSize(24, 24))
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if beside
+                                else Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.setCheckable(True)
+        self.setChecked(checked)
+        if tip:
+            self.setToolTip(tip)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+
+def _chips(*chips: QWidget, cols: int = 3) -> QWidget:
+    """Buttons in a grid of ``cols`` columns."""
+    w = QWidget()
+    grid = QGridLayout(w)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setSpacing(6)
+    for i, c in enumerate(chips):
+        grid.addWidget(c, i // cols, i % cols)
+    for c in range(cols):
+        grid.setColumnStretch(c, 1)
+    return w
 
 
 def _pair_row(*widgets: QWidget) -> QWidget:
@@ -179,9 +231,14 @@ class _Choice(Segmented):
     changed = Signal(str)
 
     def __init__(self, items, parent=None):
+        """``items``: ``(key, name[, tip[, icon]])``."""
         self._keys = [it[0] for it in items]
         super().__init__([segment(it[1], it[2] if len(it) > 2 and isinstance(it[2], str) else "") for it in items],
                          parent)
+        for it, b in zip(items, self.buttons):
+            if len(it) > 3 and it[3]:
+                b.setIcon(glyph(it[3]))
+                b.setIconSize(QSize(16, 16))
         for key, b in zip(self._keys, self.buttons):
             b.clicked.connect(lambda _=False, key=key: self.changed.emit(key))
         self.buttons[0].setChecked(True)
@@ -244,8 +301,11 @@ class _Tab(QWidget):
         lay.setSpacing(10)
         left = QVBoxLayout()
         self.view = _View(placeholder)
-        self.hint = _note()
+        self.hint = _Hint()
+        self.hint.setWordWrap(True)
+        self.hint.setStyleSheet(f"color:{theme.TEXT2}")
         self.hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint.setVisible(False)
         left.addWidget(self.view, 1)
         left.addWidget(self.hint)
         lay.addLayout(left, 1)
@@ -298,8 +358,9 @@ class _PairTab(_Tab):
         self._timer.timeout.connect(self._tick)
         self.regions = _Choice(REGIONS)
         self.regions.changed.connect(self.set_region)
-        self.b_auto = _button("자동 맞춤", primary=True, tip="두 사진이 겹치도록 좌우·상하로 옮깁니다")
-        self.b_zero = _button("맞춤 해제")
+        self.b_auto = _button("자동 맞춤", primary=True, icon="align",
+                              tip="두 사진의 혈관을 맞춰 회전 · 크기 · 좌우 · 상하를 찾습니다")
+        self.b_zero = _button("맞춤 해제", icon="undo", tip="맞춘 것과 기준점을 지우고 사진 그대로")
         self.b_auto.clicked.connect(self.auto_align)
         self.b_zero.clicked.connect(self.clear_alignment)
         self.s_dx = _Slider("좌우", -self.LIMIT_X, self.LIMIT_X, 0, 0.5, _px)
@@ -363,14 +424,14 @@ class _PairTab(_Tab):
         self.set_offset(dx, dy)
         turn = (f" · 회전 {self.angle:+.1f}° · 크기 {self.scale * 100:.1f}%"
                 if abs(self.angle) >= 0.05 or abs(self.scale - 1) >= 0.0005 else "")
-        self.status.setText(f"자동 맞춤: 좌우 {_px(self.dx)}, 상하 {_px(self.dy)}{turn}")
+        self.status.setText(f"좌우 {_px(self.dx)} · 상하 {_px(self.dy)}{turn}")
         if self.ref is not None:
             self.set_reference(*self.ref)
 
     def clear_alignment(self) -> None:
         """맞춤 해제: the photos as they are — no turn, size, shift or 기준점."""
         self.angle, self.scale, self.ref = 0.0, 1.0, None
-        self.set_offset(0, 0, "맞춤을 해제했습니다.")
+        self.set_offset(0, 0, "맞춤 해제")
 
     def set_reference(self, x: float, y: float) -> bool:
         """기준점: the two photos laid exactly on each other at (x, y) of the first — the place looked for
@@ -380,13 +441,11 @@ class _PairTab(_Tab):
             return False
         found = G.match_point(self.a, self._bs, x, y)
         if found is None:
-            self.status.setText("기준점: 그 자리에서 두 사진의 같은 곳을 찾지 못했습니다 — 혈관이 갈라지는 곳이나 "
-                                "유두 테두리처럼 무늬가 뚜렷한 곳을 누르세요")
+            self.status.setText("기준점을 찾지 못함 — 혈관이 갈라지는 곳을 누르세요")
             return False
         self.ref = (float(x), float(y))
         self.set_offset(self.dx + found[0], self.dy + found[1])
-        self.status.setText(f"기준점 ({x:.0f}, {y:.0f})에 두 사진을 맞췄습니다 — 이 점을 중심으로 움직입니다 "
-                            "(다른 곳을 누르면 그곳으로, 맞춤 해제: 지우기)")
+        self.status.setText(f"기준점 ({x:.0f}, {y:.0f})")
         return True
 
     # -- alternating the two ---------------------------------------------------------------------
@@ -422,17 +481,13 @@ class _PairTab(_Tab):
 
 
 # -- stereo ----------------------------------------------------------------------------------------
-ST_MODES = [("wiggle", "위글", "두 장을 번갈아 보기"), ("sbs", "평행", "나란히 — 평행법 · 입체경"),
-            ("cross", "교차", "나란히 — 교차법"), ("ana", "적청", "적청 안경"), ("depth", "깊이", "깊이 지도")]
+ST_MODES = [("wiggle", "위글", "두 장을 번갈아 — 컵 바닥과 림이 다르게 움직이는 만큼이 깊이.\n"
+                              "사진을 누르면 그곳이 기준점 (그 점에 두 사진을 딱 맞춤)"),
+            ("sbs", "평행", "나란히 — 평행법 · 간이 입체경 (왼쪽 눈 → 왼쪽 사진)"),
+            ("cross", "교차", "나란히 — 교차법 (눈을 모아 왼쪽 눈 → 오른쪽 사진)"),
+            ("ana", "적청", "적청 안경 (왼쪽 빨강 · 오른쪽 청록) — 사진을 누르면 그곳이 기준점(화면 깊이)"),
+            ("depth", "깊이", "깊이 지도 — 파랑 = 깊은 곳(컵) · 빨강 = 솟은 곳. 사진을 누르면 그 높이의 단면")]
 ST_NAMES = {"wiggle": "위글", "sbs": "나란히(평행)", "cross": "나란히(교차)", "ana": "적청", "depth": "깊이 지도"}
-ST_HINT = {
-    "wiggle": "두 장을 번갈아 보여 줍니다. 컵 바닥과 림이 서로 다르게 움직이는 만큼이 깊이입니다. "
-              "사진을 누르면 그곳이 기준점 — 두 사진을 그 점에 딱 맞춰 그 점을 중심으로 움직입니다.",
-    "sbs": "평행법: 왼쪽 눈으로 왼쪽, 오른쪽 눈으로 오른쪽 사진을 봅니다. 간이 입체경에 맞는 배치입니다.",
-    "cross": "교차법: 눈을 모아 왼쪽 눈으로 오른쪽, 오른쪽 눈으로 왼쪽 사진을 봅니다.",
-    "ana": "적청 안경(왼쪽 빨강, 오른쪽 청록)을 쓰고 봅니다. 사진을 누르면 그곳이 기준점(화면 깊이)입니다.",
-    "depth": "파랑은 깊은 곳(컵), 빨강은 솟은 곳입니다. 사진을 누르면 그 높이의 단면이 아래에 그려집니다.",
-}
 
 
 class StereoTab(_PairTab):
@@ -449,20 +504,17 @@ class StereoTab(_PairTab):
         self.modes.changed.connect(self.set_mode)
         self.speed = _Slider("위글 속도", 1, 10, 5, 1, lambda v: f"{v:.0f} Hz")
         self.speed.changed.connect(lambda _v: self._restart())
-        self.sw_swap = Switch("좌우 바꾸기")
-        self.sw_swap.setToolTip("깊이가 뒤집혀 보이면(컵이 솟아 보이면) 켭니다")
+        self.sw_swap = _Chip("swap", "좌우 바꾸기", "깊이가 뒤집혀 보이면(컵이 솟아 보이면) 켭니다", beside=True)
         self.sw_swap.toggled.connect(self.set_swap)
         self.side.addWidget(card("보기 방식", self.modes, self.speed, self.sw_swap, lines=False))
         self.side.addWidget(self.align_card("정렬"))
         # 청구용 한 장: the two discs on a white sheet with the patient's name and the dates (disc_pair.py)
         # — the dialog connects it; it also takes an OD · OS pair, which is no stereo pair
-        self.b_sheet = _button("청구용 한 장 (흰 종이)…",
-                               tip="두 사진의 시신경 유두만 확대해 환자 이름 · 검사일과 함께 한 장으로 — 보험 청구용\n"
+        self.b_sheet = _button("청구용 한 장…", icon="print",
+                               tip="두 사진의 시신경 유두만 확대해 환자 이름 · 검사일과 함께 흰 종이 한 장으로 — 보험 청구용\n"
                                    "환자 기록에 저장 · 파일로 저장 · 인쇄 · 복사")
         self.b_sheet.setEnabled(False)
-        self.side.addWidget(card("보험 청구용", self.b_sheet,
-                                 _note("두 사진의 유두만 확대해 환자 이름 · 검사일과 함께 흰 종이 한 장으로 만듭니다."),
-                                 lines=False))
+        self.side.addWidget(card("보험 청구용", self.b_sheet, lines=False))
         self.side.addStretch(1)
         self.view.pressed.connect(self._on_press)
         self.set_region("disc")
@@ -471,7 +523,6 @@ class StereoTab(_PairTab):
     def set_mode(self, mode: str) -> None:
         self.mode = mode
         self.modes.set(mode)
-        self.hint.setText(ST_HINT[mode])
         self.speed.setVisible(mode == "wiggle")
         self._restart()
         self._draw()
@@ -549,9 +600,8 @@ class StereoTab(_PairTab):
         img = G.depth_overlay(a, self._disp)
         img[int(min(h - 1, max(0, y))), ::2] = (255, 255, 255)
         deep, _high = G.disparity_range(self._disp, w)
-        self.status.setText(
-            f"최대 시차 {deep:.1f} px — 시차가 부족합니다. 두 사진 사이를 더 벌려 다시 찍으세요." if deep < 2
-            else f"컵 최대 시차 {deep:.1f} px (상대 깊이, 절대 길이 아님)")
+        self.status.setText(f"시차 부족 ({deep:.1f} px) — 두 사진 사이를 더 벌려 다시 찍으세요" if deep < 2
+                            else f"컵 최대 시차 {deep:.1f} px (상대값)")
         return np.vstack([img, G.depth_profile(self._disp, y, h, w)])
 
     def note(self) -> str:
@@ -569,10 +619,6 @@ class StereoTab(_PairTab):
 #   outlines start where the photo puts them and every point is then the examiner's to move.
 # One tab (0.13.26, before two: 디스크 C/D and 3D 입체): the lines are fitted on the photo (2D) and the same
 # lines lie on the disc turned as a surface (3D) — one shape, one choice of how it is estimated, one C/D.
-DT_HINT = ("초록 선은 디스크 경계(공막 고리 안쪽)에, 노란 선은 컵 경계(혈관이 꺾이는 곳)에 맞춥니다. 점은 끄는 대로 "
-           "움직이고, 가운데 표시(바깥 고리 = 디스크 · 안쪽 점 = 컵)나 선을 끌면 통째로 옮겨집니다.")
-DT_HINT_3D = ("사진을 끌면 돌아갑니다. 초록 · 노란 선은 2D에서 맞춘 바로 그 선입니다. 사진의 색과 밝기는 찍힌 그대로이고"
-              "(정면 = 원래 사진), 깊이는 추정한 상대값입니다 — 100%가 깊은 컵 정도입니다.")
 DT_GRAB = 14.0           # a point is taken from this near (screen px)
 DT_CUP_DOT = 6.0         # … the cup's centre dot, inside the disc's centre ring, from this near
 DT_LINE = 7.0            # … and an outline's line from this near: the whole outline moves
@@ -580,26 +626,17 @@ DT_TURN = 6.0            # a point keeps this many degrees from its neighbours (
 DT_EST_FIELD = 3.5       # the shape the lines stand on is estimated on this field (disc diameters), whatever
 #                          the tab shows — at 보통 the 3D view turns that very surface
 DT_SPREAD = 0.10         # the ways of estimating further apart than this (vertical C/D): say so
-DT_NOTE = ("자동 맞춤과 등고선은 사진의 밝기 · 혈관 꺾임(또는 두 사진의 시차)으로 추정한 출발점입니다 (실제 깊이를 잰 것이 "
-           "아님). 컵은 색이 아니라 윤곽 — 작은 혈관이 꺾이는 곳 — 으로 정합니다: 창백한 곳만 따르면 녹내장에서 컵을 작게 "
-           "보기 쉽습니다. 점을 끌어 다듬은 것이 측정값입니다.")
-DT_STATE = {
-    "disc": {"auto": "디스크 경계: 사진에서 찾음 (밝기가 꺾이는 곳)", "hand": "디스크 경계: 직접 맞춤",
-             "none": "디스크 경계: 뚜렷하지 않아 찾지 못함 — 초록 점을 직접 맞추세요",
-             "default": "디스크 경계: 기본 크기 — 초록 점을 맞추세요"},
-    "cup": {"hand": "컵: 직접 맞춤",
-            "none": "컵: 등고선에서 찾지 못함 — 노란 점을 직접 맞추세요",
-            "default": "컵: 기본 크기 — 노란 점을 맞추세요"},
-}
-DT_VIEWS = (("2d", "2D 선 맞추기", "사진 위에서 디스크 · 컵 선을 맞추고 C/D를 잽니다"),
-            ("3d", "3D 돌려 보기", "같은 사진 · 같은 선을 입체 표면으로 — 끌어서 돌립니다"))
+DT_STATE = {"auto": "자동", "hand": "직접", "none": "못 찾음", "default": "기본 크기"}   # where a line stands
+# (the explanations are in the buttons' tips: nothing is written round the picture)
+DT_VIEWS = (("2d", "2D", "선 맞추기 — 초록 선은 디스크 경계(공막 고리 안쪽), 노란 선은 컵 경계(혈관이 꺾이는 곳).\n"
+                         "점을 끌어 맞추고, 가운데 표시(바깥 고리 = 디스크 · 안쪽 점 = 컵)나 선을 끌면 통째로 옮겨집니다",
+             "view2d"),
+            ("3d", "3D", "돌려 보기 — 같은 사진 · 같은 선을 입체 표면으로. 끌어서 돌립니다.\n"
+                         "색과 밝기는 찍힌 그대로(정면 = 원래 사진), 깊이는 추정한 상대값", "view3d"))
 # with a second photo of the same eye: the shape from the photo shown, or from the parallax of the two
 DT_SOURCES = (("a", "사진 한 장", "보고 있는 사진 한 장의 밝기 · 혈관으로 모양을 추정"),
               ("stereo", "2장 스테레오", "같은 날 찍은 두 사진의 시차로 깊이 계산"))
 S3_ONE = "사진 한 장의 밝기로 추정한 모양입니다 (창백한 곳 = 깊은 곳). 실제 깊이를 잰 것이 아닙니다."
-S3_NERVE = ("망막 위의 신경섬유가 유두로 모여 림을 넘어 뒤쪽 다발로 나가는 모습을 그린 설명용 그림입니다. 림이 얇은 "
-            "방향은 가닥이 줄어듭니다. 초록빛 구간은 사진의 결에서 방향을 읽은 곳이고, 나머지는 일반적인 주행 모양입니다 — "
-            "섬유 수나 두께를 잰 것이 아닙니다.")
 S3_SPREAD = 0.10         # two photos' vertical C/D further apart than this: say so
 # one photo: three ways to the shape (disc3d.METHODS)
 S3_METHODS = (("pallor", "밝기", "창백한 곳 = 깊은 곳"),
@@ -635,6 +672,34 @@ def s3_status(method: str, info: dict) -> str:
         return "혈관도 창백한 곳도 뚜렷하지 않아 [밝기]와 같은 모양입니다. " + S3_ONE
     return (f"경계는 혈관이 지나는 모양과 밝기를 함께 읽은 것 ({dots} — 전문가가 경계를 표시한 사진으로 맞춘 추정), "
             "바닥 모양은 밝기로 추정한 모양입니다. 실제 깊이를 잰 것이 아닙니다.")
+
+
+class _Values(QWidget):
+    """A number under each button of the choice above it — the chosen one bright."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 0, 2, 0)
+        lay.setSpacing(0)
+        self.labels = []
+        for _ in range(3):
+            lb = QLabel()
+            lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lay.addWidget(lb, 1)
+            self.labels.append(lb)
+
+    def set(self, cells) -> None:
+        """``cells``: ``[(text, chosen)]`` in the order of the buttons."""
+        for i, lb in enumerate(self.labels):
+            lb.setVisible(i < len(cells))
+            if i < len(cells):
+                text, chosen = cells[i]
+                lb.setText(text)
+                lb.setStyleSheet(f"color:{theme.TEXT if chosen else theme.TEXT3}; font-weight:{600 if chosen else 400}")
+
+    def texts(self) -> list[str]:
+        return [lb.text() for lb in self.labels if not lb.isHidden()]
 
 
 def _poly_path(pts) -> QPainterPath:
@@ -696,7 +761,6 @@ class DiscTab(_Tab):
         self._timer = QTimer(self)
         self._timer.setInterval(50)
         self._timer.timeout.connect(self._tick)
-        self.hint.setText(DT_HINT)
 
         # -- 보기 · 눈 · 범위
         self.views = _Choice(DT_VIEWS)
@@ -704,14 +768,14 @@ class DiscTab(_Tab):
         self.eyes = _Choice([("", "눈 미상"), ("OD", "OD (우안)"), ("OS", "OS (좌안)")])
         self.eyes.set(self.eye_key or "")
         self.eyes.changed.connect(self.set_eye)
+        self.eyes.setToolTip("정립상 기준 — 우안은 화면 오른쪽이 비측")
         self.fields = _Choice(DISC_FIELDS)
         self.fields.set("normal")
         self.fields.changed.connect(self.set_field)
-        self.fields.setToolTip("화면에 담을 범위 — 유두 지름의 몇 배인지 (맞춘 선은 그대로 따라옵니다)")
+        self.fields.setToolTip("화면에 담을 범위 — 유두 지름의 2.5 · 3.5 · 5배 (맞춘 선은 그대로 따라옵니다)")
         self.warn = _note()
         self.warn.setStyleSheet(f"color:{theme.ORANGE}; font-weight:600")
-        self.side.addWidget(card("보기 · 눈 · 범위", self.views, self.eyes, self.fields,
-                                 _note("정립상 기준입니다. 우안은 화면 오른쪽이 비측입니다."), self.warn, lines=False))
+        self.side.addWidget(card("보기", self.views, self.eyes, self.fields, self.warn, lines=False))
 
         # -- C/D: the lines as fitted (the same in 2D and 3D)
         self.lbl_v = QLabel("–")
@@ -719,87 +783,85 @@ class DiscTab(_Tab):
         f.setPixelSize(30)
         f.setBold(True)
         self.lbl_v.setFont(f)
+        self.lbl_v.setToolTip("수직 C/D — 초록 선(디스크)과 노란 선(컵)의 높이 비")
+        self.lbl_band = QLabel()                            # 0.5 미만 · 0.5~0.7 · 0.7 이상, in its colour
+        top = QWidget()
+        row = QHBoxLayout(top)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.lbl_v)
+        row.addStretch(1)
+        row.addWidget(self.lbl_band)
         self.lbl_ratio = QLabel()
         self.lbl_ratio.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_ratio.setWordWrap(True)
+        self.lbl_ratio.setToolTip("길이 방식: 수직 · 수평 C/D (컵 곡선의 높이 · 너비 ÷ 디스크 곡선의 높이 · 너비)\n"
+                                  "면적 방식: 면적 C/D · 림 면적 (두 곡선이 둘러싼 면적의 비)")
         # 직접 맞추기 (0.13.17: the toolbar's C/D 길이 · 면적 tools are here): the points of the two lines are
         # dragged, and the ratios by length (수직 · 수평) and by area follow at once
-        self.b_manual = _button("직접 맞추기 — 처음부터",
+        self.b_manual = _button("처음부터 직접", icon="undo",
                                 tip="두 선을 기본 크기의 타원으로 되돌립니다 — 초록 점 8개를 디스크 경계에, 노란 점 8개를 컵 "
                                     "경계에 끌어다 놓으면 길이 방식 · 면적 방식 C/D가 바로 계산됩니다")
         self.b_manual.clicked.connect(self.manual_fit)
-        self.side.addWidget(card("C/D — 길이 방식 · 면적 방식", self.lbl_v, self.lbl_ratio, self.b_manual,
-                                 _note("초록 선 = 디스크, 노란 선 = 컵. 2D에서 점을 끌어 맞추면 값이 바로 바뀌고, 3D에도 "
-                                       "같은 선이 그려집니다.")))
+        self.side.addWidget(card("C/D", top, self.lbl_ratio, self.b_manual, lines=False))
 
-        # -- 3D 보기 (shown in 3D)
+        # -- 3D (shown in 3D)
         self.s_depth = _Slider("깊이 과장", 0, 200, 100, 5, lambda v: f"{v:.0f}%")
         self.s_depth.setToolTip("100%: 가장 깊은 곳이 유두 지름의 0.4배 (깊은 컵 정도, 약 0.7 mm) — 올리면 더 깊게 과장합니다")
         self.s_depth.changed.connect(lambda _v: self._draw())
-        self.sw_auto = Switch("자동으로 흔들기")
-        self.sw_auto.setChecked(True)
+        self.sw_auto = _Chip("rock", "흔들기", "저절로 좌우로 조금씩 돌립니다", checked=True)
         self.sw_auto.toggled.connect(lambda _on: self._restart())
-        self.sw_light = Switch("입체 조명")
-        self.sw_light.setChecked(True)
-        self.sw_light.setToolTip("돌려 볼 때 보는 쪽으로 향한 경사면은 조금 밝게, 등진 경사면은 조금 어둡게 — 사진의 색은 그대로.\n"
-                                 "끄면 사진만 입힙니다 (정면에서는 켜도 원래 사진 그대로)")
-        self.sw_lines = Switch("디스크 · 컵 선")
-        self.sw_lines.setChecked(True)
-        self.sw_lines.setToolTip("2D에서 맞춘 초록 · 노란 선을 표면 위에 그립니다")
-        self.sw_ana = Switch("적청 안경")
-        self.sw_ana.setToolTip("적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
-        self.sw_compare = Switch("셋 나란히 비교")
+        self.sw_light = _Chip("bright", "입체 조명",
+                              "돌려 볼 때 보는 쪽 경사면은 조금 밝게, 등진 쪽은 조금 어둡게 — 사진의 색은 그대로", checked=True)
+        self.sw_lines = _Chip("cd", "선", "2D에서 맞춘 초록 · 노란 선을 표면 위에", checked=True)
+        self.sw_ana = _Chip("anaglyph", "적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
+        self.sw_compare = _Chip("compare", "나란히", "")
         self.sw_compare.toggled.connect(lambda _on: self._changed())
-        self.sw_flick = Switch("두 사진 깜빡임")
-        self.sw_flick.setToolTip("같은 표면 위에서 사진 ①과 ②를 번갈아 보여 줍니다")
+        self.sw_flick = _Chip("flick", "깜빡임", "같은 표면 위에서 사진 ①과 ②를 번갈아")
         self.sw_flick.setEnabled(self.same_eye)
         self.sw_flick.setVisible(self.same_eye)
         self.sw_flick.toggled.connect(lambda _on: self._restart())
         self.speed = _Slider("깜빡임 속도", 1, 6, 2, 1, lambda v: f"{v:.0f} Hz")
         for sw in (self.sw_light, self.sw_lines, self.sw_ana):
             sw.toggled.connect(lambda _on: self._draw())
-        self.b_front = _button("정면", tip="돌리기 전의 사진 그대로")
-        self.b_tilt = _button("비스듬히")
+        self.b_front = _button("정면", icon="front", tip="돌리기 전의 사진 그대로")
+        self.b_tilt = _button("비스듬히", icon="tilt", tip="비스듬히 기울여서")
         self.b_front.clicked.connect(lambda: self.set_view(0.0, 0.0))
         self.b_tilt.clicked.connect(lambda: self.set_view(-22.0, 14.0))
-        self.card3d = card("3D 보기", self.s_depth, self.sw_auto, self.sw_light, self.sw_lines, self.sw_ana,
-                           self.sw_compare, self.sw_flick, self.speed, _pair_row(self.b_front, self.b_tilt),
-                           lines=False)
+        self.card3d = card("3D", self.s_depth,
+                           _chips(self.sw_auto, self.sw_light, self.sw_lines, self.sw_ana, self.sw_compare,
+                                  self.sw_flick),
+                           self.speed, _pair_row(self.b_front, self.b_tilt), lines=False)
         self.side.addWidget(self.card3d)
         # the nerve behind the disc: a picture to explain with (off until asked for)
-        self.sw_nerve = Switch("시신경 다발 보기")
-        self.sw_nerve.setToolTip("망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습을 그려 넣습니다 (설명용 그림)")
-        self.sw_rnfl = Switch("망막 위 신경섬유")
-        self.sw_rnfl.setChecked(True)
-        self.sw_read = Switch("사진에서 읽은 방향 따르기")
-        self.sw_read.setChecked(True)
-        self.sw_read.setToolTip("사진에 신경섬유층의 결이 보이는 곳에서는 가닥이 그 방향을 따릅니다 (초록빛 구간)")
-        self.sw_xray = Switch("망막 비쳐 보기")
-        self.sw_xray.setChecked(True)
-        self.sw_xray.setToolTip("망막을 반투명하게 해서 뒤쪽 다발이 비쳐 보이게 합니다")
-        self.sw_pulse = Switch("신호 흐름")
-        self.sw_pulse.setChecked(True)
+        self.sw_nerve = _Chip("nerve", "시신경 다발 보기", "망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습 — 설명용 그림.\n"
+                              "림이 얇은 방향은 가닥이 줄어듭니다. 섬유 수나 두께를 잰 것이 아닙니다", beside=True)
+        self.sw_rnfl = _Chip("nerve", "망막 섬유", "망막 위의 신경섬유 가닥", checked=True)
+        self.sw_read = _Chip("follow", "결 따르기", "사진에 신경섬유층의 결이 보이는 곳은 가닥이 그 방향을 따릅니다 (초록빛 구간)",
+                             checked=True)
+        self.sw_xray = _Chip("xray", "비쳐 보기", "망막을 반투명하게 — 뒤쪽 다발이 비쳐 보입니다", checked=True)
+        self.sw_pulse = _Chip("pulse", "신호", "가닥을 따라 흐르는 신호", checked=True)
         self.s_strands = _Slider("가닥 수", 20, disc3d.FIBRE_MAX, 150, 10, lambda v: f"{v:.0f}")
         self.lbl_nerve = _note()
         self.lbl_nerve.setTextFormat(Qt.TextFormat.RichText)
-        self.nerve_note = _note(S3_NERVE)
         self.nerve_rows = QWidget()                        # (shown with the option)
         rows = QVBoxLayout(self.nerve_rows)
         rows.setContentsMargins(0, 0, 0, 0)
         rows.setSpacing(6)
-        for w in (self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse, self.s_strands, self.lbl_nerve,
-                  self.nerve_note):
+        for w in (_chips(self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse, cols=4), self.s_strands,
+                  self.lbl_nerve):
             rows.addWidget(w)
         for sw in (self.sw_nerve, self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse):
             sw.toggled.connect(lambda _on: self._restart())
         self.s_strands.changed.connect(lambda _v: self._draw())
-        self.card_nerve = card("시신경 다발 (그림)", self.sw_nerve, self.nerve_rows, lines=False)
+        self.card_nerve = card("시신경 다발", self.sw_nerve, self.nerve_rows, lines=False)
         self.side.addWidget(self.card_nerve)
 
         # -- the shape: how it is estimated, where the outlines start, the lines of equal depth (2D and 3D)
-        self.b_auto = _button("자동 맞춤", primary=True,
-                              tip="디스크 경계는 밝기가 망막 쪽으로 꺾이는 곳, 컵은 아래 기준 깊이의 등고선 — 그 뒤 점을 끌어 다듬습니다")
-        self.b_cup = _button("컵 → 등고선", tip="노란 선만 기준 깊이의 등고선으로 옮깁니다 (초록 선은 그대로)")
+        self.b_auto = _button("자동 맞춤", primary=True, icon="autofit",
+                              tip="디스크 경계는 밝기가 망막 쪽으로 꺾이는 곳, 컵은 기준 깊이의 등고선에 놓습니다.\n"
+                                  "사진의 밝기 · 혈관 꺾임(또는 두 사진의 시차)으로 추정한 출발점입니다 — 점을 끌어 다듬은 것이 "
+                                  "측정값입니다. 컵은 색이 아니라 윤곽(작은 혈관이 꺾이는 곳)으로 정합니다")
+        self.b_cup = _button("컵 → 등고선", icon="cup_contour", tip="노란 선만 기준 깊이의 등고선으로 (초록 선은 그대로)")
         self.b_auto.clicked.connect(lambda: self.auto_fit())
         self.b_cup.clicked.connect(lambda: self.fit_cup())
         self.sources = self.stereo_methods = None
@@ -812,43 +874,39 @@ class DiscTab(_Tab):
             self.stereo_methods = _Choice(S3_STEREO_METHODS)
             self.stereo_methods.set(self.stereo_method)
             self.stereo_methods.changed.connect(self.set_stereo_method)
-            self.stereo_methods.setToolTip("두 장 스테레오의 깊이 — 시차만, 또는 컵 경계를 혈관 꺾임으로")
         self.methods = _Choice(S3_METHODS)
         self.methods.set(self.method)
         self.methods.changed.connect(self.set_method)
-        self.methods.setToolTip("등고선 · 컵 자동 맞춤 · 3D 표면의 모양(깊이)을 사진 한 장에서 추정하는 방법")
-        self.sw_flip = Switch("깊이 뒤집기")
-        self.sw_flip.setToolTip("컵이 솟아 보이면 켭니다 (어느 사진이 왼쪽에서 찍혔는지는 알 수 없습니다)")
+        self.values = _Values()                            # each way's vertical C/D, under its button
+        self.sw_flip = _Chip("depth_flip", "깊이 뒤집기", "컵이 솟아 보이면 켭니다 (어느 사진이 왼쪽에서 찍혔는지는 알 수 없습니다)")
         self.sw_flip.toggled.connect(lambda _on: self._shape_changed(refit=self.source == "stereo"))
         self.s_level = _Slider("컵 기준 깊이", 10, 80, disc3d.CUP_LEVEL * 100, 5, lambda v: f"{v:.0f}%")
         self.s_level.setToolTip("가장 깊은 곳까지의 깊이 중 이 등고선보다 깊은 곳을 컵으로 봅니다 — 올리면 컵이 작아집니다.\n"
                                 "움직이면 노란 선이 그 등고선으로 옮겨집니다")
         self.s_level.changed.connect(lambda _v: self.fit_cup())
-        self.sw_contour = Switch("등고선")
-        self.sw_contour.setChecked(True)
-        self.sw_contour.setToolTip("추정한 모양에서 같은 깊이를 잇는 선 (10%마다) — 2D에서는 점선이 컵 기준 깊이, "
-                                   "3D에서는 파랑이 들어간 곳 · 주황이 솟은 곳")
-        self.sw_bends = Switch("혈관 꺾임 점")
-        self.sw_bends.setChecked(True)
-        self.sw_bends.setToolTip("혈관이 꺾인 곳 = 컵 경계의 단서 — 하늘색: 혈관마다 가장 바깥 꺾임 (컵 경계), "
-                                 "분홍: 같은 혈관의 안쪽 꺾임 (벽을 내려가 바닥에 닿는 곳)")
+        self.sw_contour = _Chip("contour", "등고선", "추정한 모양에서 같은 깊이를 잇는 선 (10%마다) — 2D에서는 점선이 컵 "
+                                "기준 깊이, 3D에서는 파랑이 들어간 곳 · 주황이 솟은 곳", checked=True)
+        self.sw_bends = _Chip("bends", "꺾임 점", "혈관이 꺾인 곳 = 컵 경계의 단서 — 하늘색: 혈관마다 가장 바깥 꺾임 "
+                              "(컵 경계), 분홍: 같은 혈관의 안쪽 꺾임", checked=True)
         self.sw_contour.toggled.connect(lambda _on: self._changed())
         self.sw_bends.toggled.connect(lambda _on: self._changed())
-        self.status = _note()             # what the shape stands on
-        self.lbl_auto = QLabel()
-        self.lbl_auto.setTextFormat(Qt.TextFormat.RichText)
-        self.lbl_auto.setWordWrap(True)
+        self.lbl_state = QLabel()                          # where the two lines stand: 자동 · 직접 · 못 찾음
+        self.lbl_state.setTextFormat(Qt.TextFormat.RichText)
+        self.lbl_state.setWordWrap(True)
+        self.status = _note()                              # what the shape stands on (said when it is a warning)
+        self.status.setStyleSheet(f"color:{theme.ORANGE}")
         rows = [_pair_row(self.b_auto, self.b_cup)]
-        rows += [self.sources, self.methods, self.stereo_methods, self.sw_flip] if self.same_eye else [self.methods]
-        rows += [self.s_level, self.sw_contour, self.sw_bends, self.status, self.lbl_auto, _note(DT_NOTE)]
-        self.side.addWidget(card("모양 · 자동 맞춤 · 등고선", *rows, lines=False))
+        rows += [self.sources, self.methods, self.stereo_methods] if self.same_eye else [self.methods]
+        rows += [self.values, self.s_level, _chips(self.sw_contour, self.sw_bends, self.sw_flip), self.lbl_state,
+                 self.status]
+        self.side.addWidget(card("모양 · 자동 맞춤", *rows, lines=False))
 
         self.lbl_rim = QLabel()
         self.lbl_rim.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_rim.setWordWrap(True)
-        self.side.addWidget(card("림 두께 (ISNT · DDLS)", self.lbl_rim,
-                                 _note("림 두께는 디스크 수직 지름(DD)에 대한 비율, 림/디스크는 그 방향 디스크 지름에 대한 "
-                                       "비율입니다.")))
+        self.lbl_rim.setToolTip("림 두께는 디스크 수직 지름(DD)에 대한 비율, 림/디스크는 그 방향 디스크 지름에 대한 비율.\n"
+                                "DDLS: 1~10단계, 클수록 손상")
+        self.side.addWidget(card("림 (ISNT · DDLS)", self.lbl_rim))
         self.side.addStretch(1)
         self.view.overlay = self._overlay
         self.view.pressed.connect(self._press)
@@ -891,8 +949,8 @@ class DiscTab(_Tab):
             self.reset_outlines()
             if self.photo.disc_found:
                 self.auto_fit(report=False)
-        self.warn.setText("" if self.photo.disc_found else
-                          "유두를 찾지 못해 예상 위치를 잘랐습니다 — 2D 사진에서 오른쪽 클릭 → 시신경 유두로 지정")
+        self.warn.setText("" if self.photo.disc_found else "⚠ 유두를 찾지 못해 예상 위치입니다")
+        self.warn.setToolTip("" if self.photo.disc_found else "사진 화면에서 오른쪽 클릭 → 시신경 유두로 지정하세요")
         self.warn.setVisible(not self.photo.disc_found)
         if self.mode != "3d":
             self.view.set_rgb(self.img)
@@ -1065,6 +1123,7 @@ class DiscTab(_Tab):
                 self.sources.set(self.source)
             self.status.setText(NEED_SAME_EYE if not self.same_eye else
                                 "두 사진의 날짜가 달라 스테레오가 되지 않습니다 — 경과 비교 탭에서 보세요.")
+            self.status.setVisible(True)
             return
         self.source = "stereo" if source == "stereo" else "a"
         if self.sources is not None:
@@ -1091,31 +1150,34 @@ class DiscTab(_Tab):
         if self.stereo_methods is not None:
             self.stereo_methods.setVisible(stereo)
         self.sw_flip.setVisible(stereo)
-        self.sw_compare.setText("둘 나란히 비교" if stereo else "셋 나란히 비교")
-        self.sw_compare.setToolTip("시차 · 시차 + 혈관 꺾임을 나란히 — 함께 돌아갑니다" if stereo
-                                   else "밝기 · 혈관 꺾임 · 하이브리드를 나란히 — 함께 돌아갑니다")
+        self.sw_compare.setToolTip("둘 나란히 — 시차 · 시차 + 혈관 꺾임을 같은 각도로" if stereo
+                                   else "셋 나란히 — 밝기 · 혈관 꺾임 · 하이브리드를 같은 각도로")
         self._lines = self._spread = self._both = None
-        self.status.setText(self._shape_text())
+        text, warn = self._shape_text()
+        self.status.setText(text)                       # (said only when it warns; always in the choice's tip)
+        self.status.setVisible(warn)
+        for choice in (self.methods, self.stereo_methods):
+            if choice is not None:
+                choice.setToolTip(text)
         if refit and self.img is not None:
             self.fit_cup(report=False)
         self._changed()
 
-    def _shape_text(self) -> str:
-        """What the shape chosen stands on."""
+    def _shape_text(self) -> tuple[str, bool]:
+        """What the shape chosen stands on, and whether that is a warning (the shape not to be trusted)."""
         found = self._surface()
         if found is None:
-            return ""
+            return "", False
         info = found[1]
         if self.source != "stereo":
-            return s3_status(self.method, info)
+            return s3_status(self.method, info), self.method == "vessels" and not info.get("cup")
         px = info.get("parallax", 0.0)
         text = f"두 사진의 시차로 계산한 깊이입니다 (최대 시차 {px:.1f} px · 상대값, 길이 아님)."
         if not info.get("enough", True):
-            return (f"최대 시차 {px:.1f} px — 시차가 부족해 깊이가 믿을 만하지 않습니다. 두 사진 사이를 더 벌려 "
-                    "다시 찍거나 [사진 한 장]으로 보세요.")
+            return (f"시차 부족 ({px:.1f} px) — 깊이가 믿을 만하지 않습니다. 두 사진 사이를 더 벌려 다시 찍거나 "
+                    "[사진 한 장]으로 보세요.", True)
         if not info.get("reliable", True):
-            return ("두 사진이 스테레오 쌍으로 맞지 않아 깊이가 믿을 만하지 않습니다 (유두 둘레가 고르게 나오지 않음). "
-                    "같은 곳을 보게 하고 카메라만 옆으로 조금 옮겨 찍은 두 장이 필요합니다 — [사진 한 장]으로 보세요.")
+            return ("두 사진이 스테레오 쌍으로 맞지 않아 깊이가 믿을 만하지 않습니다 — [사진 한 장]으로 보세요.", True)
         if self.stereo_method == "parallax_vessels":
             b = info.get("bends") or {}
             found = f"꺾임 {len(b.get('r', ()))}곳 · 혈관 {b.get('vessels', 0)}개"
@@ -1127,7 +1189,7 @@ class DiscTab(_Tab):
                          "([시차]와 같은 모양).")
             else:
                 text += f" 혈관 꺾임을 찾지 못해 ({found}) [시차]와 같은 모양입니다."
-        return text
+        return text, False
 
     def _outline_key(self) -> tuple:
         return (self.source, self.sw_flip.isChecked(), self.field, round(self.s_level.value() / 100.0, 3),
@@ -1217,7 +1279,6 @@ class DiscTab(_Tab):
         three = self.mode == "3d"
         self.card3d.setVisible(three)
         self.card_nerve.setVisible(three)
-        self.hint.setText(DT_HINT_3D if three else DT_HINT)
         self.view.overlay = self._labels if three else self._overlay
         self._drag = None
         self.view.unsetCursor()
@@ -1581,9 +1642,9 @@ class DiscTab(_Tab):
         self.view.set_rgb(self.compose())
         nerve = self.fibres()
         if nerve:
-            text = f"그려진 가닥 <b>{len(nerve[0])}</b> / {self.s_strands.value():.0f}"
+            text = f"가닥 <b>{len(nerve[0])}</b>"
             if self.sw_read.isChecked() and self.sw_rnfl.isChecked():
-                text += (f"<br>사진에서 방향을 읽은 구간 <b style='color:{theme.GREEN}'>"
+                text += (f" &nbsp;·&nbsp; 사진에서 읽은 결 <b style='color:{theme.GREEN}'>"
                          f"{disc3d.read_share(nerve[0]) * 100:.0f}%</b>")
             self.lbl_nerve.setText(text)
 
@@ -1593,27 +1654,32 @@ class DiscTab(_Tab):
         if not m:
             return
         v = m["vertical"]
-        band = "0.7 이상" if v >= 0.7 else "0.5~0.7" if v >= 0.5 else "0.5 미만"
+        band, color = (("0.7 이상", theme.RED) if v >= 0.7 else ("0.5~0.7", theme.ORANGE) if v >= 0.5
+                       else ("0.5 미만", theme.GREEN))
         self.lbl_v.setText(f"{v:.2f}")
-        text = (f"<span style='color:{theme.TEXT2}'>수직 C/D · {band}</span><br>"
-                f"<b>길이 방식</b> — 수직 C/D <b>{v:.2f}</b> &nbsp;·&nbsp; 수평 C/D <b>{m['horizontal']:.2f}</b><br>"
-                f"<b>면적 방식</b> — 면적 C/D <b>{m['area']:.2f}</b>"
-                f" &nbsp;·&nbsp; 림 면적 <b>{(1 - m['area']) * 100:.0f}%</b>")
+        self.lbl_band.setText(f"<span style='color:{color}; font-weight:600'>{band}</span>")
+        gap = "&nbsp;&nbsp;&nbsp;&nbsp;"
+        text = (f"<table width='100%' cellspacing='0'>"
+                f"<tr><td>수직</td><td align='right'><b>{v:.2f}</b></td><td>{gap}수평</td>"
+                f"<td align='right'><b>{m['horizontal']:.2f}</b></td></tr>"
+                f"<tr><td>면적</td><td align='right'><b>{m['area']:.2f}</b></td><td>{gap}림 면적</td>"
+                f"<td align='right'><b>{(1 - m['area']) * 100:.0f}%</b></td></tr></table>")
         mm = self.disc_mm()
         if mm is not None:                                       # what is normal depends on the disc's size
-            size = "작은" if mm < G.DISC_SMALL_MM else "큰" if mm > G.DISC_LARGE_MM else "평균 크기"
-            text += (f"<br><span style='color:{theme.TEXT2}'>디스크 수직 지름 약 <b>{mm:.1f} mm</b> ({size} 디스크 · "
-                     f"24 mm 안구 가정) — 이 크기의 정상 평균 C/D 약 {G.expected_cdr(mm):.2f}</span>")
+            size = "작은 디스크" if mm < G.DISC_SMALL_MM else "큰 디스크" if mm > G.DISC_LARGE_MM else "평균 크기"
+            text += (f"<span style='color:{theme.TEXT2}'>디스크 {mm:.1f} mm · {size} · "
+                     f"정상 평균 C/D {G.expected_cdr(mm):.2f}</span>")
         self.lbl_ratio.setText(text + self._both_text())
         self._report_auto()
         narrow = m["narrow"]
-        where = f"{narrow['hour']}시 방향" + (f" ({G.RIM_NAMES[narrow['name']]})" if self.eye_key else "")
+        where = f"{narrow['hour']}시" + (f" ({G.RIM_NAMES[narrow['name']]})" if self.eye_key else "")
         gone = f" · 림 없음 {narrow['absent']:.0f}°" if narrow["absent"] else ""
-        tail = (f"가장 얇은 림: <b>{where}</b> · 림/디스크 <b>{narrow['ratio']:.2f}</b>{gone}<br>"
-                f"DDLS <b>{m['ddls']}단계</b> <span style='color:{theme.TEXT2}'>"
-                f"({'디스크 크기 반영' if mm is not None else '평균 크기 디스크로 가정'} · 1~10, 클수록 손상)</span>")
+        tail = (f"가장 얇은 림 <b>{where}</b> · {narrow['ratio']:.2f}{gone}<br>"
+                f"DDLS <b>{m['ddls']}단계</b>"
+                + (f" <span style='color:{theme.TEXT2}'>(디스크 크기 반영)</span>" if mm is not None else ""))
         if self.eye_key is None:
-            self.lbl_rim.setText("눈(OD/OS)을 확인해야 비측·이측 림과 ISNT 순서를 표시할 수 있습니다.<br><br>" + tail)
+            self.lbl_rim.setText(f"<span style='color:{theme.ORANGE}'>눈(OD/OS)을 확인해야 ISNT를 봅니다</span>"
+                                 f"<br>{tail}")
             return
         rim = m["rim"]
 
@@ -1624,24 +1690,30 @@ class DiscTab(_Tab):
                        for a, b in (("I", "IT"), ("S", "ST"), ("N", "IN"), ("T", "SN")))
         verdict = (f"<b style='color:{theme.ORANGE}'>ISNT 어긋남</b> — " + ", ".join(m["isnt"])) if m["isnt"] \
             else f"<b style='color:{theme.GREEN}'>ISNT 순서 유지</b>"
-        self.lbl_rim.setText(f"<table>{rows}</table><br>{verdict}<br><br>{tail}")
+        self.lbl_rim.setText(f"<table>{rows}</table>{verdict}<br>{tail}")
 
     def _report_auto(self) -> None:
-        """What the outlines stand on, and each way's vertical C/D on its line of equal depth."""
+        """Where the two lines stand (one line), each way's vertical C/D under its button."""
         level = f"{self.s_level.value():.0f}%"
-        cup = DT_STATE["cup"].get(self.state["cup"]) or f"컵: {self.method_name()} 등고선 {level}"
-        text = f"{DT_STATE['disc'][self.state['disc']]}<br>{cup}"
+
+        def part(name, color, key, auto):
+            state = self.state[key]
+            word = auto if state == "auto" else DT_STATE[state]
+            warn = f" style='color:{theme.ORANGE}'" if state in ("none", "default") else ""
+            return f"<span style='color:{color}'>●</span> <span{warn}>{name} {word}</span>"
+        text = (part("디스크", theme.GREEN, "disc", "자동") + " &nbsp; "
+                + part("컵", theme.YELLOW, "cup", f"{self.method_name()} {level}"))
         v = self.by_method()
-        if v:
-            cells = [(f"{name} {v[k]:.2f}" if v.get(k) is not None else f"{name} –") for k, name, _ in self.family()]
-            cells = [f"<b>{c}</b>" if k == self.current_method() else c for c, (k, _, _) in zip(cells, self.family())]
-            title = "깊이 방식별 수직 C/D" if self.source == "stereo" else "추정 방식별 수직 C/D"
-            text += f"<br><br>{title} (등고선 {level})<br>" + " &nbsp;·&nbsp; ".join(cells)
-            got = [x for x in v.values() if x is not None]
-            if len(got) >= 2 and max(got) - min(got) > DT_SPREAD:
-                text += (f"<br><span style='color:{theme.ORANGE}'>방식에 따라 {max(got) - min(got):.2f} 차이 — 사진만으로는 "
-                         "컵 경계가 뚜렷하지 않습니다. 혈관 꺾임을 보고 직접 맞추세요.</span>")
-        self.lbl_auto.setText(f"<span style='color:{theme.TEXT2}'>{text}</span>")
+        self.values.set([(f"{v[k]:.2f}" if v.get(k) is not None else "–", k == self.current_method())
+                         for k, _, _ in self.family()] if v else [])
+        self.values.setToolTip(f"{'깊이' if self.source == 'stereo' else '추정'} 방식별 수직 C/D (등고선 {level})")
+        got = [x for x in v.values() if x is not None]
+        if len(got) >= 2 and max(got) - min(got) > DT_SPREAD:
+            text += (f"<br><span style='color:{theme.ORANGE}'>방식마다 {max(got) - min(got):.2f} 차이 — 꺾임 점을 보고 "
+                     "직접 맞추세요</span>")
+        self.lbl_state.setText(text)
+        self.lbl_state.setToolTip("초록 선(디스크) · 노란 선(컵)이 선 자리 — 자동: 사진에서 찾음 · 직접: 손으로 옮김 · "
+                                  "못 찾음: 뚜렷하지 않음")
 
     def _both_text(self) -> str:
         """Two photos of the eye: each one's vertical C/D on its own line of equal depth (the one chosen in
@@ -1655,22 +1727,17 @@ class DiscTab(_Tab):
             return f"<b>{text}</b>" if key == self.source else text
         if v["days"]:                                     # a follow-up: then → now
             d = v["days"]
-            out = (f"<br><br>경과 (등고선 추정 수직 C/D)<br>{cell(d['old'], d['old_day'])} &nbsp;→&nbsp; "
-                   f"{cell(d['new'], d['new_day'])}")
+            out = f"<br>{cell(d['old'], d['old_day'])} → {cell(d['new'], d['new_day'])}"
             if d["change"] is not None:
                 big = abs(d["change"]) > S3_SPREAD
-                out += (f"<br>변화 <b style='color:{theme.ORANGE if big else theme.TEXT}'>{d['change']:+.2f}</b>"
-                        + ("" if big else f" <span style='color:{theme.TEXT2}'>(추정 오차 범위 안)</span>"))
-                out += (f"<br><span style='color:{theme.TEXT2}'>같은 디스크 경계 · 같은 기준 깊이로 두 날짜를 잰 "
-                        "값입니다. 밝기 · 초점이 다르면 달라질 수 있어 [경과 비교] 탭의 깜빡임과 함께 보세요.</span>")
+                out += (f" &nbsp;<b style='color:{theme.ORANGE if big else theme.TEXT}'>{d['change']:+.2f}</b>"
+                        + ("" if big else f" <span style='color:{theme.TEXT2}'>(오차 범위 안)</span>"))
             return out
-        out = "<br><br>등고선 추정 수직 C/D — " + " &nbsp;·&nbsp; ".join(
-            cell(k, n) for k, n in (("a", "사진 ①"), ("b", "사진 ②"), ("stereo", "스테레오")))
+        out = "<br>" + " · ".join(cell(k, n) for k, n in (("a", "사진 ①"), ("b", "사진 ②"), ("stereo", "스테레오")))
         if v["mean"] is not None:
             out += f"<br>두 사진 평균 <b>{v['mean']:.2f}</b> (차이 {v['spread']:.2f})"
             if v["spread"] > S3_SPREAD:
-                out += (f"<br><span style='color:{theme.ORANGE}'>두 사진의 값이 많이 다릅니다 — 초점 · 밝기가 "
-                        "다르거나 경계가 뚜렷하지 않습니다.</span>")
+                out += f" <span style='color:{theme.ORANGE}'>— 차이가 큽니다</span>"
         return out
 
     def _both_note(self) -> str:
@@ -1715,10 +1782,11 @@ class DiscTab(_Tab):
 # -- green filter ----------------------------------------------------------------------------------
 WD_KINDS = ["RNFL 결손", "디스크 출혈", "기타"]
 # 그린 필터 (0.13.26, before: 광각 분석): how the whole photo is shown
-WD_LOOKS = (("green", "그린 필터", "녹색 성분만 — 흑백 (사진 화면의 G 필터와 같음)"),
-            ("redfree", "레드프리", "녹색 성분 + 국소 대비 — 신경섬유층(RNFL)을 강조"),
-            ("color", "컬러", "찍힌 그대로"))
-WD_NAMES = {k: name for k, name, _ in WD_LOOKS}
+WD_LOOKS = (("green", "그린 필터", "녹색 성분만 — 흑백 (사진 화면의 G 필터와 같음): 혈관 · 출혈 · 신경섬유층이 "
+                                   "컬러보다 뚜렷합니다", "green"),
+            ("redfree", "레드프리", "녹색 성분 + 국소 대비 — 신경섬유층(RNFL)을 더 강조", "redfree"),
+            ("color", "컬러", "찍힌 그대로", "color"))
+WD_NAMES = {k: name for k, name, *_ in WD_LOOKS}
 
 
 class WideTab(_Tab):
@@ -1746,23 +1814,24 @@ class WideTab(_Tab):
         self.s_k.setToolTip("녹색 성분의 국소 대비 — 올리면 신경섬유층의 결 · 결손이 더 뚜렷합니다 "
                             "(0.9 = 사진 화면의 Red-free 단추)")
         self.s_k.changed.connect(lambda _v: self._enhance())
-        self.side.addWidget(card("필터", self.looks, self.s_k,
-                                 _note("그린 필터는 사진의 녹색 성분만 흑백으로 보여 줍니다 — 혈관 · 출혈 · 신경섬유층이 "
-                                       "컬러보다 뚜렷합니다. 레드프리는 여기에 국소 대비를 더합니다."), lines=False))
-        self.tools = _Choice([("mark", "소견 표시"), ("disc", "유두 지정"), ("fovea", "황반 지정")])
+        self.side.addWidget(card("필터", self.looks, self.s_k, lines=False))
+        self.tools = _Choice([("mark", "소견", "사진을 누른 곳에 소견 — 시계 방향 · 구역 · 대응 시야가 목록에", "pin"),
+                              ("disc", "유두", "사진을 눌러 시신경 유두 중심을 지정", "glaucoma"),
+                              ("fovea", "황반", "사진을 눌러 황반을 지정", "fovea")])
         self.tools.changed.connect(self.set_tool)
         self.c_kind = QComboBox()
         self.c_kind.addItems(WD_KINDS)
-        self.b_clear = _button("표시 지우기")
+        self.c_kind.setToolTip("표시할 소견의 종류")
+        self.b_clear = _button("지우기", icon="annot_clear", tip="표시한 소견을 모두 지웁니다")
         self.b_clear.clicked.connect(self.clear_marks)
-        self.side.addWidget(card("사진을 눌러서", self.tools, _pair_row(self.c_kind, self.b_clear)))
+        self.side.addWidget(card("사진을 눌러서", self.tools, _pair_row(self.c_kind, self.b_clear), lines=False))
         # (off at first: the photo through the filter, nothing over it)
-        self.sw_sec = Switch("디스크 구역 (Garway-Heath)")
-        self.sw_vf = Switch("시야검사 24-2 격자")
+        self.sw_sec = _Chip("sectors", "구역", "유두 둘레의 Garway-Heath 구역")
+        self.sw_vf = _Chip("vfgrid", "24-2", "시야검사 24-2 격자 (윗시야 파랑 · 아랫시야 노랑)")
         for sw in (self.sw_sec, self.sw_vf):
             sw.toggled.connect(lambda _on: self._changed())
         self.lbl_geo = _note()
-        self.side.addWidget(card("겹쳐 보기", self.sw_sec, self.sw_vf, self.lbl_geo))
+        self.side.addWidget(card("겹쳐 보기", _chips(self.sw_sec, self.sw_vf, cols=2), self.lbl_geo, lines=False))
         self.lbl_list = QLabel()
         self.lbl_list.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_list.setWordWrap(True)
@@ -1822,8 +1891,7 @@ class WideTab(_Tab):
 
     def _changed(self) -> None:
         ready = bool(self.disc and self.fovea)
-        self.hint.setText("사진을 누르면 소견이 표시되고, 시계 방향 · 구역 · 대응 시야가 목록에 나옵니다." if ready
-                          else "먼저 시신경 유두 중심을, 이어서 황반을 눌러 지정하세요.")
+        self.hint.setText("" if ready else "시신경 유두를 누르세요" if not self.disc else "황반을 누르세요")
         if ready:
             ax = G.axes(self.disc, self.fovea)
             ang = G.disc_fovea_angle(self.disc, self.fovea)
@@ -1831,10 +1899,10 @@ class WideTab(_Tab):
                                  f"{abs(ang):.1f}° {'아래' if ang >= 0 else '위'}")
             items = [f"<b>{k}. {f['kind']} · {f['hour']}시 방향</b><br>{f['sector']} 구역, 유두에서 {f['dd']:.1f} DD"
                      f"<br>대응 시야: {f['field']}" for k, f in enumerate(self.findings(), 1)]
-            self.lbl_list.setText("<br><br>".join(items) or "아직 표시한 소견이 없습니다.")
+            self.lbl_list.setText("<br><br>".join(items) or f"<span style='color:{theme.TEXT3}'>없음</span>")
         else:
             self.lbl_geo.setText("")
-            self.lbl_list.setText("유두와 황반을 지정하면 계산됩니다.")
+            self.lbl_list.setText(f"<span style='color:{theme.TEXT3}'>유두 · 황반을 먼저 지정</span>")
         self.view.update()
 
     def _overlay(self, p: QPainter) -> None:
@@ -1889,12 +1957,9 @@ class WideTab(_Tab):
 
 
 # -- progression -------------------------------------------------------------------------------------
-PG_MODES = [("flick", "깜빡임"), ("blend", "겹치기"), ("diff", "변화 지도")]
-PG_HINT = {
-    "flick": "맞춘 두 사진을 번갈아 보여 줍니다. 움직이거나 나타나는 부분이 변화입니다.",
-    "blend": "슬라이더로 기준 사진과 추적 사진을 섞어 봅니다.",
-    "diff": "밝기 차이가 큰 곳을 분홍색으로 표시합니다. 조명 차이도 함께 잡히므로 깜빡임으로 확인하세요.",
-}
+PG_MODES = [("flick", "깜빡임", "맞춘 두 사진을 번갈아 — 움직이거나 나타나는 곳이 변화"),
+            ("blend", "겹치기", "기준 사진과 추적 사진을 섞어서"),
+            ("diff", "변화 지도", "밝기가 달라진 곳을 분홍색으로 (조명 차이도 잡히니 깜빡임으로 확인)")]
 
 
 class ProgressTab(_PairTab):
@@ -1913,7 +1978,8 @@ class ProgressTab(_PairTab):
         self.mix.changed.connect(lambda _v: self._draw())
         self.lbl_dates = _note()
         if self.pair:
-            self.lbl_dates.setText(f"기준: {self.pair[0].day or '날짜 미상'}  →  추적: {self.pair[1].day or '날짜 미상'}")
+            self.lbl_dates.setText(f"{self.pair[0].day or '날짜 미상'}  →  {self.pair[1].day or '날짜 미상'}")
+            self.lbl_dates.setToolTip("기준(이른 날짜) → 추적")
         self.side.addWidget(card("비교 방식", self.modes, self.speed, self.mix, self.lbl_dates, lines=False))
         self.side.addWidget(self.align_card())
         self.side.addStretch(1)
@@ -1923,7 +1989,6 @@ class ProgressTab(_PairTab):
     def set_mode(self, mode: str) -> None:
         self.mode = mode
         self.modes.set(mode)
-        self.hint.setText(PG_HINT[mode])
         self.speed.setVisible(mode == "flick")
         self.mix.setVisible(mode == "blend")
         self._restart()
@@ -1958,7 +2023,6 @@ class ExplainTab(_Tab):
         super().__init__("", parent)
         self.stage = 0
         self._scene = G.sample_scene(600)
-        self.hint.setText("왼쪽: 시신경 유두 모식도 (가운데 밝은 곳이 함몰) · 오른쪽: 환자가 보는 시야 (예시)")
         self.stages = _Choice([(str(i), name) for i, name in enumerate(G.STAGES)])
         self.stages.changed.connect(lambda key: self.set_stage(int(key)))
         self.side.addWidget(card("진행 단계", self.stages, lines=False))
@@ -1968,8 +2032,7 @@ class ExplainTab(_Tab):
         self.side.addWidget(card("설명", self.lbl_text, self.lbl_cd))
         self.lbl_model = _note(G.NOTE_MODEL)
         self.lbl_model.setStyleSheet(f"color:{theme.ORANGE}; font-weight:600")
-        self.side.addWidget(card("", self.lbl_model, _note(
-            "이 환자의 사진과 측정은 디스크 C/D · 3D · 그린 필터 · 경과 비교 탭에 있습니다."), lines=False))
+        self.side.addWidget(card("", self.lbl_model, lines=False))
         self.side.addStretch(1)
         self.set_stage(0)
 
@@ -2027,10 +2090,12 @@ class GlaucomaDialog(QDialog):
         self.timeline = TimelineTab(series, current.image_id if current is not None else None, prefer)
         self.explain = ExplainTab()
         self.fellow = FellowTab(self.disc, fellow, method=method)      # the other eye (fellow.py)
-        for tab, text in ((self.disc, "디스크 C/D · 3D"), (self.wide, "그린 필터"),
-                          (self.stereo, "스테레오 보기"), (self.progress, "경과 비교"), (self.timeline, "시간별 비교"),
-                          (self.fellow, "OD · OS 비교"), (self.explain, "환자 설명")):
-            self.tabs.addTab(tab, text)
+        for tab, icon, text in ((self.disc, "cd", "디스크 C/D · 3D"), (self.wide, "green", "그린 필터"),
+                                (self.stereo, "discpair", "스테레오 보기"), (self.progress, "flick", "경과 비교"),
+                                (self.timeline, "timeline", "시간별 비교"), (self.fellow, "simple", "OD · OS 비교"),
+                                (self.explain, "explain", "환자 설명")):
+            self.tabs.addTab(tab, glyph(icon), text)
+        self.tabs.setIconSize(QSize(18, 18))
         if pair is not None:        # two photos of one day: a stereo pair; of two days: a follow-up
             same_day = current.day and current.day == second.day
             self.tabs.setCurrentWidget(self.stereo if same_day else self.progress)
@@ -2042,21 +2107,23 @@ class GlaucomaDialog(QDialog):
             self.stereo.b_sheet.setEnabled(True)
             self.stereo.b_sheet.clicked.connect(lambda: sheet(self))
         root.addWidget(self.tabs, 1)
-        foot = _note("측정값은 참고용 추정값입니다. 진단은 의사가 사진을 보고 판단하세요. "
-                     "깊이 지도와 3D는 상대값이며 절대 길이가 아닙니다.")
-        foot.setStyleSheet(f"color:{theme.TEXT3}")
-        root.addWidget(foot)
         btns = QHBoxLayout()
+        foot = QLabel("참고용 추정값")
+        foot.setStyleSheet(f"color:{theme.TEXT3}")
+        foot.setToolTip("측정값은 참고용 추정값입니다. 진단은 의사가 사진을 보고 판단하세요.\n"
+                        "깊이 지도와 3D는 상대값이며 절대 길이가 아닙니다.")
+        btns.addWidget(foot)
+        btns.addSpacing(12)
         self.status = QLabel("")
         self.status.setStyleSheet(f"color:{theme.GREEN}")
         btns.addWidget(self.status, 1)
-        self.b_record = _button("환자 기록에 저장", primary=True,
+        self.b_record = _button("환자 기록에 저장", primary=True, icon="record",
                                 tip="지금 보이는 분석 화면을 이 환자의 새 사진으로 추가 (원본 사진은 그대로)")
         self.b_record.setEnabled(save_record is not None)
         self.b_record.clicked.connect(self.save_to_record)
-        self.b_file = _button("파일로 저장…")
+        self.b_file = _button("파일로 저장…", icon="save", tip="그림 파일(JPEG · PNG)로 저장")
         self.b_file.clicked.connect(self.save_file)
-        self.b_copy = _button("복사")
+        self.b_copy = _button("복사", icon="copy", tip="클립보드에 복사")
         self.b_copy.clicked.connect(self.copy)
         self.b_close = _button("닫기")
         self.b_close.clicked.connect(self.accept)
