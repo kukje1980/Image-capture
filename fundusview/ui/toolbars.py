@@ -364,18 +364,25 @@ class GammaCurve(QWidget):
 
     def gamma_at(self, pos) -> float:
         """The 감마 whose curve goes through ``pos`` (a place on the widget), kept inside the slider's
-        range (a point next to the edges counts as a little inside: every curve meets the corners)."""
+        range (a point next to the edges counts as a little inside: every curve meets the corners).
+        The handle goes there; past the strongest curve (lighter than 4.00, darker than 0.20) to that
+        curve's point nearest to ``pos`` — so it still follows the mouse, along that curve."""
         r = self.plot()
-        x = (pos.x() - r.left()) / r.width()
-        y = (r.bottom() - pos.y()) / r.height()
-        x, y = min(0.97, max(0.03, x)), min(0.97, max(0.03, y))
-        g = math.log(x) / math.log(y)
+        px = (pos.x() - r.left()) / r.width()
+        py = (r.bottom() - pos.y()) / r.height()
+        x, y = min(0.97, max(0.03, px)), min(0.97, max(0.03, py))
+        want = round(math.log(x) / math.log(y) * 100)
+        v = min(self.slider.maximum(), max(self.slider.minimum(), want))
+        g = v / 100.0
+        if v != want:
+            x = min((i / 200 for i in range(6, 195)),
+                    key=lambda t: (t - px) ** 2 + (t ** (1.0 / g) - py) ** 2)
         self._at = x
-        return min(self.slider.maximum(), max(self.slider.minimum(), round(g * 100))) / 100.0
+        return g
 
     def _set(self, pos) -> None:
         self.slider.setValue(round(self.gamma_at(pos) * 100))
-        self.update()
+        self.repaint()                     # the handle under the mouse now, before the photo is redrawn
 
     def mousePressEvent(self, e) -> None:
         if e.button() == Qt.MouseButton.LeftButton:

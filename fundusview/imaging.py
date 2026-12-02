@@ -691,21 +691,37 @@ def rnfl_green(rgb: np.ndarray, k: float = RNFL_K) -> np.ndarray:
     """The green channel with its local contrast raised, which brings out the nerve fibre layer — grey;
     outside the image circle the photo as it is. The same picture as 녹내장 분석 → 그린 필터 with 레드프리
     and RNFL 대비 강화 ``k`` (``glaucoma.enhance_wide``) — the Red-free button's picture at 0.9."""
+    # (the same arithmetic as ever, step by step in place: a 25-megapixel photo took ~1.5 s, most of it
+    # in a 32-bit copy of every pixel for the sum and in the boolean-indexed copy of the surround)
     h, w = rgb.shape[:2]
-    g = rgb[..., 1].astype(np.float32)
+    g8 = np.ascontiguousarray(rgb[..., 1])
+    g = g8.astype(np.float32)
     if cv2 is not None:
-        small = cv2.resize(np.ascontiguousarray(rgb[..., 1]), (max(1, w // 16), max(1, h // 16)),
-                           interpolation=cv2.INTER_AREA)
+        small = cv2.resize(g8, (max(1, w // 16), max(1, h // 16)), interpolation=cv2.INTER_AREA)
         blur = cv2.resize(small, (w, h), interpolation=cv2.INTER_CUBIC).astype(np.float32)
     else:
-        img = Image.fromarray(np.ascontiguousarray(rgb[..., 1]))
+        img = Image.fromarray(g8)
         blur = np.asarray(img.resize((max(1, w // 16), max(1, h // 16)), Image.Resampling.BOX)
                           .resize((w, h), Image.Resampling.BICUBIC)).astype(np.float32)
-    lit = rgb.astype(np.int32).sum(axis=2) > 24              # outside the image circle stays as it is
+    total = rgb[..., 0].astype(np.uint16 if rgb.dtype == np.uint8 else np.int64)   # R + G + B
+    total += g8
+    total += rgb[..., 2]
+    lit = total > 24                                          # outside the image circle stays as it is
+    del total
     mean = float(g[lit].mean()) if lit.any() else 80.0
-    v = np.clip(105 + (g - mean) * 1.9 + k * 2.2 * (g - blur), 0, 255).astype(np.uint8)
-    out = np.repeat(v[..., None], 3, axis=2)
-    out[~lit] = rgb[~lit]
+    v = g - mean                                              # 105 + (g − mean) · 1.9 + k · 2.2 · (g − blur)
+    v *= 1.9
+    v += 105
+    blur -= g                                                 # (g − blur) = −(blur − g)
+    blur *= -(k * 2.2)
+    v += blur
+    del blur
+    np.clip(v, 0, 255, out=v)
+    v = v.astype(np.uint8)
+    out = np.empty((h, w, 3), np.uint8)
+    for c in range(3):
+        out[..., c] = v
+    np.copyto(out, rgb[..., :3], where=~lit[..., None], casting="unsafe")
     return out
 
 
@@ -721,14 +737,27 @@ def adjust(rgb: np.ndarray, *, brightness: float = 0.0, contrast: float = 1.0, g
            channel: str = "rgb", invert: bool = False, auto: bool = False,
            levels: tuple[int, int] = (0, 255)) -> np.ndarray:
     """``brightness`` −1..1, ``contrast`` 0..3, ``gamma`` 0.2..5, ``levels`` =
-    black / white input points (histogram dialog)."""
+    black / white input points (histogram dialog). = :func:`tone` of :func:`channel_image`."""
+    return tone(channel_image(rgb, channel), brightness=brightness, contrast=contrast, gamma=gamma,
+                invert=invert, auto=auto, levels=levels)
+
+
+def channel_image(rgb: np.ndarray, channel: str = "rgb") -> np.ndarray:
+    """The photo through a channel filter (``CHANNELS``), before its tones are set — the slow part of
+    :func:`adjust` (Red-free: a filter over the whole photo), the same for every 감마 · 대비 · 밝기: so the
+    viewer keeps it while those are dragged (``tone`` is a table look-up)."""
     if channel == "rgb":
-        src = rgb
-    elif channel == "redfree":  # Red-free: green + RNFL 강화 0.9 (녹내장 분석 → 그린 필터's 레드프리)
-        src = rnfl_green(rgb)
-    else:
-        g = np.ascontiguousarray(rgb[..., {"red": 0, "green": 1, "blue": 2}[channel]])
-        src = cv2.merge([g, g, g]) if cv2 is not None and g.dtype == np.uint8 else np.stack([g, g, g], axis=-1)
+        return rgb
+    if channel == "redfree":    # Red-free: green + RNFL 강화 0.9 (녹내장 분석 → 그린 필터's 레드프리)
+        return rnfl_green(rgb)
+    g = np.ascontiguousarray(rgb[..., {"red": 0, "green": 1, "blue": 2}[channel]])
+    return cv2.merge([g, g, g]) if cv2 is not None and g.dtype == np.uint8 else np.stack([g, g, g], axis=-1)
+
+
+def tone(src: np.ndarray, *, brightness: float = 0.0, contrast: float = 1.0, gamma: float = 1.0,
+         invert: bool = False, auto: bool = False, levels: tuple[int, int] = (0, 255)) -> np.ndarray:
+    """Brightness · contrast · gamma · negative · auto contrast · levels of :func:`adjust`, on a picture
+    that has been through its channel filter already (:func:`channel_image`)."""
     identity = brightness == 0 and contrast == 1 and gamma == 1 and not invert and not auto \
         and tuple(levels) == (0, 255)
     if identity:
