@@ -1,0 +1,126 @@
+/* 환자 설명 (t_explain.js): 진료실 설명 모드 · 환자용 한 장 요약 · 시야 시뮬레이션 · 질환 설명 그림 · 질환 샘플 ·
+   환자 화면 · 대기실 화면 — the viewer's dark theme (app.css variables); the patient's screen (t_explain_screen.html). */
+[class^="xp"][hidden], [class*=" xp"][hidden], .xp-scene[hidden], .ip[hidden] { display: none !important; }
+
+.xp-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
+.xp-grow { flex: 1; min-width: 0; min-height: 0; }
+.xp-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 6px 10px; }
+.xp-row.xp-nowrap { flex-wrap: nowrap; }
+.xp-pad { padding: 8px 18px; }
+.xp-pad-s { padding: 6px 14px; }
+.xp-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 330px; }
+.xp-side { border-left: 1px solid var(--sep); overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); }
+.xp-side.xp-off { opacity: .45; pointer-events: none; }
+.xp-card { background: var(--card); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.xp-card h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text3); }
+.xp-card select, .xp-card textarea, .xp-form input { background: var(--fill); border: 0; border-radius: 7px; padding: 6px 8px; }
+.xp-card textarea { resize: vertical; min-height: 96px; }
+.xp-text { font-size: 13px; line-height: 1.5; white-space: pre-line; }
+.xp-note { font-size: 12px; color: var(--text3); line-height: 1.5; white-space: pre-line; }
+.xp-warn { color: var(--orange); }
+.xp-ok { color: var(--green); font-size: 12px; }
+.xp-model { color: var(--orange); font-weight: 600; font-size: 13px; line-height: 1.5; }
+.xp-hint { color: var(--text3); font-size: 11.5px; word-break: break-all; }
+.xp-title { font-weight: 600; font-size: 13px; padding: 8px 10px 2px; }
+.xp-none { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; white-space: pre-line;
+  color: var(--text3); padding: 24px; line-height: 1.6; }
+.xp-wait { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.45); color: var(--text); font-size: 14px; }
+.xp-list { display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+.xp-list button { text-align: left; background: transparent; border-radius: 7px; padding: 6px 10px; white-space: normal; }
+.xp-list button:hover { background: var(--fill); }
+.xp-list button.on { background: var(--accent); color: #fff; }
+.xp-link { color: var(--teal); font-size: 12.5px; word-break: break-all; }
+.xp-form { display: flex; flex-direction: column; gap: 10px; padding: 14px; overflow: auto; }
+.xp-small { width: min(560px, 100%); }
+
+/* 질환 설명 그림 */
+.xp-dpanel { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 330px; }
+.xp-dpanel .xp-side { border-left: 1px solid var(--sep); }
+
+/* 질환 샘플과 비교 */
+.xp-samples { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px 1fr; }
+.xp-sleft { border-right: 1px solid var(--sep); }
+.xp-sleft .xp-list { flex: 1; padding: 4px 6px; }
+.xp-where { padding: 4px 10px 10px; }
+.xp-pair { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 0 6px; }
+.xp-pair > .xp-col { min-height: 0; }
+.xp-shead { font-size: 12.5px; padding: 4px 2px; min-height: 22px; line-height: 1.4; }
+.xp-credit { color: var(--text3); font-size: 11px; }
+.xp-strip { flex: 1; display: flex; gap: 4px; overflow-x: auto; min-width: 0; padding: 2px; }
+.xp-th { position: relative; padding: 0; width: 132px; height: 100px; flex: none; background: #000; border: 2px solid transparent; border-radius: 6px; overflow: hidden; }
+.xp-th img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.xp-th span { position: absolute; left: 4px; bottom: 2px; font-size: 11px; color: var(--text); text-shadow: 0 0 3px #000; }
+.xp-th.on { border-color: var(--accent); }
+.xp-drop { outline: 3px dashed var(--accent); outline-offset: -6px; }
+
+/* 진료실 설명 모드: no window frame — the scenes' buttons on top, the scene under them */
+.xp-mode > .sheet-head, .xp-mode > .sheet-foot { display: none; }
+.xp-mode { background: #000; }
+.xp-mode-head { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--bg); overflow-x: auto; flex: none; }
+.xp-scenes { display: flex; gap: 8px; flex: none; }
+.xp-scene-btn, .xp-end { font-size: 17px; min-height: 38px; padding: 6px 16px; flex: none; }
+.xp-scene-btn.on { background: var(--accent); color: #fff; }
+.xp-mode-hint { color: var(--text3); font-size: 15px; white-space: nowrap; }
+.xp-stack { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #000; }
+.xp-scene { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.xp-scene.xp-split, .xp-scene.xp-dpanel { display: grid; }
+.xp-scene-row, .xp-scene.xp-scene-row { flex: 1; min-height: 0; display: flex; flex-direction: row; }
+.xp-explain-side { width: 460px; flex: none; padding: 24px; gap: 14px; border-left: 0; }
+.xp-big { line-height: 1.45; white-space: pre-line; }
+.xp-num { color: var(--yellow); }
+.xp-bigbtn { font-size: 18px; min-height: 42px; padding: 6px 18px; }
+.xp-bigbtn.on { background: var(--accent); color: #fff; }
+.xp-bigrange { min-width: 120px; height: 36px; }
+.xp-chk-big { font-size: 17px; white-space: nowrap; }
+.xp-chk-big input { width: 20px; height: 20px; }
+.xp-explain-list { width: 230px; flex: none; background: var(--bg); padding: 6px; }
+.xp-explain-list button { font-size: 18px; padding: 9px 12px; }
+.xp-scene .xp-dpanel { background: var(--bg); }
+.xp-eye { background: #000; }
+
+/* 대기실 화면 */
+.xp-waiting > .sheet-head, .xp-waiting > .sheet-foot { display: none; }
+.xp-slide { flex: 1; min-height: 0; width: 100%; display: block; background: rgb(12,16,22); }
+.xp-slide-tip { position: absolute; left: 16px; bottom: 12px; color: var(--text3); font-size: 13px; transition: opacity 1s; }
+.xp-slide-tip.xp-gone { opacity: 0; }
+
+@media (max-width: 820px) {
+  .xp-split, .xp-dpanel { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+  .xp-split > .xp-col, .xp-dpanel > .xp-col { min-height: 46vh; }
+  .xp-side { border-left: 0; border-top: 1px solid var(--sep); max-height: 42vh; }
+  .xp-samples { display: block; overflow: auto; }
+  .xp-samples .xp-col.xp-grow, .xp-samples .xp-pair { flex: none; min-height: auto; }
+  .xp-samples .xp-dpanel > .xp-col.xp-grow { min-height: 46vh; }
+  .xp-sleft { border-right: 0; border-bottom: 1px solid var(--sep); max-height: 28vh; }
+  .xp-sleft .xp-list { flex-direction: row; flex-wrap: wrap; }
+  .xp-pair { grid-template-columns: 1fr; grid-auto-rows: 38vh; }
+  .xp-th { width: 96px; height: 72px; }
+  .xp-scene-row, .xp-scene.xp-scene-row { flex-direction: column; overflow: auto; }
+  .xp-explain-side { width: auto; padding: 12px 16px; }
+  .xp-scene-row > .xp-col { min-height: 55vh; }
+  .xp-explain-list { width: auto; flex-direction: row; flex-wrap: wrap; max-height: 22vh; }
+  .xp-explain-list button { font-size: 15px; padding: 6px 10px; }
+  .xp-mode-hint { display: none; }
+  .xp-scene-btn, .xp-end { font-size: 15px; padding: 6px 12px; }
+  .xp-bigbtn { font-size: 15px; white-space: normal; text-align: left; }
+  .xp-row.xp-cmp { flex-wrap: wrap; }
+  .xp-cmp .xp-bigrange { order: 3; flex-basis: 100%; }
+  .xp-cmp .xp-chk-big { order: 4; }
+}
+
+/* the patient's screen (t_explain_screen.html): nothing but the picture */
+body.xps { margin: 0; background: #000; color: #f2f2f7; overflow: hidden;
+  font: 14px Inter, 'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif; }
+body.xps.xps-idle { cursor: none; }
+#xpsCanvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+#xpsCanvas[hidden], #xpsLogin[hidden], #xpsTip[hidden] { display: none; }
+#xpsLogin { position: relative; max-width: 340px; margin: 16vh auto; padding: 24px; background: #2c2c2e; border-radius: 12px;
+  display: flex; flex-direction: column; gap: 8px; }
+#xpsLogin h1 { font-size: 19px; margin: 0 0 8px; }
+#xpsLogin label { color: #8e8e93; }
+#xpsLogin input { font: inherit; color: inherit; background: #3a3a3c; border: 0; border-radius: 8px; padding: 8px 10px; }
+#xpsLogin button { font: inherit; border: 0; border-radius: 8px; padding: 8px 14px; background: #0a84ff; color: #fff; cursor: pointer; }
+#xpsLogin .err { color: #ff453a; min-height: 1em; }
+#xpsTip { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: rgba(0,0,0,.6); color: #aeaeb2;
+  padding: 6px 14px; border-radius: 8px; font-size: 13px; }
