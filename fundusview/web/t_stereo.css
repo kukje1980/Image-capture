@@ -1,0 +1,53 @@
+/* 스테레오 보기 · 청구용 한 장 (t_stereo.js): the picture on the left, the viewer's cards on the right. */
+.st-split { flex: 1; min-height: 0; }
+.st-left { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.st-stage { position: relative; flex: 1; min-height: 0; display: flex; background: #000; }
+.st-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  color: var(--text3); white-space: pre-line; padding: 24px; pointer-events: none; }
+.st-busy { position: absolute; inset: 0; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center;
+  font-size: 14px; z-index: 2; }
+.st-busy::before { content: ""; width: 16px; height: 16px; border: 2px solid var(--text3); border-top-color: var(--accent);
+  border-radius: 50%; margin-right: 10px; animation: tw-spin .8s linear infinite; }
+.st-hint { min-height: 1.45em; }
+.st-side { gap: 10px; }
+.st-card { background: var(--card); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.st-card h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text3); }
+.st-card .seg { background: var(--fill); align-self: flex-start; }
+.st-card .seg button { padding: 4px 10px; }
+.st-card .seg button.on { background: var(--accent); }
+.st-row { display: flex; gap: 6px; }
+.st-row > button { flex: 1; }
+.st-wrap { flex-wrap: wrap; }
+.st-status { color: var(--text2); font-size: 12px; min-height: 1.3em; }
+.st-photos { display: flex; flex-direction: column; gap: 4px; }
+.st-photo { display: grid; grid-template-columns: 28px 1fr; gap: 6px; align-items: baseline; font-size: 12px; color: var(--text2); }
+.st-eye { font-size: 12px; }
+.st-eye.OD { color: var(--od); } .st-eye.OS { color: var(--os); }
+.st-off { opacity: .45; }
+.st-estimate { margin-right: 8px; cursor: help; }
+.st-pick { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.st-pick .picker { flex: 1; }
+.st-pick-head { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--sep); flex-wrap: wrap; }
+.st-pick-say { white-space: pre-line; color: var(--text2); font-size: 12.5px; }
+.st-pick-over { position: absolute; inset: 0; z-index: 3; }
+.st-window .tw-body { position: relative; }
+.st-sheet { flex: 1; min-height: 0; display: flex; padding: 8px 14px 0; }
+.st-sheet .ip { border-radius: 10px; background: #0c0c0d; }
+.st-sheet .ip-canvas { cursor: crosshair; }
+.st-warn { color: var(--orange); font-weight: 600; padding: 0 14px; }
+.st-opts select { min-width: 160px; }
+/* the line of the photos beside the title: one line, cut short (all of it in its tooltip) */
+.st-window .sheet-head b { white-space: nowrap; }
+.st-window .sheet-head .tw-sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-window .sheet-head > .grow { flex: 0; }
+.st-window .sheet-foot { flex-wrap: wrap; row-gap: 6px; }
+.st-estimate { white-space: nowrap; }
+@media (max-width: 820px) {
+  .st-stage { min-height: 220px; }
+  .st-side { max-height: 38vh; }
+  .st-card { padding: 8px 10px; }
+  .st-window .sheet-foot { padding: 8px 10px; gap: 6px; }
+  .st-window .sheet-foot button { padding: 6px 10px; }
+  .st-sheet { padding: 4px 4px 0; }
+  .st-opts { padding: 6px 8px; }
+}
