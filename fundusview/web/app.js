@@ -52,6 +52,9 @@ const S = {
   tool: "pan", showMarks: false, captions: true, recent: JSON.parse(localStorage.getItem("fv.recent") || "[]"),
   procbar: localStorage.getItem("fv.procbar") !== "0", slideshow: null,
   gridPage: 0,                    // 16장 보기 (Multi): the page of 16
+  // 보기: 사진 목록 미리 보기 (Dock) and its 배율, 큰 사진의 돋보기 — kept in this browser
+  peek: localStorage.getItem("fv.peek") !== "0", peekScale: +(localStorage.getItem("fv.peekScale") || 2),
+  hoverLoupe: localStorage.getItem("fv.hoverLoupe") === "1",
 };
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;
@@ -165,6 +168,7 @@ function toolButton(spec, onClick, onMenu) {
   b.innerHTML = icon(ic) + `<span>${esc(text)}</span>`;
   b.onclick = e => { if (e.target.closest(".caret")) return; onClick(key, b); };
   if (hasMenu) {
+    b.classList.add("has-menu");
     const c = el("span", {class: "caret", text: "▾", title: "더 보기"});
     c.onclick = e => { e.stopPropagation(); onMenu(key, b); };
     b.append(c);
@@ -243,6 +247,9 @@ function commandMenu(key, b) {
     menu([["화면 글자 표시 (사진 번호 · 눈)", () => { S.captions = !S.captions; render(); }, {on: S.captions}],
       ["황반 · 시신경 유두 표시", () => { S.showMarks = !S.showMarks; render(); }, {on: S.showMarks}],
       ["사진 목록 접기", () => { $("strip").classList.toggle("closed"); }, {on: $("strip").classList.contains("closed")}],
+      ["사진 목록에 마우스를 올리면 미리 보기", () => { S.peek = !S.peek; localStorage.setItem("fv.peek", S.peek ? "1" : "0"); }, {on: S.peek}],
+      "미리 보기 배율", ...[1.5, 2, 2.5, 3].map(k => [`  ${k}배`, () => { S.peekScale = k; localStorage.setItem("fv.peekScale", String(k)); }, {on: S.peekScale === k}]),
+      ["큰 사진에 마우스를 올리면 돋보기", () => { S.hoverLoupe = !S.hoverLoupe; localStorage.setItem("fv.hoverLoupe", S.hoverLoupe ? "1" : "0"); for (const v of allViews()) applyTool(v); }, {on: S.hoverLoupe}], null,
       ["영상 처리 툴바", () => command("tools"), {on: S.procbar}]], b);
   } else if (key === "op:sharpen") {
     menu([["선명하게 (약)", () => addOp("sharpen_light")], ["선명하게", () => addOp("sharpen")], ["선명하게 (강)", () => addOp("sharpen_strong")]], b);
@@ -412,6 +419,7 @@ function setTool(t) {
 }
 function applyTool(v) {
   v.tool = S.tool;
+  v.hoverLoupe = S.hoverLoupe;
   v.el.className = "pv tool-" + (S.tool.startsWith("mark-") ? "mark" : S.tool);
 }
 const allViews = () => [...[...cells.values()].map(c => c.view), detailView].filter(Boolean);
@@ -1048,6 +1056,31 @@ $("rows").addEventListener("click", e => {
     else { S.mode = "simple"; if (!S.picks.includes(S.current)) S.picks = [S.current]; if (!S.picks.includes(id)) S.picks.push(id); S.current = id; render(); }
   }, 230);
 });
+// 미리 보기: the photos of the list grow toward the mouse like the Dock of a Mac (peek.py) — the one under the
+// mouse S.peekScale times its size, those beside it less and less
+const dock = el("div", {class: "dock", hidden: true});
+document.body.append(dock);
+$("rows").addEventListener("pointermove", e => {
+  if (!S.peek || e.pointerType !== "mouse") return;
+  const t = e.target.closest(".th");
+  if (!t) { dock.hidden = true; return; }
+  const list = [...t.parentElement.querySelectorAll(".th")], i = list.indexOf(t);
+  dock.innerHTML = "";
+  for (let d = -2; d <= 2; d++) {
+    const n = list[i + d];
+    if (!n) continue;
+    const k = d === 0 ? S.peekScale : 1 + (S.peekScale - 1) * (Math.abs(d) === 1 ? 0.5 : 0.2);
+    const r = n.querySelector("img").getBoundingClientRect(), w = r.width * k, h = r.height * k;
+    const src = d === 0 ? `/api/file/${n.dataset.id}/view` : n.querySelector("img").src;
+    const box = el("div", {class: "dock-th" + (d === 0 ? " c" : "")}, el("img", {src, alt: ""}));
+    box.style.cssText = `left:${r.left + r.width / 2 - w / 2}px;top:${r.bottom - h}px;width:${w}px;height:${h}px;z-index:${10 - Math.abs(d)}`;
+    dock.append(box);
+  }
+  dock.hidden = false;
+});
+$("rows").addEventListener("pointerleave", () => { dock.hidden = true; });
+$("rows").addEventListener("pointerdown", () => { dock.hidden = true; });
+
 $("rows").addEventListener("dblclick", e => {
   const t = e.target.closest(".th");
   if (!t) return;

@@ -197,6 +197,7 @@ export class PhotoView {
     this.bmp = null; this.raw = null; this.loadedKey = ""; this.loadedMax = -1; this.autoWin = null;
     this.gen = 0; this.tool = "pan"; this.annots = []; this.work = null; this.showMarks = false; this.rois = null;
     this.cd = null; this.profile = null;      // C/D 비: the cup drawn, waiting for its disc · 회색조: the row shown
+    this.hoverLoupe = false;
     this.followers = []; this.loupe = null; this.pointers = new Map();
     this._bind();
     new ResizeObserver(() => this._resized()).observe(this.el);
@@ -438,7 +439,8 @@ export class PhotoView {
     c.addEventListener("wheel", e => {
       e.preventDefault();
       if (!this.info) return;
-      if (this.loupe) { this.loupe.z = Math.min(Math.max(this.loupe.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1.5), 12); this.paint(); return; }
+      if (this.loupe && !this.loupe.hover) { this.loupe.z = Math.min(Math.max(this.loupe.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1.5), 12); this.paint(); return; }
+      this.loupe = null;
       const [x, y] = this._pos(e);
       this.zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), x, y);
     }, {passive: false});
@@ -446,6 +448,7 @@ export class PhotoView {
     c.addEventListener("pointermove", e => this._move(e));
     c.addEventListener("pointerup", e => this._up(e));
     c.addEventListener("pointercancel", e => { this.pointers.delete(e.pointerId); this.pinch = null; this.drag = null; });
+    c.addEventListener("pointerleave", () => { if (this.loupe?.hover) { this.loupe = null; this.paint(); } });
     c.addEventListener("dblclick", e => {
       if (this.tool === "cd_area") { e.preventDefault(); this.closePolygon(); return; }
       if (this.tool !== "pan" && this.tool !== "zoom") return;
@@ -491,6 +494,12 @@ export class PhotoView {
   _move(e) {
     if (!this.pointers.has(e.pointerId)) {
       if ((this.tool === "angle" || this.tool === "cd_area") && this.work) { this.work.p[this.work.p.length - 1] = this.toImage(...this._pos(e)); this.paint(); }
+      // 큰 사진에 마우스를 올리면 돋보기 (보기 menu): while the whole photo is seen, the loupe follows the mouse
+      else if (this.hoverLoupe && this.tool === "pan" && this.fitted && e.pointerType === "mouse" && this.info) {
+        const [x, y] = this._pos(e);
+        this.loupe = {x, y, z: this.loupe?.z || 3, hover: true};
+        this.paint();
+      }
       return;
     }
     const [x, y] = this._pos(e);
@@ -507,6 +516,7 @@ export class PhotoView {
     const dx = x - g.x, dy = y - g.y;
     if (Math.hypot(dx, dy) > 4) g.moved = true;
     if (this.tool === "loupe" && this.loupe) { this.loupe.x = x; this.loupe.y = y; this.paint(); return; }
+    if (this.loupe?.hover) { if (g.moved) this.loupe = null; else { this.loupe.x = x; this.loupe.y = y; this.paint(); } }
     if (this.tool === "profile") { this._showProfile(this.toImage(x, y)); return; }
     if (this.tool === "cd_length" && this.work) { this.work.b = this.toImage(x, y); this.paint(); return; }
     if ((this.tool === "length" || this.tool === "arrow") && this.work) {
