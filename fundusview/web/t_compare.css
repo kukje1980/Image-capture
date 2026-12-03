@@ -1,0 +1,59 @@
+/* 비교 (t_compare.js): 시간별 비교 · 변화 지도 · OD · OS 비교 */
+.cmp { position: relative; }
+.cmp-left { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cmp-left .ip { min-height: 200px; }
+.cmp-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 30px;
+  text-align: center; color: var(--text3); white-space: pre-line; pointer-events: none; }
+.cmp-empty[hidden] { display: none; }
+.cmp-hint { padding: 5px 12px; color: var(--text2); font-size: 12px; border-top: 1px solid var(--sep); min-height: 26px; }
+.cmp-busy { position: absolute; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center;
+  font-size: 14px; z-index: 4; }
+.cmp-busy[hidden] { display: none; }
+.cmp-busy::before { content: ""; width: 16px; height: 16px; border: 2px solid var(--text3); border-top-color: var(--accent); border-radius: 50%;
+  margin-right: 10px; animation: tw-spin .8s linear infinite; }
+
+.cmp-card { background: var(--card); border-radius: 10px; padding: 9px 10px; display: flex; flex-direction: column; gap: 7px; }
+.cmp-card h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text3); }
+.cmp-card select { width: 100%; }
+.cmp-card .seg { background: var(--fill); align-self: flex-start; }
+.cmp-chip { align-self: flex-start; border-radius: 14px; padding: 4px 12px; background: var(--fill); color: var(--text2); }
+.cmp-chip.on { background: var(--accent); color: #fff; }
+.cmp-chip[hidden], .cmp-card .sl[hidden] { display: none; }
+.cmp-pair { display: flex; gap: 6px; flex-wrap: wrap; }
+.cmp-pair button { flex: 1; }
+.cmp-note { font-size: 12px; color: var(--text2); white-space: pre-line; line-height: 1.45; }
+.cmp-note:empty { display: none; }
+.cmp-warn { color: var(--orange); }
+.cmp-off { opacity: .45; }
+.cmp-ref { color: var(--text3); margin-right: 12px; cursor: help; white-space: nowrap; flex: none; }
+.sheet-foot:has(.cmp-ref) { flex-wrap: wrap; row-gap: 6px; }
+.cmp-card .sl-label { white-space: nowrap; }
+.cmp-time { flex-wrap: wrap; }
+.cmp-time .sl-out { flex-basis: 100%; order: 3; text-align: left; }
+.cmp-said { color: var(--green); }
+
+/* 사진 (오래된 것부터) */
+.cmp-list { display: flex; flex-direction: column; max-height: 230px; overflow: auto; border-radius: 6px; background: var(--bg); }
+.cmp-row { display: flex; gap: 8px; align-items: center; padding: 6px 8px; font-size: 12px; cursor: pointer; border-bottom: 1px solid var(--sep); }
+.cmp-row:last-child { border-bottom: 0; }
+.cmp-row input { width: 16px; height: 16px; flex: none; }
+.cmp-row.on { background: rgba(10,132,255,.28); }
+
+/* 두 눈의 C/D */
+.cmp-report { font-size: 12.5px; cursor: help; }
+.cmp-table { border-collapse: collapse; }
+.cmp-table td { padding: 2px 12px 2px 0; white-space: nowrap; }
+.cmp-table .dim { color: var(--text3); }
+.cmp-diff { margin-top: 6px; }
+
+/* 달라진 곳 */
+.cmp-legend { font-size: 12px; color: var(--text2); display: flex; flex-direction: column; gap: 3px; }
+.cmp-legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+
+@media (max-width: 820px) {
+  .cmp-left .ip { min-height: 45vh; }
+  .cmp-list { max-height: 160px; }
+  .cmp-row { padding: 9px 8px; }
+  .cmp-chip { padding: 7px 14px; }
+  .sheet-foot:has(.cmp-ref) .tw-status:not(:empty) { flex-basis: 100%; order: -1; max-width: none; }
+}
