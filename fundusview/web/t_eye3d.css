@@ -1,0 +1,111 @@
+/* 3D 안구 보기 (t_eye3d.js): the bar over the eye, the eye on black, the 깊이 · 배율 막대 over it (depth_bar.py:
+   a see-through panel, a track, a white handle), 3D 보기 설정 at the side as the viewer's inspector cards. */
+.e3 .tw-body { background: var(--bg); }
+.e3-top { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--sep); flex-wrap: wrap; }
+.e3-top button.on, .e3-btns button.on, .e3-pinbox button.on { background: var(--accent); color: #fff; }
+.e3-pinbox { display: inline-flex; gap: 1px; }
+.e3-pinbox button:first-child { border-radius: 8px 0 0 8px; }
+.e3-pinbox .e3-more { border-radius: 0 8px 8px 0; padding: 6px 8px; }
+.e3-main { flex: 1; min-height: 0; display: flex; position: relative; }
+.e3-stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; background: #000; overflow: hidden; outline: none; }
+.e3-stage:fullscreen { width: 100vw; height: 100vh; }
+.e3-view { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; touch-action: none; container-type: size; }
+.e3-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; cursor: grab; touch-action: none; }
+.e3-canvas:active { cursor: grabbing; }
+.e3-side { flex: 0 0 44%; min-width: 0; height: 100%; display: block; background: #000; border-left: 1px solid #111; }
+.e3-where { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); max-width: calc(100% - 16px); padding: 5px 14px;
+  border-radius: 13px; background: rgba(28,28,30,.84); color: var(--text); font-weight: 600; font-size: 12.5px; pointer-events: none;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; z-index: 3; }
+.e3-nogl { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center;
+  color: var(--text2); font-size: 14px; line-height: 1.6; background: #000; z-index: 4; }
+
+/* -- 깊이 막대 · 배율 막대 -- */
+.e3-bar { position: absolute; z-index: 3; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px;
+  background: rgba(28,28,30,.62); border: 1px solid rgba(255,255,255,.18); border-radius: 12px; user-select: none; touch-action: none;
+  color: var(--text); font-size: 11px; }
+.e3-bar:hover { background: rgba(28,28,30,.8); border-color: var(--accent); }
+.e3-bar.movable { cursor: move; }
+.e3-bar.off { opacity: .45; pointer-events: none; }
+.e3-bar-head { display: flex; flex-direction: column; align-items: center; gap: 0; white-space: nowrap; }
+.e3-bar-head b { font-size: 12.5px; }
+.e3-bar-check { display: inline-flex; align-items: center; gap: 3px; color: var(--text3); font-size: 11px; cursor: pointer; }
+.e3-bar-check input { width: 13px; height: 13px; margin: 0; }
+.e3-bar.checked .e3-bar-check { color: var(--text); }
+.e3-bar.checked { border-color: rgba(10,132,255,.55); }
+.e3-bar-val { color: var(--text2); font-variant-numeric: tabular-nums; min-width: 38px; text-align: center; }
+.e3-bar-body { display: flex; flex-direction: column; align-items: center; gap: 13px; }   /* (room for the handle) */
+.e3-bar-end { color: var(--text3); font-size: 11px; white-space: nowrap; }
+.e3-bar-track { position: relative; width: 26px; height: clamp(70px, 34cqh, 240px); cursor: pointer; }
+.e3-bar-track::before { content: ""; position: absolute; left: 9px; top: 0; bottom: 0; width: 8px; border-radius: 4px; background: var(--fill); }
+.e3-bar-fill { position: absolute; left: 9px; top: 0; width: 8px; border-radius: 4px; background: var(--accent); }
+.e3-bar.up .e3-bar-fill { top: auto; bottom: 0; }
+.e3-bar-handle { position: absolute; left: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #fff;
+  border: 1.6px solid var(--text4); box-shadow: 0 0 0 6px rgba(10,132,255,0); transition: box-shadow .12s; }
+.e3-bar:hover .e3-bar-handle { box-shadow: 0 0 0 6px rgba(10,132,255,.28); }
+.e3-bar.up .e3-bar-body { flex-direction: column-reverse; }
+.e3-bar.lying { flex-direction: row; padding: 6px 10px; gap: 10px; }
+.e3-bar.lying .e3-bar-head { flex-direction: row; gap: 6px; }
+.e3-bar.lying .e3-bar-body { flex-direction: row; }
+.e3-bar.lying .e3-bar-track { width: clamp(70px, 30cqw, 240px); height: 26px; }
+/* a small eye (여러 장 3D, a phone): the bars without their ends' words */
+@container (max-width: 420px) {
+  .e3-bar-end { display: none; }
+  .e3-bar.lying { gap: 6px; padding: 5px 8px; }
+}
+@container (max-height: 360px) {
+  .e3-bar:not(.lying) .e3-bar-end { display: none; }
+}
+.e3-bar.lying .e3-bar-track::before { left: 0; right: 0; top: 9px; bottom: auto; width: auto; height: 8px; }
+.e3-bar.lying .e3-bar-fill { left: 0; top: 9px; height: 8px; bottom: auto; }
+.e3-bar.lying .e3-bar-handle { top: 50%; margin: -11px 0 0 -11px; }
+
+/* -- 3D 보기 설정 -- */
+.e3-panel { flex: 0 0 340px; width: 340px; overflow: auto; border-left: 1px solid var(--sep); padding: 10px; display: flex; flex-direction: column;
+  gap: 8px; background: var(--bg); }
+.e3-card { background: var(--card); border-radius: 10px; padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 7px; }
+.e3-card h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--text2); letter-spacing: .02em; }
+.e3-card .seg { align-self: flex-start; }
+.e3-name { font-weight: 600; font-size: 12.5px; }
+.e3-row { display: grid; grid-template-columns: 76px 1fr; gap: 8px; align-items: center; font-size: 12.5px; color: var(--text2); }
+.e3-row select, .e3-row input { width: 100%; padding: 4px 8px; }
+.e3-unit { display: flex; align-items: center; gap: 4px; }
+.e3-num { width: 90px !important; }
+.e3-btns { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.e3-btns button, .e3-card > button { padding: 5px 11px; }
+.e3-card > button { align-self: flex-start; }
+.e3-note { color: var(--text3); font-size: 12px; }
+.e3-mark { color: var(--yellow); }
+.e3-found { font-size: 12px; }
+.e3-preview { width: 100%; height: 190px; display: block; background: #000; border-radius: 6px; }
+.e3-preview.picking { cursor: crosshair; outline: 2px solid var(--yellow); outline-offset: -2px; }
+.e3-caption { white-space: pre-line; color: var(--text3); font-size: 12px; padding: 0 4px; line-height: 1.55; }
+.e3-keys { color: var(--text3); font-size: 12px; line-height: 1.6; }
+.e3-keys b { color: var(--text2); font-weight: 600; }
+.e3-panel-only { flex: 1; width: auto; border-left: 0; }
+.tw-card.e3-settings { width: min(600px, 100%); }
+
+/* -- 여러 장 3D -- */
+.e3-grid { flex: 1; min-height: 0; display: grid; gap: 2px; background: #111; }
+.e3-cell { position: relative; min-width: 0; min-height: 0; background: #000; display: flex; }
+.e3-celltag { position: absolute; left: 10px; bottom: 8px; z-index: 3; pointer-events: none; font-size: 12px; color: var(--text2);
+  background: rgba(0,0,0,.5); padding: 2px 8px; border-radius: 8px; }
+.e3-label { white-space: nowrap; }
+.e3-badge { font-weight: 700; color: var(--text3); }
+.e3-badge.od { color: var(--od); }
+.e3-badge.os { color: var(--os); }
+.e3-top .sl { min-width: 200px; }
+
+/* -- 다른 화면 안의 안구 (mountEye: 진료실 설명 모드) -- */
+.e3-mount { position: relative; width: 100%; height: 100%; min-height: 120px; background: #000; display: flex; overflow: hidden; }
+.e3-mount .e3-canvas { cursor: grab; }
+
+/* -- 좁은 화면: 설정은 안구 위에 겹쳐서, 사진 나란히는 아래로 -- */
+@media (max-width: 820px) {
+  .e3-top { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; gap: 6px; padding: 6px; }
+  .e3-top > * { flex: 0 0 auto; }
+  .e3-top .grow { flex: 1 0 4px; }
+  .e3-panel { position: absolute; right: 0; top: 0; bottom: 0; width: min(340px, 92vw); z-index: 6; box-shadow: -10px 0 30px rgba(0,0,0,.6); }
+  .e3-stage.side { flex-direction: column; }
+  .e3-side { flex: 0 0 40%; width: 100%; height: auto; border-left: 0; border-top: 1px solid #111; }
+  .e3-where { bottom: 10px; font-size: 12px; }
+}

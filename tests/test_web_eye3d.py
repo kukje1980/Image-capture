@@ -1,0 +1,401 @@
+"""3D 안구 보기 on the web page (webtools/eye3d.py · web/t_eye3d*.js): the server gives the page what the
+viewer gives its 3D eye — the photo's field of view, projection, eye, marks and pins, its alpha mask and
+its heights — and the eye's shaders, model and textures sit in static files built from the program's
+own (rebuilt with ``python -m fundusview.webtools.eye3d``). In a browser the 3D window opens, draws, and
+puts the photo where the viewer puts it (or says in Korean that WebGL 2 is missing)."""
+import base64
+import io
+import json
+import math
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from fundusview import photos, placement
+from fundusview import relief as rl
+from fundusview.profiles import get_profile
+from fundusview.webtools import eye3d as e3w
+
+
+def _rows(db):
+    return [r for p in db.list_patients() for r in db.images_for_patient(p["id"])]
+
+
+def _marked(db):
+    """A photo with an image circle, a disc and a macula."""
+    return next(r for r in _rows(db) if r["circle_r"] and r["disc_x"] is not None and r["fovea_x"] is not None)
+
+
+# -- what the page is given ----------------------------------------------------------------------
+def test_the_mapping_is_what_the_viewer_gives_its_3d_eye(web_served):
+    c = web_served
+    rows = _rows(c.db)
+    got = c.get("/api/tool/eye3d/mapping?ids=" + ",".join(str(r["id"]) for r in rows[:9]))["photos"]
+    assert [m["id"] for m in got] == [r["id"] for r in rows[:9]]
+    for m in got:
+        row = c.db.get_image(m["id"])
+        prof = get_profile(row["profile"])
+        cam = photos.camera(row)
+        circle, disc, fovea = photos.marks_of(row)
+        # set_mapping: the photo's own field of view and projection, else its camera's (_push_mapping)
+        assert m["fov_deg"] == pytest.approx(cam.fov_deg) and m["fov_type"] == cam.fov_type
+        assert m["projection"] == cam.projection
+        assert (m["viewpoint"], m["radial_c"]) == pytest.approx((prof.viewpoint, prof.radial_c))
+        # set_landmarks: the eye, the circle, the disc and the macula in the photo's pixels
+        assert m["laterality"] == (row["laterality"] if row["laterality"] in ("OD", "OS") else None)
+        assert m["circle"] == pytest.approx(list(circle), abs=1e-3)
+        assert m["disc"] == (None if disc is None else pytest.approx(list(disc), abs=1e-3))
+        assert m["fovea"] == (None if fovea is None else pytest.approx(list(fovea), abs=1e-3))
+        assert m["disc_manual"] == photos.by_hand(row, "disc") and m["fovea_manual"] == photos.by_hand(row, "fovea")
+        assert (m["width"], m["height"]) == (row["width"], row["height"])
+        assert m["eye_choice"] in ("auto", "OD", "OS") and m["name"].startswith((row["exam_date"] or "")[:10])
+    # one photo by id; a photo that is not there: 404
+    one = c.get(f"/api/tool/eye3d/mapping?id={rows[0]['id']}")["photos"]
+    assert len(one) == 1 and one[0]["id"] == rows[0]["id"]
+    assert c.raw("/api/tool/eye3d/mapping?id=999999")[0] == 404
+
+
+def test_the_pins_come_numbered_as_the_viewer_writes_them(web_served):
+    c = web_served
+    row = _marked(c.db)
+    cx, cy = row["circle_cx"], row["circle_cy"]
+    info = c.post(f"/api/photo/{row['id']}/pins", {"pins": [{"x": cx + 10, "y": cy, "note": ""},
+                                                              {"x": cx, "y": cy + 20, "note": "출혈"}]})
+    m = c.get(f"/api/tool/eye3d/mapping?id={row['id']}")["photos"][0]
+    assert [(p["x"], p["y"]) for p in m["pins"]] == [(p["x"], p["y"]) for p in info["pins"]]
+    assert m["pins"][0]["text"] == f"1  {info['pins'][0]['short']}"
+    assert m["pins"][1]["text"] == f"2  {info['pins'][1]['short']} — 출혈" and m["pins"][1]["note"] == "출혈"
+
+
+def test_the_settings_start_from_the_viewers(web_served):
+    c = web_served
+    got = c.get("/api/tool/eye3d/settings")
+    s = c.settings
+    for k in e3w.SETTINGS:
+        assert got["settings"][k] == getattr(s, k), k
+    assert [d["key"] for d in got["devices"]] == [k for k, _ in e3w.DEVICES]
+    for d in got["devices"]:
+        p = get_profile(d["key"])
+        assert (d["fov_deg"], d["fov_type"], d["projection"]) == (p.fov_deg, p.fov_type, p.projection)
+    from fundusview import projection as proj
+    assert [k for k, _ in got["projections"]] == list(proj.PROJECTIONS)
+
+
+def test_the_alpha_mask_is_as_large_as_the_photo_the_page_gets(web_served):
+    c = web_served
+    row = _marked(c.db)
+    for side in (256, 4096):
+        status, png, head = c.raw(f"/api/tool/eye3d/alpha?id={row['id']}&max={side}")
+        assert status == 200 and head["Content-Type"] == "image/png"
+        a = np.asarray(Image.open(io.BytesIO(png)))
+        status, jpg, _ = c.raw(f"/api/render/{row['id']}?max={side}")
+        assert status == 200
+        assert a.shape[:2] == Image.open(io.BytesIO(jpg)).size[::-1]
+        assert a.ndim == 2 and a.max() == 255 and a.min() == 0          # the retina in, the black around out
+        h, w = a.shape
+        assert a[h // 2, w // 2] == 255 and a[0, 0] == 0
+
+
+def test_the_heights_are_the_viewers(web_served):
+    c = web_served
+    row = _marked(c.db)
+    disc, fovea = (row["disc_x"], row["disc_y"]), (row["fovea_x"], row["fovea_y"])
+    tmax = 22.5
+    got = c.get(f"/api/tool/eye3d/relief?id={row['id']}&tmax={tmax}&disc={disc[0]},{disc[1]}"
+                f"&fovea={fovea[0]},{fovea[1]}")
+    q = np.frombuffer(base64.b64decode(got["heights"]), "<u2").reshape(got["h"], got["w"])
+    rgb = c.web.load(row)
+    circle, _, _ = photos.marks_of(row)
+    v, step = rl.vessels(rgb, circle, tmax)
+    want = rl.height_map(v, step, circle, tmax, disc, fovea)
+    assert got["step"] == step and q.shape == want.shape
+    assert np.abs(q / 65535.0 * 2.0 - 1.0 - np.clip(want, -1, 1)).max() < 1e-4
+    # without the marks; and what is not a field of view or a point: 400
+    assert c.get(f"/api/tool/eye3d/relief?id={row['id']}&tmax={tmax}")["w"] == got["w"]
+    for bad in ("tmax=0", "tmax=nan", f"tmax={tmax}&disc=1", f"tmax={tmax}&fovea=x,y"):
+        assert c.raw(f"/api/tool/eye3d/relief?id={row['id']}&{bad}")[0] == 400, bad
+
+
+def test_a_photos_span_as_the_caption_says_it(web_served):
+    c = web_served
+    row = _marked(c.db)
+    got = c.get(f"/api/tool/eye3d/span?id={row['id']}&tmax=22.5")
+    assert len(got["span"]) == 2 and all(s >= 0 for s in got["span"])
+    assert got["text"] == "" or "°" in got["text"]
+
+
+# -- what the page changes -------------------------------------------------------------------------
+def test_the_field_of_view_and_projection_are_kept(web_served):
+    c = web_served
+    row = _marked(c.db)
+    got = c.post("/api/tool/eye3d/save_mapping", {"id": row["id"], "fov_deg": 52.5, "fov_type": "external",
+                                                  "projection": row["projection"] or "equidistant"})
+    assert got["text"] == "이 영상의 화각·투영을 저장했습니다"
+    assert (got["photo"]["fov_deg"], got["photo"]["fov_type"]) == (52.5, "external")
+    after = c.db.get_image(row["id"])
+    assert (after["fov_deg"], after["fov_type"]) == (52.5, "external")
+    assert c.changes                                          # the program is told
+    for bad in ({"fov_deg": 0.5, "fov_type": "internal", "projection": "equidistant"},
+                {"fov_deg": 45, "fov_type": "outer", "projection": "equidistant"},
+                {"fov_deg": 45, "fov_type": "internal", "projection": "fisheye?"}):
+        assert c.raw("/api/tool/eye3d/save_mapping", {"id": row["id"], **bad})[0] == 400, bad
+
+
+def test_the_eye_is_set_or_found_again(web_served):
+    c = web_served
+    row = _marked(c.db)
+    other = "OS" if row["laterality"] == "OD" else "OD"
+    got = c.post("/api/tool/eye3d/eye", {"id": row["id"], "eye": other})["photo"]
+    assert got["laterality"] == other and got["eye_choice"] == other
+    assert photos.meta_of(c.db.get_image(row["id"]))["sources"]["laterality"] == "manual"
+    got = c.post("/api/tool/eye3d/eye", {"id": row["id"], "eye": "auto"})["photo"]
+    assert got["eye_choice"] == "auto" and got["laterality"] in ("OD", "OS")
+    assert photos.meta_of(c.db.get_image(row["id"]))["sources"]["laterality"] in ("fovea-estimate", "disc-estimate")
+    assert c.raw("/api/tool/eye3d/eye", {"id": row["id"], "eye": "OU"})[0] == 400
+
+
+# -- the static files ----------------------------------------------------------------------------------
+def test_the_shaders_are_rewritten_for_webgl2():
+    src = "#version 120\nattribute vec3 a_pos;\nvarying vec2 v_uv;\nvoid main(){gl_ClipVertex=vec4(0.);}\n"
+    vs = e3w.to_es300(src, "vs")
+    assert vs.startswith("#version 300 es\n") and "in vec3 a_pos;" in vs and "out vec2 v_uv;" in vs
+    assert "gl_ClipVertex" not in vs and "#version 120" not in vs
+    fs = e3w.to_es300("varying vec2 v_uv;\nuniform sampler2D t;\nvoid main(){gl_FragColor=texture2D(t,v_uv);}\n", "fs")
+    assert "in vec2 v_uv;" in fs and "fragColor_=texture(t,v_uv)" in fs and "out vec4 fragColor_;" in fs
+
+
+def test_the_static_files_are_served(web_served):
+    c = web_served
+    for name in [e3w.DATA_FILE, *e3w.TEXTURES.values(), "t_eye3d.js", "t_eye3d_gl.js", "t_eye3d_eye.js",
+                 "t_eye3d_ui.js", "t_eye3d.css"]:
+        status, data, _ = c.raw(f"/web/{name}")
+        assert status == 200 and data, name
+    d = json.loads((e3w.WEB_DIR / e3w.DATA_FILE).read_text(encoding="utf-8"))
+    shaders = json.loads(_inflate(d["shaders_z"]))
+    assert d["textures"] == e3w.TEXTURES and set(shaders) == set(e3w.PROGRAMS)
+    for s in shaders.values():
+        assert s["vs"].startswith("#version 300 es\n") and s["fs"].startswith("#version 300 es\n")
+    k = d["model"]["consts"]
+    assert k["DISC_FOVEA_DEG"] == placement.DISC_FOVEA_DEG and k["EYE_RADIUS_MM"] == placement.EYE_RADIUS_MM
+    # small enough to send: the model and its textures together under 0.8 MB
+    total = sum((e3w.WEB_DIR / n).stat().st_size for n in [e3w.DATA_FILE, *e3w.TEXTURES.values()])
+    assert total < 800_000, total
+
+
+def _inflate(s: str) -> bytes:
+    import zlib
+
+    return zlib.decompress(base64.b64decode(s))
+
+
+def _muscles(m: dict) -> dict:
+    """The muscle mesh as the page unpacks it (t_eye3d_gl.js musclesOf)."""
+    def summed(raw, dtype, k, bits):
+        d = np.frombuffer(raw, dtype).astype(np.int64).reshape(k, m["n"])
+        v = np.cumsum(d, axis=1) & ((1 << bits) - 1)
+        v = np.where(v >= 1 << (bits - 1), v - (1 << bits), v)
+        return v.T
+    nrm = summed(_inflate(m["nrm"]), "i1", 3, 8).astype(np.float64)
+    return {"pos": summed(_inflate(m["pos"]), "<i2", 3, 16) * m["scale"] / 32767,
+            "nrm": nrm / np.linalg.norm(nrm, axis=1, keepdims=True),
+            "uv": np.frombuffer(_inflate(m["uv"]), "<f4").reshape(-1, 2),
+            "idx": np.cumsum(np.frombuffer(_inflate(m["idx"]), "<i4"))}
+
+
+def test_the_data_file_is_the_programs_eye():
+    """``t_eye3d_data.json`` and the textures are made from ``ui/eye3d.py`` · ``ui/eye_model.py``: after a
+    change there, run ``python -m fundusview.webtools.eye3d``."""
+    pytest.importorskip("PySide6")
+    from fundusview.ui import eye_model as em
+
+    on_disk = (e3w.WEB_DIR / e3w.DATA_FILE).read_text(encoding="utf-8")
+    assert on_disk == e3w.data_text(), "run: python -m fundusview.webtools.eye3d"
+    d = json.loads(on_disk)
+    assert d["texture_version"] == em.TEXTURE_VERSION
+    assert json.loads(_inflate(d["shaders_z"])) == e3w.shaders()
+    # the muscles, packed small, are the program's within half a micrometre (and a degree of normal)
+    mus, got = em.muscle_mesh("OD"), _muscles(d["model"]["muscles"])
+    assert np.abs(got["pos"] - np.asarray(mus.pos).reshape(-1, 3)).max() < 2e-5
+    assert np.einsum("ij,ij->i", got["nrm"], np.asarray(mus.nrm).reshape(-1, 3)).min() > math.cos(math.radians(1.0))
+    assert np.array_equal(got["uv"], np.asarray(mus.uv, np.float32).reshape(-1, 2))
+    assert np.array_equal(got["idx"], np.asarray(mus.idx).ravel())
+    tex = em.load_textures(None)
+    sizes = {"iris": tex["iris"].shape[:2], "iris_a": tex["iris"].shape[:2], "scl_a": tex["sclera_a"].shape[:2],
+             "scl_p": tex["sclera_p"].shape[:2], "peri": tex["periphery"].shape[:2]}
+    for unit, name in e3w.TEXTURES.items():
+        assert Image.open(e3w.WEB_DIR / name).size[::-1] == tuple(sizes[unit]), name
+
+
+def test_the_server_never_needs_qt():
+    """Serving never imports PySide6: the 3D eye's static data is made beforehand."""
+    import subprocess
+    import sys
+
+    code = ("import sys; import fundusview.webtools.eye3d as m; m.photo_mapping; "
+            "print(any(k.startswith('PySide6') for k in sys.modules))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip() == "False"
+
+
+# -- in a browser ----------------------------------------------------------------------------------
+def test_the_3d_window_opens_and_puts_the_photo_where_the_viewer_does(web_served, web_browser):
+    c = web_served
+    marked = [r for r in _rows(c.db) if r["circle_r"] and r["disc_x"] is not None][:4]
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], ids = JSON.parse(process.argv[3]), out = {errors: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click('[data-key="view3d"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    await page.click('#menu button:has-text("3D — 보고 있는 사진")');
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
+    out.nogl = await page.$$eval('.e3 .e3-nogl', t => t.map(x => x.textContent));
+    out.want = await page.evaluate(async () => (await import('/web/t_eye3d_gl.js')).NO_WEBGL);
+    out.title = await page.$eval('.e3 .sheet-head b', e => e.textContent);
+    if (!out.nogl.length) {
+      // the canvas is drawn (not all one colour)
+      out.drawn = await page.$eval('.e3 .e3-canvas', c => {
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let lo = 255, hi = 0;
+        for (let i = 0; i < d.length; i += 4 * 97) { lo = Math.min(lo, d[i]); hi = Math.max(hi, d[i]); }
+        return hi - lo;
+      });
+      await page.click('.e3 .e3-top button:has-text("설정")');
+      out.cards = await page.$$eval('.e3 .e3-card h4', t => t.map(x => x.textContent));
+      out.caption = await page.$eval('.e3 .e3-caption', e => e.textContent);
+      // the page's placement of each photo (t_eye3d_gl.js), to hold against the viewer's
+      out.places = await page.evaluate(async ids => {
+        const g = await import('/web/t_eye3d_gl.js');
+        const res = [];
+        for (const id of ids) {
+          const m = (await (await fetch('/api/tool/eye3d/mapping?id=' + id)).json()).photos[0];
+          const c = m.circle;
+          const cam = new g.Camera(c[0], c[1], c[2], m.fov_deg, m.fov_type, m.projection, m.viewpoint, m.radial_c);
+          const pl = g.place(cam, {fovea: m.fovea, disc: m.disc, lat: m.laterality, align: true});
+          res.push({id, by: pl.by, distance: pl.distanceDeg, offset: pl.offsetDeg,
+                    tmax: g.deg(g.thetaMax(m.fov_deg, m.fov_type, m.viewpoint)),
+                    fit: m.fovea && m.disc ? g.fitFov(cam, m.fovea, m.disc) : null});
+        }
+        return res;
+      }, ids);
+      // the muscle mesh as the page unpacked it (sums, to hold against the file's)
+      out.muscles = await page.evaluate(async () => {
+        const mm = (await import('/web/t_eye3d_gl.js')).data().model.muscleMesh, sum = a => a.reduce((s, v) => s + v, 0);
+        return {n: mm.pos.length / 3, pos: sum(mm.pos), nrm: sum(mm.nrm), uv: sum(mm.uv), idx: sum(mm.idx), max: Math.max(...mm.idx)};
+      });
+      // 외안근: drawn without errors
+      await page.click('.e3 .e3-panel label:has-text("외안근")');
+      await page.waitForTimeout(300);
+      // 깊이 막대: the wheel over it closes the eye
+      const bar = await page.$('.e3 .e3-bar:not(.lying)');
+      const bb = await bar.boundingBox();
+      await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+      for (let i = 0; i < 25; i++) await page.mouse.wheel(0, 100);   // (4 a notch: 25 → 100)
+      await page.waitForTimeout(300);
+      out.depth = await page.$eval('.e3 .e3-bar:not(.lying) .e3-bar-val', e => e.textContent);
+      // in a given box (진료실 설명 모드)
+      out.mounted = await page.evaluate(async id => {
+        const m = await import('/web/t_eye3d.js');
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:0;top:0;width:240px;height:240px';
+        document.body.append(box);
+        const h = await m.mountEye(box, {}, {id, detail: 'simple'});
+        const had = !!h.eye && box.querySelectorAll('canvas').length === 1;
+        h.dispose();
+        const gone = box.querySelectorAll('canvas').length === 0;
+        box.remove();
+        return had && gone;
+      }, ids[0]);
+    }
+    await page.click('.e3 .sheet-head .x');
+    out.closed = !(await page.$('.e3'));
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", c.base, json.dumps([r["id"] for r in marked]))
+    assert not out["errors"], out["errors"]
+    assert out["title"] == "3D 안구" and out["closed"]
+    if out["nogl"]:                                       # no WebGL 2 here: said in Korean, nothing broken
+        assert out["nogl"] == [out["want"]] and "WebGL 2" in out["want"]
+        return
+    assert out["drawn"] > 30
+    assert out["cards"] == ["사진", "망막 입체", "시점", "들어가며 보기", "안구 열기", "슬릿 스캔", "효과", "표시",
+                            "사진 맞춤", "조작"]
+    assert out["caption"].startswith("망막 범위: 사진 중심에서 ")
+    assert out["depth"] == "닫힘" and out["mounted"]
+    want = _muscles(json.loads((e3w.WEB_DIR / e3w.DATA_FILE).read_text(encoding="utf-8"))["model"]["muscles"])
+    got = out["muscles"]
+    assert got["n"] == len(want["pos"]) and got["max"] == int(want["idx"].max())
+    assert got["idx"] == int(want["idx"].sum())
+    for k in ("pos", "nrm", "uv"):
+        assert got[k] == pytest.approx(float(want[k].astype(np.float64).sum()), rel=1e-5, abs=1e-2), k
+    for got in out["places"]:
+        row = c.db.get_image(got["id"])
+        circle, disc, fovea = photos.marks_of(row)
+        cam = photos.camera(row)
+        pl = placement.place(cam, fovea=fovea, disc=disc, laterality=row["laterality"], align=True)
+        assert got["by"] == pl.by, got
+        assert got["offset"] == pytest.approx(pl.offset_deg, abs=0.05)
+        assert got["tmax"] == pytest.approx(math.degrees(cam.tmax), abs=1e-3)
+        if pl.distance_deg is not None:
+            assert got["distance"] == pytest.approx(pl.distance_deg, abs=0.05)
+            want = placement.fit_fov(cam, fovea, disc)
+            assert (got["fit"] is None) == (want is None)
+            if want is not None:
+                assert got["fit"] == pytest.approx(want, abs=0.05)
+
+
+def test_without_webgl2_the_page_says_so_in_korean(web_served, web_browser):
+    """A browser without WebGL 2 (or with it turned off): the 3D window says why, in Korean."""
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...a) { return kind === 'webgl2' ? null : get.call(this, kind, ...a); };
+    if (window.OffscreenCanvas) {
+      const og = OffscreenCanvas.prototype.getContext;
+      OffscreenCanvas.prototype.getContext = function (kind, ...a) { return kind === 'webgl2' ? null : og.call(this, kind, ...a); };
+    }
+  });
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click('[data-key="view3d"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    await page.click('#menu button:has-text("3D — 보고 있는 사진")');
+    await page.waitForSelector('.e3 .e3-nogl', {timeout: 30000});
+    out.nogl = await page.$$eval('.e3 .e3-nogl', t => t.map(x => x.textContent));
+    out.want = await page.evaluate(async () => (await import('/web/t_eye3d_gl.js')).NO_WEBGL);
+    await page.click('.e3 .sheet-head .x');
+    out.closed = !(await page.$('.e3'));
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", web_served.base)
+    assert not out["errors"], out["errors"]
+    assert out["nogl"] == [out["want"]] and out["closed"]
+    assert out["want"].startswith("이 브라우저에서는 WebGL 2를 쓸 수 없어 3D 안구를 그릴 수 없습니다")
