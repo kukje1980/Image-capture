@@ -77,7 +77,8 @@ def test_the_settings_as_they_were():
 
     s = Settings(library_dir="/lib", inbox_dir="/inbox", share_key="k", watch_folders=["/a"])
     snap = webtools.settings_snapshot(s)
-    assert snap["lib"] == "/lib" and snap["inbox"] == "/inbox" and snap["watch"] == ["/a"]
+    assert snap["lib"] == str(Path("/lib")) and snap["inbox"] == str(Path("/inbox"))   # (\lib on Windows)
+    assert snap["watch"] == ["/a"]
     assert snap["share"] == (s.share_mode, s.share_port, "k", s.server_url)
     s.watch_folders.append("/b")
     assert snap["watch"] == ["/a"]                 # (a copy: what they were)
