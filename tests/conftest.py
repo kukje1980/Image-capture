@@ -164,19 +164,45 @@ def history_dir(tmp_path_factory):
     return root
 
 
+@pytest.fixture(scope="session")
+def _web_library_made(tmp_path_factory, history_dir):
+    """Those photos imported once (finding the circle · disc · macula of each takes a while — on a slow
+    computer seconds a test): the library folder, copied for each test by ``web_library``."""
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.importer import Importer
+
+    lib = tmp_path_factory.mktemp("web_library") / "lib"
+    settings = Settings(library_dir=str(lib), stable_seconds=0.0, share_key="test")
+    db = Database(lib / "fundus.db")
+    importer = Importer(db, settings)
+    for f in sorted(p for p in history_dir.rglob("*") if p.is_file()):
+        importer.import_file(f, wait=False)
+    db.close()
+    return lib
+
+
 @pytest.fixture
-def web_library(tmp_path, history_dir):
-    """A library of those photos and the sharing server's WebService on it: (db, web, settings, importer)."""
+def web_library(tmp_path, _web_library_made):
+    """A library of those photos and the sharing server's WebService on it: (db, web, settings, importer) —
+    a copy of its own for each test (the stored paths moved to the copy)."""
+    import shutil
+
     from fundusview import webapi
     from fundusview.config import Settings
     from fundusview.db import Database
     from fundusview.importer import Importer
 
-    settings = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.0, share_key="test")
-    db = Database(settings.library / "fundus.db")
+    lib = tmp_path / "lib"
+    shutil.copytree(_web_library_made, lib, ignore=shutil.ignore_patterns("fundus.db-wal", "fundus.db-shm"))
+    settings = Settings(library_dir=str(lib), stable_seconds=0.0, share_key="test")
+    db = Database(lib / "fundus.db")
+    old, new = str(_web_library_made), str(lib)
+    with db.batch():
+        for col in ("file_path", "display_path", "thumb_path"):
+            db._exec(f"UPDATE images SET {col} = ? || substr({col}, ?) WHERE substr({col}, 1, ?) = ?",
+                     (new, len(old) + 1, len(old), old))
     importer = Importer(db, settings)
-    for f in sorted(p for p in history_dir.rglob("*") if p.is_file()):
-        importer.import_file(f, wait=False)
     web = webapi.WebService(db, settings, importer)
     yield db, web, settings, importer
     web.close()
