@@ -6975,7 +6975,7 @@ class MainWindow(QMainWindow):
             pass
         self._preload_timer.stop()
         pl = self.patient_list
-        for t in (pl._search_timer, pl._select_timer, self._result_timer, self._share_timer):
+        for t in (pl._search_timer, pl._select_timer, self._result_timer, self._share_timer, self._adjust_timer):
             t.stop()                           # nothing reads the database after it is closed
         pl._pending = None
         pl.hide()
