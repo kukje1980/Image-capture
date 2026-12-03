@@ -1,0 +1,1543 @@
+// 녹내장 분석 on the web page — the viewer's window (ui/glaucoma_dialog.py): 디스크 C/D · 3D, 그린 필터, 경과 비교
+// and 환자 설명 here; 스테레오 보기 · 시간별 비교 · OD · OS 비교 are the stereo and compare areas' tabs.
+// The server answers with the viewer's own code (webtools/glaucoma.py): the outlines found, the shapes, the
+// numbers and the words. This page keeps the tab's choices, draws the outlines, and turns the disc itself
+// (WebGL, the viewer's projection of disc3d.render); what is saved, copied and printed is the server's picture.
+import { ToolWindow, ImagePane, toolGet, toolPost, toolUrl, loadBitmap, segmented, slider, button, download,
+  safeName, printPages, canvasBlob, loadCss, tabOf, photoPicker, el } from "./tools.js";
+import { rint } from "./util.js";
+
+// -- the viewer's words and numbers ----------------------------------------------------------------------
+const NEED_PAIR = "사진 두 장이 필요합니다.\n\n사진 목록에서 같은 눈의 사진 두 장을 차례로 클릭해 고른 뒤 (몽타주처럼)\n[Glaucoma]를 다시 누르세요.";
+const NEED_SAME_EYE = "같은 눈(OD 또는 OS)이 확인된 사진 두 장이 필요합니다.\n다른 눈이나 눈 미상 사진은 한 장씩 분석하세요.";
+const MISSING = "이 기능은 아직 웹 화면에 없습니다 — 뷰어 프로그램에서 쓰세요";
+const GREEN = "#30d158", YELLOW = "#ffd60a", ORANGE = "#ff9f0a", RED = "#ff453a";
+const DT_GRAB = 14, DT_CUP_DOT = 6, DT_LINE = 7, DT_TURN = 6;
+const ROCK_YAW = 16, ROCK_PITCH = 6, ROCK_S = 4, LIMIT = 65;
+const ZOOM = 0.86, S3_COMPARE_PX = 420, S3_GAP = 8;
+const BEND_USED = "rgb(63,224,255)", BEND_INNER = "rgb(255,92,200)";
+const DT_VIEWS = [["2d", "2D", "선 맞추기 — 초록 선은 디스크 경계(공막 고리 안쪽), 노란 선은 컵 경계(혈관이 꺾이는 곳).\n" +
+                   "점을 끌어 맞추고, 가운데 표시(바깥 고리 = 디스크 · 안쪽 점 = 컵)나 선을 끌면 통째로 옮겨집니다"],
+                  ["3d", "3D", "돌려 보기 — 같은 사진 · 같은 선을 입체 표면으로. 끌어서 돌립니다.\n" +
+                   "색과 밝기는 찍힌 그대로(정면 = 원래 사진), 깊이는 추정한 상대값"]];
+const EYES = [["", "눈 미상"], ["OD", "OD (우안)"], ["OS", "OS (좌안)"]];
+const DISC_FIELDS = [["near", "가깝게"], ["normal", "보통"], ["wide", "넓게"]];
+const DT_SOURCES = [["a", "사진 한 장", "보고 있는 사진 한 장의 밝기 · 혈관으로 모양을 추정"],
+                    ["stereo", "2장 스테레오", "같은 날 찍은 두 사진의 시차로 깊이 계산"]];
+const S3_METHODS = [["pallor", "밝기", "창백한 곳 = 깊은 곳"],
+                    ["vessels", "혈관 꺾임", "혈관이 지나는 모양(꺾임 · 몰림)으로 읽은 컵 경계 — 색은 쓰지 않음"],
+                    ["hybrid", "하이브리드", "혈관 모양과 밝기를 함께 읽은 경계, 바닥 모양은 밝기"]];
+const S3_STEREO_METHODS = [["parallax", "시차", "두 사진의 시차로 계산한 깊이 그대로"],
+                           ["parallax_vessels", "시차 + 혈관 꺾임", "깊이는 시차, 컵 경계는 혈관이 꺾이는 곳 (꺾임이 없는 쪽은 시차 그대로)"]];
+const REGIONS = [["disc", "유두 주변"], ["wide", "넓게"], ["full", "사진 전체"]];
+const PG_MODES = [["flick", "깜빡임", "맞춘 두 사진을 번갈아 — 움직이거나 나타나는 곳이 변화"],
+                  ["blend", "겹치기", "기준 사진과 추적 사진을 섞어서"],
+                  ["diff", "변화 지도", "밝기가 달라진 곳을 분홍색으로 (조명 차이도 잡히니 깜빡임으로 확인)"]];
+const PAIR_LIMIT = 60;
+const WD_LOOKS = [["green", "그린 필터", "녹색 성분만 — 흑백 (사진 화면의 G 필터와 같음): 혈관 · 출혈 · 신경섬유층이 컬러보다 뚜렷합니다"],
+                  ["redfree", "레드프리", "녹색 성분 + 국소 대비 — 신경섬유층(RNFL)을 더 강조"],
+                  ["color", "컬러", "찍힌 그대로"]];
+const WD_NAMES = {green: "그린 필터", redfree: "레드프리", color: "컬러"};
+const WD_KINDS = ["RNFL 결손", "디스크 출혈", "기타"];
+const WD_TOOLS = [["mark", "소견", "사진을 누른 곳에 소견 — 시계 방향 · 구역 · 대응 시야가 목록에"],
+                  ["disc", "유두", "사진을 눌러 시신경 유두 중심을 지정"],
+                  ["fovea", "황반", "사진을 눌러 황반을 지정"]];
+
+// -- small things -----------------------------------------------------------------------------------------
+// Python's f"{v:.{d}f}": an exact half keeps the even digit (toFixed goes up)
+export function fix(v, d = 2) {
+  const s = v.toFixed(d), t = Math.abs(v).toFixed(Math.min(100, d + 25));
+  if (new RegExp(`\\.\\d{${d}}50*$`).test(t)) {
+    const down = t.slice(0, t.indexOf(".") + d + 1).replace(/\.$/, "");
+    if (+down[down.length - 1] % 2 === 0) return (v < 0 ? "-" : "") + down;
+  }
+  return s;
+}
+const px = v => { const s = fix(v, 1); return (s.startsWith("-") ? s : "+" + s) + " px"; };
+const pxText = v => px(v).replace(".0 px", " px");
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const now = () => performance.now() / 1000;
+const TAU = 2 * Math.PI;
+const mod = a => ((a % TAU) + TAU) % TAU;
+
+function card(title, ...rows) {
+  return el("section", {class: "gl-card"}, title ? el("h4", {text: title}) : null, el("div", {class: "gl-rows"}, ...rows));
+}
+// one of a few, by key — with each one's tip (segmented, and .set · .enable)
+function choice(items, value, onChange) {
+  const box = segmented(items.map(([k, label, tip]) => [k, label, tip || ""]), value, onChange);
+  box.enable = (key, on, tip) => {
+    const b = [...box.children].find(x => x.dataset.value === key);
+    if (b) { b.disabled = !on; if (tip !== undefined) b.title = tip; }
+  };
+  return box;
+}
+// an on/off button (the viewer's chips): its name, what it does in its tip
+function chip(text, tip, on, onToggle) {
+  const b = el("button", {class: "gl-chip" + (on ? " on" : ""), text, title: tip || "", "aria-pressed": on ? "true" : "false"});
+  b.onclick = () => { b.set(!b.on); onToggle(b.on); };
+  b.on = !!on;
+  b.set = v => { b.on = !!v; b.classList.toggle("on", b.on); b.setAttribute("aria-pressed", b.on ? "true" : "false"); };
+  return b;
+}
+const chips = (cols, ...items) => el("div", {class: "gl-chips", style: `grid-template-columns: repeat(${cols}, 1fr)`}, ...items);
+const pairRow = (...items) => el("div", {class: "gl-pair"}, ...items);
+const note = (text = "", cls = "") => el("div", {class: "gl-note " + cls, text});
+// runs of [text, style] (the server's words): "b" bold · "dim" · a colour · "b-<colour>"
+function runs(list) {
+  return (list || []).map(([t, s]) => s ? el("span", {class: s.split("-").map(x => "gl-" + x).join(" "), text: t}) : t);
+}
+function show(node, on) { node.hidden = !on; }
+async function bitmapOf(url) {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  return img;
+}
+function canvasWith(img, w = img.width, h = img.height) {
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  c.getContext("2d").drawImage(img, 0, 0, w, h);
+  return c;
+}
+async function blobBitmap(response) { return createImageBitmap(await response.blob()); }
+
+// -- the outlines (glaucoma.py): the smooth closed line through the eight points, its middle, the names ----
+function solve(A, B) {
+  const k = A.length, a = A.map((r, i) => [...r, ...B[i]]);
+  for (let c = 0; c < k; c++) {
+    let p = c;
+    for (let r = c + 1; r < k; r++) if (Math.abs(a[r][c]) > Math.abs(a[p][c])) p = r;
+    [a[c], a[p]] = [a[p], a[c]];
+    for (let r = 0; r < k; r++) {
+      if (r === c) continue;
+      const f = a[r][c] / a[c][c];
+      for (let j = c; j < k + 2; j++) a[r][j] -= f * a[c][j];
+    }
+  }
+  return a.map((r, i) => [r[k] / r[i], r[k + 1] / r[i]]);
+}
+// _closed_spline: a periodic cubic spline over the chord lengths, `per` points from each to the next
+export function curve(p, per = 24) {
+  const k = p.length;
+  if (k < 3) return p.map(q => [q[0], q[1]]);
+  const nx = i => p[(i + 1) % k], pv = i => p[(i - 1 + k) % k];
+  const h = p.map((q, i) => Math.max(Math.hypot(nx(i)[0] - q[0], nx(i)[1] - q[1]), 1e-3));
+  const hp = h.map((_, i) => h[(i - 1 + k) % k]);
+  const A = p.map(() => new Array(k).fill(0)), B = [];
+  for (let i = 0; i < k; i++) {
+    A[i][(i - 1 + k) % k] += hp[i]; A[i][i] += 2 * (hp[i] + h[i]); A[i][(i + 1) % k] += h[i];
+    B.push([0, 1].map(c => 6 * ((nx(i)[c] - p[i][c]) / h[i] - (p[i][c] - pv(i)[c]) / hp[i])));
+  }
+  const m = solve(A, B), out = [];
+  for (let i = 0; i < k; i++) {
+    const q = p[i], n = nx(i), m0 = m[i], m1 = m[(i + 1) % k], hh = h[i] * h[i] / 6;
+    for (let j = 0; j < per; j++) {
+      const b = j / per, a = 1 - b, ca = a ** 3 - a, cb = b ** 3 - b;
+      out.push([a * q[0] + b * n[0] + (ca * m0[0] + cb * m1[0]) * hh, a * q[1] + b * n[1] + (ca * m0[1] + cb * m1[1]) * hh]);
+    }
+  }
+  return out;
+}
+export function centre(pts) {
+  const p = curve(pts);
+  let a = 0, x = 0, y = 0;
+  for (let i = 0; i < p.length; i++) {
+    const [x0, y0] = p[i], [x1, y1] = p[(i + 1) % p.length], c = x0 * y1 - x1 * y0;
+    a += c; x += (x0 + x1) * c; y += (y0 + y1) * c;
+  }
+  if (Math.abs(a / 2) < 1e-9) return [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
+  return [x / (3 * a), y / (3 * a)];
+}
+function ringNames(eye) {
+  const [r, l] = eye === "OS" ? ["T", "N"] : ["N", "T"];
+  return ["S", "S" + r, r, "I" + r, "I", "I" + l, l, "S" + l];
+}
+// DiscTab._in_turn: point i dragged to p, kept between its neighbours as seen from the middle
+export function inTurn(pts, i, p, mid) {
+  const ang = q => Math.atan2(q[1] - mid[1], q[0] - mid[0]), k = pts.length;
+  const r = Math.max(3, Math.hypot(p[0] - mid[0], p[1] - mid[1]));
+  const lo = ang(pts[(i - 1 + k) % k]);
+  const span = mod(ang(pts[(i + 1) % k]) - lo);
+  let rel = mod(ang(p) - lo);
+  const gap = Math.min(DT_TURN * Math.PI / 180, span / 4);
+  if (rel < gap) rel = gap;
+  else if (rel > span - gap) rel = rel - (span - gap) <= (TAU - rel) + gap ? span - gap : gap;
+  return [mid[0] + r * Math.cos(lo + rel), mid[1] + r * Math.sin(lo + rel)];
+}
+
+// -- the surface turned (disc3d.render's projection, drawn by WebGL) -------------------------------------
+export function rotation(yaw, pitch) {
+  const a = yaw * Math.PI / 180, b = pitch * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+  const ry = [[ca, 0, sa], [0, 1, 0], [-sa, 0, ca]], rx = [[1, 0, 0], [0, cb, -sb], [0, sb, cb]];
+  return rx.map(row => [0, 1, 2].map(j => row[0] * ry[0][j] + row[1] * ry[1][j] + row[2] * ry[2][j]));
+}
+const VS = `#version 300 es
+in vec2 a_xy; in float a_h; in vec3 a_g;
+uniform mat3 u_R; uniform float u_depth, u_n, u_pn, u_zoom; uniform vec2 u_zc;
+out vec2 v_uv; out float v_h; out vec3 v_g;
+void main() {
+  float ct = (u_n - 1.0) * 0.5;
+  vec3 q = u_R * vec3(a_xy - ct, a_h * u_depth);
+  vec2 p = q.xy;
+  if (u_pn > 0.0) p *= u_pn / max(u_pn - dot(u_zc, q.xy), 1e-6);
+  gl_Position = vec4(2.0 * u_zoom * p.x / u_n, -2.0 * u_zoom * p.y / u_n, clamp(-q.z / (4.0 * u_n), -1.0, 1.0), 1.0);
+  v_uv = (a_xy + 0.5) / u_n; v_h = a_h; v_g = a_g;
+}`;
+// shade(): a slope turned to the viewer a touch lighter (SHADE 0.8, within 0.75…1.14), lines of equal height
+const FS = `#version 300 es
+precision highp float;
+in vec2 v_uv; in float v_h; in vec3 v_g;
+uniform sampler2D u_tex; uniform float u_depth, u_light, u_contours, u_alpha, u_gray; uniform vec3 u_v;
+out vec4 o;
+void main() {
+  vec3 c = texture(u_tex, v_uv).rgb * 255.0;
+  if (u_light > 0.0 && u_depth > 0.0) {
+    float gx = v_g.x * u_depth, gy = v_g.y * u_depth;
+    float turn = -(gx * u_v.x + gy * u_v.y) / (u_v.z * sqrt(gx * gx + gy * gy + 1.0));
+    c *= clamp(1.0 + u_light * 0.8 * turn, 0.75, 1.14);
+  }
+  if (u_contours > 0.5) {
+    float lv = v_h * 8.0;
+    float d = abs(lv - floor(lv + 0.5));
+    float line = clamp(1.0 - d / max(v_g.z * 8.0 * 1.2, 1e-4), 0.0, 1.0) * (abs(v_h) > 0.04 ? 1.0 : 0.0);
+    vec3 tint = v_h < 0.0 ? vec3(90.0, 190.0, 255.0) : vec3(255.0, 170.0, 90.0);
+    c = c * (1.0 - 0.75 * line) + tint * (0.75 * line);
+  }
+  c = clamp(c, 0.0, 255.0) / 255.0;
+  if (u_gray > 0.5) c = vec3(dot(c, vec3(0.299, 0.587, 0.114)));
+  o = vec4(c * u_alpha, u_alpha);
+}`;
+
+function blur(H, m, sigma) {
+  const r = Math.max(1, Math.round(sigma * 4)), k = [];
+  let sum = 0;
+  for (let i = -r; i <= r; i++) { const v = Math.exp(-i * i / (2 * sigma * sigma)); k.push(v); sum += v; }
+  for (let i = 0; i < k.length; i++) k[i] /= sum;
+  const at = i => i < 0 ? -i : i >= m ? 2 * m - 2 - i : i;      // (borders reflected, as cv2)
+  const tmp = new Float32Array(m * m), out = new Float32Array(m * m);
+  for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
+    let s = 0;
+    for (let j = -r; j <= r; j++) s += k[j + r] * H[y * m + at(x + j)];
+    tmp[y * m + x] = s;
+  }
+  for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
+    let s = 0;
+    for (let j = -r; j <= r; j++) s += k[j + r] * tmp[at(y + j) * m + x];
+    out[y * m + x] = s;
+  }
+  return out;
+}
+// the surface as a grid of the heights: where each lies on the photo, its height, its slope (smoothed, as
+// shade() reads it) and the steepness the lines of equal height are drawn by — per texture pixel
+export function surfaceMesh(H, m, n) {
+  const step = (n - 1) / (m - 1);
+  const B = blur(H, m, Math.max(0.8, n / 256) / step);
+  const at = i => i < 0 ? -i : i >= m ? 2 * m - 2 - i : i;
+  const sobel = (Z, x, y) => {
+    const v = (dx, dy) => Z[at(y + dy) * m + at(x + dx)];
+    return [((v(1, -1) + 2 * v(1, 0) + v(1, 1)) - (v(-1, -1) + 2 * v(-1, 0) + v(-1, 1))) / 8 / step,
+            ((v(-1, 1) + 2 * v(0, 1) + v(1, 1)) - (v(-1, -1) + 2 * v(0, -1) + v(1, -1))) / 8 / step];
+  };
+  const xy = new Float32Array(m * m * 2), h = new Float32Array(m * m), g = new Float32Array(m * m * 3);
+  for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
+    const i = y * m + x, [bx, by] = sobel(B, x, y), [hx, hy] = sobel(H, x, y);
+    xy[2 * i] = x * step; xy[2 * i + 1] = y * step; h[i] = H[i];
+    g[3 * i] = bx; g[3 * i + 1] = by; g[3 * i + 2] = Math.hypot(hx, hy);
+  }
+  const idx = new Uint32Array((m - 1) * (m - 1) * 6);
+  let k = 0;
+  for (let y = 0; y < m - 1; y++) for (let x = 0; x < m - 1; x++) {
+    const a = y * m + x, b = a + 1, c = a + m, d = c + 1;
+    idx.set([a, b, c, b, d, c], k); k += 6;
+  }
+  return {xy, h, g, idx};
+}
+
+class Surface {
+  constructor(canvas) {
+    this.c = canvas;
+    this.meshes = new Map(); this.texs = new Map();
+    let gl = null;
+    try { gl = canvas.getContext("webgl2", {antialias: true, premultipliedAlpha: true, alpha: true}); } catch (e) { gl = null; }
+    this.gl = gl;
+    if (!gl) return;
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    try {
+      const p = gl.createProgram();
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      this.p = p;
+    } catch (e) { console.error(e); this.gl = null; return; }
+    this.u = {};
+    for (const name of ["u_R", "u_depth", "u_n", "u_pn", "u_zoom", "u_zc", "u_tex", "u_light", "u_contours", "u_alpha", "u_gray", "u_v"]) {
+      this.u[name] = gl.getUniformLocation(this.p, name);
+    }
+    this.a = {xy: gl.getAttribLocation(this.p, "a_xy"), h: gl.getAttribLocation(this.p, "a_h"), g: gl.getAttribLocation(this.p, "a_g")};
+  }
+  mesh(key, H, m, n) {
+    let v = this.meshes.get(key);
+    if (v) return v;
+    const gl = this.gl, d = surfaceMesh(H, m, n), vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = (data, loc, size) => {
+      const b = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+      return b;
+    };
+    const bufs = [buf(d.xy, this.a.xy, 2), buf(d.h, this.a.h, 1), buf(d.g, this.a.g, 3)];
+    const ib = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d.idx, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    v = {vao, bufs: [...bufs, ib], count: d.idx.length};
+    this.meshes.set(key, v);
+    if (this.meshes.size > 8) {                                   // (a few shapes kept)
+      const [k0, old] = this.meshes.entries().next().value;
+      this.meshes.delete(k0); gl.deleteVertexArray(old.vao); old.bufs.forEach(b => gl.deleteBuffer(b));
+    }
+    return v;
+  }
+  // the texture of `slot`, made again (make() → a canvas) only when its key changes
+  texture(slot, key, make) {
+    const gl = this.gl;
+    let t = this.texs.get(slot);
+    if (!t) { t = {tex: gl.createTexture(), key: null}; this.texs.set(slot, t); }
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    if (t.key !== key) {
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, make());
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      t.key = key;
+    }
+    return t.tex;
+  }
+  begin(W, H, clear) {
+    const gl = this.gl;
+    if (this.c.width !== W || this.c.height !== H) { this.c.width = W; this.c.height = H; }
+    gl.viewport(0, 0, W, H);
+    gl.colorMask(true, true, true, true);
+    gl.clearColor(...clear); gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS);
+    gl.disable(gl.BLEND);
+  }
+  // one view: the mesh with the texture laid on it, turned by R, in the square (x, y, size) of the canvas
+  draw(x, y, size, mesh, tex, o) {
+    const gl = this.gl, R = o.R;
+    gl.viewport(x, this.c.height - y - size, size, size);
+    gl.useProgram(this.p);
+    gl.uniformMatrix3fv(this.u.u_R, false, [R[0][0], R[1][0], R[2][0], R[0][1], R[1][1], R[2][1], R[0][2], R[1][2], R[2][2]]);
+    const det = R[0][0] * R[1][1] - R[0][1] * R[1][0];
+    const inv = [[R[1][1] / det, -R[0][1] / det], [-R[1][0] / det, R[0][0] / det]];
+    const zc = [R[2][0] * inv[0][0] + R[2][1] * inv[1][0], R[2][0] * inv[0][1] + R[2][1] * inv[1][1]];
+    let v = [R[2][0], R[2][1], R[2][2]];
+    if (v[2] < 0.5) {                                            // (MIN_VIEW_Z)
+      const xy = Math.hypot(v[0], v[1]) || 1, s = Math.sqrt(1 - 0.25);
+      v = [v[0] / xy * s, v[1] / xy * s, 0.5];
+    }
+    gl.uniform1f(this.u.u_depth, o.depth); gl.uniform1f(this.u.u_n, o.n); gl.uniform1f(this.u.u_pn, o.P * o.n);
+    gl.uniform1f(this.u.u_zoom, ZOOM); gl.uniform2f(this.u.u_zc, zc[0], zc[1]);
+    gl.uniform1f(this.u.u_light, o.light); gl.uniform1f(this.u.u_contours, o.contours ? 1 : 0);
+    gl.uniform1f(this.u.u_alpha, o.alpha); gl.uniform1f(this.u.u_gray, o.gray ? 1 : 0);
+    gl.uniform3f(this.u.u_v, v[0], v[1], v[2]);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(this.u.u_tex, 0);
+    gl.colorMask(...(o.mask || [true, true, true, true]));
+    gl.bindVertexArray(mesh.vao);
+    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(null);
+  }
+  clearDepth() { this.gl.clear(this.gl.DEPTH_BUFFER_BIT); }
+  dispose() { this.gl?.getExtension("WEBGL_lose_context")?.loseContext(); }
+}
+
+// the nerve behind the disc: where a point (x, y, z) of the texture's frame is drawn (disc3d._draw_behind)
+function behindScreen(R, n, out, P) {
+  const ct = (n - 1) / 2, co = (out - 1) / 2, s = out * ZOOM / n, Pn = P * n;
+  return ([x, y, z]) => {
+    const X = x - ct, Y = y - ct;
+    let sx = R[0][0] * X + R[0][1] * Y + R[0][2] * z, sy = R[1][0] * X + R[1][1] * Y + R[1][2] * z;
+    const near = R[2][0] * X + R[2][1] * Y + R[2][2] * z;
+    if (P > 0) { const f = Pn / Math.max(Pn - near, 1e-6); sx *= f; sy *= f; }
+    return [co + s * sx + 0.5, co + s * sy + 0.5, near];
+  };
+}
+const FADE = [[255, 242, 196], [241, 223, 174], [185, 154, 106], [58, 44, 32], [0, 0, 0]], STOPS = [0, 0.6, 0.86, 0.96, 1];
+function fade(t) {
+  let i = 0;
+  while (i < STOPS.length - 2 && t > STOPS[i + 1]) i++;
+  const f = clamp((t - STOPS[i]) / (STOPS[i + 1] - STOPS[i]), 0, 1);
+  return [0, 1, 2].map(c => FADE[i][c] + (FADE[i + 1][c] - FADE[i][c]) * f);
+}
+// disc3d.pulses: each strand's signal at time t — over the retina (x, y) or behind the disc (x, y, z)
+export function pulses(paths, t, onRetina = true) {
+  const flat = [], deep = [];
+  for (const p of paths) {
+    const head = onRetina ? p.retina.length : 0, total = head + p.behind.length;
+    const s = ((((t * p.seed[5] * 0.7 + p.seed[1]) % 1) + 1) % 1) * (total - 4);
+    const i = Math.floor(s), f = s - i;
+    if (i + 1 < head) {
+      const a = p.retina[i], b = p.retina[i + 1];
+      flat.push([a[0] * (1 - f) + b[0] * f, a[1] * (1 - f) + b[1] * f]);
+    } else if (p.behind.length >= 2) {
+      const j = Math.min(Math.max(i - head, 0), p.behind.length - 2), a = p.behind[j], b = p.behind[j + 1];
+      deep.push([0, 1, 2].map(c => a[c] * (1 - f) + b[c] * f));
+    }
+  }
+  return [flat, deep];
+}
+
+// =====================================================================================================
+// 디스크 C/D · 3D
+// =====================================================================================================
+class DiscTab {
+  constructor(box, host, info) {
+    this.host = host; this.info = info;
+    this.ids = info.photos.map(p => p.id);
+    this.photo = info.photos[0];
+    this.TEX = info.tex_px;
+    this.st = {field: "normal", source: "a", method: info.method, stereo_method: info.stereo_method, flip: false,
+               level: info.level, eye: ["OD", "OS"].includes(this.photo.eye) ? this.photo.eye : ""};
+    this.disc = this.cup = null;
+    this.state = {disc: "default", cup: "default"};
+    this.side = 0; this.full = null; this.res = null;
+    this.mode = "2d";
+    this.on = {contour: true, bends: true, auto: true, light: true, lines: true, ana: false, compare: false, flick: false,
+               nerve: false, rnfl: true, read: true, xray: true, pulse: true};
+    this.depth = 100; this.speed = 2; this.strands = 150;
+    this.yaw = -22; this.pitch = 14; this.t0 = now(); this.phase = 0;
+    this.queue = Promise.resolve(); this.rseq = 0;
+    this.H = new Map(); this.T = new Map(); this.nerve = new Map(); this.loading = new Set();
+    this.build(box);
+    this.ready = this.start();
+  }
+
+  // -- the tab -----------------------------------------------------------------------------------------
+  build(box) {
+    const ph = this.photo;
+    this.pane = new ImagePane({overlay: (g, T, pane) => this.overlay(g, T, pane), onDrag: (k, p, e) => this.drag2d(k, p, e),
+                               onHover: (p, e) => this.hover(p, e)});
+    this.canvas3d = el("canvas", {class: "gl-c3"});
+    this.back3d = el("canvas", {class: "gl-c3"});
+    this.front3d = el("canvas", {class: "gl-c3"});
+    this.flat3d = el("canvas", {class: "gl-c3", hidden: true});
+    this.wait3d = el("div", {class: "gl-wait", text: "불러오는 중…", hidden: true});
+    this.stage = el("div", {class: "gl-stage"}, this.back3d, this.canvas3d, this.flat3d, this.front3d);
+    this.view3d = el("div", {class: "gl-view3d", hidden: true}, this.stage, this.wait3d);
+    new ResizeObserver(() => this.fitStage()).observe(this.view3d);
+    this.bindTurn();
+    const main = el("div", {class: "gl-main"}, this.pane.el, this.view3d);
+    const side = el("div", {class: "tw-side gl-side"});
+    box.append(el("div", {class: "gl-split"}, main, side));
+
+    // 보기 · 눈 · 범위
+    this.cViews = choice(DT_VIEWS, "2d", m => this.setMode(m));
+    this.cEyes = choice(EYES, this.st.eye, e => this.setEye(e));
+    this.cEyes.title = "정립상 기준 — 우안은 화면 오른쪽이 비측";
+    this.cFields = choice(DISC_FIELDS, "normal", f => this.setField(f));
+    this.cFields.title = "화면에 담을 범위 — 유두 지름의 2.5 · 3.5 · 5배 (맞춘 선은 그대로 따라옵니다)";
+    this.warn = note(ph.disc_found ? "" : "⚠ 유두를 찾지 못해 예상 위치입니다", "gl-warn");
+    this.warn.title = ph.disc_found ? "" : "사진 화면에서 오른쪽 클릭 → 시신경 유두로 지정하세요";
+    show(this.warn, !ph.disc_found);
+    side.append(card("보기", this.cViews, this.cEyes, this.cFields, this.warn));
+
+    // C/D
+    this.lblV = el("div", {class: "gl-v", text: "–", title: "수직 C/D — 초록 선(디스크)과 노란 선(컵)의 높이 비"});
+    this.lblBand = el("span", {class: "gl-band"});
+    this.ratio = el("div", {class: "gl-ratio", title: "길이 방식: 수직 · 수평 C/D (컵 곡선의 높이 · 너비 ÷ 디스크 곡선의 높이 · 너비)\n" +
+                                                      "면적 방식: 면적 C/D · 림 면적 (두 곡선이 둘러싼 면적의 비)"});
+    const bManual = button("처음부터 직접", () => this.call("manual"), {
+      title: "두 선을 기본 크기의 타원으로 되돌립니다 — 초록 점 8개를 디스크 경계에, 노란 점 8개를 컵 경계에 끌어다 놓으면 " +
+             "길이 방식 · 면적 방식 C/D가 바로 계산됩니다"});
+    side.append(card("C/D", el("div", {class: "gl-vrow"}, this.lblV, el("span", {class: "grow"}), this.lblBand), this.ratio, bManual));
+
+    // 3D
+    const sDepth = slider({label: "깊이 과장", min: 0, max: 200, step: 5, value: 100, format: v => `${fix(v, 0)}%`,
+                           onInput: v => { this.depth = v; this.draw3d(); }});
+    sDepth.title = "100%: 가장 깊은 곳이 유두 지름의 0.4배 (깊은 컵 정도, 약 0.7 mm) — 올리면 더 깊게 과장합니다";
+    this.chAuto = chip("흔들기", "저절로 좌우로 조금씩 돌립니다", true, v => { this.on.auto = v; this.restart(); });
+    const chLight = chip("입체 조명", "돌려 볼 때 보는 쪽 경사면은 조금 밝게, 등진 쪽은 조금 어둡게 — 사진의 색은 그대로", true,
+                         v => { this.on.light = v; this.draw3d(); });
+    const chLines = chip("선", "2D에서 맞춘 초록 · 노란 선을 표면 위에", true, v => { this.on.lines = v; this.draw3d(); });
+    const chAna = chip("적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면", false, v => { this.on.ana = v; this.draw3d(); });
+    this.chCompare = chip("나란히", "", false, v => { this.on.compare = v; this.restart(); });
+    this.chFlick = chip("깜빡임", "같은 표면 위에서 사진 ①과 ②를 번갈아", false, v => { this.on.flick = v; this.restart(); });
+    show(this.chFlick, this.info.pair);
+    this.sSpeed = slider({label: "깜빡임 속도", min: 1, max: 6, step: 1, value: 2, format: v => `${fix(v, 0)} Hz`, onInput: v => { this.speed = v; }});
+    const bFront = button("정면", () => this.setView(0, 0), {title: "돌리기 전의 사진 그대로"});
+    const bTilt = button("비스듬히", () => this.setView(-22, 14), {title: "비스듬히 기울여서"});
+    this.card3d = card("3D", sDepth, chips(3, this.chAuto, chLight, chLines, chAna, this.chCompare, this.chFlick), this.sSpeed, pairRow(bFront, bTilt));
+    side.append(this.card3d);
+    // the nerve behind the disc: a picture to explain with (off until asked for)
+    this.chNerve = chip("시신경 다발 보기", "망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습 — 설명용 그림.\n" +
+                        "림이 얇은 방향은 가닥이 줄어듭니다. 섬유 수나 두께를 잰 것이 아닙니다", false, v => { this.on.nerve = v; this.restart(); });
+    this.chNerve.classList.add("gl-wide");
+    const sub = (text, tip, key) => chip(text, tip, true, v => { this.on[key] = v; this.restart(); });
+    const sStrands = slider({label: "가닥 수", min: 20, max: this.info.fibre_max, step: 10, value: 150, format: v => fix(v, 0),
+                             onInput: v => { this.strands = v; this.draw3d(); }});
+    this.lblNerve = note("");
+    this.nerveRows = el("div", {class: "gl-rows"},
+      chips(4, sub("망막 섬유", "망막 위의 신경섬유 가닥", "rnfl"),
+            sub("결 따르기", "사진에 신경섬유층의 결이 보이는 곳은 가닥이 그 방향을 따릅니다 (초록빛 구간)", "read"),
+            sub("비쳐 보기", "망막을 반투명하게 — 뒤쪽 다발이 비쳐 보입니다", "xray"),
+            sub("신호", "가닥을 따라 흐르는 신호", "pulse")),
+      sStrands, this.lblNerve);
+    this.cardNerve = card("시신경 다발", this.chNerve, this.nerveRows);
+    side.append(this.cardNerve);
+
+    // 모양 · 자동 맞춤
+    const bAuto = button("자동 맞춤", () => this.call("auto"), {primary: true,
+      title: "디스크 경계는 밝기가 망막 쪽으로 꺾이는 곳, 컵은 기준 깊이의 등고선에 놓습니다.\n" +
+             "사진의 밝기 · 혈관 꺾임(또는 두 사진의 시차)으로 추정한 출발점입니다 — 점을 끌어 다듬은 것이 측정값입니다. " +
+             "컵은 색이 아니라 윤곽(작은 혈관이 꺾이는 곳)으로 정합니다"});
+    const bCup = button("컵 → 등고선", () => this.call("cup"), {title: "노란 선만 기준 깊이의 등고선으로 (초록 선은 그대로)"});
+    this.cSources = this.info.pair ? choice(DT_SOURCES, "a", s => this.setSource(s)) : null;
+    this.cMethods = choice(S3_METHODS, this.st.method, m => { this.st.method = m; this.call("shape", {refit: this.st.source !== "stereo"}); });
+    this.cStereo = this.info.pair ? choice(S3_STEREO_METHODS, this.st.stereo_method,
+      m => { this.st.stereo_method = m; this.call("shape", {refit: this.st.source === "stereo"}); }) : null;
+    this.values = el("div", {class: "gl-values"});
+    const sLevel = slider({label: "컵 기준 깊이", min: 10, max: 80, step: 5, value: this.st.level, format: v => `${fix(v, 0)}%`,
+                           onInput: v => { this.st.level = v; this.levelLater(); }});
+    sLevel.title = "가장 깊은 곳까지의 깊이 중 이 등고선보다 깊은 곳을 컵으로 봅니다 — 올리면 컵이 작아집니다.\n움직이면 노란 선이 그 등고선으로 옮겨집니다";
+    const chContour = chip("등고선", "추정한 모양에서 같은 깊이를 잇는 선 (10%마다) — 2D에서는 점선이 컵 기준 깊이, 3D에서는 파랑이 들어간 곳 · 주황이 솟은 곳",
+                           true, v => { this.on.contour = v; this.changed(); });
+    const chBends = chip("꺾임 점", "혈관이 꺾인 곳 = 컵 경계의 단서 — 하늘색: 혈관마다 가장 바깥 꺾임 (컵 경계), 분홍: 같은 혈관의 안쪽 꺾임",
+                         true, v => { this.on.bends = v; this.changed(); });
+    this.chFlip = chip("깊이 뒤집기", "컵이 솟아 보이면 켭니다 (어느 사진이 왼쪽에서 찍혔는지는 알 수 없습니다)", false,
+                       v => { this.st.flip = v; this.call("shape", {refit: this.st.source === "stereo"}); });
+    this.lblState = el("div", {class: "gl-state", title: "초록 선(디스크) · 노란 선(컵)이 선 자리 — 자동: 사진에서 찾음 · 직접: 손으로 옮김 · 못 찾음: 뚜렷하지 않음"});
+    this.status = note("", "gl-orange");
+    show(this.status, false);
+    side.append(card("모양 · 자동 맞춤", pairRow(bAuto, bCup), this.cSources, this.cMethods, this.cStereo, this.values, sLevel,
+                     chips(3, chContour, chBends, this.chFlip), this.lblState, this.status));
+
+    // 림
+    this.rim = el("div", {class: "gl-rim", title: "림 두께는 디스크 수직 지름(DD)에 대한 비율, 림/디스크는 그 방향 디스크 지름에 대한 비율.\n" +
+                                                   "DDLS: 1~10단계, 클수록 손상"});
+    side.append(card("림 (ISNT · DDLS)", this.rim));
+    this.setMode("2d");
+  }
+
+  // -- asking the server ---------------------------------------------------------------------------------
+  body(extra = {}) {
+    return {ids: this.ids, field: this.st.field, source: this.st.source, method: this.st.method, stereo_method: this.st.stereo_method,
+            flip: this.st.flip, level: this.st.level, eye: this.st.eye, disc: this.disc, cup: this.cup, state: this.state, ...extra};
+  }
+  // an op of the tab, in turn after the ones before it (each on the state as it is then)
+  call(op, extra = {}, image = null) {
+    const run = async () => {
+      this.rseq++;
+      this.busy(true);
+      try {
+        const more = typeof extra === "function" ? extra() : extra;
+        const [res, bmp] = await Promise.all([toolPost("glaucoma", "disc", this.body({op, ...more})), image]);
+        if (bmp) { this.bmp = bmp; await this.pane.setImage(bmp, {keepView: false}); }
+        this.apply(res, op !== "report");
+      } catch (e) { this.host.error(e); }
+      finally { this.busy(false); }
+    };
+    this.queue = this.queue.then(run);
+    return this.queue;
+  }
+  idle() { return this.queue; }
+  busy(on) {
+    this.nbusy = (this.nbusy || 0) + (on ? 1 : -1);
+    this.pane.el.classList.toggle("gl-working", this.nbusy > 0);
+  }
+  // while a point is dragged: the numbers of the outlines as they are now (the newest only)
+  light() {
+    if (this.lightBusy) { this.lightAgain = true; return; }
+    this.lightBusy = true;
+    const mark = this.rseq;
+    toolPost("glaucoma", "disc", this.body({op: "report", light: true}))
+      .then(res => { if (mark === this.rseq && res.report) this.report(res.report, true); })
+      .catch(() => {})
+      .finally(() => { this.lightBusy = false; if (this.lightAgain) { this.lightAgain = false; this.light(); } });
+  }
+  levelLater() {
+    clearTimeout(this.levelTimer);
+    this.levelTimer = setTimeout(() => this.call("cup"), 120);
+  }
+  async start() {
+    const image = loadBitmap(toolUrl("glaucoma", "disc_image", {ids: [this.ids[0]], field: this.st.field}));
+    await this.call("start", {}, image);
+  }
+  apply(res, outlines) {
+    this.res = res;
+    this.side = res.side; this.shownField = res.field;
+    this.st.source = res.source;
+    if (outlines) { this.disc = res.disc; this.cup = res.cup; this.state = res.state; }
+    this.full = res;
+    this.cFields.set(this.st.field);
+    if (this.cSources) {
+      this.cSources.set(res.source);
+      this.cSources.enable("stereo", res.stereo_ok, res.follow_up ? "두 사진의 날짜가 달라 스테레오가 되지 않습니다 — 경과 비교 탭에서 보세요" : undefined);
+    }
+    const stereo = res.source === "stereo";
+    show(this.cMethods, !stereo);
+    if (this.cStereo) show(this.cStereo, stereo);
+    show(this.chFlip, stereo);
+    this.chCompare.title = stereo ? "둘 나란히 — 시차 · 시차 + 혈관 꺾임을 같은 각도로" : "셋 나란히 — 밝기 · 혈관 꺾임 · 하이브리드를 같은 각도로";
+    const shape = res.shape || {text: "", warn: false};
+    this.status.textContent = shape.text;
+    show(this.status, shape.warn);
+    for (const c of [this.cMethods, this.cStereo]) if (c) c.title = shape.text;
+    if (res.report) this.report(res.report, false);
+    this.changed();
+  }
+  report(r, light) {
+    this.lblV.textContent = r.v;
+    this.lblBand.replaceChildren(el("span", {class: "gl-" + r.band[1] + " gl-b", text: r.band[0]}));
+    const tbl = el("table", {class: "gl-tbl"},
+      ...r.ratio.map(([a, b, c, d]) => el("tr", {}, el("td", {text: a}), el("td", {class: "gl-num gl-b", text: b}),
+                                           el("td", {class: "gl-gap", text: c}), el("td", {class: "gl-num gl-b", text: d}))));
+    if (!light) this.both = r.both;
+    this.ratio.replaceChildren(tbl, r.mm ? el("div", {class: "gl-dim", text: r.mm}) : null,
+      ...(this.both || []).map(line => el("div", {}, ...runs(line))));
+    const rim = r.rim;
+    this.rim.replaceChildren(
+      rim.rows.length ? el("table", {class: "gl-tbl"}, ...rim.rows.map(([a, b, c, d]) => el("tr", {},
+        el("td", {text: a}), el("td", {class: "gl-num", text: b}), el("td", {class: "gl-gap"}), el("td", {text: c}), el("td", {class: "gl-num", text: d})))) : null,
+      el("div", {}, ...runs(rim.verdict)), ...rim.tail.map(line => el("div", {}, ...runs(line))));
+    if (!light) { this.values0 = r.values; this.spread = r.spread; this.valuesTip = r.values_tip; this.byMethod = r.by_method; this.lines = r.lines; }
+    this.lblState.replaceChildren(el("div", {}, ...runs(r.state)), this.spread ? el("div", {class: "gl-orange", text: this.spread}) : null);
+    this.values.replaceChildren(...(this.values0 || []).map(([t, on]) => el("span", {class: on ? "on" : "", text: t})));
+    this.values.title = this.valuesTip || "";
+  }
+
+  // -- the choices ----------------------------------------------------------------------------------------
+  setMode(mode) {
+    this.mode = mode === "3d" ? "3d" : "2d";
+    this.cViews.set(this.mode);
+    const three = this.mode === "3d";
+    show(this.card3d, three); show(this.cardNerve, three);
+    show(this.pane.el, !three); show(this.view3d, three);
+    this.drag = null;
+    if (three) { this.ensureSurface(); this.fitStage(); }
+    this.restart();
+  }
+  setEye(eye) { this.st.eye = eye; this.cEyes.set(eye); this.call("report"); }
+  setField(field) {
+    if (field === this.st.field) return;
+    this.st.field = field;
+    this.call("field", () => ({old_field: this.shownField, old_side: this.side}),
+              loadBitmap(toolUrl("glaucoma", "disc_image", {ids: [this.ids[0]], field})));
+  }
+  setSource(source) {
+    if (source === "stereo" && !(this.res && this.res.stereo_ok)) {
+      this.cSources?.set(this.st.source);
+      this.status.textContent = !this.info.pair ? NEED_SAME_EYE : "두 사진의 날짜가 달라 스테레오가 되지 않습니다 — 경과 비교 탭에서 보세요.";
+      show(this.status, true);
+      return;
+    }
+    this.st.source = source === "stereo" ? "stereo" : "a";
+    this.call("shape", {refit: true});
+  }
+  family() { return this.st.source === "stereo" ? S3_STEREO_METHODS : S3_METHODS; }
+  currentMethod() { return this.st.source === "stereo" ? this.st.stereo_method : this.st.method; }
+  changed() {
+    if (this.mode === "3d") this.draw3d(); else this.pane.paint();
+  }
+
+  // -- 2D: the outlines on the photo ------------------------------------------------------------------------
+  hit(x, y, u) {
+    let best = DT_GRAB * u, hit = null;
+    for (const key of ["cup", "disc"]) {                       // (the disc's are drawn on top)
+      const pts = this[key];
+      let bi = 0, bd = Infinity;
+      pts.forEach((q, i) => { const d = Math.hypot(q[0] - x, q[1] - y); if (d < bd) { bd = d; bi = i; } });
+      if (bd <= best) { best = bd; hit = [key, bi]; }
+    }
+    const [dx, dy] = centre(this.disc), [cx, cy] = centre(this.cup);
+    const dd = Math.hypot(dx - x, dy - y), dc = Math.hypot(cx - x, cy - y);
+    const mid = dc <= DT_CUP_DOT * u ? ["cup", dc] : dd <= DT_GRAB * u && dd <= dc ? ["disc", dd]
+      : dc <= DT_GRAB * u ? ["cup", dc] : dd <= DT_GRAB * u ? ["disc", dd] : null;
+    if (mid && (!hit || mid[1] < best)) hit = [mid[0], "c"];
+    if (!hit) {
+      let near = DT_LINE * u;
+      for (const key of ["cup", "disc"]) {
+        const d = Math.min(...curve(this[key]).map(q => Math.hypot(q[0] - x, q[1] - y)));
+        if (d <= near) { near = d; hit = [key, "c"]; }
+      }
+    }
+    return hit;
+  }
+  grab(e) { return 1 / this.pane.s * (e && e.pointerType === "touch" ? 2 : e && e.pointerType === "pen" ? 1.4 : 1); }
+  drag2d(kind, p, e) {
+    if (kind === "start") {
+      if (this.mode !== "2d" || !this.disc) return false;
+      const hit = this.hit(p[0], p[1], this.grab(e));
+      if (!hit) return false;
+      const pts = this[hit[0]];
+      this.drag = {key: hit[0], what: hit[1], at: p, pts: pts.map(q => q.slice()), mid: centre(pts)};
+      this.pane.canvas.style.cursor = "crosshair";
+      this.pane.paint();
+      return true;
+    }
+    if (kind === "move" && this.drag) {
+      const g = this.drag, side = this.side, dx = p[0] - g.at[0], dy = p[1] - g.at[1];
+      let pts = g.pts.map(q => q.slice());
+      if (g.what === "c") {                                     // the whole outline (its middle stays inside)
+        const [mx, my] = g.mid, ox = clamp(dx, -mx, side - 1 - mx), oy = clamp(dy, -my, side - 1 - my);
+        pts = pts.map(q => [q[0] + ox, q[1] + oy]);
+      } else {
+        const q = g.pts[g.what], to = [clamp(q[0] + dx, 0, side - 1), clamp(q[1] + dy, 0, side - 1)];
+        pts[g.what] = inTurn(pts, g.what, to, g.mid);
+      }
+      this[g.key] = pts;
+      this.state = {...this.state, [g.key]: "hand"};
+      this.pane.paint();
+      this.light();
+      return true;
+    }
+    if (kind === "end" || kind === "cancel") {
+      const had = !!this.drag;
+      this.drag = null;
+      this.pane.canvas.style.cursor = "";
+      if (had) this.call("report");
+    }
+    return true;
+  }
+  hover(p, e) {
+    if (this.mode !== "2d" || !this.disc || this.drag) return;
+    this.pane.canvas.style.cursor = this.hit(p[0], p[1], this.grab(e)) ? "pointer" : "";
+  }
+  overlay(g, T) { this.drawOutlines(g, T, 1, true); }
+  // DiscTab._overlay: the lines of equal depth, the bends, the two outlines, their points and middles, S · N · I · T
+  drawOutlines(g, T, k, letters) {
+    if (!this.disc || !this.full) return;
+    const path = pts => { g.beginPath(); pts.forEach((q, i) => { const [X, Y] = T(q[0], q[1]); if (i) g.lineTo(X, Y); else g.moveTo(X, Y); }); g.closePath(); };
+    const ring = (x, y, r) => { const [X, Y] = T(x, y); g.beginPath(); g.arc(X, Y, r, 0, TAU); };
+    g.save();
+    g.lineJoin = "round";
+    if (this.on.contour) {
+      const level = this.st.level / 100;
+      for (const [lv, pts] of this.full.contours || []) {
+        const chosen = Math.abs(lv - level) < 1e-6, w = (chosen ? 1.8 : 1) * k;
+        g.strokeStyle = `rgba(100,210,255,${(chosen ? 240 : 120) / 255})`;
+        g.lineWidth = w;
+        g.setLineDash(chosen ? [4 * w, 2 * w] : []);
+        path(pts); g.stroke();
+      }
+      g.setLineDash([]);
+    }
+    if (this.on.bends) {
+      const b = this.full.bends || {xy: [], main: []};
+      b.xy.forEach(([x, y], i) => {
+        for (const [col, w] of [["rgb(20,20,20)", 3.4], [b.main[i] ? BEND_USED : BEND_INNER, 1.7]]) {
+          g.strokeStyle = col; g.lineWidth = w * k; ring(x, y, 6.5 * k); g.stroke();
+        }
+      });
+    }
+    for (const [key, col] of [["cup", YELLOW], ["disc", GREEN]]) {
+      const c = curve(this[key]);
+      g.strokeStyle = "rgba(0,0,0,0.51)"; g.lineWidth = 4.2 * k; path(c); g.stroke();
+      g.strokeStyle = col; g.lineWidth = 2.2 * k; path(c); g.stroke();
+    }
+    const held = this.drag || {};
+    for (const [key, col] of [["cup", YELLOW], ["disc", GREEN]]) {
+      this[key].forEach(([x, y], i) => {
+        if (held.key === key && held.what === i) {               // the one held: a ring, the photo seen in it
+          for (const [c, w] of [["#111111", 3.6], [col, 1.8]]) { g.strokeStyle = c; g.lineWidth = w * k; ring(x, y, 6.5 * k); g.stroke(); }
+          return;
+        }
+        g.fillStyle = col; g.strokeStyle = "#111111"; g.lineWidth = 1.5 * k;
+        ring(x, y, 5.5 * k); g.fill(); g.stroke();
+      });
+    }
+    const mid = centre(this.disc);
+    for (const [c, w] of [["#111111", 4.4], [GREEN, 2.4]]) { g.strokeStyle = c; g.lineWidth = w * k; ring(mid[0], mid[1], 9.5 * k); g.stroke(); }
+    const cm = centre(this.cup);
+    g.fillStyle = YELLOW; g.strokeStyle = "#111111"; g.lineWidth = 1.5 * k;
+    ring(cm[0], cm[1], 4.5 * k); g.fill(); g.stroke();
+    if (letters) {
+      const names = this.st.eye ? ringNames(this.st.eye) : ["S", "", "?", "", "I", "", "?", ""];
+      g.font = `bold ${Math.max(8, Math.round(15 * k))}px system-ui, sans-serif`;
+      g.textAlign = "center"; g.textBaseline = "middle";
+      const [MX, MY] = T(mid[0], mid[1]);
+      for (const i of [0, 2, 4, 6]) {
+        const [X0, Y0] = T(this.disc[i][0], this.disc[i][1]), d = Math.hypot(X0 - MX, Y0 - MY) || 1;
+        const X = X0 + (X0 - MX) / d * 17 * k, Y = Y0 + (Y0 - MY) / d * 17 * k;
+        g.fillStyle = "rgba(0,0,0,0.78)"; g.fillText(names[i], X + 1.2 * k, Y + 1.2 * k);
+        g.fillStyle = "#ffffff"; g.fillText(names[i], X, Y);
+      }
+    }
+    g.restore();
+  }
+  render2d() {
+    if (!this.bmp || !this.disc) return null;
+    const c = canvasWith(this.bmp);
+    this.drawOutlines(c.getContext("2d"), (x, y) => [x, y], this.side / 600, true);
+    return c;
+  }
+
+  // -- 3D: the surface turned -------------------------------------------------------------------------------
+  flickering() { return this.info.pair && this.on.flick && !!(this.res && this.res.same_eye); }
+  pulsing() { return this.on.nerve && this.on.pulse; }
+  comparing() { return this.mode === "3d" && this.on.compare; }
+  nerveShown() { return this.on.nerve && !this.comparing(); }
+  shownPhoto() { return this.flickering() ? this.phase : 0; }
+  angles() {
+    if (!this.on.auto) return [this.yaw, this.pitch];
+    const a = TAU * (now() - this.t0) / ROCK_S;
+    return [ROCK_YAW * Math.sin(a), this.pitch * 0.5 + ROCK_PITCH * Math.cos(a)];
+  }
+  setView(yaw, pitch) {
+    this.on.auto = false; this.chAuto.set(false);
+    this.yaw = clamp(yaw, -LIMIT, LIMIT); this.pitch = clamp(pitch, -LIMIT, LIMIT);
+    this.restart();
+  }
+  depthPx() { const f = {near: 2.5, normal: 3.5, wide: 5}[this.st.field]; return this.depth / 100 * this.info.depth_dd * this.TEX / f; }
+  visible() { return !this.closed && this.view3d.isConnected && !this.view3d.closest("[hidden]") && document.visibilityState === "visible"; }
+  restart() {
+    show(this.sSpeed, this.flickering());
+    show(this.nerveRows, this.on.nerve);
+    this.draw3d();
+    if (this.mode === "3d" && (this.on.auto || this.flickering() || this.pulsing())) this.loop();
+  }
+  loop() {
+    if (this.raf) return;
+    const step = () => {
+      this.raf = 0;
+      if (this.mode !== "3d" || !this.visible() || !(this.on.auto || this.flickering() || this.pulsing())) return;
+      this.draw3d();
+      this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+  onShow(on) { if (on) { this.fitStage(); this.restart(); } }
+  hKey(of) {
+    const src = this.st.source;
+    return [this.st.field, src, of || this.currentMethod(), src === "stereo" && this.st.flip ? 1 : 0].join("|");
+  }
+  tKey(i) { return `${this.st.field}|${i}`; }
+  nKey(i) {
+    return JSON.stringify([i, this.st.field, this.st.source, this.currentMethod(), this.st.flip, this.disc, this.cup, this.strands,
+                           this.depth, this.on.read, this.on.rnfl]);
+  }
+  ensureSurface() {
+    if (!this.surface) {
+      this.surface = new Surface(this.canvas3d);
+      if (!this.surface.gl) { show(this.canvas3d, false); show(this.flat3d, true); }
+    }
+  }
+  // what the view needs now, fetched: the heights (each way's when 나란히), the photos round the disc, the nerve
+  async need() {
+    const tasks = [];
+    const get = (map, key, make) => {
+      if (map.has(key) || this.loading.has(key)) return;
+      this.loading.add(key);
+      tasks.push(make().then(v => map.set(key, v), e => { map.set(key, null); this.host.error(e); }).finally(() => this.loading.delete(key)));
+    };
+    for (const of of this.comparing() ? this.family().map(f => f[0]) : [null]) {
+      get(this.H, this.hKey(of), async () => {
+        const r = await toolGet("glaucoma", "disc_heights", {ids: this.ids, field: this.st.field, source: this.st.source, method: this.st.method,
+          stereo_method: this.st.stereo_method, flip: this.st.flip ? 1 : 0, of: of || ""}, {raw: true});
+        const H = new Float32Array(await r.arrayBuffer());
+        return {H, m: +r.headers.get("X-Size") || Math.round(Math.sqrt(H.length))};
+      });
+    }
+    for (let i = 0; i < (this.flickering() ? 2 : 1); i++) {
+      get(this.T, this.tKey(i), () => loadBitmap(toolUrl("glaucoma", "disc_tex", {ids: this.ids, field: this.st.field, i})));
+      if (this.nerveShown() && this.disc) {
+        const key = this.nKey(i);
+        get(this.nerve, key, async () => {
+          const r = await toolPost("glaucoma", "disc_nerve", this.body({i, strands: this.strands, depth: this.depth, read: this.on.read, rnfl: this.on.rnfl}));
+          r.img = await bitmapOf(r.tex);
+          return r;
+        });
+      }
+    }
+    if (tasks.length) await Promise.all(tasks);
+    return tasks.length;
+  }
+  // the photo laid on the surface: the nerve's strands, their signals, the lines fitted (or `method`'s own
+  // line of equal depth) and the bends (DiscTab._texture3d)
+  texture(i, method, t) {
+    const n = this.TEX, nerve = this.nerveShown() ? this.nerve.get(this.nKey(i)) : null;
+    const base = nerve ? nerve.img : this.T.get(this.tKey(i));
+    if (!base) return null;
+    const c = this.texCanvas || (this.texCanvas = el("canvas", {width: n, height: n}));
+    const g = c.getContext("2d");
+    g.clearRect(0, 0, n, n);
+    g.drawImage(base, 0, 0, n, n);
+    if (nerve && this.on.pulse && this.on.rnfl) {
+      g.fillStyle = "rgb(255,250,215)";
+      for (const [x, y] of pulses(nerve.paths, t)[0]) { g.beginPath(); g.arc(x + 0.5, y + 0.5, 2.5, 0, TAU); g.fill(); }
+    }
+    const k = n / this.side, sh = (n - 1) / 2 - this.side / 2 * k, T = (x, y) => [x * k + sh + 0.5, y * k + sh + 0.5];
+    const line = (pts, col) => {
+      for (const [c2, w] of [["rgb(20,20,20)", 4], [col, 2]]) {
+        g.beginPath(); pts.forEach((q, j) => { const [X, Y] = T(q[0], q[1]); if (j) g.lineTo(X, Y); else g.moveTo(X, Y); });
+        g.closePath(); g.strokeStyle = c2; g.lineWidth = w; g.stroke();
+      }
+    };
+    if (this.on.lines && this.disc) {
+      line(curve(this.disc), GREEN);
+      const cup = method ? (this.lines || {})[method] : curve(this.cup);
+      if (cup) line(cup, YELLOW);
+    }
+    if (this.on.bends && !this.flickering() && this.full) {
+      const b = method ? (this.full.family_bends || {})[method] : this.full.bends;
+      (b ? b.xy : []).forEach(([x, y], j) => {
+        const [X, Y] = T(x, y);
+        for (const [col, w] of [["rgb(20,20,20)", 3], [b.main[j] ? BEND_USED : BEND_INNER, 2]]) {
+          g.beginPath(); g.arc(X, Y, 7, 0, TAU); g.strokeStyle = col; g.lineWidth = w; g.stroke();
+        }
+      });
+    }
+    return c;
+  }
+  outSize() {
+    const k = this.comparing() ? this.family().length : 1;
+    return k > 1 ? [k * S3_COMPARE_PX + (k - 1) * S3_GAP, S3_COMPARE_PX] : [this.TEX, this.TEX];
+  }
+  // the stage: the picture's own proportions, as large as the view allows
+  fitStage(draw = true) {
+    const W = this.view3d.clientWidth, H = this.view3d.clientHeight;
+    if (!W || !H) return;
+    const [ow, oh] = this.outSize(), s = Math.min(W / ow, H / oh);
+    this.stage.style.width = `${Math.floor(ow * s)}px`; this.stage.style.height = `${Math.floor(oh * s)}px`;
+    this.cssScale = s; this.staged = `${ow}x${oh}`;
+    if (draw) this.draw3d();
+  }
+  draw3d() {
+    if (this.mode !== "3d" || !this.res || !this.disc) return;
+    if (this.flickering()) this.phase = Math.floor((now() - this.t0) * this.speed * 2) & 1;
+    if (this.staged !== this.outSize().join("x")) this.fitStage(false);
+    this.ensureSurface();
+    if (!this.surface.gl) { this.serverFrame(); return; }
+    const views = this.comparing() ? this.family().map(f => f[0]) : [null];
+    const i = this.shownPhoto();
+    const data = views.map(of => this.H.get(this.hKey(of)));
+    const tex0 = this.T.get(this.tKey(i)), nerve = this.nerveShown() && this.disc ? this.nerve.get(this.nKey(i)) : null;
+    if (data.some(d => d === undefined) || tex0 === undefined || nerve === undefined) {
+      if (!this.waiting) {                                       // (the last picture stays until they come)
+        this.waiting = true;
+        show(this.wait3d, !this.drawn);
+        this.need().finally(() => { this.waiting = false; show(this.wait3d, false); this.draw3d(); });
+      }
+      return;
+    }
+    if (data.some(d => !d) || !tex0) return;                     // (what could not be had: said already)
+    this.drawn = true;
+    const [ow, oh] = this.outSize(), dpr = window.devicePixelRatio || 1;
+    const q = clamp(Math.round((this.cssScale || 1) * dpr * 4) / 4, 1, 2);
+    const W = Math.round(ow * q), Hh = Math.round(oh * q);
+    const [yaw, pitch] = this.angles(), t = now() - this.t0;
+    const S = this.surface, nerveOn = !!nerve, alpha = nerveOn && this.on.xray ? 0.62 : 1;
+    S.begin(W, Hh, nerveOn ? [0, 0, 0, 0] : [0, 0, 0, 1]);
+    views.forEach((of, v) => {
+      const size = views.length > 1 ? Math.round(S3_COMPARE_PX * q) : W, x = views.length > 1 ? Math.round(v * (S3_COMPARE_PX + S3_GAP) * q) : 0;
+      const d = data[v], mesh = S.mesh(this.hKey(of), d.H, d.m, this.TEX);
+      const texKey = [this.tKey(i), of, this.on.lines, this.on.bends, this.flickering(), JSON.stringify([this.disc, this.cup]), this.rseq,
+                      nerveOn ? this.nKey(i) : "", nerveOn && this.pulsing() && this.on.rnfl ? t : ""].join("|");
+      const tex = S.texture(v, texKey, () => this.texture(i, of, t));
+      const o = {depth: this.depthPx(), n: this.TEX, P: this.info.view_dist, light: this.on.light ? 1 : 0, contours: this.on.contour, alpha};
+      if (this.on.ana) {                                           // the two eyes, 2 × 3° apart: red · cyan
+        S.draw(x, 0, size, mesh, tex, {...o, R: rotation(yaw - 3, pitch), gray: true, mask: [true, false, false, true]});
+        S.clearDepth();
+        S.draw(x, 0, size, mesh, tex, {...o, R: rotation(yaw + 3, pitch), gray: true, mask: [false, true, true, true]});
+      } else {
+        S.draw(x, 0, size, mesh, tex, {...o, R: rotation(yaw, pitch)});
+      }
+    });
+    this.drawBehind(nerveOn ? nerve : null, yaw, pitch, t, W, Hh);
+    this.drawLabels(this.front3d, W, Hh, q);
+    this.nerveText(nerve);
+  }
+  // what is drawn under the sheet: the strands out behind the disc, the lamina's ring, the signals
+  drawBehind(nerve, yaw, pitch, t, W, H) {
+    const c = this.back3d;
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const g = c.getContext("2d");
+    g.globalCompositeOperation = "source-over";
+    g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
+    if (!nerve) return;
+    const lw = Math.max(1, Math.round(W / 520));
+    const eyes = this.on.ana ? [[yaw - 3, [1, 0, 0]], [yaw + 3, [0, 1, 1]]] : [[yaw, null]];
+    if (this.on.ana) g.globalCompositeOperation = "lighter";
+    const deep = this.on.pulse ? pulses(nerve.paths, t, this.on.rnfl)[1] : [];
+    for (const [y0, tint] of eyes) {
+      const at = behindScreen(rotation(y0, pitch), this.TEX, W, this.info.view_dist);
+      const col = c3 => {
+        if (!tint) return `rgb(${c3.map(Math.round).join(",")})`;
+        const v = Math.round(0.299 * c3[0] + 0.587 * c3[1] + 0.114 * c3[2]);
+        return `rgb(${tint.map(x => x * v).join(",")})`;
+      };
+      g.lineWidth = lw + 1; g.strokeStyle = col([150, 156, 166]);
+      g.beginPath(); nerve.ring.forEach((p, j) => { const [X, Y] = at(p); if (j) g.lineTo(X, Y); else g.moveTo(X, Y); }); g.closePath(); g.stroke();
+      const lines = nerve.paths.map(p => { const q = p.behind.map(at); return [q.reduce((s, v) => s + v[2], 0) / (q.length || 1), q]; });
+      lines.sort((a, b) => a[0] - b[0]);
+      g.lineWidth = lw; g.lineCap = "round";
+      for (const [, q] of lines) {
+        const k = q.length;
+        for (let lo = 0; lo < k - 1; lo += 4) {
+          g.strokeStyle = col(fade((lo + 2) / (k - 1)));
+          g.beginPath();
+          for (let j = lo; j < Math.min(k, lo + 5); j++) { if (j === lo) g.moveTo(q[j][0], q[j][1]); else g.lineTo(q[j][0], q[j][1]); }
+          g.stroke();
+        }
+      }
+      g.fillStyle = col([255, 250, 215]);
+      for (const d of deep) { const [X, Y] = at(d); g.beginPath(); g.arc(X, Y, lw + 1, 0, TAU); g.fill(); }
+    }
+    g.globalCompositeOperation = "source-over";
+  }
+  // 나란히: each view's name and vertical C/D over it (the one chosen in orange) — DiscTab._labels
+  drawLabels(c, W, H, q) {
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const g = c.getContext("2d");
+    g.clearRect(0, 0, W, H);
+    if (this.comparing()) this.labels(g, q);
+  }
+  labels(g, q) {
+    const vals = this.values0 || [];
+    g.font = `bold ${17 * q}px system-ui, sans-serif`;
+    g.textAlign = "left"; g.textBaseline = "middle";
+    this.family().forEach(([key, name], i) => {
+      const v = vals[i] ? vals[i][0] : "–", text = `${name}   C/D ${v}`;
+      const x = (i * (S3_COMPARE_PX + S3_GAP) + 12) * q, y = (8 + 14) * q;
+      g.fillStyle = "rgba(0,0,0,0.78)"; g.fillText(text, x + 1.5 * q, y + 1.5 * q);
+      g.fillStyle = key === this.currentMethod() ? ORANGE : "#ffffff"; g.fillText(text, x, y);
+    });
+  }
+  nerveText(nerve) {
+    if (!nerve) { this.lblNerve.replaceChildren(); return; }
+    const parts = ["가닥 ", el("b", {text: String(nerve.count)})];
+    if (this.on.read && this.on.rnfl) parts.push("  ·  사진에서 읽은 결 ", el("b", {class: "gl-green", text: `${fix(nerve.share * 100, 0)}%`}));
+    this.lblNerve.replaceChildren(...parts);
+  }
+  bindTurn() {
+    const c = this.stage;
+    c.addEventListener("pointerdown", e => {
+      if (this.mode !== "3d" || e.button !== 0) return;
+      c.setPointerCapture(e.pointerId);
+      const [yaw, pitch] = this.angles();
+      this.on.auto = false; this.chAuto.set(false);
+      this.yaw = yaw; this.pitch = pitch;
+      this.turn = {x: e.clientX, y: e.clientY, yaw, pitch, k: this.outSize()[0] / (this.stage.clientWidth || 1)};
+      this.draw3d();
+    });
+    c.addEventListener("pointermove", e => {
+      const g = this.turn;
+      if (!g) return;
+      this.yaw = clamp(g.yaw + (e.clientX - g.x) * g.k * 0.3, -LIMIT, LIMIT);
+      this.pitch = clamp(g.pitch - (e.clientY - g.y) * g.k * 0.3, -LIMIT, LIMIT);
+      this.draw3d();
+    });
+    const up = () => { this.turn = null; };
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+  }
+  // DiscTab.compose: what the server draws now (saved · copied · printed — and shown where there is no WebGL)
+  renderParams() {
+    const [yaw, pitch] = this.angles(), t = now() - this.t0;
+    return this.body({yaw, pitch, depth: this.depth, light: this.on.light, contours: this.on.contour, lines: this.on.lines,
+      bends: this.on.bends, anaglyph: this.on.ana, compare: this.comparing(), phase: this.flickering() ? this.phase : null,
+      nerve: this.nerveShown() ? {strands: this.strands, read: this.on.read, rnfl: this.on.rnfl, xray: this.on.xray, pulse: this.on.pulse, t} : null});
+  }
+  serverFrame() {
+    if (this.framing) { this.frameAgain = true; return; }
+    this.framing = true;
+    toolPost("glaucoma", "disc_render", this.renderParams(), {raw: true}).then(blobBitmap).then(bmp => {
+      const c = this.flat3d;
+      c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext("2d");
+      g.drawImage(bmp, 0, 0);
+      this.labelsOn(g, 1);
+      show(this.wait3d, false);
+    }).catch(e => this.host.error(e)).finally(() => {
+      this.framing = false;
+      if (this.frameAgain) { this.frameAgain = false; this.serverFrame(); }
+    });
+  }
+  labelsOn(g, q) { if (this.comparing()) this.labels(g, q); }
+  async render3d() {
+    const r = await toolPost("glaucoma", "disc_render", {...this.renderParams(), png: true}, {raw: true});
+    const bmp = await blobBitmap(r), c = canvasWith(bmp);
+    this.labelsOn(c.getContext("2d"), 1);
+    return c;
+  }
+  imageIds() {
+    const same = this.res && this.res.same_eye;
+    if (same && (this.st.source === "stereo" || (this.mode === "3d" && this.flickering()))) return this.ids.slice(0, 2);
+    return [this.ids[0]];
+  }
+  noteText() {
+    const n = (this.res && this.res.notes) || {};
+    if (this.mode !== "3d") return n["2d"] || "녹내장 분석 — C/D";
+    if (this.comparing()) return n["3d_compare"];
+    return this.on.nerve ? n["3d_nerve"] : n["3d"];
+  }
+  // the picture of the tab now — what the viewer saves (DiscTab.render)
+  async picture() {
+    await this.ready;
+    await this.idle();
+    if (!this.disc) return null;
+    const canvas = this.mode === "3d" ? await this.render3d() : this.render2d();
+    if (!canvas) return null;
+    return {canvas, note: this.noteText(), ids: this.imageIds(), eye: this.st.eye || null};
+  }
+  // this eye's lines as they are now — for OD · OS 비교 (FellowTab's `mine`)
+  mine() {
+    const m = {id: this.photo.id, field: this.st.field, eye: this.st.eye || null, method: this.st.method,
+               level: this.st.level / 100, contours: this.on.contour, bends: this.on.bends};
+    if (this.disc && this.cup) { m.disc = this.disc.map(p => [p[0], p[1]]); m.cup = this.cup.map(p => [p[0], p[1]]); }
+    return m;
+  }
+  dispose() { this.closed = true; cancelAnimationFrame(this.raf); this.surface?.dispose(); }
+}
+
+// =====================================================================================================
+// 그린 필터
+// =====================================================================================================
+class WideTab {
+  constructor(box, host, info) {
+    this.host = host; this.info = info;
+    const ph = this.photo = info.photos[0];
+    this.W = ph.wide.w; this.H = ph.wide.h;
+    this.disc = ph.wide.disc; this.fovea = ph.wide.fovea;
+    this.marks = []; this.look = "green"; this.k = 1.5; this.on = {sec: false, vf: false}; this.geo = {ready: false};
+    this.seq = this.iseq = 0;
+    this.pane = new ImagePane({overlay: (g, T, pane) => this.drawOver(g, T, this.W / 900 * pane.s), onClick: p => this.click(p)});
+    this.hint = el("div", {class: "gl-hint"});
+    const side = el("div", {class: "tw-side gl-side"});
+    box.append(el("div", {class: "gl-split"}, el("div", {class: "gl-main"}, this.pane.el, this.hint), side));
+    this.cLooks = choice(WD_LOOKS, "green", v => this.setLook(v));
+    this.sK = slider({label: "RNFL 대비 강화", min: 0, max: 3, step: 0.1, value: 1.5, format: v => fix(v, 1), onInput: v => { this.k = v; this.later(); }});
+    this.sK.title = "녹색 성분의 국소 대비 — 올리면 신경섬유층의 결 · 결손이 더 뚜렷합니다 (0.9 = 사진 화면의 Red-free 단추)";
+    side.append(card("필터", this.cLooks, this.sK));
+    this.cTools = choice(WD_TOOLS, "disc", v => this.setTool(v));
+    this.kind = el("select", {title: "표시할 소견의 종류"}, ...WD_KINDS.map(k => el("option", {value: k, text: k})));
+    const bClear = button("지우기", () => { this.marks = []; this.changed(); }, {title: "표시한 소견을 모두 지웁니다"});
+    side.append(card("사진을 눌러서", this.cTools, pairRow(this.kind, bClear)));
+    const sec = chip("구역", "유두 둘레의 Garway-Heath 구역", false, v => { this.on.sec = v; this.pane.paint(); });
+    const vf = chip("24-2", "시야검사 24-2 격자 (윗시야 파랑 · 아랫시야 노랑)", false, v => { this.on.vf = v; this.pane.paint(); });
+    this.lblGeo = note("");
+    side.append(card("겹쳐 보기", chips(2, sec, vf), this.lblGeo));
+    this.list = el("div", {class: "gl-list"});
+    side.append(card("소견 목록", this.list));
+    this.setTool(!this.disc ? "disc" : !this.fovea ? "fovea" : "mark");
+    this.setLook("green");
+  }
+  url() { return toolUrl("glaucoma", "wide_image", {id: this.photo.id, look: this.look, k: this.look === "redfree" ? this.k : undefined}); }
+  setLook(look) {
+    this.look = WD_NAMES[look] ? look : "green";
+    this.cLooks.set(this.look);
+    show(this.sK, this.look === "redfree");
+    this.load();
+  }
+  later() { clearTimeout(this.timer); this.timer = setTimeout(() => this.load(), 150); }
+  async load() {
+    const n = ++this.seq;
+    try {
+      const bmp = await loadBitmap(this.url());
+      if (n !== this.seq) return;
+      this.bmp = bmp;
+      await this.pane.setImage(bmp, {keepView: true});
+      this.changed();
+    } catch (e) { this.host.error(e); }
+  }
+  setTool(tool) { this.tool = tool; this.cTools.set(tool); }
+  click([x, y]) {
+    if (!this.bmp || x < 0 || y < 0 || x > this.W || y > this.H) return;
+    if (this.tool === "disc") { this.disc = [x, y]; this.setTool(this.fovea ? "mark" : "fovea"); }
+    else if (this.tool === "fovea") { this.fovea = [x, y]; this.setTool(this.disc ? "mark" : "disc"); }
+    else if (this.disc && this.fovea) this.marks.push([x, y, this.kind.value]);
+    this.changed();
+  }
+  async changed() {
+    const ready = !!(this.disc && this.fovea);
+    this.hint.textContent = ready ? "" : !this.disc ? "시신경 유두를 누르세요" : "황반을 누르세요";
+    show(this.hint, !ready);
+    const n = ++this.iseq;
+    let geo = {ready: false};
+    if (ready) {
+      try { geo = await toolPost("glaucoma", "wide_info", {disc: this.disc, fovea: this.fovea, marks: this.marks}); }
+      catch (e) { this.host.error(e); return; }
+    }
+    if (n !== this.iseq) return;
+    this.geo = geo;
+    this.lblGeo.textContent = geo.ready ? geo.geo : "";
+    if (!geo.ready) this.list.replaceChildren(el("span", {class: "gl-faint", text: "유두 · 황반을 먼저 지정"}));
+    else if (!geo.findings.length) this.list.replaceChildren(el("span", {class: "gl-faint", text: "없음"}));
+    else this.list.replaceChildren(...geo.findings.map(f => el("div", {class: "gl-finding"}, el("b", {text: f.title}), el("div", {text: f.sector}), el("div", {text: f.field}))));
+    this.pane.paint();
+  }
+  // WideTab._overlay: sectors, the 24-2 points, the disc–fovea line, the two marks, the findings
+  drawOver(g, T, k) {
+    if (!this.bmp) return;
+    const ring = (x, y, r) => { const [X, Y] = T(x, y); g.beginPath(); g.arc(X, Y, r, 0, TAU); };
+    g.save();
+    if (this.disc && this.fovea && this.geo.ready) {
+      if (this.on.sec) {
+        for (const [, rgb, pts] of this.geo.sectors) {
+          g.beginPath(); pts.forEach((p, i) => { const [X, Y] = T(p[0], p[1]); if (i) g.lineTo(X, Y); else g.moveTo(X, Y); }); g.closePath();
+          g.fillStyle = `rgba(${rgb.join(",")},${150 / 255})`; g.fill();
+          g.strokeStyle = `rgba(0,0,0,${150 / 255})`; g.lineWidth = k * 900 / this.W; g.stroke();
+        }
+      }
+      if (this.on.vf) {
+        g.strokeStyle = `rgba(0,0,0,${190 / 255})`; g.lineWidth = k * 900 / this.W;
+        for (const [x, y, up] of this.geo.vf) { g.fillStyle = up ? "#58d6ff" : "#ffc14a"; ring(x, y, 3.2 * k); g.fill(); g.stroke(); }
+      }
+      g.strokeStyle = `rgba(255,255,255,${200 / 255})`; g.lineWidth = 1.2 * k; g.setLineDash([4 * 1.2 * k, 2 * 1.2 * k]);
+      const [a, b] = [T(...this.disc), T(...this.fovea)];
+      g.beginPath(); g.moveTo(...a); g.lineTo(...b); g.stroke(); g.setLineDash([]);
+    }
+    g.font = `bold ${Math.max(8, Math.round(12 * k))}px system-ui, sans-serif`;
+    g.textAlign = "left"; g.textBaseline = "alphabetic";
+    for (const [pt, col, text] of [[this.disc, GREEN, "유두"], [this.fovea, YELLOW, "황반"]]) {
+      if (!pt) continue;
+      g.fillStyle = col; g.strokeStyle = "#000"; g.lineWidth = 1.5 * k;
+      ring(pt[0], pt[1], 5 * k); g.fill(); g.stroke();
+      const [X, Y] = T(pt[0], pt[1]);
+      g.fillStyle = "#fff"; g.fillText(text, X + 8 * k, Y - 8 * k);
+    }
+    this.marks.forEach(([x, y], i) => {
+      g.strokeStyle = "#fff"; g.lineWidth = 2.5 * k; ring(x, y, 11 * k); g.stroke();
+      g.strokeStyle = RED; g.lineWidth = 1.5 * k; ring(x, y, 11 * k); g.stroke();
+      const [X, Y] = T(x, y);
+      g.fillStyle = "#fff"; g.fillText(String(i + 1), X + 14 * k, Y + 4 * k);
+    });
+    g.restore();
+  }
+  noteText() {
+    const n = this.geo.ready ? this.geo.findings.length : 0;
+    return "녹내장 분석 — 그린 필터" + (this.look === "green" ? "" : ` (${WD_NAMES[this.look]})`) + (n ? ` · 소견 ${n}곳` : "");
+  }
+  async picture() {
+    if (!this.bmp) return null;
+    const c = canvasWith(this.bmp, this.W, this.H);
+    this.drawOver(c.getContext("2d"), (x, y) => [x, y], this.W / 900);
+    const eye = this.geo.ready ? this.geo.eye : this.photo.eye;
+    return {canvas: c, note: this.noteText(), ids: [this.photo.id], eye: eye || null};
+  }
+  onShow() { this.pane.paint(); }
+  dispose() { clearTimeout(this.timer); }
+}
+
+// =====================================================================================================
+// 경과 비교
+// =====================================================================================================
+class ProgressTab {
+  constructor(box, host, ctx, info, versions) {
+    this.host = host; this.info = info; this.versions = versions;
+    this.mode = "flick"; this.speed = 2; this.mix = 50; this.region = "disc"; this.phase = 0;
+    this.pair = null; this.a = this.b = this.diff = null;
+    this.off = {angle: 0, scale: 1, dx: 0, dy: 0};
+    this.pane = new ImagePane({});
+    this.empty = el("div", {class: "empty-note gl-empty"});
+    const side = el("div", {class: "tw-side gl-side"});
+    box.append(el("div", {class: "gl-split"}, el("div", {class: "gl-main"}, this.pane.el, this.empty), side));
+    const first = info.photos[0], eye = first.eye;
+    const chosen = info.pair ? info.photos.map(p => p.id) : info.earlier ? [first.id, info.earlier] : [first.id];
+    this.picker = photoPicker(ctx, {chosen, max: 2, numbered: false,
+      filter: p => String(p.id) in info.eyes && (!eye || info.eyes[p.id] === eye), onChange: ids => this.choose(ids)});
+    this.picker.el.classList.add("gl-picker");
+    side.append(card("사진", note("같은 눈의 사진 두 장 — 이른 날짜가 기준, 늦은 날짜가 추적입니다", "gl-dim"), this.picker.el));
+    this.cModes = choice(PG_MODES, "flick", m => this.setMode(m));
+    this.sSpeed = slider({label: "깜빡임 속도", min: 1, max: 6, step: 1, value: 2, format: v => `${fix(v, 0)} Hz`, onInput: v => { this.speed = v; this.restart(); }});
+    this.sMix = slider({label: "기준 ↔ 추적", min: 0, max: 100, step: 1, value: 50, format: v => `${fix(v, 0)}%`, onInput: v => { this.mix = v; this.draw(); }});
+    this.lblDates = note("", "gl-dim");
+    this.lblDates.title = "기준(이른 날짜) → 추적";
+    side.append(card("비교 방식", this.cModes, this.sSpeed, this.sMix, this.lblDates));
+    this.cRegions = choice(REGIONS, "disc", r => this.setRegion(r));
+    const bAuto = button("자동 맞춤", () => this.align(), {primary: true, title: "혈관으로 두 사진 맞추기"});
+    const bZero = button("맞춤 해제", () => { this.off = {angle: 0, scale: 1, dx: 0, dy: 0}; this.setOffset(0, 0, "맞춤 해제"); }, {title: "맞춤 · 기준점 지우기"});
+    this.sDx = slider({label: "좌우", min: -PAIR_LIMIT, max: PAIR_LIMIT, step: 0.5, value: 0, format: pxText, onInput: v => this.setOffset(v, this.off.dy)});
+    this.sDy = slider({label: "상하", min: -PAIR_LIMIT, max: PAIR_LIMIT, step: 0.5, value: 0, format: pxText, onInput: v => this.setOffset(this.off.dx, v)});
+    this.status = note("", "gl-dim");
+    side.append(card("맞춤", this.cRegions, pairRow(bAuto, bZero), this.sDx, this.sDy, this.status));
+    this.setMode("flick");
+    this.choose(chosen);
+  }
+  params(extra = {}) { return {ids: this.pair ? this.pair.ids : this.ids, region: this.region, ...this.off, ...extra}; }
+  choose(ids) {
+    this.ids = ids.slice(0, 2);
+    this.pair = null; this.a = this.b = this.diff = null;
+    if (this.ids.length < 2) { this.say(NEED_PAIR); return; }
+    this.align();
+  }
+  say(text) {
+    this.empty.textContent = text;
+    show(this.empty, !!text);
+    if (text) { this.pane.setImage(null); this.lblDates.textContent = ""; this.status.textContent = ""; }
+  }
+  setRegion(region) { this.region = region; this.cRegions.set(region); this.align(); }
+  // 자동 맞춤: the turn, size and shift that lay the later photo on the earlier one (the server's _PairTab.auto_align)
+  async align() {
+    if (!this.ids || this.ids.length < 2) return;
+    const n = this.aseq = (this.aseq || 0) + 1;
+    let r;
+    try { r = await toolGet("glaucoma", "pair", {ids: this.ids, region: this.region}); }
+    catch (e) { if (n === this.aseq) this.say(e.message); return; }
+    if (n !== this.aseq) return;
+    this.say("");
+    this.pair = r;
+    Object.assign(this.versions, r.versions);
+    this.off = {angle: r.angle, scale: r.scale, dx: r.dx, dy: r.dy};
+    this.lblDates.textContent = r.dates;
+    this.a = await loadBitmap(toolUrl("glaucoma", "pair_image", this.params({what: "a"}))).catch(e => { this.host.error(e); return null; });
+    this.setOffset(r.dx, r.dy, r.status);
+  }
+  setOffset(dx, dy, status) {
+    this.off.dx = clamp(dx, -PAIR_LIMIT, PAIR_LIMIT); this.off.dy = clamp(dy, -PAIR_LIMIT, PAIR_LIMIT);
+    this.sDx.set(rint(this.off.dx / 0.5) * 0.5); this.sDy.set(rint(this.off.dy / 0.5) * 0.5);     // (the sliders' steps)
+    if (status !== undefined) this.status.textContent = status;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.loadB(), 90);
+  }
+  async loadB() {
+    if (!this.pair) return;
+    const n = this.bseq = (this.bseq || 0) + 1, p = this.params();
+    try {
+      const [b, diff] = await Promise.all([loadBitmap(toolUrl("glaucoma", "pair_image", {...p, what: "b"})),
+        this.mode === "diff" ? loadBitmap(toolUrl("glaucoma", "pair_image", {...p, what: "diff"})) : null]);
+      if (n !== this.bseq) return;
+      this.b = b; this.diff = diff; this.diffKey = diff ? JSON.stringify(p) : null;
+      this.draw();
+    } catch (e) { this.host.error(e); }
+  }
+  setMode(mode) {
+    this.mode = mode;
+    this.cModes.set(mode);
+    show(this.sSpeed, mode === "flick"); show(this.sMix, mode === "blend");
+    this.restart();
+    if (mode === "diff" && this.pair && this.diffKey !== JSON.stringify(this.params())) this.loadB();
+    else this.draw();
+  }
+  restart() {
+    clearInterval(this.flick);
+    if (this.mode === "flick") this.flick = setInterval(() => {
+      if (!this.pane.el.isConnected || this.pane.el.closest("[hidden]")) return;
+      this.phase ^= 1; this.draw();
+    }, Math.max(30, Math.round(500 / this.speed)));
+  }
+  // ProgressTab.compose: the earlier photo · the later one (깜빡임), the two mixed (겹치기), the change (변화 지도)
+  shown() {
+    if (!this.a || !this.b) return null;
+    if (this.mode === "flick") return this.phase ? this.b : this.a;
+    if (this.mode === "blend") {
+      const c = this.mixCanvas || (this.mixCanvas = el("canvas"));
+      c.width = this.a.width; c.height = this.a.height;
+      const g = c.getContext("2d");
+      g.globalAlpha = 1; g.drawImage(this.a, 0, 0);
+      g.globalAlpha = this.mix / 100; g.drawImage(this.b, 0, 0, c.width, c.height);
+      g.globalAlpha = 1;
+      return c;
+    }
+    return this.diff;
+  }
+  draw() {
+    const img = this.shown();
+    if (img) this.pane.setImage(img, {keepView: true});
+  }
+  async picture() {
+    if (!this.pair || !this.a || !this.b) return null;
+    let img = this.mode === "flick" ? (this.phase ? this.b : this.a) : null;
+    if (!img) img = await loadBitmap(toolUrl("glaucoma", "pair_image", this.params(this.mode === "blend" ? {what: "blend", mix: this.mix} : {what: "diff"})));
+    return {canvas: canvasWith(img), note: this.pair.note, ids: this.pair.ids, eye: this.pair.eye};
+  }
+  onShow() { this.draw(); }
+  dispose() { clearInterval(this.flick); clearTimeout(this.timer); }
+}
+
+// =====================================================================================================
+// 환자 설명
+// =====================================================================================================
+class ExplainTab {
+  constructor(box, host) {
+    this.host = host; this.stage = 0;
+    this.pane = new ImagePane({});
+    const side = el("div", {class: "tw-side gl-side"});
+    box.append(el("div", {class: "gl-split"}, el("div", {class: "gl-main"}, this.pane.el), side));
+    this.text = el("div", {});
+    this.cd = note("", "gl-dim");
+    this.model = note("", "gl-orange gl-b");
+    this.ready = toolGet("glaucoma", "explain").then(info => {
+      this.words = info;
+      this.cStages = choice(info.stages.map((s, i) => [String(i), s]), "0", v => this.set(+v));
+      side.append(card("진행 단계", this.cStages), card("설명", this.text, this.cd), card("", this.model));
+      this.model.textContent = info.model;
+      return this.set(0);
+    }).catch(e => this.host.error(e));
+  }
+  async set(stage) {
+    this.stage = stage;
+    this.cStages.set(String(stage));
+    this.text.textContent = this.words.text[stage];
+    this.cd.textContent = this.words.cd[stage];
+    this.bmp = await loadBitmap(toolUrl("glaucoma", "explain_image", {stage}));
+    if (this.stage === stage) await this.pane.setImage(this.bmp);
+  }
+  async picture() {
+    await this.ready;
+    if (!this.bmp) return null;
+    return {canvas: canvasWith(this.bmp), note: this.words.notes[this.stage], ids: [], eye: null, model: true};
+  }
+}
+
+// =====================================================================================================
+// the window
+// =====================================================================================================
+export async function analysis(ctx, opts = {}) {
+  loadCss("t_glaucoma.css");
+  const id = opts.id ?? ctx.current;
+  if (!id) { ctx.toast("사진을 고르세요."); return null; }
+  const picks = ctx.picks || [];
+  const pick = !opts.second && picks.length === 2 && picks.includes(id) ? picks.find(x => x !== id) : null;
+  const info = await toolGet("glaucoma", "open", {id, second: opts.second, pick});
+  const [stereoTab, timelineTab, fellowTab] = await Promise.all([tabOf("stereo", "tab_stereo"), tabOf("compare", "tab_timeline"), tabOf("compare", "tab_fellow")]);
+  const w = new ToolWindow({title: "녹내장 분석", wide: true, cls: "gl"});
+  w.setTitle("녹내장 분석", info.title);
+  const host = {say: t => w.say(t), error: e => w.error(e)};
+  const versions = {};
+  for (const p of info.photos) versions[p.id] = p.version;
+  const ids = info.photos.map(p => p.id);
+  const ctl = {};
+  const own = (key, make) => box => { ctl[key] = make(box); };
+  // a tab of another area (tabOf): its cleanup, and what the foot asks of it — box.fvTab (스테레오 보기:
+  // record · file · copy) or box.compare (시간별 비교 · OD · OS 비교: picture · save · note · stem)
+  const other = (key, fn, opts) => box => {
+    if (!fn) { box.append(el("div", {class: "empty-note", text: MISSING})); return; }
+    const o = typeof opts === "function" ? opts() : opts;
+    return Promise.resolve(fn(box, ctx, o)).then(r => {
+      const c = {dispose: typeof r === "function" ? r : r && r.dispose, fv: box.fvTab || null, cmp: box.compare || null};
+      if (key === "fellow" && c.cmp) {
+        // FellowTab.showEvent → refresh: this eye's lines as 디스크 C/D has them now
+        let last = JSON.stringify(o.mine || null);
+        c.onShow = on => {
+          if (!on || !ctl.disc || !c.cmp.refresh) return;
+          const mine = ctl.disc.mine(), now = JSON.stringify(mine);
+          if (now !== last) { last = now; c.cmp.refresh({mine}); }
+        };
+      }
+      ctl[key] = c;
+    });
+  };
+  const mine = () => (ctl.disc ? ctl.disc.mine() : {id});
+  const tabs = [
+    {key: "disc", label: "디스크 C/D · 3D", render: own("disc", box => new DiscTab(box, host, info))},
+    {key: "wide", label: "그린 필터", render: own("wide", box => new WideTab(box, host, info))},
+    {key: "stereo", label: "스테레오 보기",
+     render: other("stereo", stereoTab, () => (ids.length >= 2 ? {ids, saveButtons: false} : {id, saveButtons: false}))},
+    {key: "progress", label: "경과 비교", render: own("progress", box => new ProgressTab(box, host, ctx, info, versions))},
+    {key: "timeline", label: "시간별 비교", render: other("timeline", timelineTab, {id, ids, eye: info.photos[0].eye})},
+    {key: "fellow", label: "OD · OS 비교", render: other("fellow", fellowTab, () => ({id, mine: mine()}))},
+    {key: "explain", label: "환자 설명", render: own("explain", box => new ExplainTab(box, host))},
+  ];
+  let bPrint = null;
+  w.onTab = key => {
+    for (const [k, c] of Object.entries(ctl)) c?.onShow?.(k === key);
+    if (bPrint) bPrint.hidden = key === "stereo";                // (스테레오 보기 gives no picture to print)
+  };
+  w.onClose = () => { for (const c of Object.values(ctl)) { try { c?.dispose?.(); } catch (e) { /* closing */ } } };
+  let first = opts.start || info.start;
+  if (first === "stereo" && !stereoTab) first = "disc";
+
+  // 참고용 추정값 · what was done · 환자 기록에 저장 · 파일로 저장 · 복사 · 인쇄
+  w.foot.insertBefore(el("span", {class: "gl-ref", text: "참고용 추정값",
+    title: "측정값은 참고용 추정값입니다. 진단은 의사가 사진을 보고 판단하세요.\n깊이 지도와 3D는 상대값이며 절대 길이가 아닙니다."}), w.status);
+  w.status.classList.add("gl-status");
+  const words = e => (e && e.message) || String(e);
+  // the picture of the tab shown: {canvas, note, ids, eye, stem} (null: none)
+  const picture = async () => {
+    const c = ctl[w.tab];
+    if (!c) return null;
+    if (c.cmp) {
+      const canvas = await c.cmp.picture();
+      return canvas ? {canvas, note: c.cmp.note(), ids: c.cmp.imageIds(), eye: c.cmp.eye(), stem: c.cmp.stem()} : null;
+    }
+    return c.picture ? c.picture() : null;
+  };
+  const made = async (what) => {
+    try { return await picture(); }
+    catch (e) { w.say(`${what} — ${words(e)}`); return undefined; }
+  };
+  w.button("환자 기록에 저장", async () => {
+    if (w.tab === "explain") { w.say("환자 설명 그림은 설명용 모형이라 환자 기록에 넣지 않습니다 (파일로 저장 · 복사는 됩니다)"); return; }
+    const c = ctl[w.tab];
+    w.busy("저장하는 중…");
+    try {
+      if (c && c.fv) {                                           // 스테레오 보기 saves its own picture
+        if (!c.fv.has()) { w.say("저장할 분석 화면이 없습니다"); return; }
+        const made = await c.fv.record();
+        if (made != null) w.say(`환자 기록에 새 사진으로 저장했습니다 — ${c.fv.note()}`);
+        return;
+      }
+      if (c && c.cmp) {                                          // 시간별 비교 · OD · OS 비교 save theirs
+        if (!c.cmp.imageIds().length) { w.say("저장할 분석 화면이 없습니다"); return; }
+        const r = await c.cmp.save();
+        if (r) w.say(r.said);
+        return;
+      }
+      const pic = await made("저장하지 못했습니다");
+      if (pic === undefined) return;
+      if (!pic || !pic.ids.length) { w.say("저장할 분석 화면이 없습니다"); return; }
+      if (pic.ids.length > 1 && !["OD", "OS"].includes(pic.eye)) { w.say(NEED_SAME_EYE); return; }
+      const blob = await canvasBlob(pic.canvas, "image/png");
+      const v = {};
+      for (const i of pic.ids) v[i] = versions[i] ?? pic.versions?.[i];
+      const r = await toolPost("glaucoma", "save", blob, {params: {ids: pic.ids, note: pic.note, eye: pic.eye || "",
+        patient: info.patient ?? "none", versions: v}});
+      w.say(r.said);
+      ctx.reload();
+    } catch (e) {
+      const m = words(e);
+      w.say(m.startsWith("저장하지 못했습니다") || m === NEED_SAME_EYE ? m : `저장하지 못했습니다 — ${m}`);
+    } finally { w.busy(null); }
+  }, {primary: true, title: "지금 보이는 분석 화면을 이 환자의 새 사진으로 추가 (원본 사진은 그대로)"});
+  w.button("파일로 저장…", async () => {
+    const c = ctl[w.tab];
+    if (c && c.fv) { await c.fv.file(); return; }
+    const pic = await made("저장하지 못했습니다");
+    if (pic === undefined) return;
+    if (!pic) { w.say("저장할 분석 화면이 없습니다"); return; }
+    const name = `${safeName(pic.stem || info.stem, "glaucoma")}.jpg`;
+    download(await canvasBlob(pic.canvas, "image/jpeg", 0.95), name);
+    w.say(`저장했습니다: ${name}`);
+  }, {title: "그림 파일(JPEG · PNG)로 저장"});
+  if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) {
+    w.button("복사", async () => {
+      const c = ctl[w.tab];
+      if (c && c.fv) { await c.fv.copy(); return; }
+      const pic = await made("복사하지 못했습니다");
+      if (pic === undefined) return;
+      if (!pic) { w.say("복사할 분석 화면이 없습니다"); return; }
+      try {
+        await navigator.clipboard.write([new ClipboardItem({"image/png": canvasBlob(pic.canvas, "image/png")})]);
+        w.say("클립보드에 복사했습니다");
+      } catch (e) { w.say(`복사하지 못했습니다 — ${words(e)}`); }
+    }, {title: "클립보드에 복사"});
+  }
+  bPrint = w.button("인쇄", async () => {
+    const pic = await made("인쇄하지 못했습니다");
+    if (pic === undefined) return;
+    if (!pic) { w.say("인쇄할 분석 화면이 없습니다"); return; }
+    try { printPages([{src: pic.canvas.toDataURL("image/jpeg", 0.92), header: info.title, footer: pic.note}], "녹내장 분석"); }
+    catch (e) { w.error(e); }
+  }, {title: "지금 보이는 분석 화면을 인쇄"});
+  w.tabs(tabs, first);
+  w.el.glaucoma = {ctl, info};                                    // (for the tests)
+  return w;
+}
+
+// 디스크 C/D · 3D in another window (opts: {id, second}) → its cleanup
+export async function tab_disc(box, ctx, opts = {}) {
+  loadCss("t_glaucoma.css");
+  const id = opts.id ?? ctx.current;
+  const info = await toolGet("glaucoma", "open", {id, second: opts.second ?? (opts.ids || []).find(x => x !== id)});
+  const tab = new DiscTab(box, {say: t => ctx.say?.(t), error: e => ctx.toast?.(e.message || String(e))}, info);
+  return () => tab.dispose();
+}
