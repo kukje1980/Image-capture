@@ -265,7 +265,11 @@ def test_the_mechanism_drawings_are_the_viewers():
             assert np.array_equal(X._section_image(art)[0], MV._section_image(art)[0]), art
         theirs = paint(lambda p: MV.draw_art(p, QRectF(0, 0, 720, 540), art))
         mine = paint(ours(art))
-        diff = np.abs(theirs - mine)
+        # within a pixel: a font on Windows puts a line of text on the next pixel row when its place
+        # differs in the 6th decimal (the maths library there) — a drawing wrong by more is still seen
+        pad = np.pad(mine, ((1, 1), (1, 1), (0, 0)), mode="edge")
+        diff = np.min([np.abs(theirs - pad[1 + dy:1 + dy + 540, 1 + dx:1 + dx + 720])
+                       for dy in (-1, 0, 1) for dx in (-1, 0, 1)], axis=0)
         assert diff.mean() < 0.5 and (diff > 40).mean() < 0.002, (art, diff.mean(), (diff > 40).mean())
 
 

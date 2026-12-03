@@ -203,6 +203,34 @@ def _muscles(m: dict) -> dict:
             "idx": np.cumsum(np.frombuffer(_inflate(m["idx"]), "<i4"))}
 
 
+def _same_data(disk, now, where=""):
+    """``t_eye3d_data.json`` (disk) is what :func:`e3w.data` gives now (now), within rounding."""
+    hint = f"{where or 'data'}: run python -m fundusview.webtools.eye3d"
+    if isinstance(now, dict):
+        assert isinstance(disk, dict) and set(disk) == set(now), hint
+        for k in now:
+            if k == "shaders_z":
+                assert json.loads(_inflate(disk[k])) == json.loads(_inflate(now[k])), hint
+            elif k == "zonules":
+                a, b = (np.frombuffer(base64.b64decode(x), "<f4") for x in (disk[k], now[k]))
+                assert a.shape == b.shape and np.abs(a - b).max() < 1e-5, hint
+            elif k == "muscles":
+                a, b = _muscles(disk[k]), _muscles(now[k])
+                assert a["pos"].shape == b["pos"].shape and np.abs(a["pos"] - b["pos"]).max() < 1e-4, hint
+                assert np.einsum("ij,ij->i", a["nrm"], b["nrm"]).min() > math.cos(math.radians(2.0)), hint
+                assert np.array_equal(a["uv"], b["uv"]) and np.array_equal(a["idx"], b["idx"]), hint
+            else:
+                _same_data(disk[k], now[k], f"{where}.{k}")
+    elif isinstance(now, list):
+        assert isinstance(disk, list) and len(disk) == len(now), hint
+        for i, (a, b) in enumerate(zip(disk, now)):
+            _same_data(a, b, f"{where}[{i}]")
+    elif isinstance(now, float):
+        assert isinstance(disk, (int, float)) and abs(disk - now) <= 1e-6 * max(1.0, abs(now)), hint
+    else:
+        assert disk == now, hint
+
+
 def test_the_data_file_is_the_programs_eye():
     """``t_eye3d_data.json`` and the textures are made from ``ui/eye3d.py`` · ``ui/eye_model.py``: after a
     change there, run ``python -m fundusview.webtools.eye3d``."""
@@ -210,8 +238,10 @@ def test_the_data_file_is_the_programs_eye():
     from fundusview.ui import eye_model as em
 
     on_disk = (e3w.WEB_DIR / e3w.DATA_FILE).read_text(encoding="utf-8")
-    assert on_disk == e3w.data_text(), "run: python -m fundusview.webtools.eye3d"
     d = json.loads(on_disk)
+    # the same model as the program makes now — to the last rounding: the maths library and zlib of another
+    # system (Windows) can differ in the 7th decimal or pack the same bytes differently
+    _same_data(d, json.loads(e3w.data_text()))
     assert d["texture_version"] == em.TEXTURE_VERSION
     assert json.loads(_inflate(d["shaders_z"])) == e3w.shaders()
     # the muscles, packed small, are the program's within half a micrometre (and a degree of normal)
