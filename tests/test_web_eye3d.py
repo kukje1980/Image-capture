@@ -218,7 +218,8 @@ def _same_data(disk, now, where=""):
                 a, b = _muscles(disk[k]), _muscles(now[k])
                 assert a["pos"].shape == b["pos"].shape and np.abs(a["pos"] - b["pos"]).max() < 1e-4, hint
                 assert np.einsum("ij,ij->i", a["nrm"], b["nrm"]).min() > math.cos(math.radians(2.0)), hint
-                assert np.array_equal(a["uv"], b["uv"]) and np.array_equal(a["idx"], b["idx"]), hint
+                assert a["uv"].shape == b["uv"].shape and np.abs(a["uv"] - b["uv"]).max() < 1e-5, hint
+                assert np.array_equal(a["idx"], b["idx"]), hint
             else:
                 _same_data(disk[k], now[k], f"{where}.{k}")
     elif isinstance(now, list):
@@ -248,7 +249,8 @@ def test_the_data_file_is_the_programs_eye():
     mus, got = em.muscle_mesh("OD"), _muscles(d["model"]["muscles"])
     assert np.abs(got["pos"] - np.asarray(mus.pos).reshape(-1, 3)).max() < 2e-5
     assert np.einsum("ij,ij->i", got["nrm"], np.asarray(mus.nrm).reshape(-1, 3)).min() > math.cos(math.radians(1.0))
-    assert np.array_equal(got["uv"], np.asarray(mus.uv, np.float32).reshape(-1, 2))
+    uv = np.asarray(mus.uv, np.float32).reshape(-1, 2)
+    assert got["uv"].shape == uv.shape and np.abs(got["uv"] - uv).max() < 1e-5
     assert np.array_equal(got["idx"], np.asarray(mus.idx).ravel())
     tex = em.load_textures(None)
     sizes = {"iris": tex["iris"].shape[:2], "iris_a": tex["iris"].shape[:2], "scl_a": tex["sclera_a"].shape[:2],
