@@ -69,7 +69,7 @@ function arrowHead(ctx, a, b, size) {
 
 // The marks, pins and measurements of a photo, drawn by ``toScreen`` (image → canvas pixels) at the
 // line width ``u`` — on the screen, and on a saved picture at the photo's own size.
-export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, showMarks = false, rois = null, hidePins = false}) {
+export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, cd = null, showMarks = false, rois = null, hidePins = false}) {
   ctx.lineWidth = 1.6 * u;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -91,10 +91,41 @@ export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, sho
       ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.stroke();
     }
   }
+  const line = (a, b, color) => {
+    const p = P(a), q = P(b);
+    ctx.strokeStyle = color;
+    ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+  };
+  const poly = (pts, color, closed) => {
+    if (!pts.length) return;
+    const q = pts.map(P);
+    ctx.strokeStyle = color;
+    ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+    if (closed) { ctx.closePath(); ctx.fillStyle = color === CYAN ? "rgba(110,215,255,.16)" : "rgba(255,214,64,.16)"; ctx.fill(); }
+    ctx.stroke();
+    if (!closed) for (const p of q) { ctx.beginPath(); ctx.arc(p[0], p[1], 3 * u, 0, 7); ctx.stroke(); }
+  };
+  // C/D 비: the cup (cyan) waiting for its disc (yellow)
+  if (cd?.cup) line(cd.cup.a, cd.cup.b, CYAN);
+  if (cd?.cupPoly) poly(cd.cupPoly, CYAN, true);
   for (const a of annots.concat(work ? [work] : [])) {
     ctx.strokeStyle = YELLOW;
     ctx.setLineDash(a === work ? [5 * u, 4 * u] : []);
-    if (a.k === "length" || a.k === "arrow") {
+    if (a.k === "cdline") {
+      line(a.a, a.b, a.stage === "cup" ? CYAN : YELLOW);
+    } else if (a.k === "poly") {
+      poly(a.p, a.stage === "cup" ? CYAN : YELLOW, false);
+    } else if (a.k === "cd") {
+      ctx.setLineDash([]);
+      line(a.cup.a, a.cup.b, CYAN); line(a.disc.a, a.disc.b, YELLOW);
+      const q = P(a.disc.b);
+      label(ctx, a.text, q[0] + 8 * u, q[1] - 12 * u, YELLOW);
+    } else if (a.k === "cdarea") {
+      ctx.setLineDash([]);
+      poly(a.cup, CYAN, true); poly(a.disc, YELLOW, true);
+      const top = a.disc.reduce((m, p) => p[1] < m[1] ? p : m, a.disc[0]), q = P(top);
+      label(ctx, a.text, q[0] + 8 * u, q[1] - 12 * u, YELLOW);
+    } else if (a.k === "length" || a.k === "arrow") {
       const p = P(a.a), q = P(a.b);
       ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
       ctx.setLineDash([]);
@@ -137,6 +168,14 @@ export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, sho
   }
 }
 
+// measure.polygon_area: the shoelace area (px²)
+export function polygonArea(pts) {
+  if (pts.length < 3) return 0;
+  let s = 0;
+  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; s += p[0] * q[1] - q[0] * p[1]; });
+  return Math.abs(s) / 2;
+}
+
 export class PhotoView {
   constructor(opts = {}) {
     this.opts = opts;      // {measure, onSelect, onOpen, onNav, onPins, onPinMenu, onMark, onStatus, onChange, main}
@@ -157,6 +196,7 @@ export class PhotoView {
     this.srcCtx = this.src.getContext("2d", {willReadFrequently: true});
     this.bmp = null; this.raw = null; this.loadedKey = ""; this.loadedMax = -1; this.autoWin = null;
     this.gen = 0; this.tool = "pan"; this.annots = []; this.work = null; this.showMarks = false; this.rois = null;
+    this.cd = null; this.profile = null;      // C/D 비: the cup drawn, waiting for its disc · 회색조: the row shown
     this.followers = []; this.loupe = null; this.pointers = new Map();
     this._bind();
     new ResizeObserver(() => this._resized()).observe(this.el);
@@ -168,7 +208,8 @@ export class PhotoView {
     this.info = info;
     if (st) this.st = st;
     if (changed) {
-      this.annots = []; this.work = null; this.loadedKey = ""; this.loadedMax = -1; this.raw = null; this.bmp = null;
+      this.annots = []; this.work = null; this.cd = null; this.profile = null;
+      this.loadedKey = ""; this.loadedMax = -1; this.raw = null; this.bmp = null;
       this.autoWin = null;
       if (info) { this.W = info.width || 0; this.H = info.height || 0; }
       if (!keepView) this.fitted = true;
@@ -318,11 +359,62 @@ export class PhotoView {
       ctx.drawImage(this.src, 0, 0);
       ctx.setTransform(r, 0, 0, r, 0, 0);
       drawMarks(ctx, (x, y) => this.toScreen(x, y), 1, this);
+      if (this.profile) this._paintProfile();
       if (this.loupe) this._paintLoupe();
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     for (const f of this.followers) f.paint();
     this.opts.onPaint?.(this);
+  }
+  // 회색조: the brightness along the row under the pointer, drawn over the photo (image_view._show_profile)
+  _showProfile(p) {
+    if (!this.src.width) return;
+    const sw = this.src.width, sh = this.src.height;
+    const y = Math.min(Math.max(Math.floor(p[1]), 0), this.H - 1), x = Math.min(Math.max(Math.floor(p[0]), 0), this.W - 1);
+    const sy = Math.min(Math.floor(y * sh / this.H), sh - 1);
+    const d = this.srcCtx.getImageData(0, sy, sw, 1).data, row = new Float32Array(sw);
+    let sum = 0;
+    for (let i = 0; i < sw; i++) { row[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2]; sum += row[i]; }
+    this.profile = {y, row};
+    const v = row[Math.min(Math.floor(x * sw / this.W), sw - 1)];
+    this.opts.onStatus?.(`회색조: 줄 y=${y} · x=${x} 밝기 ${v.toFixed(0)} / 255 (줄 평균 ${(sum / sw).toFixed(0)})`);
+    this.paint();
+  }
+  _paintProfile() {
+    const {y, row} = this.profile, ctx = this.ctx, n = row.length, k = this.W / n, amp = this.H * 0.22;
+    const step = Math.max(1, Math.floor(n / 1500));
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = "rgba(110,215,255,.7)";
+    let a = this.toScreen(0, y), b = this.toScreen(this.W, y);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    ctx.strokeStyle = YELLOW;
+    ctx.beginPath();
+    for (let i = 0; i < n; i += step) {
+      const q = this.toScreen(i * k, y - row[i] / 255 * amp);
+      if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]);
+    }
+    ctx.stroke();
+  }
+  // C/D 비 (면적): the polygon clicked so far closed — the cup's, then the disc's (image_view._close_polygon)
+  closePolygon() {
+    const w = this.work;
+    if (!w || w.k !== "poly") return false;
+    const pts = w.p.slice(0, -1).filter((q, i, a) => !i || Math.hypot(q[0] - a[i - 1][0], q[1] - a[i - 1][1]) * this.s > 3);
+    if (pts.length < 3) return false;
+    this.work = null;
+    const area = polygonArea(pts);
+    if (w.stage === "cup") {
+      this.cd = {cupPoly: pts, cupArea: area};
+      this.opts.onStatus?.(`cup 면적 ${area.toFixed(0)} px² — 이제 disc 둘레를 클릭하세요`);
+    } else {
+      const ratio = this.cd.cupArea / Math.max(area, 1e-6);
+      const text = `C/D (면적) = ${ratio.toFixed(2)}  (지름 환산 ${Math.sqrt(ratio).toFixed(2)})`;
+      this.annots.push({k: "cdarea", cup: this.cd.cupPoly, disc: pts, text});
+      this.cd = null;
+      this.opts.onStatus?.(text);
+    }
+    this.paint();
+    return true;
   }
   _paintLoupe() {
     const {x, y, z} = this.loupe, ctx = this.ctx, R = 90;
@@ -355,6 +447,7 @@ export class PhotoView {
     c.addEventListener("pointerup", e => this._up(e));
     c.addEventListener("pointercancel", e => { this.pointers.delete(e.pointerId); this.pinch = null; this.drag = null; });
     c.addEventListener("dblclick", e => {
+      if (this.tool === "cd_area") { e.preventDefault(); this.closePolygon(); return; }
       if (this.tool !== "pan" && this.tool !== "zoom") return;
       e.preventDefault(); this.opts.onOpen?.(this);
     });
@@ -392,10 +485,12 @@ export class PhotoView {
     if (e.button !== 0) return;
     if (this.tool === "loupe") { this.loupe = {x, y, z: this.loupe?.z || 3}; this.paint(); }
     else if (this.tool === "length" || this.tool === "arrow") { this.work = {k: this.tool, a: p, b: p, text: ""}; }
+    else if (this.tool === "cd_length") { this.work = {k: "cdline", stage: this.cd?.cup ? "disc" : "cup", a: p, b: p}; }
+    else if (this.tool === "profile") { this._showProfile(p); }
   }
   _move(e) {
     if (!this.pointers.has(e.pointerId)) {
-      if (this.tool === "angle" && this.work) { this.work.p[this.work.p.length - 1] = this.toImage(...this._pos(e)); this.paint(); }
+      if ((this.tool === "angle" || this.tool === "cd_area") && this.work) { this.work.p[this.work.p.length - 1] = this.toImage(...this._pos(e)); this.paint(); }
       return;
     }
     const [x, y] = this._pos(e);
@@ -412,6 +507,8 @@ export class PhotoView {
     const dx = x - g.x, dy = y - g.y;
     if (Math.hypot(dx, dy) > 4) g.moved = true;
     if (this.tool === "loupe" && this.loupe) { this.loupe.x = x; this.loupe.y = y; this.paint(); return; }
+    if (this.tool === "profile") { this._showProfile(this.toImage(x, y)); return; }
+    if (this.tool === "cd_length" && this.work) { this.work.b = this.toImage(x, y); this.paint(); return; }
     if ((this.tool === "length" || this.tool === "arrow") && this.work) {
       this.work.b = this.toImage(x, y);
       if (this.tool === "length") this._liveLength();
@@ -441,7 +538,26 @@ export class PhotoView {
     if (!had || !g || !this.info) return;
     const [x, y] = this._pos(e), p = this.toImage(x, y);
     if (this.tool === "loupe") { this.loupe = null; this.paint(); return; }
+    if (this.tool === "profile") { this.profile = null; this.paint(); return; }
     if (g.button !== 0) return;
+    if (this.tool === "cd_length") {           // C/D 비 (길이): the cup's diameter, then the disc's
+      const w = this.work;
+      this.work = null;
+      if (!w || Math.hypot(x - g.x, y - g.y) < 4) { this.paint(); return; }
+      w.b = p;
+      const len = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
+      if (w.stage === "cup") {
+        this.cd = {cup: {a: w.a, b: w.b}, cupLen: len};
+        this.opts.onStatus?.("cup 지름 표시됨 — 이제 disc 지름을 드래그하세요");
+      } else {
+        const text = `C/D (길이) = ${(this.cd.cupLen / Math.max(len, 1e-6)).toFixed(2)}`;
+        this.annots.push({k: "cd", cup: this.cd.cup, disc: {a: w.a, b: w.b}, text});
+        this.cd = null;
+        this.opts.onStatus?.(text);
+      }
+      this.paint();
+      return;
+    }
     if (this.tool === "length" || this.tool === "arrow") {
       const w = this.work;
       this.work = null;
@@ -461,6 +577,16 @@ export class PhotoView {
     }
     if (g.moved) { this._maybeUpgrade(); return; }
     // a click
+    if (this.tool === "cd_area") {             // C/D 비 (면적): up to 12 points round the cup, then the disc
+      if (!this.work) this.work = {k: "poly", stage: this.cd?.cupPoly ? "disc" : "cup", p: [p, p]};
+      else {
+        this.work.p[this.work.p.length - 1] = p;
+        if (this.work.p.length >= 12) { this.work.p.push(p); this.closePolygon(); return; }
+        this.work.p.push(p);
+      }
+      this.paint();
+      return;
+    }
     if (this.tool === "angle") {
       if (!this.work) this.work = {k: "angle", p: [p, p], text: ""};
       else {
@@ -489,8 +615,8 @@ export class PhotoView {
     }
   }
 
-  undoAnnotation() { if (this.work) this.work = null; else this.annots.pop(); this.paint(); }
-  clearAnnotations() { this.annots = []; this.work = null; this.paint(); }
+  undoAnnotation() { if (this.work) this.work = null; else if (this.cd) this.cd = null; else this.annots.pop(); this.paint(); }
+  clearAnnotations() { this.annots = []; this.work = null; this.cd = null; this.paint(); }
 }
 
 // 황반 · 시신경 유두 (Detail): a place of the big photo, enlarged — drawn from the big photo's own picture

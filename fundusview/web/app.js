@@ -188,7 +188,7 @@ function syncBars() {
     "chan:redfree": st?.channel === "redfree", negative: !!st?.invert, auto: !!st?.auto,
     "adj:gamma": st && st.gamma !== 100, "adj:contrast": st && st.contrast !== 100, "adj:bright": st && st.bright !== 0,
     "tool:length": S.tool === "length", "tool:angle": S.tool === "angle", "tool:pin": S.tool === "pin",
-    "tool:text": S.tool === "text" || S.tool === "arrow", more: ["loupe", "mark-disc", "mark-fovea"].includes(S.tool),
+    "tool:text": S.tool === "text" || S.tool === "arrow", more: ["loupe", "mark-disc", "mark-fovea", "cd_length", "cd_area", "profile"].includes(S.tool),
   };
   for (const b of document.querySelectorAll(".tb")) b.classList.toggle("on", !!on[b.dataset.key]);
   $("procbar").hidden = !S.procbar;
@@ -259,6 +259,9 @@ function commandMenu(key, b) {
     const v = activeView();
     menu([["이동 · 확대 (기본)", () => setTool("pan"), {on: S.tool === "pan"}], ["돋보기 (누르고 있는 동안)", () => setTool("loupe"), {on: S.tool === "loupe"}],
       ["히스토그램 · 레벨…", () => openLevels()], null,
+      ["C/D 비 (길이) — cup 지름 → disc 지름", () => setTool("cd_length"), {on: S.tool === "cd_length"}],
+      ["C/D 비 (면적) — cup 둘레 → disc 둘레", () => setTool("cd_area"), {on: S.tool === "cd_area"}],
+      ["회색조 분석 (누르고 있는 동안)", () => setTool("profile"), {on: S.tool === "profile"}], null,
       ["마지막 측정 지우기 (Delete)", () => v?.undoAnnotation()], ["측정 · 글자 모두 지우기", () => { v?.clearAnnotations(); say(""); }], null,
       ["연속 — 이 환자의 사진을 차례로", () => slideshow()], null,
       ["황반 지정 — 사진에서 누르기", () => setTool("mark-fovea"), {on: S.tool === "mark-fovea"}],
@@ -395,12 +398,15 @@ function toggleMulti() {
 }
 
 function setTool(t) {
+  if (t !== S.tool) for (const v of allViews()) { v.work = null; v.cd = null; v.profile = null; }
   S.tool = t;
   for (const v of allViews()) applyTool(v);
   const hints = {length: "드래그해서 길이 측정 (px · 망막 각도 · mm)", angle: "세 점 클릭 (가운데 점이 꼭짓점)",
     pin: "클릭한 곳에 핀 — 핀을 다시 클릭하면 지워집니다 · 핀을 오른쪽 클릭: 메모 · 지우기", text: "클릭한 곳에 글자 입력",
     arrow: "드래그해서 화살표 → 글자 입력", loupe: "누르고 있는 동안 돋보기 · 누른 채 휠: 배율",
-    "mark-fovea": "사진에서 황반(중심와, 어두운 가운데)을 누르세요", "mark-disc": "사진에서 시신경 유두(밝은 원판)의 가운데를 누르세요"};
+    "mark-fovea": "사진에서 황반(중심와, 어두운 가운데)을 누르세요", "mark-disc": "사진에서 시신경 유두(밝은 원판)의 가운데를 누르세요",
+    cd_length: "① 시신경 함몰(cup) 지름을 드래그 → ② 유두(disc) 지름을 드래그",
+    cd_area: "① cup 둘레를 클릭(최대 12점, 더블클릭/Enter로 닫기) → ② disc 둘레", profile: "누르고 있는 동안 그 가로줄의 밝기 그래프"};
   say(hints[t] || "");
   syncBars();
 }
@@ -1146,6 +1152,7 @@ function photoMenu(v, pin, x, y, p) {
     ["3D — 이 사진", () => tool("eye3d", "view", {id: v.info.id})],
     ["환자용 한 장 요약…", () => tool("explain", "handout", {id: v.info.id})], ["환자가 보는 모습 (시야 시뮬레이션)…", () => tool("explain", "sight", {id: v.info.id})], null,
     ["정보 수정…", () => editPhoto()], ["DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: [v.info.id]})],
+    ["원본 파일 내려받기", () => downloadOriginal(v.info)],
     ["다시 분석 (원 · 시신경 검출)", () => markPhoto("reanalyse")], ["목록에서 제거…", () => removePhoto(v.info.id)]], [x, y]);
 }
 
@@ -1300,6 +1307,12 @@ async function saveRecord() {
     await openPatient(S.ref, {keep: true});
     if (id) { S.current = id; render(); }
   } catch (e) { fail(e); }
+}
+// 원본 폴더 열기 (the viewer): on another computer the server's folder can't be opened — the file itself instead
+function downloadOriginal(info) {
+  const ext = ((info.file_name || "").match(/\.[A-Za-z0-9]{1,5}$/) || [".jpg"])[0];
+  const a = el("a", {href: `/api/file/${info.id}/file`, download: fileName(info, "original").replace(/\.png$/, ext)});
+  document.body.append(a); a.click(); a.remove();
 }
 // 클립보드로 복사 (Ctrl+C): the photo as the screen shows it (a browser allows it on https or this computer)
 async function copyView() {
@@ -1512,7 +1525,8 @@ document.addEventListener("keydown", e => {
   if (k === "ArrowRight" || k === "PageDown") { e.preventDefault(); return step(1); }
   if (k === "Delete" || k === "Backspace") { activeView()?.undoAnnotation(); return; }
   if (k === "0") return activeView()?.fit();
-  if (k === "Escape") { $("menu").hidden = true; closePop(); if (S.tool !== "pan") setTool("pan"); for (const v of allViews()) { v.work = null; v.paint(); } }
+  if (k === "Enter" && S.tool === "cd_area") { activeView()?.closePolygon(); return; }
+  if (k === "Escape") { $("menu").hidden = true; closePop(); if (S.tool !== "pan") setTool("pan"); for (const v of allViews()) { v.work = null; v.cd = null; v.paint(); } }
 });
 
 setInterval(async () => {

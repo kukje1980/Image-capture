@@ -211,3 +211,56 @@ def test_a_tools_picture_goes_into_the_patients_record(web_library):
     got = db.get_image(new)
     assert got["patient_ref"] == row["patient_ref"] and got["note"] == "녹내장 분석" and got["modality"] == "glaucoma"
     assert json.loads(got["meta_json"])["derived_from"] == row["id"] and (got["width"], got["height"]) == (60, 40)
+
+
+def test_the_cd_ratio_and_grayscale_tools(web_served, web_browser):
+    """더보기 ▾ C/D 비 (길이 · 면적) and 회색조 분석, as the viewer's image_view: the cup, then the disc."""
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(process.argv[2] + '/');
+    await page.fill('#key', 'test'); await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.keyboard.press('Control+5');
+    await page.waitForSelector('#detail:not([hidden])');
+    await page.waitForTimeout(1000);
+    const box = await (await page.$('#detailMain canvas')).boundingBox();
+    const at = (fx, fy) => [box.x + box.width * fx, box.y + box.height * fy];
+    const drag = async (a, c) => { await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(...c, {steps: 5}); await page.mouse.up(); };
+    const msg = () => page.$eval('#stMsg', e => e.innerText);
+    const pick = async label => { await page.click('[data-key="more"] .caret'); await page.click(`#menu button:has-text("${label}")`); };
+    await pick('C/D 비 (길이)');
+    await drag(at(0.40, 0.45), at(0.44, 0.45));
+    out.cup = await msg();
+    await drag(at(0.40, 0.55), at(0.50, 0.55));
+    out.length = await msg();
+    await pick('C/D 비 (면적)');
+    for (const [x, y] of [[0.40, 0.40], [0.45, 0.40], [0.45, 0.45]]) { await page.mouse.click(...at(x, y)); await page.waitForTimeout(60); }
+    await page.mouse.dblclick(...at(0.40, 0.45));
+    out.cupArea = await msg();
+    for (const [x, y] of [[0.35, 0.35], [0.55, 0.35], [0.55, 0.55]]) { await page.mouse.click(...at(x, y)); await page.waitForTimeout(60); }
+    await page.mouse.click(...at(0.35, 0.55));
+    await page.keyboard.press('Enter');
+    out.area = await msg();
+    await pick('회색조');
+    await page.mouse.move(...at(0.5, 0.5)); await page.mouse.down();
+    out.profile = await msg();
+    await page.mouse.up();
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", web_served.base)
+    assert not out["errors"], out["errors"]
+    assert out["cup"] == "cup 지름 표시됨 — 이제 disc 지름을 드래그하세요"
+    assert out["length"] == "C/D (길이) = 0.40"
+    assert out["cupArea"].startswith("cup 면적 ") and out["cupArea"].endswith("— 이제 disc 둘레를 클릭하세요")
+    assert out["area"].startswith("C/D (면적) = 0.06") and "지름 환산 0.25" in out["area"]   # (a square ¼ as wide)
+    assert out["profile"].startswith("회색조: 줄 y=") and "/ 255 (줄 평균" in out["profile"]
