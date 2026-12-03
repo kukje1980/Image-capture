@@ -31,6 +31,7 @@ hidden = (
     collect_submodules("OpenGL.platform")
     + collect_submodules("OpenGL.arrays")
     + collect_submodules("pydicom.pixels")
+    + collect_submodules("fundusview.webtools")   # the web page's tools: imported by area name (webtools.load)
     + ["pylibjpeg", "libjpeg", "watchdog.observers.polling"]
     + (["watchdog.observers.fsevents"] if MAC else ["watchdog.observers.read_directory_changes"])
 )

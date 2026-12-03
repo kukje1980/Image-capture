@@ -55,6 +55,9 @@ const S = {
   // 보기: 사진 목록 미리 보기 (Dock) and its 배율, 큰 사진의 돋보기 — kept in this browser
   peek: localStorage.getItem("fv.peek") !== "0", peekScale: +(localStorage.getItem("fv.peekScale") || 2),
   hoverLoupe: localStorage.getItem("fv.hoverLoupe") === "1",
+  // 새 영상 자동 표시: a photo taken (or dropped in a watched folder) is opened at once — in this browser
+  // only when asked for (off by default: tablets in other rooms would jump to another patient)
+  follow: localStorage.getItem("fv.follow") === "1", newest: null, defaultPicks: [],
 };
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;
@@ -250,6 +253,10 @@ function commandMenu(key, b) {
       ["사진 목록에 마우스를 올리면 미리 보기", () => { S.peek = !S.peek; localStorage.setItem("fv.peek", S.peek ? "1" : "0"); }, {on: S.peek}],
       "미리 보기 배율", ...[1.5, 2, 2.5, 3].map(k => [`  ${k}배`, () => { S.peekScale = k; localStorage.setItem("fv.peekScale", String(k)); }, {on: S.peekScale === k}]),
       ["큰 사진에 마우스를 올리면 돋보기", () => { S.hoverLoupe = !S.hoverLoupe; localStorage.setItem("fv.hoverLoupe", S.hoverLoupe ? "1" : "0"); for (const v of allViews()) applyTool(v); }, {on: S.hoverLoupe}], null,
+      ["새 영상 자동 표시 — 새 사진이 들어오면 그 환자와 사진을 바로 엽니다", () => {
+        S.follow = !S.follow; S.newest = null; localStorage.setItem("fv.follow", S.follow ? "1" : "0");
+        toast(S.follow ? "새 사진이 들어오면 이 화면에 바로 엽니다" : "새 영상 자동 표시를 껐습니다");
+      }, {on: S.follow}], null,
       ["영상 처리 툴바", () => command("tools"), {on: S.procbar}]], b);
   } else if (key === "op:sharpen") {
     menu([["선명하게 (약)", () => addOp("sharpen_light")], ["선명하게", () => addOp("sharpen")], ["선명하게 (강)", () => addOp("sharpen_strong")]], b);
@@ -762,6 +769,7 @@ async function openPatient(ref, {exam = null, keep = false} = {}) {
       }
     }
     S.mode = S.picks.length ? "simple" : "detail";
+    S.defaultPicks = [...S.picks];
     S.multi = false; S.gridPage = 0;
     S.current = S.picks[0] || ex?.photos.slice(-1)[0]?.id || null;
     S.tool = S.tool.startsWith("mark-") ? "pan" : S.tool;
@@ -1564,19 +1572,26 @@ document.addEventListener("keydown", e => {
 
 setInterval(async () => {
   if ($("app").hidden || document.hidden || document.querySelector("dialog[open]")) return;
-  let now;
+  let now, follow = null;
   try {
-    const r = await fetch("/api/rev", {credentials: "same-origin"});
+    const r = await fetch(S.follow ? `/api/rev?after=${S.newest ?? -1}` : "/api/rev", {credentials: "same-origin"});
     if (r.status === 401) return showLogin();
     if (!r.ok) return;
-    now = (await r.json()).rev;
+    const j = await r.json();
+    now = j.rev;
+    if (S.follow && j.newest !== undefined) {
+      // only live captures, not a bulk import of an archive (as the viewer: up to 4 at a time)
+      if (S.newest !== null && j.added?.length && j.added.length <= 4) follow = j.added[0];
+      S.newest = j.newest;
+    }
     setConn(true);
   } catch (e) { setConn(false); return; }
   if (S.rev === null) { S.rev = now; return; }
-  if (now === S.rev) return;
+  if (now === S.rev && !follow) return;
   S.rev = now;
   try {
     await loadPatients();
+    if (follow && !IM.busy) return await followNew(follow);     // (behind an open tool window too, as the viewer)
     if (S.ref !== null && !IM.busy) {
       const shown = new Set(allViews().map(v => v.info?.id).filter(Boolean));
       for (const id of shown) S.infos.delete(id);
@@ -1584,6 +1599,18 @@ setInterval(async () => {
     }
   } catch (e) { /* the next round */ }
 }, 4000);
+
+// 새 영상 자동 표시: the new photo's patient opened (the patient list makes way); Simple's newest OD | OS
+// follow it when they were not changed by hand, otherwise — or when it is not among them — Detail shows it.
+async function followNew(p) {
+  const ref = p.patient_ref ?? "none";
+  closeSheets();
+  if (ref !== S.ref) await openPatient(ref);
+  else if (S.picks.join() === S.defaultPicks.join() && !S.multi) { S.infos.delete(p.id); await openPatient(ref); }
+  else await openPatient(ref, {keep: true});
+  if (!S.picks.includes(p.id) || S.multi) await showPhoto(p.id, "detail");
+  toast("새 사진이 들어왔습니다 — " + (p.laterality || "") + " " + (p.exam_date || ""));
+}
 
 window.addEventListener("resize", () => { if (S.mode === "simple" && S.ref !== null) renderSimple(); });
 

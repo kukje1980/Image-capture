@@ -321,7 +321,7 @@ class _Handler(BaseHTTPRequestHandler):
                             "rev": self.share.rev() if self._authorized() else ""})
             elif path == "/api/rev":
                 if self._guard():
-                    self._json({"rev": self.share.rev()})
+                    self._json(self._rev(parse_qs(url.query)))
             elif path.startswith("/api/file/"):
                 if self._guard():
                     self._file(path)
@@ -346,6 +346,18 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
             return
         self._send(200, f.read_bytes(), WEB_TYPES[f.suffix], {"Cache-Control": "no-cache"})
+
+    def _rev(self, query: dict) -> dict:
+        """Has anything changed? With ``after=<photo id>`` (새 영상 자동 표시 of the web page) also the
+        newest photo id and the captures added since (newest first, at most 5: more is a bulk import)."""
+        out = {"rev": self.share.rev()}
+        after = (query.get("after") or [""])[0]
+        if re.fullmatch(r"-?\d{1,12}", after):
+            db = self.share.db
+            out["newest"] = db.newest_image_id()
+            out["added"] = ([{k: r[k] for k in ("id", "patient_ref", "exam_date", "laterality")}
+                             for r in db.captures_after(int(after))] if int(after) >= 0 else [])
+        return out
 
     def _web_get(self, path: str, query: dict) -> None:
         """What the web page reads besides the database (webapi.WebService)."""

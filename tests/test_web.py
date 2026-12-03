@@ -262,6 +262,7 @@ def _post(url, body, head=None):
 def test_the_page_goes_into_the_built_program():
     spec = (Path(__file__).parents[1] / "fundus_viewer.spec").read_text(encoding="utf-8")
     assert '("fundusview/web", "fundusview/web")' in spec
+    assert 'collect_submodules("fundusview.webtools")' in spec    # imported by name, so not seen by the analysis
     assert {"index.html", "app.js", "view.js", "util.js", "app.css"} <= {f.name for f in WEB.iterdir()}
 
 

@@ -264,3 +264,86 @@ const { chromium } = require('playwright');
     assert out["cupArea"].startswith("cup 면적 ") and out["cupArea"].endswith("— 이제 disc 둘레를 클릭하세요")
     assert out["area"].startswith("C/D (면적) = 0.06") and "지름 환산 0.25" in out["area"]   # (a square ¼ as wide)
     assert out["profile"].startswith("회색조: 줄 y=") and "/ 255 (줄 평균" in out["profile"]
+
+
+def _new_capture(folder: Path, when: str = "2026-12-03 09:30:00", eye: str = "OS") -> Path:
+    """A photo just taken of 이서연 (a patient of the demo library), as the APOLLO camera saves it."""
+    from PIL import Image
+
+    from fundusview.demo import _apollo_comment, synth_fundus
+
+    stamp = when.replace("-", "_").replace(" ", "_").replace(":", "_")
+    p = folder / "PatientCapture" / "20260212003_이서연" / when[:10].replace("-", "_") / "COLOR" / f"{stamp}.120_MCOLOR.jpg"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    rgb = synth_fundus(eye=eye, fov_deg=135.0, fov_type="internal", projection="equidistant", size=(544, 574), seed=9)
+    Image.fromarray(rgb).save(p, quality=90, comment=_apollo_comment(when, eye, 90, 3007, "20260212003", "이서연").encode())
+    return p
+
+
+def test_the_page_hears_of_new_captures_not_of_edits(web_served, tmp_path):
+    """새 영상 자동 표시: /api/rev?after=<id> gives the newest photo id and the photos taken since — an
+    edit saved from a photo is not a new capture."""
+    db, importer = web_served.db, web_served.server.importer
+    assert set(web_served.get("/api/rev")) == {"rev"}                   # (the viewer's own question: unchanged)
+    first = web_served.get("/api/rev?after=-1")
+    assert first["newest"] == db.newest_image_id() > 0 and first["added"] == []
+    assert web_served.get(f"/api/rev?after={first['newest']}")["added"] == []
+    importer.import_file(_new_capture(tmp_path / "drop"), wait=False)
+    row = next(r for r in db.images_for_patient(db.find_patient("20260212003")["id"]) if r["exam_date"] == "2026-12-03")
+    req = Req(web_served.web, {})
+    req.add_derived(row, np.zeros((20, 20, 3), np.uint8), "편집 영상")
+    got = web_served.get(f"/api/rev?after={first['newest']}")
+    assert got["newest"] == db.newest_image_id() > row["id"]
+    assert got["added"] == [{"id": row["id"], "patient_ref": row["patient_ref"], "exam_date": "2026-12-03", "laterality": "OS"}]
+    assert set(web_served.get("/api/rev?after=x")) == {"rev"}
+
+
+def test_the_page_opens_a_new_capture_when_asked(web_served, web_browser, tmp_path):
+    """보기 ▸ 새 영상 자동 표시 (this browser): a photo taken while another patient is on the screen opens
+    its patient — the patient list makes way — and Simple's newest OD | OS show it."""
+    import threading
+    import time
+
+    def camera():
+        for _ in range(600):
+            if (tmp_path / "go").exists():
+                web_served.server.importer.import_file(_new_capture(tmp_path / "drop"), wait=False)
+                return
+            time.sleep(0.1)
+    t = threading.Thread(target=camera, daemon=True)
+    t.start()
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+const fs = require('fs');
+(async () => {
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  const out = {errors: []};
+  page.on('pageerror', e => out.errors.push(e.message));
+  await page.goto(process.argv[2]);
+  await page.fill('#key', 'test'); await page.click('#login button');
+  await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+  await page.dblclick('#ptable tbody tr:has-text("김민수")');
+  await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+  await page.click('[data-key="view"] .caret');
+  await page.click('#menu button:has-text("새 영상 자동 표시")');
+  out.toastOn = await page.$$eval('.toast', ts => ts.map(t => t.textContent).join(' | '));
+  await page.click('[data-key="list"]');                     // the patient list open when the photo comes
+  await page.waitForTimeout(5000);                           // (the page has asked once: the newest photo now)
+  fs.writeFileSync('go', '');
+  await page.waitForFunction(() => document.querySelector('#stPatient').textContent.includes('이서연'), null, {timeout: 30000});
+  await page.waitForTimeout(300);
+  out.patient = await page.textContent('#stPatient');
+  out.listHidden = await page.$eval('#plw', e => e.hidden);
+  out.mode = await page.$eval('#simple', e => e.hidden ? 'detail' : 'simple');
+  out.toast = await page.$$eval('.toast', ts => ts.map(t => t.textContent).join(' | '));
+  out.stored = await page.evaluate(() => localStorage.getItem('fv.follow'));
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", web_served.base, timeout=180)
+    t.join(timeout=5)
+    assert out["errors"] == []
+    assert "새 사진이 들어오면" in out["toastOn"] and out["stored"] == "1"
+    assert "이서연" in out["patient"] and out["listHidden"] and out["mode"] == "simple"
+    assert "새 사진이 들어왔습니다 — OS 2026-12-03" in out["toast"]
