@@ -294,6 +294,19 @@ class Database:
     def get_image(self, image_id: int) -> sqlite3.Row | None:
         return self._one("SELECT * FROM images WHERE id = ?", (image_id,))
 
+    def newest_image_id(self) -> int:
+        """The id of the photo added last (0: none) — ids only grow."""
+        row = self._one("SELECT max(id) AS n FROM images")
+        return int(row["n"] or 0) if row is not None else 0
+
+    def captures_after(self, image_id: int, limit: int = 5) -> list[sqlite3.Row]:
+        """Photos added after ``image_id`` that came in from a camera or a file (not an edit saved
+        from a photo, which has ``derived_from``), newest first — 새 영상 자동 표시 of the web page."""
+        return self._all(
+            "SELECT id, patient_ref, exam_date, laterality FROM images WHERE id > ? AND (meta_json IS NULL"
+            " OR NOT json_valid(meta_json) OR json_extract(meta_json, '$.derived_from') IS NULL)"
+            " ORDER BY id DESC LIMIT ?", (int(image_id), int(limit)))
+
     def image_by_sha(self, sha256: str) -> sqlite3.Row | None:
         # Keep raw import deduplication exact. A derived file's content hash is deliberately
         # separate: identical pixels can belong to different patients, eyes and examinations.

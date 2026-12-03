@@ -1,0 +1,556 @@
+"""녹내장 분석 on the web page (webtools/glaucoma.py · web/t_glaucoma.js): for the same photos the window shows
+the viewer's numbers, outlines, words and pictures (glaucoma_dialog); what it saves goes into the patient's
+record as the viewer saves it; and the page opens it and works its controls without an error."""
+import io
+import json
+import re
+import types
+import urllib.parse
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from fundusview import disc3d
+from fundusview import glaucoma as G
+from fundusview.webtools import Req
+from fundusview.webtools import glaucoma as W
+
+T = "/api/tool/glaucoma/"
+
+
+# -- helpers -----------------------------------------------------------------------------------------------
+def _patient_rows(db, patient_id):
+    p = next(p for p in db.list_patients() if p["patient_id"] == patient_id)
+    return sorted(db.images_for_patient(p["id"]), key=lambda r: (r["exam_date"] or "", r["exam_time"] or "", r["id"]))
+
+
+def _kim(db, eye="OD"):
+    """김민수's photos of one eye (three days), the earliest first."""
+    return [r for r in _patient_rows(db, "20260115001") if r["laterality"] == eye]
+
+
+def _series(db):
+    """One eye's photos of one day (the 5-field series: a same-day pair)."""
+    return _patient_rows(db, "D0001240")
+
+
+def _picture(data) -> np.ndarray:
+    return np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).astype(np.int16)
+
+
+def _png_bytes(rgb) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(np.asarray(rgb, np.uint8)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _words(html: str) -> list[str]:
+    """The words a label shows (its HTML without the tags)."""
+    text = re.sub(r"<br\s*/?>", " ", html)
+    text = re.sub(r"<[^>]+>", " ", text).replace("&nbsp;", " ")
+    return text.split()
+
+
+def _near(a, b) -> bool:
+    """Points as the server sends them (two decimals) and as the viewer has them."""
+    a, b = np.asarray(a, np.float64).ravel(), np.asarray(b, np.float64).ravel()
+    return a.shape == b.shape and bool(np.allclose(a, b, rtol=0, atol=0.0051))
+
+
+def _sync(tab, r) -> None:
+    """The viewer's outlines set to the points the server sent (as the page holds them) before the next step."""
+    tab.disc, tab.cup = {"pts": np.array(r["disc"], np.float64)}, {"pts": np.array(r["cup"], np.float64)}
+
+
+def _run_words(runs) -> list[str]:
+    return " ".join(t for t, _ in runs).split()
+
+
+def _q(**kw) -> str:
+    return urllib.parse.urlencode({k: (json.dumps(v) if isinstance(v, (dict, list)) else v) for k, v in kw.items()})
+
+
+@pytest.fixture
+def desk():
+    """The viewer's window (glaucoma_dialog) and the photos as main_window hands them to it."""
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.instance() or QApplication([])
+    from fundusview.ui import glaucoma_dialog as GD
+    from fundusview.ui.main_window import MainWindow
+
+    def photo(row, rgb):
+        stub = types.SimpleNamespace()
+        stub._disc_source = lambda r, x: MainWindow._disc_source(stub, r, x)
+        stub._glaucoma_eye = MainWindow._glaucoma_eye
+        return MainWindow._glaucoma_photo(stub, row, rgb)
+    return types.SimpleNamespace(GD=GD, photo=photo)
+
+
+# -- the photos and the window -----------------------------------------------------------------------------
+def test_the_photos_are_the_viewers(web_library, desk):
+    """make_photo is main_window._glaucoma_photo: the disc, its size, the eye, the line under the title."""
+    db, web, _, _ = web_library
+    req = Req(web, {})
+    rows = _kim(db) + _series(db)[:2] + [r for r in _patient_rows(db, "D0009876")]
+    for row in rows:
+        ph = W.make_photo(req, row)
+        d = desk.photo(row, req.pixels(row))
+        assert (ph.image_id, ph.eye, ph.disc_found, ph.when, ph.caption, ph.scale_known) == \
+            (d.image_id, d.eye, d.disc_found, d.when, d.caption, d.scale_known)
+        assert np.allclose(ph.disc, d.disc) and ph.disc_px == pytest.approx(d.disc_px)
+        assert ph.fovea == d.fovea and np.array_equal(ph.rgb, d.rgb)
+
+
+def test_the_window_opens_on_the_photo_and_its_pair(web_served):
+    c = web_served
+    old, mid, new = _kim(c.db)
+    os_new = _kim(c.db, "OS")[-1]
+    one = c.get(f"{T}open?id={new['id']}")
+    assert [p["id"] for p in one["photos"]] == [new["id"]] and one["start"] == "disc" and not one["pair"]
+    assert one["title"].startswith("김민수  ·  ID 20260115001  ·  2026-01-15 10:20:31")
+    assert one["earlier"] == mid["id"] and one["eyes"][str(old["id"])] == "OD"
+    assert one["stem"] == "20260115001_glaucoma_2026-01-15"
+    # a photo picked with it: of the same eye, a pair (another day: 경과 비교 first) — of the other eye, not
+    two = c.get(f"{T}open?id={new['id']}&pick={old['id']}")
+    assert [p["id"] for p in two["photos"]] == [new["id"], old["id"]] and two["pair"] and two["start"] == "progress"
+    assert c.get(f"{T}open?id={new['id']}&pick={os_new['id']}")["photos"][1:] == []
+    a, b = _series(c.db)[:2]
+    same = c.get(f"{T}open?id={a['id']}&second={b['id']}")
+    assert same["same_day"] and same["start"] == "stereo"
+    other = next(r for r in _patient_rows(c.db, "D0009876"))
+    status, data, _ = c.raw(f"{T}open?id={new['id']}&second={other['id']}")
+    assert status == 400 and json.loads(data)["error"] == "서로 다른 환자의 사진입니다."
+
+
+# -- 디스크 C/D · 3D ----------------------------------------------------------------------------------------------
+def _same_report(r, tab):
+    """The words and numbers of the web's report are the viewer's labels."""
+    assert r["report"]["v"] == tab.lbl_v.text()
+    assert [t for t, _ in r["report"]["values"]] == tab.values.texts()
+    ratio = sum(r["report"]["ratio"], []) + ([r["report"]["mm"]] if r["report"]["mm"] else [])
+    assert " ".join(ratio).split() + sum((_run_words(x) for x in r["report"]["both"]), []) == \
+        _words(tab.lbl_ratio.text())
+    state = _run_words(r["report"]["state"]) + (r["report"]["spread"] or "").split()
+    assert state == _words(tab.lbl_state.text())
+    rim = r["report"]["rim"]
+    assert " ".join(sum(rim["rows"], [])).split() + _run_words(rim["verdict"]) + \
+        sum((_run_words(x) for x in rim["tail"]), []) == _words(tab.lbl_rim.text())
+    assert [r["shape"]["text"], r["shape"]["warn"]] == list(tab._shape_text())
+
+
+@pytest.mark.parametrize("which", ["one", "follow_up", "same_day"])
+def test_the_disc_tab_finds_and_measures_as_the_viewer(web_served, desk, which):
+    c = web_served
+    req = Req(c.web, {})
+    if which == "one":
+        rows = [_kim(c.db)[-1]]
+    elif which == "follow_up":
+        rows = [_kim(c.db)[-1], _kim(c.db)[0]]
+    else:
+        rows = _series(c.db)[:2][::-1]
+    ids = [r["id"] for r in rows]
+    photos = [desk.photo(r, req.pixels(r)) for r in rows]
+    tab = desk.GD.DiscTab(photos[0], photos[1] if len(photos) > 1 else None)
+    r = c.post(T + "disc", {"op": "start", "ids": ids})
+    assert r["source"] == tab.source and r["state"] == tab.state and r["side"] == tab.img.shape[0]
+    assert _near(r["disc"], tab.disc["pts"]) and _near(r["cup"], tab.cup["pts"])
+    assert r["same_eye"] == (len(rows) == 2) and r["follow_up"] == (which == "follow_up")
+    _same_report(r, tab)
+    assert r["notes"]["2d"] == tab.note()
+    lines = tab.contours()
+    assert len(r["contours"]) == len(lines)
+    assert all(a[0] == b[0] and _near(a[1], b[1]) for a, b in zip(r["contours"], lines))
+    xy, used = tab.bends()
+    assert _near(r["bends"]["xy"], xy) and r["bends"]["main"] == [bool(x) for x in used]
+    # the picture: the photo cut round its disc
+    status, data, head = c.raw(f"{T}disc_image?ids={ids[0]}")
+    assert status == 200 and head["Content-Type"] == "image/png"
+    assert np.array_equal(_picture(data), tab.img)
+    state = {"disc": r["disc"], "cup": r["cup"], "state": r["state"]}
+
+    # a point moved by hand: the numbers of the outlines as they are now
+    disc = np.array(r["disc"])
+    disc[0] = disc[0] + (0, -12)
+    tab.disc, tab.cup = {"pts": disc.copy()}, {"pts": np.array(r["cup"], np.float64)}
+    tab.state["disc"] = "hand"
+    tab._changed()
+    moved = c.post(T + "disc", {"op": "report", "ids": ids, "disc": disc.tolist(), "cup": r["cup"],
+                                "state": {"disc": "hand", "cup": r["state"]["cup"]}})
+    assert moved["state"]["disc"] == "hand" and moved["report"]["v"] == tab.lbl_v.text()
+    _same_report(moved, tab)
+    light = c.post(T + "disc", {"op": "report", "light": True, "ids": ids, "disc": disc.tolist(), "cup": r["cup"]})
+    assert light["report"]["v"] == tab.lbl_v.text() and "values" not in light["report"] and "contours" not in light
+    # 자동 맞춤 · another field · another way to the shape · 처음부터 직접
+    tab.auto_fit()
+    auto = c.post(T + "disc", {"op": "auto", "ids": ids, "disc": disc.tolist(), "cup": r["cup"]})
+    assert _near(auto["disc"], tab.disc["pts"]) and auto["state"] == tab.state
+    _same_report(auto, tab)
+    _sync(tab, auto)
+    tab.set_field("wide")
+    wide = c.post(T + "disc", {"op": "field", "ids": ids, "field": "wide", "old_field": "normal",
+                               "old_side": auto["side"], "disc": auto["disc"], "cup": auto["cup"],
+                               "state": auto["state"]})
+    assert wide["side"] == tab.img.shape[0] and _near(wide["disc"], tab.disc["pts"])
+    _same_report(wide, tab)
+    _sync(tab, wide)
+    tab.set_method("pallor")
+    shape = c.post(T + "disc", {"op": "shape", "refit": True, "ids": ids, "field": "wide", "method": "pallor",
+                                "disc": wide["disc"], "cup": wide["cup"], "state": wide["state"]})
+    assert _near(shape["cup"], tab.cup["pts"]) and shape["state"] == tab.state
+    _same_report(shape, tab)
+    tab.manual_fit()
+    manual = c.post(T + "disc", {"op": "manual", "ids": ids, "field": "wide", "method": "pallor"})
+    assert manual["state"] == tab.state == {"disc": "hand", "cup": "hand"}
+    assert _near(manual["disc"], tab.disc["pts"])
+
+    # 3D: the surface turned, as the viewer draws it (and the page's WebGL turns these heights)
+    tab.set_field("normal")
+    tab.set_method("hybrid")
+    tab.set_outlines({"pts": np.array(state["disc"])}, {"pts": np.array(state["cup"])})
+    tab.state = dict(state["state"])
+    tab.set_mode("3d")
+    tab.sw_auto.setChecked(False)
+    tab.set_view(-22, 14)
+    status, data, head = c.raw(f"{T}disc_heights?{_q(ids=','.join(map(str, ids)), **state)}")
+    n = int(head["X-Size"])
+    H = np.frombuffer(data, "<f4").reshape(n, n)
+    assert status == 200 and np.array_equal(H, tab.heights().astype(np.float32))
+    status, data, _ = c.raw(T + "disc_render", {"ids": ids, "yaw": -22, "pitch": 14, "png": True, **state})
+    assert status == 200 and np.array_equal(_picture(data), tab.compose())
+    three = c.post(T + "disc", {"op": "report", "ids": ids, **state})
+    assert three["notes"]["3d"] == tab.note()
+    if which == "same_day":           # 깜빡임: the same surface, ② laid on it
+        assert tab._flickering() is False and c.raw(f"{T}disc_tex?ids={ids[0]},{ids[1]}&i=1")[0] == 200
+
+
+def test_the_nerve_strands_are_the_viewers(web_served, desk):
+    """시신경 다발 보기: the strands and the share read from the photo."""
+    c = web_served
+    row = _kim(c.db)[-1]
+    tab = desk.GD.DiscTab(desk.photo(row, Req(c.web, {}).pixels(row)))
+    r = c.post(T + "disc", {"op": "start", "ids": [row["id"]]})
+    _sync(tab, r)
+    tab.set_mode("3d")
+    tab.sw_nerve.setChecked(True)
+    paths, _drawn, _disc = tab.fibres()
+    got = c.post(T + "disc_nerve", {"ids": [row["id"]], "disc": r["disc"], "cup": r["cup"], "state": r["state"],
+                                    "strands": tab.s_strands.value()})
+    assert got["count"] == len(paths) and got["share"] == pytest.approx(disc3d.read_share(paths))
+    assert all(_near(a["behind"], b["behind"]) for a, b in zip(got["paths"], paths))
+    assert got["tex"].startswith("data:image/jpeg;base64,")
+
+
+# -- 그린 필터 · 경과 비교 · 환자 설명 ---------------------------------------------------------------------------
+def test_the_green_filter_and_its_findings(web_served, desk):
+    c = web_served
+    row = _kim(c.db)[-1]
+    tab = desk.GD.WideTab(desk.photo(row, Req(c.web, {}).pixels(row)))
+    info = c.get(f"{T}open?id={row['id']}")["photos"][0]["wide"]
+    assert [info["w"], info["h"]] == [tab.src.shape[1], tab.src.shape[0]]
+    assert np.allclose(info["disc"], tab.disc) and np.allclose(info["fovea"], tab.fovea)
+    for look in ("green", "redfree", "color"):
+        tab.look = look
+        status, data, _ = c.raw(f"{T}wide_image?id={row['id']}&look={look}&k=1.5")
+        assert status == 200 and np.abs(_picture(data) - tab.picture()).mean() < 2.5, look
+    tab.marks = [(info["disc"][0] + 40, info["disc"][1] - 60, "RNFL 결손"), (info["disc"][0] - 30, info["disc"][1] + 50, "디스크 출혈")]
+    tab._changed()
+    got = c.post(T + "wide_info", {"disc": info["disc"], "fovea": info["fovea"], "marks": [list(m) for m in tab.marks]})
+    assert got["ready"] and got["geo"] == tab.lbl_geo.text()
+    assert sum((f"{f['title']} {f['sector']} {f['field']}".split() for f in got["findings"]), []) == \
+        _words(tab.lbl_list.text())
+    assert [s[0] for s in got["sectors"]] == [s[0] for s in G.sector_polygons(info["disc"], info["fovea"])]
+    assert len(got["vf"]) == len(G.vf_points(info["disc"], info["fovea"]))
+    assert c.post(T + "wide_info", {"disc": info["disc"]}) == {"ready": False}
+
+
+def test_progress_lays_the_later_photo_on_the_earlier_one(web_served, desk):
+    c = web_served
+    old, new = _kim(c.db)[0], _kim(c.db)[-1]
+    req = Req(c.web, {})
+    tab = desk.GD.ProgressTab([desk.photo(r, req.pixels(r)) for r in (new, old)])
+    got = c.get(f"{T}pair?ids={new['id']},{old['id']}")
+    assert got["ids"] == [old["id"], new["id"]] and got["status"] == tab.status.text()
+    assert (got["angle"], got["scale"], got["dx"], got["dy"]) == pytest.approx((tab.angle, tab.scale, tab.dx, tab.dy))
+    assert got["dates"] == tab.lbl_dates.text() and got["note"] == tab.note()
+    q = f"ids={new['id']},{old['id']}&angle={got['angle']}&scale={got['scale']}&dx={got['dx']}&dy={got['dy']}"
+    status, data, _ = c.raw(f"{T}pair_image?what=a&{q}")
+    assert np.abs(_picture(data) - tab.a).mean() < 2.5
+    tab.set_mode("diff")
+    status, data, _ = c.raw(f"{T}pair_image?what=diff&{q}")
+    assert np.abs(_picture(data) - tab.compose()).mean() < 2.5
+    tab.set_mode("blend")
+    status, data, _ = c.raw(f"{T}pair_image?what=blend&mix=50&{q}")
+    assert np.abs(_picture(data) - tab.compose()).mean() < 2.5
+    other_eye = _kim(c.db, "OS")[-1]
+    status, data, _ = c.raw(f"{T}pair?ids={new['id']},{other_eye['id']}")
+    assert status == 400 and json.loads(data)["error"] == W.NEED_SAME_EYE
+
+
+def test_the_patient_explanation_is_the_viewers(web_served, desk):
+    c = web_served
+    tab = desk.GD.ExplainTab()
+    words = c.get(T + "explain")
+    assert words["stages"] == list(G.STAGES) and words["model"] == G.NOTE_MODEL
+    for i in range(len(G.STAGES)):
+        tab.set_stage(i)
+        assert words["text"][i] == tab.lbl_text.text() and words["cd"][i] == tab.lbl_cd.text()
+        assert words["notes"][i] == tab.note()
+    status, data, _ = c.raw(f"{T}explain_image?stage=2")
+    assert status == 200 and np.array_equal(_picture(data), G.explain_picture(2, 600, G.sample_scene(600)))
+
+
+# -- 환자 기록에 저장 ---------------------------------------------------------------------------------------------
+def test_the_picture_is_saved_into_the_record(web_served):
+    c = web_served
+    old, new = _kim(c.db)[0], _kim(c.db)[-1]
+    info = c.get(f"{T}open?id={new['id']}&second={old['id']}")
+    versions = {str(p["id"]): p["version"] for p in info["photos"]}
+    pic = _png_bytes(np.full((30, 40, 3), 90))
+
+    def save(**kw):
+        params = {"ids": f"{new['id']},{old['id']}", "note": "녹내장 분석 — 경과 비교", "eye": "OD",
+                  "patient": info["patient"], "versions": versions}
+        params.update(kw)
+        return c.raw(f"{T}save?{_q(**params)}", pic)
+    n = len(c.changes)
+    status, data, _ = save()
+    assert status == 200, data
+    got = json.loads(data)["result"]
+    assert got["said"] == "환자 기록에 새 사진으로 저장했습니다 — 녹내장 분석 — 경과 비교" and len(c.changes) > n
+    row = c.db.get_image(got["id"])
+    assert row["modality"] == "glaucoma" and row["laterality"] == "OD" and row["patient_ref"] == new["patient_ref"]
+    assert json.loads(row["meta_json"])["derived_from"] == [new["id"], old["id"]] and (row["width"], row["height"]) == (40, 30)
+    # it is not analysed again
+    status, data, _ = c.raw(f"{T}open?id={got['id']}")
+    assert status == 400 and json.loads(data)["error"] == "녹내장 분석 사진은 분석할 수 없습니다."
+    # only while the photos are as the window found them
+    status, data, _ = save(versions={str(new["id"]): "x", str(old["id"]): versions[str(old["id"])]})
+    assert status == 400 and "원본 사진 정보가 바뀌었습니다" in json.loads(data)["error"]
+    status, data, _ = save(patient="none")
+    assert status == 400 and "환자 소속이 바뀌었습니다" in json.loads(data)["error"]
+    status, data, _ = save(eye="")
+    assert status == 400 and json.loads(data)["error"] == W.NEED_SAME_EYE
+    other_eye = _kim(c.db, "OS")[-1]
+    status, data, _ = save(ids=f"{new['id']},{other_eye['id']}", versions="")
+    assert status == 400 and "같은 눈(OD 또는 OS)이 확인된 사진만" in json.loads(data)["error"]
+    assert save()[0] == 200 and c.raw(f"{T}save?ids={new['id']}", b"not a picture")[0] == 400
+    assert c.raw(f"{T}save?ids={new['id']}")[0] in (400, 404)
+
+
+def test_bad_values_are_refused(web_served):
+    c = web_served
+    row = _kim(c.db)[-1]
+    assert c.raw(T + "disc", {"op": "nothing", "ids": [row["id"]]})[0] == 400
+    assert c.raw(T + "disc", {"op": "report", "ids": [row["id"]], "disc": [[1, 2]], "cup": [[1, 2]]})[0] == 400
+    assert c.raw(T + "disc", {"op": "report", "ids": [999999]})[0] == 404
+    assert c.raw(f"{T}disc_heights?ids={row['id']}&of=zzz")[0] == 400
+    assert c.raw(f"{T}pair_image?what=b&ids={row['id']},{_kim(c.db)[0]['id']}&angle=90")[0] == 400
+    assert c.raw(T + "wide_info", {"disc": ["a", 1], "fovea": [1, 2]})[0] == 400
+
+
+# -- the page -----------------------------------------------------------------------------------------------
+PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], console: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1});
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') out.console.push(m.text()); });
+  const tab = () => page.evaluate(() => document.querySelector('.sheet.tw').glaucoma);
+  const disc = (fn) => page.evaluate(fn);
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForSelector('#ptable tbody tr');
+    await page.dblclick('#ptable tbody tr[data-ref]:has-text("김민수")');
+    await page.waitForSelector('#simple .cell');
+    await page.waitForTimeout(500);
+    await page.click('[data-key="glaucoma"]');
+    await page.waitForSelector('.gl .gl-split');
+    await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
+    await page.waitForTimeout(500);
+    out.tabs = await page.$$eval('.gl .tw-tabs button', t => t.map(x => [x.dataset.key, x.textContent]));
+    out.foot = await page.$$eval('.gl .sheet-foot button', t => t.map(x => x.textContent));
+    out.open = await disc(() => { const g = document.querySelector('.sheet.tw').glaucoma, d = g.ctl.disc;
+      return {ids: g.info.photos.map(p => p.id), v: d.lblV.textContent, disc: d.disc, cup: d.cup, state: d.state, side: d.side}; });
+    // the outlines' own sums, as glaucoma.py does them
+    out.js = await page.evaluate(async () => {
+      const m = await import('/web/t_glaucoma.js'), d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      const mid = m.centre(d.disc);
+      return {curve: m.curve(d.disc), centre: [mid, m.centre(d.cup)],
+              turns: [[0, [mid[0] + 3, mid[1] - 80]], [2, [mid[0] - 40, mid[1] - 5]], [5, d.disc[4]]].map(([i, p]) => [i, p, m.inTurn(d.disc, i, p, mid)]),
+              fix: [0.125, 0.375, 2.5, -0.125, 1.005, 0.6650000000000001].map(v => [v, m.fix(v, 2), m.fix(v, 0)])};
+    });
+    // a point dragged up
+    const at = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, p = d.disc[0];
+      const [X, Y] = d.pane.toScreen(p[0], p[1]); const r = d.pane.canvas.getBoundingClientRect(); return [r.left + X, r.top + Y]; });
+    await page.mouse.move(at[0], at[1]);
+    await page.mouse.down();
+    for (let k = 1; k <= 5; k++) { await page.mouse.move(at[0], at[1] - 5 * k); await page.waitForTimeout(40); }
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.state.disc === 'hand');
+    await page.waitForTimeout(1500);
+    out.dragged = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      return {v: d.lblV.textContent, disc: d.disc, cup: d.cup, state: d.state, values: [...d.values.children].map(x => x.textContent)}; });
+    // 넓게, then 3D
+    await page.click('.gl .seg button:text("넓게")');
+    await page.waitForFunction(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.st.field === 'wide');
+    await page.waitForTimeout(1500);
+    out.wide = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return {side: d.side, field: d.st.field}; });
+    await page.click('.gl .seg button[data-value="3d"]');
+    await page.waitForTimeout(3000);
+    out.three = await page.evaluate(async () => {
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      d.on.auto = false; d.chAuto.set(false); d.setView(-22, 14); d.restart();
+      for (let k = 0; k < 60 && d.waiting; k++) await new Promise(r => setTimeout(r, 100));
+      await new Promise(r => setTimeout(r, 300));
+      const webgl = !!(d.surface && d.surface.gl);
+      if (!webgl) return {webgl, shown: !d.flat3d.hidden};
+      d.draw3d();
+      const load = async u => { const i = new Image(); i.src = u; await i.decode(); return i; };
+      const [gi, bi] = [await load(d.canvas3d.toDataURL('image/png')), await load(d.back3d.toDataURL('image/png'))];
+      const p = d.renderParams(); p.png = true;
+      const resp = await fetch('/api/tool/glaucoma/disc_render', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(p)});
+      const srv = await createImageBitmap(await resp.blob());
+      const w = srv.width, h = srv.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.drawImage(bi, 0, 0, w, h); g.drawImage(gi, 0, 0, w, h);
+      const a = g.getImageData(0, 0, w, h).data;
+      g.clearRect(0, 0, w, h); g.drawImage(srv, 0, 0);
+      const s = g.getImageData(0, 0, w, h).data;
+      let sum = 0, big = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        const e = (Math.abs(a[i] - s[i]) + Math.abs(a[i + 1] - s[i + 1]) + Math.abs(a[i + 2] - s[i + 2])) / 3;
+        sum += e; if (e > 40) big++;
+      }
+      return {webgl, mean: sum / (w * h), big: big / (w * h)};
+    });
+    await page.click('.gl .gl-chip:text("시신경 다발 보기")');
+    await page.waitForFunction(() => /가닥/.test(document.querySelector('.sheet.tw').glaucoma.ctl.disc.lblNerve.textContent), null, {timeout: 60000});
+    out.nerve = await disc(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.lblNerve.textContent);
+    // 그린 필터: a finding marked on the photo
+    await page.click('.gl .tw-tabs button[data-key="wide"]');
+    await page.waitForFunction(() => { const w = document.querySelector('.sheet.tw').glaucoma.ctl.wide; return w && w.bmp && w.geo.ready; }, null, {timeout: 60000});
+    const spot = await disc(() => { const w = document.querySelector('.sheet.tw').glaucoma.ctl.wide;
+      const [X, Y] = w.pane.toScreen(w.disc[0] + 40, w.disc[1] - 60); const r = w.pane.canvas.getBoundingClientRect(); return [r.left + X, r.top + Y]; });
+    await page.mouse.click(spot[0], spot[1]);
+    await page.waitForFunction(() => document.querySelector('.sheet.tw').glaucoma.ctl.wide.geo.findings.length === 1);
+    out.wideTab = await disc(() => { const w = document.querySelector('.sheet.tw').glaucoma.ctl.wide;
+      return {geo: w.lblGeo.textContent, list: w.list.textContent, marks: w.marks, disc: w.disc, fovea: w.fovea}; });
+    // 경과 비교: the earlier photo of the eye, laid on
+    await page.click('.gl .tw-tabs button[data-key="progress"]');
+    await page.waitForFunction(() => { const p = document.querySelector('.sheet.tw').glaucoma.ctl.progress; return p && p.pair && /좌우/.test(p.status.textContent); }, null, {timeout: 60000});
+    out.progress = await disc(() => { const p = document.querySelector('.sheet.tw').glaucoma.ctl.progress;
+      return {ids: p.pair.ids, status: p.status.textContent, dates: p.lblDates.textContent}; });
+    await page.click('.gl .seg button:text("변화 지도")');
+    await page.waitForTimeout(800);
+    // 시간별 비교 · OD · OS 비교: the compare area's tabs (this eye's lines go to OD · OS) — or what is not there yet
+    for (const key of ['timeline', 'fellow']) {
+      await page.click(`.gl .tw-tabs button[data-key="${key}"]`);
+      await page.waitForFunction(k => { const g = document.querySelector('.sheet.tw').glaucoma, c = g.ctl[k];
+        const pane = [...document.querySelectorAll('.gl .tw-pane')].find(p => !p.hidden);
+        return (c && c.cmp && c.cmp.imageIds().length && c.cmp.note()) || (pane && /아직 웹 화면에 없습니다/.test(pane.textContent)); }, key, {timeout: 60000});
+      out[key] = await page.evaluate(k => { const g = document.querySelector('.sheet.tw').glaucoma, c = g.ctl[k];
+        return c && c.cmp ? {note: c.cmp.note(), ids: c.cmp.imageIds(), v: g.ctl.disc.lblV.textContent} : {missing: true}; }, key);
+    }
+    // 환자 설명
+    await page.click('.gl .tw-tabs button[data-key="explain"]');
+    await page.waitForFunction(() => { const e = document.querySelector('.sheet.tw').glaucoma.ctl.explain; return e && e.cStages; });
+    await page.click('.gl .seg button:text("중기")');
+    await page.waitForTimeout(800);
+    out.explain = await disc(() => { const e = document.querySelector('.sheet.tw').glaucoma.ctl.explain; return {stage: e.stage, text: e.text.textContent, cd: e.cd.textContent}; });
+    await page.click('.gl button:text("환자 기록에 저장")');
+    await page.waitForTimeout(500);
+    out.explainSave = await page.$eval('.gl .tw-status', e => e.textContent);
+    // back to the disc: saved into the record
+    await page.click('.gl .tw-tabs button[data-key="disc"]');
+    await page.waitForTimeout(1000);
+    await page.click('.gl button:text("환자 기록에 저장")');
+    await page.waitForFunction(() => /저장했습니다/.test(document.querySelector('.gl .tw-status').textContent), null, {timeout: 60000});
+    out.saved = await page.$eval('.gl .tw-status', e => e.textContent);
+    // a phone
+    await page.setViewportSize({width: 390, height: 844});
+    await page.waitForTimeout(800);
+    out.phone = await page.evaluate(() => { const s = document.querySelector('.gl .gl-side').getBoundingClientRect(), m = document.querySelector('.gl .gl-main').getBoundingClientRect();
+      return {side: [s.left, s.top, s.width], main: [m.left, m.top, m.width, m.height], scroll: document.documentElement.scrollWidth}; });
+    await page.click('.gl .sheet-head .x');
+    await page.waitForTimeout(300);
+    out.closed = await page.$('.gl') === null;
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def test_the_page_opens_the_window_and_works_it(web_served, web_browser):
+    c = web_served
+    out = web_browser(PAGE, c.base, timeout=400)
+    assert not out["errors"], out["errors"]
+    # (stereo · 시간별 비교 · OD·OS 비교 come from their own areas; a missing one is a 404 of its module only)
+    assert all("404" in m or "Failed to load resource" in m for m in out["console"]), out["console"]
+    assert [k for k, _ in out["tabs"]] == ["disc", "wide", "stereo", "progress", "timeline", "fellow", "explain"]
+    assert [t for _, t in out["tabs"]] == ["디스크 C/D · 3D", "그린 필터", "스테레오 보기", "경과 비교", "시간별 비교",
+                                          "OD · OS 비교", "환자 설명"]
+    assert out["foot"][:2] == ["환자 기록에 저장", "파일로 저장…"] and "인쇄" in out["foot"]
+    # the numbers it opened with are the server's (the viewer's: test_the_disc_tab_finds_…)
+    ids = out["open"]["ids"]
+    first = c.post(T + "disc", {"op": "start", "ids": ids})
+    assert out["open"]["v"] == first["report"]["v"] and np.allclose(out["open"]["disc"], first["disc"])
+    # its own sums are glaucoma.py's
+    js = out["js"]
+    assert np.allclose(js["curve"], G.curve({"pts": np.array(out["open"]["disc"])}), atol=1e-6)
+    assert np.allclose(js["centre"][0], G.centre({"pts": np.array(out["open"]["disc"])}), atol=1e-6)
+    assert np.allclose(js["centre"][1], G.centre({"pts": np.array(out["open"]["cup"])}), atol=1e-6)
+    for v, two, zero in js["fix"]:
+        assert (two, zero) == (f"{v:.2f}", f"{v:.0f}"), v
+    try:
+        from fundusview.ui.glaucoma_dialog import DiscTab
+    except ImportError:
+        DiscTab = None
+    if DiscTab is not None:
+        pts = np.array(out["open"]["disc"])
+        for i, p, got in js["turns"]:
+            assert np.allclose(got, DiscTab._in_turn(pts, i, p, js["centre"][0]), atol=1e-6)
+    # a point dragged by hand: 직접, and the numbers of the outline as it is now
+    d = out["dragged"]
+    assert d["state"]["disc"] == "hand" and d["disc"][0][1] < out["open"]["disc"][0][1]
+    now = c.post(T + "disc", {"op": "report", "ids": ids, "disc": d["disc"], "cup": d["cup"], "state": d["state"]})
+    assert d["v"] == now["report"]["v"] and d["values"] == [t for t, _ in now["report"]["values"]]
+    assert out["wide"]["field"] == "wide" and out["wide"]["side"] > out["open"]["side"]
+    # 3D: WebGL draws what the server draws (or the server's picture is shown)
+    three = out["three"]
+    if three["webgl"]:
+        assert three["mean"] < 4 and three["big"] < 0.03, three
+    else:
+        assert three["shown"]
+    assert re.search(r"가닥 \d+", out["nerve"])
+    # 그린 필터: the finding named as the viewer names it
+    w = out["wideTab"]
+    info = c.post(T + "wide_info", {"disc": w["disc"], "fovea": w["fovea"], "marks": w["marks"]})
+    assert w["geo"] == info["geo"] and w["list"].startswith(info["findings"][0]["title"])
+    assert w["marks"][0][2] == "RNFL 결손"
+    # 경과 비교: the eye's earlier photo, laid on as the server finds it
+    p = out["progress"]
+    pair = c.get(f"{T}pair?ids={','.join(map(str, p['ids']))}")
+    assert p["status"] == pair["status"] and p["dates"] == pair["dates"] and len(p["ids"]) == 2
+    if not out["timeline"].get("missing"):
+        assert len(out["timeline"]["ids"]) >= 2 and "시간별 비교" in out["timeline"]["note"]
+    if not out["fellow"].get("missing"):                   # this eye as 디스크 C/D has it now
+        assert out["fellow"]["ids"] == ids[:1] and f"OD {out['fellow']['v']}" in out["fellow"]["note"]
+    e = out["explain"]
+    words = c.get(T + "explain")
+    assert e["stage"] == 2 and e["text"] == words["text"][2] and e["cd"] == words["cd"][2]
+    assert out["explainSave"].startswith("환자 설명 그림은 설명용 모형이라")
+    # saved: a new photo of the patient, the disc as shown
+    assert out["saved"].startswith("환자 기록에 새 사진으로 저장했습니다 — 녹내장 분석")
+    made = [r for p in c.db.list_patients() for r in c.db.images_for_patient(p["id"]) if r["modality"] == "glaucoma"]
+    assert len(made) == 1 and json.loads(made[0]["meta_json"])["derived_from"] == ids[:1]
+    # on a phone: one column, nothing wider than the screen
+    ph = out["phone"]
+    assert ph["scroll"] <= 390 and ph["side"][1] >= ph["main"][1] + ph["main"][3] - 1 and ph["main"][2] <= 390
+    assert out["closed"]

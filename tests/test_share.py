@@ -255,6 +255,8 @@ def test_two_windows_share_one_library(tmp_path, demo_dir, import_and_wait):
         server_win._apply_share()
         assert server_win.share_server is not None and s.share_key           # a password was made
         assert str(server_win.share_server.port) in server_win.lbl_share.text() and server_win.lbl_share.isVisible()
+        # the web page's tools tell this window: 설정 · 감시 폴더 지금 검사 · 카메라 각도 보정 (lens)
+        assert {"settings", "scan", "lens"} <= set(server_win.share_server.hooks)
 
         cs = Settings(share_mode="client", server_url=f"http://127.0.0.1:{server_win.share_server.port}",
                       share_key=s.share_key, auto_detect=False, library_dir=str(tmp_path / "unused"))

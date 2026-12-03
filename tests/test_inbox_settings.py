@@ -99,3 +99,35 @@ def test_inbox_inside_library_is_refused(window):
     dlg.accept()
     assert [k for k, _ in shown] == ["warning"] and "라이브러리" in shown[0][1]
     assert dlg.result() != SettingsDialog.DialogCode.Accepted
+
+
+def test_settings_changed_on_a_web_page_reach_the_window(window, tmp_path, demo_dir):
+    """설정 changed on the web page (webtools: the server's "settings" hook): the window applies them as
+    after its own dialog — a new 가져오기 폴더 is watched at once — and says so on the status line, with no
+    message box on this screen for someone else's change."""
+    from fundusview import webtools
+
+    app, w, db, shown = window
+    old = webtools.settings_snapshot(w.settings)
+    old["web"] = True
+    new = tmp_path / "웹에서 바꾼 폴더"
+    w.settings.inbox_dir = str(new)
+    w.settings.library_dir = str(tmp_path / "다른 라이브러리")      # (at the next start: a word, no box)
+    w.bridge.web_settings.emit(old)
+    assert _wait(app, lambda: "웹 화면에서 바꾼 설정" in w.lbl_status.text() or new.is_dir(), timeout=10)
+    before = _images(db)
+    shutil.copy(_photo(demo_dir), new / "web.jpg")
+    assert _wait(app, lambda: _images(db) == before + 1, timeout=30)
+    assert not shown
+
+
+def test_a_calibration_on_a_web_page_redraws_the_photo_on_screen(window, monkeypatch):
+    """카메라 각도 보정 applied on the web page (the server's "lens" hook, from its thread): the window shows
+    its photo again — measurements and the 3D eye follow the new lens — on its own thread."""
+    app, w, db, shown = window
+    w.current = {"id": 7}
+    seen = []
+    monkeypatch.setattr(w, "_show_image", lambda image_id, *a, **k: seen.append(image_id))
+    import threading
+    threading.Thread(target=w.bridge.web_lens.emit).start()
+    assert _wait(app, lambda: seen == [7], timeout=10)

@@ -36,11 +36,11 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, edits, webtools
 from .config import Settings, WatchFolder, config_dir
 from .importer import ImportResult
 from .models import ExtractedMeta, PatientAssign
-from .share_page import WEB_PAGE
+from .webapi import WebService
 
 DEFAULT_PORT = 8765
 MODE_OFF, MODE_SERVER, MODE_CLIENT = "off", "server", "client"
@@ -55,6 +55,10 @@ WRITES = ("upsert_patient", "update_patient", "delete_patient", "merge_patients"
 PATH_COLUMNS = ("file_path", "display_path", "thumb_path", "original_path", "sha256")
 FILE_KINDS = {"file": "file_path", "display": "display_path", "thumb": "thumb_path"}
 CACHE_LIMIT = 4 * 1024 ** 3      # the client's photo cache: the oldest files go beyond this
+WEB_DIR = Path(__file__).with_name("web")       # the page a web browser gets (index.html, app.js, app.css)
+WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+             ".jpg": "image/jpeg", ".json": "application/json; charset=utf-8", ".woff2": "font/woff2"}
 
 
 def token_for(key: str) -> str:
@@ -142,8 +146,12 @@ class ShareServer:
         self.importer = importer or Importer(db, settings)
         self.key = settings.share_key if key is None else key
         self.on_change = on_change or (lambda: None)
+        # what the web page's tools may ask of the program running the server (its window, or --serve):
+        # "settings" (설정 changed on a web page: apply them), "scan" (감시 폴더 지금 검사) … (webtools)
+        self.hooks: dict[str, Callable] = {}
         self.boot = uuid.uuid4().hex[:8]
         self._import_lock = threading.Lock()
+        self.web = WebService(db, settings, self.importer)
         server = self
 
         class Handler(_Handler):
@@ -169,6 +177,7 @@ class ShareServer:
         self.httpd.shutdown()
         self.httpd.server_close()
         thread.join(timeout=3)
+        self.web.close()
 
     def serve_forever(self) -> None:
         self.httpd.serve_forever()
@@ -304,18 +313,21 @@ class _Handler(BaseHTTPRequestHandler):
         path = url.path
         try:
             if path in ("/", "/index.html"):
-                self._send(200, WEB_PAGE.encode("utf-8"), "text/html; charset=utf-8",
-                           {"Cache-Control": "no-cache"})
+                self._static("index.html")
+            elif path.startswith("/web/"):
+                self._static(path[len("/web/"):])
             elif path == "/api/ping":
                 self._json({"app": APP_NAME, "version": __version__, "auth": self._authorized(),
                             "rev": self.share.rev() if self._authorized() else ""})
             elif path == "/api/rev":
                 if self._guard():
-                    self._json({"rev": self.share.rev()})
+                    self._json(self._rev(parse_qs(url.query)))
             elif path.startswith("/api/file/"):
                 if self._guard():
                     self._file(path)
-            else:
+            elif path.startswith("/api/") and self._guard():
+                self._web_get(path, parse_qs(url.query))
+            elif not path.startswith("/api/"):
                 self._json({"error": "not found"}, 404)
         except (BrokenPipeError, ConnectionError):
             pass
@@ -323,6 +335,70 @@ class _Handler(BaseHTTPRequestHandler):
             self._fail(exc)
 
     do_HEAD = do_GET
+
+    def _static(self, name: str) -> None:
+        """A file of the web page (``fundusview/web``, a folder in it at most) — only those, by their plain names."""
+        if not re.fullmatch(r"([A-Za-z0-9_-]+/)?[A-Za-z0-9_-]+\.(html|js|css|svg|png|jpg|json|woff2)", name):
+            self._json({"error": "not found"}, 404)
+            return
+        f = WEB_DIR / name
+        if not f.is_file():
+            self._json({"error": "not found"}, 404)
+            return
+        self._send(200, f.read_bytes(), WEB_TYPES[f.suffix], {"Cache-Control": "no-cache"})
+
+    def _rev(self, query: dict) -> dict:
+        """Has anything changed? With ``after=<photo id>`` (새 영상 자동 표시 of the web page) also the
+        newest photo id and the captures added since (newest first, at most 5: more is a bulk import)."""
+        out = {"rev": self.share.rev()}
+        after = (query.get("after") or [""])[0]
+        if re.fullmatch(r"-?\d{1,12}", after):
+            db = self.share.db
+            out["newest"] = db.newest_image_id()
+            out["added"] = ([{k: r[k] for k in ("id", "patient_ref", "exam_date", "laterality")}
+                             for r in db.captures_after(int(after))] if int(after) >= 0 else [])
+        return out
+
+    def _web_get(self, path: str, query: dict) -> None:
+        """What the web page reads besides the database (webapi.WebService)."""
+        web = self.share.web
+        q = (lambda k, d="": (query.get(k) or [d])[0])
+        if m := re.fullmatch(r"/api/photo/(\d+)", path):
+            info, changed = web.photo(int(m.group(1)))
+            if changed:
+                self._changed()
+            self._json(info)
+        elif m := re.fullmatch(r"/api/(render|levels)/(\d+)", path):
+            ops = [o for o in q("ops").split(",") if o]
+            data, size, levels = web.render(int(m.group(2)), q("ch", "rgb"), ops, int(q("max", "0") or 0))
+            if m.group(1) == "levels":
+                self._json(levels)
+            else:
+                self._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=600",
+                                                     "X-Source-Size": f"{size[0]},{size[1]}"})
+        elif path == "/api/patients":
+            self._json(web.patients(q("start") or None, q("end") or None))
+        elif m := re.fullmatch(r"/api/exams/(\d+|none)", path):
+            self._json(web.exams(None if m.group(1) == "none" else int(m.group(1))))
+        elif path == "/api/tool":
+            self._json({"areas": webtools.actions()})
+        elif m := re.fullmatch(r"/api/tool/([a-z0-9_]+)/([a-z0-9_]+)", path):
+            result, changed = webtools.call(web, m.group(1), m.group(2), "GET", query, b"",
+                                            dict(self.headers.items()), self.share)
+            if changed:
+                self._changed()
+            if isinstance(result, webtools.Reply):
+                self._send(200, result.data, result.ctype, {"Cache-Control": "no-store", **result.headers})
+            else:
+                self._json(result)
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def _changed(self) -> None:
+        try:
+            self.share.on_change()
+        except Exception:
+            pass
 
     def _file(self, path: str) -> None:
         m = re.fullmatch(r"/api/file/(\d+)/(file|display|thumb|view)", path)
@@ -354,6 +430,11 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     self._json({"ok": False}, 401)
                 return
+            if path == "/api/logout":            # 나가기 on the web page: the browser forgets the password
+                self._body()
+                self._json({"ok": True}, headers={
+                    "Set-Cookie": "fvtoken=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
+                return
             if not self._guard():
                 return
             before = self.share.rev()
@@ -373,6 +454,18 @@ class _Handler(BaseHTTPRequestHandler):
                 result = {"status": res.status, "path": res.path, "message": res.message,
                           "image_id": res.image_id, "patient_ref": res.patient_ref}
                 changed = res.status == "imported"
+            elif path.startswith("/api/upload"):
+                result, changed = self._web_upload(path, query)
+            elif path.startswith(("/api/photo/", "/api/patient/")):
+                result, changed = self._web_post(path)
+            elif m := re.fullmatch(r"/api/tool/([a-z0-9_]+)/([a-z0-9_]+)", path):
+                result, changed = webtools.call(self.share.web, m.group(1), m.group(2), "POST", query,
+                                                self._body(), dict(self.headers.items()), self.share)
+                if isinstance(result, webtools.Reply):       # a picture, a PDF …: as it is
+                    if changed:
+                        self._changed()
+                    self._send(200, result.data, result.ctype, {"Cache-Control": "no-store", **result.headers})
+                    return
             else:
                 self._body()
                 self._json({"error": "not found"}, 404)
@@ -388,8 +481,52 @@ class _Handler(BaseHTTPRequestHandler):
         except Exception as exc:
             self._fail(exc)
 
+    def _web_post(self, path: str):
+        """A change made on the web page: ``(result, changed)``."""
+        web = self.share.web
+        req = json.loads(self._body() or b"{}")
+        if not isinstance(req, dict):
+            raise ValueError("request")
+        if m := re.fullmatch(r"/api/photo/(\d+)/(edit|pins|mark|measure)", path):
+            iid, what = int(m.group(1)), m.group(2)
+            if what == "edit":
+                return web.edit_image(iid, req), True
+            if what == "pins":
+                return web.set_pins(iid, req.get("pins")), True
+            if what == "mark":
+                return web.mark(iid, str(req.get("what") or ""), req.get("point")), True
+            return web.measure(iid, str(req.get("kind") or ""), req.get("points")), False
+        if m := re.fullmatch(r"/api/patient/(\d+)/edit", path):
+            result = web.edit_patient(int(m.group(1)), req)
+            return result, "conflict" not in result
+        raise LookupError(path)
+
+    def _web_upload(self, path: str, query: dict):
+        """사진 가져오기 from the browser: a photo sent and read (``/api/upload?name=``), then imported with
+        the patient confirmed (``/api/upload/<token>/import``) or dropped (``…/drop``)."""
+        web = self.share.web
+        if path == "/api/upload":
+            return web.upload((query.get("name") or ["image"])[0], self._body()), False
+        m = re.fullmatch(r"/api/upload/([0-9a-f]{32})/(import|drop)", path)
+        if not m:
+            raise LookupError(path)
+        req = json.loads(self._body() or b"{}")
+        if m.group(2) == "drop":
+            web.drop_upload(m.group(1))
+            return {"ok": True}, False
+        result = web.import_upload(m.group(1), req.get("assign") if isinstance(req, dict) else None)
+        return result, result["status"] in ("imported", "assigned")
+
     def _fail(self, exc: Exception) -> None:
-        code = 403 if isinstance(exc, PermissionError) else 404 if isinstance(exc, LookupError) else 500
+        if isinstance(exc, edits.EditError):            # a value the user can correct: said in words
+            try:
+                self._json({"error": str(exc), "user": True}, 400, {"Connection": "close"})
+            except Exception:
+                pass
+            self.close_connection = True
+            return
+        code = (403 if isinstance(exc, PermissionError) else 404 if isinstance(exc, LookupError)
+                else 400 if isinstance(exc, (ValueError, TypeError)) else 500)
         try:
             self._json({"error": f"{type(exc).__name__}: {exc}"}, code, {"Connection": "close"})
         except Exception:
@@ -863,8 +1000,10 @@ def serve(settings: Settings, db) -> int:
     """``--serve``: the server without a window — watches the folders, imports, and answers the
     other computers until it is stopped (Ctrl+C)."""
     from . import autosetup
+    from .profiles import set_lens_curves
     from .watcher import ImportService
 
+    set_lens_curves(settings.lens_curves)           # 카메라 각도 보정: as the window does at its start
     if not settings.share_key:
         settings.share_key = new_key()
         settings.save()
@@ -873,6 +1012,18 @@ def serve(settings: Settings, db) -> int:
     service = ImportService(db, settings)
     service.start_watching()
     server = ShareServer(db, settings, service.importer)
+
+    def settings_changed(old: dict) -> None:          # 설정 changed on a web page (webtools.admin)
+        from .importer import configure_reading
+        configure_reading(settings)
+        settings.save()
+        if settings.watch_folders and old.get("watch") != list(settings.watch_folders):
+            service.stop_watching()
+            service.start_watching()
+
+    server.hooks.update(settings=settings_changed,
+                        scan=lambda: threading.Thread(target=service.scan_all, kwargs={"full": True},
+                                                      name="fundus-scan", daemon=True).start())
     print(f"{APP_NAME} 서버: {server.address}  (접속 암호: {settings.share_key})", flush=True)
     try:
         server.serve_forever()

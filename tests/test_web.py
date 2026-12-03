@@ -1,0 +1,427 @@
+"""The viewer in a web browser (share.py serves ``fundusview/web``; webapi.py answers it): the page asks
+the server for a photo as the viewer shows it, for its numbers (길이 · 핀 위치), and makes the viewer's
+edits (정보 수정 · 환자 정보 · 핀 · 황반/유두 지정 · 사진 가져오기) — all with the viewer's own code."""
+import io
+import json
+import shutil
+import subprocess
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from fundusview import imaging, share, webapi
+from fundusview.config import Settings
+from fundusview.db import Database
+from fundusview.importer import Importer
+
+WEB = Path(webapi.__file__).with_name("web")
+
+
+@pytest.fixture
+def library(tmp_path, demo_dir):
+    settings = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.0, share_key="비밀 1234")
+    db = Database(settings.library / "fundus.db")
+    importer = Importer(db, settings)
+    for f in sorted(p for p in demo_dir.rglob("*") if p.is_file()):
+        importer.import_file(f, wait=False)
+    web = webapi.WebService(db, settings, importer)
+    yield db, web, settings, importer
+    web.close()
+    db.close()
+
+
+def _color_photo(db):
+    for p in db.list_patients():
+        for r in db.images_for_patient(p["id"]):
+            if r["modality"] == "color" and r["laterality"] in ("OD", "OS") and r["circle_r"]:
+                return r
+    raise AssertionError("no colour photo with an image circle")
+
+
+def _decode(jpeg: bytes) -> np.ndarray:
+    return np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB")).astype(int)
+
+
+# -- the photo as the viewer shows it ----------------------------------------------------------
+def test_the_tone_table_is_the_viewers():
+    src = np.tile(np.arange(256, dtype=np.uint8), (2, 1))
+    src = np.stack([src] * 3, axis=-1)
+    for b, c, g, inv, lo, hi in [(0, 1, 1, False, 0, 255), (0.2, 1.4, 0.6, False, 0, 255),
+                                 (-0.3, 0.5, 2.5, True, 0, 255), (0, 1, 1, False, 31.5, 212.25)]:
+        table = webapi.tone_table(b, c, g, inv, lo, hi)
+        want = imaging.tone(src, brightness=b, contrast=c, gamma=g, invert=inv, levels=(lo, hi))[0, :, 0]
+        assert table == want.tolist()
+
+
+def test_the_pages_tone_table_is_the_same_table():
+    """util.js draws 감마 · 대비 · 밝기 · 네거티브 · 레벨 with its own copy of the table: the same numbers."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed")
+    cases = [(0, 1, 1, False, 0, 255), (0.2, 1.4, 0.6, False, 0, 255), (-0.5, 3, 0.2, True, 0, 255),
+             (0.5, 0.1, 4, False, 0, 255), (0, 1, 1.37, False, 12.4, 230.9), (0.115, 1.85, 0.45, True, 40, 41)]
+    script = ("import {toneTable} from %s; const cases = %s; "
+              "console.log(JSON.stringify(cases.map(c => Array.from(toneTable(...c)))));"
+              % (json.dumps((WEB / "util.js").as_uri()), json.dumps(cases)))
+    out = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    for case, got in zip(cases, json.loads(out.stdout)):
+        assert got == webapi.tone_table(*case), case
+
+
+def test_a_photo_is_rendered_with_the_viewers_processing(library):
+    db, web, _, _ = library
+    row = _color_photo(db)
+    rgb = web.load(row)
+    jpeg, size, levels = web.render(row["id"], "green", ["sharpen", "enhance"])
+    assert size == (rgb.shape[1], rgb.shape[0])
+    want = imaging.channel_image(imaging.apply_ops(rgb, ("sharpen", "enhance")), "green")
+    got = _decode(jpeg)
+    assert got.shape == want.shape and np.abs(got - want).mean() < 2.5          # (as a JPEG)
+    assert len(levels["hist"]) == 3 and len(levels["hist"][0]) == 256 and 0 <= levels["auto"][0] < levels["auto"][1]
+    small, size2, _ = web.render(row["id"], "rgb", [], 128)
+    assert size2 == size and max(_decode(small).shape[:2]) <= 128                # smaller to send, measured as it is
+    assert web.render(row["id"], "rgb", [], 128)[0] is small                    # kept for the next request
+    # what is not a channel or a step is not done
+    plain, _, _ = web.render(row["id"], "nonsense", ["rm -rf", "sharpen_light"])
+    assert np.abs(_decode(plain) - imaging.apply_ops(rgb, ("sharpen_light",))).mean() < 2.5
+    with pytest.raises(LookupError):
+        web.render(999999)
+
+
+def test_the_photo_described_its_marks_and_measurements(library):
+    db, web, _, _ = library
+    row = _color_photo(db)
+    info, _ = web.photo(row["id"])
+    assert info["id"] == row["id"] and info["laterality"] == row["laterality"]
+    assert info["patient"]["patient_id"] and info["width"] and info["measurable"]
+    assert info["disc"] and info["circle"] and info["info"].startswith(webapi.EYE_TEXT[row["laterality"]])
+    x0, y0 = info["disc"]
+    text = web.measure(row["id"], "length", [[x0, y0], [x0 + 100, y0]])["text"]
+    assert "px" in text and "°" in text and "mm" in text                      # px · retina angle · mm, as the viewer
+    assert web.measure(row["id"], "angle", [[0, 0], [10, 0], [10, 10]])["text"] == "각도 90.0°"
+    assert web.measure(row["id"], "area", [[0, 0], [10, 0], [10, 10], [0, 10]])["area"] == 100
+    for bad in (("length", [[0, 0]]), ("angle", [[0, 0], [1, "x"], [2, 2]]), ("volume", [[0, 0]]),
+                ("length", [[0, 0], [float("nan"), 1]])):
+        with pytest.raises(ValueError):
+            web.measure(row["id"], *bad)
+
+
+def test_pins_are_kept_with_the_photo_as_the_viewer_keeps_them(library):
+    from fundusview import pins
+
+    db, web, _, _ = library
+    row = _color_photo(db)
+    x0, y0 = web.photo(row["id"])[0]["disc"]
+    info = web.set_pins(row["id"], [{"x": x0 + 60, "y": y0 - 40, "note": "출혈"}, {"x": x0 - 30, "y": y0}])
+    assert [p["note"] for p in info["pins"]] == ["출혈", ""]
+    assert "시" in info["pins"][0]["short"] and "유두" in info["pins"][0]["long"]
+    kept = pins.from_meta(json.loads(db.get_image(row["id"])["meta_json"]))      # what the viewer reads
+    assert [(round(p.x), round(p.y), p.note) for p in kept] == [(round(x0 + 60), round(y0 - 40), "출혈"),
+                                                               (round(x0 - 30), round(y0), "")]
+    many = [{"x": i, "y": i, "note": "가" * 200} for i in range(100)] + [{"x": "x"}, None, {"y": 3}]
+    info = web.set_pins(row["id"], many)
+    assert len(info["pins"]) == pins.MAX_PINS and len(info["pins"][0]["note"]) == pins.NOTE_MAX
+    assert web.set_pins(row["id"], [])["pins"] == []
+
+
+def test_the_disc_and_macula_set_by_hand_and_found_again(library):
+    db, web, _, _ = library
+    row = _color_photo(db)
+    info, _ = web.photo(row["id"])
+    disc, fovea = info["disc"], info["fovea"]
+    moved = web.mark(row["id"], "fovea", [fovea[0] + 9, fovea[1] - 5])
+    assert moved["fovea"] == pytest.approx([fovea[0] + 9, fovea[1] - 5]) and moved["fovea_manual"]
+    moved = web.mark(row["id"], "disc", [disc[0] + 4, disc[1]])
+    assert moved["disc"] == pytest.approx([disc[0] + 4, disc[1]]) and moved["disc_manual"]
+    again = web.mark(row["id"], "redetect")
+    assert not again["disc_manual"] and not again["fovea_manual"]
+    assert again["disc"] == pytest.approx(disc, abs=3)
+    for what, point in (("disc", None), ("fovea", ["a", 1]), ("nothing", [1, 1])):
+        with pytest.raises(ValueError):
+            web.mark(row["id"], what, point)
+
+
+# -- patients, exams and edits -----------------------------------------------------------------
+def test_the_patient_list_and_the_exams(library):
+    db, web, _, _ = library
+    lst = web.patients()
+    assert {r["id"] for r in lst["patients"]} == {r["id"] for r in db.list_patients()}
+    assert lst["unassigned"]["n_images"] == db.count_unassigned() and "examined" not in lst
+    some = web.patients("1900-01-01", "2999-12-31")
+    assert set(some["examined"]) == db.patients_examined("1900-01-01", "2999-12-31")
+    json.dumps(some)                                                            # (the page gets it as JSON)
+    p = max(db.list_patients(), key=lambda r: r["n_exams"])
+    exams = web.exams(p["id"])
+    assert [x["date"] for x in exams] == sorted((x["date"] for x in exams), reverse=True)
+    assert sum(len(x["photos"]) for x in exams) == len(db.images_for_patient(p["id"]))
+    shown = 0
+    for pt in db.list_patients():                          # the photo each eye opens with: of that exam, that eye
+        for x in web.exams(pt["id"]):
+            for eye in ("OD", "OS"):
+                pick = x[eye.lower()]
+                if pick is not None:
+                    shown += 1
+                    assert eye in x["eyes"] and {t["id"]: t["laterality"] for t in x["photos"]}[pick] == eye
+    assert shown
+    assert sum(len(x["photos"]) for x in web.exams(None)) == db.count_unassigned()
+
+
+def test_info_edits_with_the_viewers_rules(library):
+    from fundusview import edits
+
+    db, web, _, _ = library
+    row = _color_photo(db)
+    other = next(p for p in db.list_patients() if p["id"] != row["patient_ref"])
+    with pytest.raises(edits.EditError) as e:
+        web.edit_image(row["id"], {"patient_id": other["patient_id"], "exam_date": "2026-13-45"})
+    assert "검사일" in str(e.value)
+    eye = "OS" if row["laterality"] == "OD" else "OD"                        # (the other eye: a change)
+    out = web.edit_image(row["id"], {"patient_id": other["patient_id"], "laterality": eye, "note": "재촬영"})
+    assert out["patient_ref"] == other["id"] and out["photo"]["laterality"] == eye
+    assert out["photo"]["note"] == "재촬영" and out["photo"]["sources"]["laterality"] == "직접 입력"
+    out = web.edit_image(row["id"], {"patient_id": ""})                       # 미분류
+    assert out["patient_ref"] is None and db.get_image(row["id"])["patient_ref"] is None
+
+    a, b = db.list_patients()[:2]
+    clash = web.edit_patient(a["id"], {"patient_id": b["patient_id"], "name": a["name"]})
+    assert clash == {"conflict": {"id": b["id"], "patient_id": b["patient_id"], "name": b["name"]}}
+    assert db.get_patient(a["id"]) is not None                                # nothing changed yet
+    n = len(db.images_for_patient(a["id"])) + len(db.images_for_patient(b["id"]))
+    merged = web.edit_patient(a["id"], {"patient_id": b["patient_id"], "name": a["name"], "merge": True})
+    assert merged["merged_into"] == b["id"] and db.get_patient(a["id"]) is None
+    assert len(db.images_for_patient(b["id"])) == n
+    assert web.edit_patient(b["id"], {"patient_id": b["patient_id"], "name": "새 이름", "birth_date": "19600304"}) \
+        == {"merged_into": None}
+    assert db.get_patient(b["id"])["birth_date"] == "1960-03-04"
+    with pytest.raises(edits.EditError):
+        web.edit_patient(b["id"], {"patient_id": " "})
+
+
+def test_photos_uploaded_from_the_browser_are_read_then_imported(library, tmp_path):
+    db, web, _, _ = library
+    rgb = np.zeros((90, 120, 3), np.uint8)
+    rgb[30:60, 40:80] = (180, 60, 30)
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, "JPEG")
+    # a folder picked in the browser: its names are read as the import reads a watched folder's
+    item = web.upload("77001_홍길동/20260401_OD.jpg", buf.getvalue())
+    assert item["status"] == "new" and item["meta"]["patient_id"] == "77001" and item["meta"]["name"] == "홍길동"
+    assert item["meta"]["exam_date"] == "2026-04-01" and item["meta"]["laterality"] == "OD"
+    done = web.import_upload(item["token"], None)
+    assert done["status"] == "imported" and db.get_patient(done["patient_ref"])["patient_id"] == "77001"
+    with pytest.raises(LookupError):                                          # once only
+        web.import_upload(item["token"], None)
+    # a loose photo: given to a patient in the browser
+    rgb[5:15, 5:15] = (10, 200, 10)
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, "PNG")
+    item = web.upload("../../loose.png", buf.getvalue())
+    assert item["status"] == "new" and item["name"] == "loose.png"            # (no way out of its folder)
+    done = web.import_upload(item["token"], {"patient_id": "77002", "name": "김철수", "birth_date": "19700102"})
+    p = db.find_patient("77002")
+    assert done["status"] == "imported" and p["name"] == "김철수" and p["birth_date"] == "1970-01-02"
+    # the same photo again, nothing that is a photo, a photo dropped
+    again = web.upload("again.png", buf.getvalue())
+    assert again["status"] == "duplicate" and again["image_id"] == done["image_id"]
+    web.drop_upload(again["token"])
+    assert web.upload("x.jpg", b"")["status"] == "error"
+    assert web.upload("notes.txt", b"hello")["status"] == "error"
+    assert web.upload("broken.jpg", b"\xff\xd8 not really")["status"] == "error"
+    assert not [p for p in (share.config_dir() / "uploads").glob("*")]       # nothing is left behind
+
+
+# -- over the network ----------------------------------------------------------------------------
+@pytest.fixture
+def served(library):
+    db, web, settings, importer = library
+    changes = []
+    server = share.ShareServer(db, settings, importer, port=0, on_change=lambda: changes.append(1))
+    server.start()
+    base = f"http://127.0.0.1:{server.port}"
+    req = urllib.request.Request(base + "/api/login", json.dumps({"key": "비밀 1234"}).encode(), method="POST")
+    cookie = urllib.request.urlopen(req).headers["Set-Cookie"].split(";")[0]
+    yield db, server, base, {"Cookie": cookie}, changes
+    server.stop()
+
+
+def _get(url, head=None):
+    return urllib.request.urlopen(urllib.request.Request(url, headers=head or {}), timeout=60)
+
+
+def _post(url, body, head=None):
+    data = body if isinstance(body, bytes) else json.dumps(body).encode()
+    return json.loads(urllib.request.urlopen(urllib.request.Request(url, data, head or {}, method="POST"),
+                                             timeout=60).read())
+
+
+def test_the_page_goes_into_the_built_program():
+    spec = (Path(__file__).parents[1] / "fundus_viewer.spec").read_text(encoding="utf-8")
+    assert '("fundusview/web", "fundusview/web")' in spec
+    assert 'collect_submodules("fundusview.webtools")' in spec    # imported by name, so not seen by the analysis
+    assert {"index.html", "app.js", "view.js", "util.js", "app.css"} <= {f.name for f in WEB.iterdir()}
+
+
+def test_the_page_and_only_its_files_are_served(served):
+    _, _, base, _, _ = served
+    page = _get(base + "/").read().decode("utf-8")
+    assert '<script type="module" src="/web/app.js">' in page
+    for name in ("app.js", "view.js", "util.js", "app.css"):
+        r = _get(f"{base}/web/{name}")
+        assert r.read() == (WEB / name).read_bytes() and r.headers["Content-Type"].startswith(("text/javascript", "text/css"))
+    for bad in ("/web/../share.py", "/web/%2e%2e/share.py", "/web/app.py", "/web/.hidden.js", "/web/sub/app.js",
+                "/share.py", "/fundus.db"):
+        with pytest.raises(urllib.error.HTTPError) as he:
+            _get(base + bad)
+        assert he.value.code == 404, bad
+
+
+def test_the_page_asks_with_the_password_only(served):
+    db, _, base, head, _ = served
+    row = _color_photo(db)
+    for path in (f"/api/photo/{row['id']}", f"/api/render/{row['id']}", "/api/patients", "/api/exams/none"):
+        with pytest.raises(urllib.error.HTTPError) as he:
+            _get(base + path)
+        assert he.value.code == 401, path
+    with pytest.raises(urllib.error.HTTPError) as he:
+        _post(f"{base}/api/photo/{row['id']}/pins", {"pins": []})
+    assert he.value.code == 401
+    # 나가기: the browser is told to forget the password
+    r = urllib.request.urlopen(urllib.request.Request(base + "/api/logout", b"", head, method="POST"))
+    assert "Max-Age=0" in r.headers["Set-Cookie"] and r.headers["Set-Cookie"].startswith("fvtoken=;")
+
+
+def test_the_page_reads_and_edits_through_the_server(served):
+    db, _, base, head, changes = served
+    row = _color_photo(db)
+    info = json.loads(_get(f"{base}/api/photo/{row['id']}", head).read())
+    assert info["id"] == row["id"] and info["disc"]
+    r = _get(f"{base}/api/render/{row['id']}?ch=redfree&ops=sharpen,enhance&max=256", head)
+    assert r.headers["Content-Type"] == "image/jpeg"
+    assert r.headers["X-Source-Size"] == f"{row['width']},{row['height']}"
+    assert max(Image.open(io.BytesIO(r.read())).size) <= 256
+    levels = json.loads(_get(f"{base}/api/levels/{row['id']}?ch=redfree&ops=sharpen,enhance&max=256", head).read())
+    assert len(levels["hist"]) == 3 and len(levels["auto"]) == 2
+    lst = json.loads(_get(f"{base}/api/patients?start=1900-01-01&end=2999-12-31", head).read())
+    assert len(lst["patients"]) == db.count_patients() and "examined" in lst
+    assert json.loads(_get(f"{base}/api/exams/{row['patient_ref']}", head).read())[0]["photos"]
+
+    before = db.revision()
+    x, y = info["disc"]
+    got = _post(f"{base}/api/photo/{row['id']}/pins", {"pins": [{"x": x + 50, "y": y, "note": "드루젠"}]}, head)
+    assert got["result"]["pins"][0]["note"] == "드루젠" and got["rev"] != got["before"] and changes
+    assert db.revision() > before
+    text = _post(f"{base}/api/photo/{row['id']}/measure", {"kind": "length", "points": [[x, y], [x + 80, y]]}, head)
+    assert "mm" in text["result"]["text"]
+    with pytest.raises(urllib.error.HTTPError) as he:                       # a value to correct: said in words
+        _post(f"{base}/api/photo/{row['id']}/edit", {"exam_date": "어제"}, head)
+    assert he.value.code == 400
+    err = json.loads(he.value.read())
+    assert err["user"] and "YYYY-MM-DD" in err["error"]
+    edited = _post(f"{base}/api/photo/{row['id']}/edit", {"note": "웹에서"}, head)["result"]
+    assert edited["photo"]["note"] == "웹에서" and db.get_image(row["id"])["note"] == "웹에서"
+    a, b = db.list_patients()[:2]
+    clash = _post(f"{base}/api/patient/{a['id']}/edit", {"patient_id": b["patient_id"]}, head)["result"]
+    assert clash["conflict"]["id"] == b["id"] and db.get_patient(a["id"]) is not None
+    for bad in (f"/api/photo/{row['id']}/delete", "/api/photo/x/pins", "/api/patient/1/merge"):
+        with pytest.raises(urllib.error.HTTPError) as he:
+            _post(base + bad, {}, head)
+        assert he.value.code == 404, bad
+    with pytest.raises(urllib.error.HTTPError) as he:
+        _get(f"{base}/api/render/999999", head)
+    assert he.value.code == 404
+
+
+def test_a_photo_uploaded_and_imported_from_the_page(served):
+    db, _, base, head, _ = served
+    rgb = np.zeros((90, 120, 3), np.uint8)
+    rgb[30:60, 40:80] = (120, 160, 30)
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, "JPEG")
+    up = _post(f"{base}/api/upload?name=" + urllib.request.quote("88001_이영희/20260501_OS.jpg"), buf.getvalue(), head)
+    item = up["result"]
+    assert item["status"] == "new" and item["meta"]["patient_id"] == "88001" and item["meta"]["laterality"] == "OS"
+    done = _post(f"{base}/api/upload/{item['token']}/import", {"assign": {"patient_id": "88002", "name": "이영희"}},
+                 head)["result"]
+    assert done["status"] == "imported" and db.find_patient("88002") is not None      # as confirmed in the browser
+    assert db.find_patient("88001") is None
+    with pytest.raises(urllib.error.HTTPError) as he:
+        _post(f"{base}/api/upload/{'0' * 32}/import", {}, head)
+    assert he.value.code == 404
+
+
+# -- the page in a browser -----------------------------------------------------------------------
+def _browser():
+    node = shutil.which("node")
+    if node is None:
+        return None
+    ok = subprocess.run([node, "-e", "require('playwright')"], capture_output=True, timeout=60)
+    return node if ok.returncode == 0 else None
+
+
+SMOKE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1280, height: 860}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#key', '비밀 1234');
+    await page.click('#login button');
+    await page.waitForSelector('#plw:not([hidden])');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    out.rows = await page.$$eval('#ptable tbody tr', t => t.length);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    out.cells = await page.$$eval('#simple .cell', c => c.length);
+    out.patient = await page.$eval('#stPatient', e => e.innerText);
+    await page.keyboard.press('Control+5');
+    await page.waitForSelector('#detail:not([hidden])');
+    await page.click('[data-key="chan:redfree"]');
+    await page.click('[data-key="tool:pin"]');
+    const box = await (await page.$('#detailMain canvas')).boundingBox();
+    await page.waitForTimeout(800);
+    await page.mouse.click(box.x + box.width * 0.55, box.y + box.height * 0.4);
+    await page.waitForFunction(() => document.querySelector('#stMsg').innerText.startsWith('핀을 꽂았습니다'));
+    out.pin = await page.$eval('#stMsg', e => e.innerText);
+    await page.click('[data-key="tool:length"]');
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, {steps: 4});
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector('#stMsg').innerText.includes('px'));
+    out.length = await page.$eval('#stMsg', e => e.innerText);
+    out.lit = await page.$$eval('#procbar .tb.on', t => t.map(x => x.dataset.key));
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def test_the_page_works_in_a_browser(served, tmp_path):
+    """A browser logs in, opens a patient (Simple: OD | OS), goes to Detail, filters the photo, puts a pin
+    and measures a length — the numbers coming from the server."""
+    node = _browser()
+    if node is None:
+        pytest.skip("node with playwright not installed")
+    db, _, base, _, _ = served
+    script = tmp_path / "smoke.js"
+    script.write_text(SMOKE, encoding="utf-8")
+    out = subprocess.run([node, str(script), base], capture_output=True, text=True, timeout=240,
+                         cwd=str(tmp_path))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert not got["errors"], got["errors"]
+    assert got["rows"] >= 2 and got["cells"] in (1, 2)
+    assert "유두에서" in got["pin"] and "mm" in got["length"]
+    assert set(got["lit"]) >= {"chan:redfree", "tool:length"}
+    pinned = [r for p in db.list_patients() for r in db.images_for_patient(p["id"]) if '"pins"' in (r["meta_json"] or "")]
+    assert len(pinned) == 1

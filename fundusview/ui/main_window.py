@@ -57,7 +57,8 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, pins, placement, selfcheck, updates
+from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, photos, pins, placement, selfcheck, updates
+from .. import webtools
 from .. import projection as proj
 from ..config import Settings
 from ..db import Database
@@ -213,6 +214,8 @@ class Bridge(QObject):
     status = Signal(str)
     detected = Signal(object)   # autosetup.detect() result
     shared = Signal()           # another computer changed the shared library (share.py)
+    web_settings = Signal(object)   # 설정 changed on a web page (webtools.admin): the settings before
+    web_lens = Signal()             # 카메라 각도 보정 applied on a web page: the photo on screen follows
     checked = Signal(object)    # 자가 점검: the findings of the disks and folders (selfcheck.files)
     newer = Signal(str)         # 새 버전 알림: the version on the download page (updates.newer)
 
@@ -339,6 +342,8 @@ class MainWindow(QMainWindow):
             self.service = ImportService(db, settings, on_result=self.bridge.result.emit,
                                          on_status=self.bridge.status.emit)
         self.bridge.shared.connect(self._on_shared_change)
+        self.bridge.web_settings.connect(lambda old: self._settings_applied(old))
+        self.bridge.web_lens.connect(self._lens_changed)
         self.bridge.result.connect(self._on_import_result)
         self.bridge.status.connect(self._on_status)
         self.bridge.detected.connect(self._on_detected)
@@ -1911,6 +1916,9 @@ class MainWindow(QMainWindow):
         try:
             self.share_server = share.ShareServer(self.db, self.settings, self.service.importer,
                                                   on_change=self.bridge.shared.emit)
+            # the web page's 설정 and 감시 폴더 지금 검사 (webtools.admin) — done here, on this window's thread
+            self.share_server.hooks.update(settings=self.bridge.web_settings.emit, scan=self._scan_now,
+                                           lens=self.bridge.web_lens.emit)
             self.share_server.start()
         except OSError as e:
             self.share_server = None
@@ -2051,50 +2059,64 @@ class MainWindow(QMainWindow):
     def _open_settings(self) -> None:
         dlg = SettingsDialog(self.settings, self)
         if dlg.exec():
-            old_lib = str(self.settings.library)
-            old_inbox = str(self.settings.inbox)
-            old_share = (self.settings.share_mode, self.settings.share_port, self.settings.share_key,
-                         self.settings.server_url)
-            before = list(self.settings.watch_folders)
-            old_view = self._grid_mode()
+            old = webtools.settings_snapshot(self.settings)
+            old["view"] = self._grid_mode()
             dlg.apply()
-            configure_reading(self.settings)          # (날짜 순서 · 정보 파일 키 이름: from the next photo)
-            self._apply_buttons()
-            self.set_patient_monitor(bool(self.settings.patient_monitor))
-            self._set_3d_detail(self.settings.view3d_detail, save=False)
-            self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
-            self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
-            if self._grid_mode() != old_view and self.current is not None:
-                self._set_default_picks(self.patient_list.current_exam())   # the other way at once:
-                self._show_opening()                                        # Simple (OD | OS) / 16장 보기
-            autosetup.remember_removed(self.settings, before)
-            if dlg.redetect:
-                autosetup.apply(self.settings, autosetup.detect(), force=True)   # (the button: asked by hand)
-            try:   # a new 가져오기 폴더 is watched at once, the old one no longer
-                inbox = autosetup.change_inbox(self.settings, old_inbox)
-            except OSError as e:
-                inbox = None
-                QMessageBox.warning(self, "가져오기 폴더", f"가져오기 폴더를 만들 수 없습니다: {e}")
-            self.settings.save()
-            if str(self.settings.library) != old_lib:
-                QMessageBox.information(self, "설정", "라이브러리 폴더 변경은 프로그램을 다시 시작하면 적용됩니다.")
-            new_share = (self.settings.share_mode, self.settings.share_port, self.settings.share_key,
-                         self.settings.server_url)
-            if new_share != old_share:
-                if self.remote or self.settings.share_mode == share.MODE_CLIENT:
-                    QMessageBox.information(self, "공유", "서버 연결 설정은 프로그램을 다시 시작하면 적용됩니다.")
-                else:
-                    self._apply_share()       # sharing this computer's library: on / off at once
-            if self.remote:
-                return
-            if self.settings.watch_folders:   # importing is automatic: (re)start watching
-                if self.act_watch.isChecked():
-                    self._toggle_watch(True)
-                else:
-                    self.act_watch.setChecked(True)
-            if inbox is not None:             # after the restart, whose "폴더 감시 중" would hide it
-                self.lbl_status.setText(f"가져오기 폴더: {inbox.path} — 넣은 사진을 바로 가져옵니다")
-                self.db.log("info", f"가져오기 폴더 변경: {old_inbox} → {inbox.path}")
+            self._settings_applied(old, redetect=dlg.redetect)
+
+    def _settings_applied(self, old: dict, redetect: bool = False) -> None:
+        """After 설정 changed — in the window's dialog, or on a web page (``old``: what they were,
+        webtools.settings_snapshot): apply what can be at once, save, and say what needs a restart."""
+        old_lib, old_inbox, old_share, before = old["lib"], old["inbox"], old["share"], old["watch"]
+        old_view = old.get("view", self._grid_mode())
+        configure_reading(self.settings)          # (날짜 순서 · 정보 파일 키 이름: from the next photo)
+        self._apply_buttons()
+        self.set_patient_monitor(bool(self.settings.patient_monitor))
+        self._set_3d_detail(self.settings.view3d_detail, save=False)
+        self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
+        self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
+        if self._grid_mode() != old_view and self.current is not None:
+            self._set_default_picks(self.patient_list.current_exam())   # the other way at once:
+            self._show_opening()                                        # Simple (OD | OS) / 16장 보기
+        autosetup.remember_removed(self.settings, before)
+        if redetect:
+            autosetup.apply(self.settings, autosetup.detect(), force=True)   # (the button: asked by hand)
+        try:   # a new 가져오기 폴더 is watched at once, the old one no longer
+            inbox = autosetup.change_inbox(self.settings, old_inbox)
+        except OSError as e:
+            inbox = None
+            self._settings_note("가져오기 폴더", f"가져오기 폴더를 만들 수 없습니다: {e}", old, warn=True)
+        self.settings.save()
+        if str(self.settings.library) != old_lib:
+            self._settings_note("설정", "라이브러리 폴더 변경은 프로그램을 다시 시작하면 적용됩니다.", old)
+        new_share = (self.settings.share_mode, self.settings.share_port, self.settings.share_key,
+                     self.settings.server_url)
+        if new_share != old_share:
+            if self.remote or self.settings.share_mode == share.MODE_CLIENT or old.get("web"):
+                # (from a web page: not the server answering it pulled away under it — at the next start)
+                self._settings_note("공유", "서버 연결 설정은 프로그램을 다시 시작하면 적용됩니다.", old)
+            else:
+                self._apply_share()       # sharing this computer's library: on / off at once
+        if self.remote:
+            return
+        if self.settings.watch_folders:   # importing is automatic: (re)start watching
+            if self.act_watch.isChecked():
+                self._toggle_watch(True)
+            else:
+                self.act_watch.setChecked(True)
+        if inbox is not None:             # after the restart, whose "폴더 감시 중" would hide it
+            self.lbl_status.setText(f"가져오기 폴더: {inbox.path} — 넣은 사진을 바로 가져옵니다")
+            self.db.log("info", f"가져오기 폴더 변경: {old_inbox} → {inbox.path}")
+
+    def _settings_note(self, title: str, text: str, old: dict, warn: bool = False) -> None:
+        """A word after 설정 changed: a message box for this window's own dialog, the status line when the
+        change came from a web page (no box pops up on this screen for someone else's change)."""
+        if old.get("web"):
+            self.lbl_status.setText(f"{title}: {text} (웹 화면에서 바꾼 설정)")
+        elif warn:
+            QMessageBox.warning(self, title, text)
+        else:
+            QMessageBox.information(self, title, text)
 
     def _on_status(self, text: str) -> None:
         self.lbl_status.setText(text)
@@ -4068,95 +4090,30 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _marks_of(row) -> tuple:
         """Image circle, optic disc and fovea of a photo (pixels; None where not known)."""
-        circle = (row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"] else None
-        disc = (row["disc_x"], row["disc_y"]) if row["disc_x"] is not None else None
-        fovea = (row["fovea_x"], row["fovea_y"]) if row["fovea_x"] is not None else None
-        return circle, disc, fovea
+        return photos.marks_of(row)
 
     def _photo_camera(self, row, *, stored: bool = False) -> placement.Camera | None:
         """How the photo maps to directions: as set in 사진 맞춤 for the photo on screen, else as stored."""
-        if not row["circle_r"]:
-            return None
-        prof = get_profile(row["profile"])
         if stored or self.current is None or row["id"] != self.current["id"]:
-            fov, ftype, projection = (row["fov_deg"] or prof.fov_deg, row["fov_type"] or prof.fov_type,
-                                      row["projection"] or prof.projection)
-        else:
-            fov, ftype, projection = self.sp_fov.value(), self.c_fovtype.currentData(), self.c_proj.currentData()
-        return placement.Camera(row["circle_cx"], row["circle_cy"], row["circle_r"], fov, ftype, projection,
-                                prof.viewpoint, prof.radial_c)
+            return photos.camera(row)
+        return photos.camera(row, self.sp_fov.value(), self.c_fovtype.currentData(), self.c_proj.currentData())
 
     def _find_fovea(self, row, rgb) -> tuple[float, float] | None:
-        cam = self._photo_camera(row, stored=True)
-        if cam is None or row["disc_x"] is None or row["modality"] in ("anterior", "disc", "glaucoma"):
-            return None
-        found = imaging.detect_fovea(rgb, cam, (row["disc_x"], row["disc_y"]), row["laterality"])
-        return None if found is None else (found[0], found[1])
+        return photos.find_fovea(row, rgb)
 
     def _find_marks(self, row, rgb, circle=None) -> tuple:
-        """The disc and the macula of a photo, found together (``imaging.detect_landmarks``: a bright
-        lesion is not taken for the disc): ``(disc, fovea)`` in pixels, None where not found. An eye
-        that was only guessed is set from the side of the disc the macula is on."""
-        prof = get_profile(row["profile"])
-        circle = circle or ((row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"] else None)
-        if circle is None or row["modality"] in ("montage", "anterior"):
-            return None, None
-        cam = placement.Camera(*circle, row["fov_deg"] or prof.fov_deg, row["fov_type"] or prof.fov_type,
-                               row["projection"] or prof.projection, prof.viewpoint, prof.radial_c)
-        try:
-            src = json.loads(row["meta_json"] or "{}").get("sources", {}).get("laterality")
-        except (ValueError, TypeError):
-            src = None
-        guessed = row["laterality"] not in ("OD", "OS") or src in ("disc-estimate", "fovea-estimate")
-        disc, found = imaging.detect_landmarks(rgb, cam, None if guessed else row["laterality"],
-                                               search=prof.disc_search)
-        if row["modality"] in ("disc", "glaucoma"):
-            found = None
-        if guessed:
-            if found is not None and found[3] != row["laterality"]:
-                self._set_laterality(row["id"], found[3], "fovea-estimate")
-            elif found is None and row["laterality"] not in ("OD", "OS") and disc is not None:
-                eye = imaging.laterality_from_disc(disc, circle)
-                if eye:
-                    self._set_laterality(row["id"], eye, "disc-estimate")
-        return (disc[:2] if disc else None), (found[:2] if found else None)
+        """The disc and the macula of a photo, found together (photos.find_marks)."""
+        return photos.find_marks(self.db, row, rgb, circle)
 
     def _ensure_fovea(self, row):
-        """When a photo is first shown: its disc and macula found the way of an older version are found
-        again, together (once; marks made by hand stay), and a photo imported before the fovea was
-        looked for gets its fovea."""
+        """When a photo is first shown: its disc and macula found again where an older version found
+        them, or its fovea looked for (photos.ensure_fovea) — once a session."""
         if row["id"] in self._fovea_tried:
             return row
-        try:
-            version = int(json.loads(row["meta_json"] or "{}").get("landmarks") or 1)
-        except (ValueError, TypeError):
-            version = 1
-        by_hand = self._by_hand(row, "disc") or self._by_hand(row, "fovea")
-        if (version < imaging.LANDMARKS_VERSION and not by_hand and row["circle_r"]
-                and row["modality"] not in ("montage", "anterior")):
+        row, tried = photos.ensure_fovea(self.db, row, self._load)
+        if tried:
             self._fovea_tried.add(row["id"])
-            rgb = self._load(row)
-            if rgb is None:
-                return row
-            disc, fovea = self._find_marks(row, rgb)
-            meta = json.loads(self.db.get_image(row["id"])["meta_json"] or "{}")
-            meta["landmarks"] = imaging.LANDMARKS_VERSION
-            marks = {}
-            if disc is not None:                    # (nothing found now: what was found before stays —
-                marks = dict(disc_x=disc[0], disc_y=disc[1],                # a photo never loses its disc
-                             fovea_x=fovea[0] if fovea else None,           # by being looked at)
-                             fovea_y=fovea[1] if fovea else None)
-            self.db.update_image(row["id"], meta_json=meta, **marks)
-            return self.db.get_image(row["id"])
-        if row["fovea_x"] is not None or row["disc_x"] is None:
-            return row
-        self._fovea_tried.add(row["id"])
-        rgb = self._load(row)
-        fovea = self._find_fovea(row, rgb) if rgb is not None else None
-        if fovea is None:
-            return row
-        self.db.update_image(row["id"], fovea_x=fovea[0], fovea_y=fovea[1])
-        return self.db.get_image(row["id"])
+        return row
 
     def _fill_info(self, row) -> None:
         meta = json.loads(row["meta_json"] or "{}")
@@ -5288,22 +5245,10 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _by_hand(row, field: str) -> bool:
         """The disc or the macula was marked by hand (2D right-click or 황반 지정 · 유두 지정)."""
-        try:
-            return json.loads(row["meta_json"] or "{}").get("sources", {}).get(field) == "manual"
-        except (ValueError, TypeError):
-            return False
+        return photos.by_hand(row, field)
 
     def _set_landmark_source(self, image_id: int, field: str, source: str | None) -> None:
-        row = self.db.get_image(image_id)
-        if row is None:
-            return
-        meta = json.loads(row["meta_json"] or "{}")
-        sources = meta.setdefault("sources", {})
-        if source:
-            sources[field] = source
-        else:
-            sources.pop(field, None)
-        self.db.update_image(image_id, meta_json=meta)
+        photos.set_source(self.db, image_id, field, source)
 
     def _marks_for_3d(self, row) -> tuple:
         """The disc and the macula the 3D eye uses: as found or marked (자동으로 찾기 off: only marked)."""
@@ -5405,10 +5350,7 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText("직접 정한 위치를 지우고 다시 찾았습니다 — " + self._found_text())
 
     def _set_laterality(self, image_id: int, eye: str, source: str) -> None:
-        row = self.db.get_image(image_id)
-        meta = json.loads(row["meta_json"] or "{}")
-        meta.setdefault("sources", {})["laterality"] = source
-        self.db.update_image(image_id, laterality=eye, meta_json=meta)
+        photos.set_laterality(self.db, image_id, eye, source)
 
     def _on_eye3d(self, choice: str) -> None:
         """눈: OD / OS as stated, or 자동 — from the side of the disc the macula is found on."""
@@ -5635,27 +5577,12 @@ class MainWindow(QMainWindow):
     def _on_disc_picked(self, x: float, y: float) -> None:
         if self.current is None:
             return
-        self._set_landmark_source(self.current["id"], "disc", "manual")
         self._set_disc(self.current["id"], x, y)
         self.lbl_status.setText("시신경 유두 위치를 저장했습니다 (3D 시신경에 반영)")
 
     def _set_disc(self, image_id: int, x: float, y: float) -> None:
-        """Store a photo's optic disc position (2D right-click menu, disc pair clicks)."""
-        self.db.update_image(image_id, disc_x=x, disc_y=y)
-        row = self.db.get_image(image_id)
-        cam = self._photo_camera(row, stored=True)
-        if cam is not None and row["fovea_x"] is not None and not self._by_hand(row, "fovea"):
-            # a fovea that was looked for beside the old disc: keep it only if it still fits the new one
-            a, b = cam.direction(row["fovea_x"], row["fovea_y"]), cam.direction(x, y)
-            if a is None or b is None or not (12.0 <= placement.angle_between(a, b) <= 32.0):
-                self.db.update_image(image_id, fovea_x=None, fovea_y=None)
-                row = self.db.get_image(image_id)
-        if row["fovea_x"] is None:
-            rgb = self._load(row)
-            fovea = self._find_fovea(row, rgb) if rgb is not None else None
-            if fovea is not None:
-                self.db.update_image(image_id, fovea_x=fovea[0], fovea_y=fovea[1])
-                row = self.db.get_image(image_id)
+        """Store a photo's optic disc position, marked by hand (photos.set_disc)."""
+        row = photos.set_disc(self.db, image_id, x, y, self._load)
         if self.current is not None and self.current["id"] == image_id:
             self.current = row
             self.view2d.set_overlays(*self._marks_of(row))
@@ -5664,9 +5591,7 @@ class MainWindow(QMainWindow):
     def _on_fovea_picked(self, x: float, y: float) -> None:
         if self.current is None:
             return
-        self._set_landmark_source(self.current["id"], "fovea", "manual")
-        self.db.update_image(self.current["id"], fovea_x=x, fovea_y=y)
-        self.current = self.db.get_image(self.current["id"])
+        self.current = photos.set_fovea(self.db, self.current["id"], x, y)
         self.view2d.set_overlays(*self._marks_of(self.current))
         self._push_mapping()
         self.lbl_status.setText("황반 위치를 저장했습니다 (3D에서 안구 뒤쪽 한가운데에 맞춤)")
@@ -7050,7 +6975,7 @@ class MainWindow(QMainWindow):
             pass
         self._preload_timer.stop()
         pl = self.patient_list
-        for t in (pl._search_timer, pl._select_timer, self._result_timer, self._share_timer):
+        for t in (pl._search_timer, pl._select_timer, self._result_timer, self._share_timer, self._adjust_timer):
             t.stop()                           # nothing reads the database after it is closed
         pl._pending = None
         pl.hide()

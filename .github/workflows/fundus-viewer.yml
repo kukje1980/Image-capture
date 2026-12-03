@@ -37,8 +37,9 @@ jobs:
           exit 1
       - run: pip install -r requirements.txt pytest
       # -o faulthandler_timeout: a test running over 3 minutes prints every thread's stack
-      - run: python -m pytest -q -o faulthandler_timeout=180 tests
-        timeout-minutes: 15
+      # --durations: the slowest tests in the log (the suite is ~950 tests; a Windows runner takes ~16 min)
+      - run: python -m pytest -q -o faulthandler_timeout=180 --durations=15 tests
+        timeout-minutes: 25
         env:
           QT_QPA_PLATFORM: offscreen
       # the offscreen platform has no OpenGL: render the 3D eye once more on Mesa (llvmpipe),
@@ -57,8 +58,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pyinstaller pytest
-      - run: python -m pytest -q -o faulthandler_timeout=180 tests
-        timeout-minutes: 15
+      # --durations: the slowest tests in the log (the suite is ~950 tests; a Windows runner takes ~16 min)
+      - run: python -m pytest -q -o faulthandler_timeout=180 --durations=15 tests
+        timeout-minutes: 25
         env:
           QT_QPA_PLATFORM: offscreen
       # 설정 → 3D 렌더링 → 소프트웨어 렌더링: Qt draws with the bundled Mesa (opengl32sw.dll), a library of

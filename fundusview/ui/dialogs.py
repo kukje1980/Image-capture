@@ -11,29 +11,18 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from .. import edits
 from ..config import ACTIONS, Settings, WatchFolder
 from ..db import Database
 from ..extract.filename_meta import filename_meta
-from ..extract.normalize import norm_date, norm_time
-from ..models import FIELD_LABELS, META_FIELDS, MODALITY_LABELS
+from ..extract.normalize import norm_date
+from ..models import FIELD_LABELS, META_FIELDS, MODALITY_LABELS, SOURCE_LABELS, source_label  # noqa: F401
 from ..profiles import AUTO, PROFILES, get_profile
 from . import theme
 
-SOURCE_LABELS = {
-    "dicom": "DICOM", "reticam": "RetiCam 데이터", "apollo": "APOLLO 데이터", "apollo-json": "APOLLO 환자 파일", "folder": "폴더 이름",
-    "filename": "파일 이름", "exif": "EXIF", "jpeg-comment": "JPEG 주석", "png-text": "PNG 텍스트",
-    "xmp": "XMP", "profile": "프로필 기본값", "file-time": "파일 시각", "disc-estimate": "시신경 위치로 추정", "fovea-estimate": "황반 위치로 추정",
-    "manual": "직접 입력", "user": "가져올 때 직접 지정",
-}
 EYES = [("", "-"), ("OD", "OD (우안)"), ("OS", "OS (좌안)"), ("OU", "OU (양안)")]
 SEXES = [("", "-"), ("M", "남"), ("F", "여"), ("O", "기타")]
 ACTION_LABELS = {"copy": "복사 (원본 유지)", "move": "이동", "reference": "원본 위치 참조"}
-
-
-def source_label(src: str | None) -> str:
-    if not src:
-        return ""
-    return SOURCE_LABELS.get(src, src.replace("sidecar", "부속 파일 "))
 
 
 # 설정 → 파일명 · 정보 파일 → 일/월 순서를 알 수 없는 날짜 (Settings.date_order; normalize.DATE_ORDERS)
@@ -162,45 +151,12 @@ class ImageDialog(QDialog):
         self.accept()
 
     def apply(self) -> int | None:
-        """Write the dialog's values; returns the image's patient ref."""
-        from ..models import ExtractedMeta
-
-        pid = self.pid.currentText().strip()
-        name = self.name.text().strip() or None
-        birth = norm_date(self.birth.text().strip()) if self.birth.text().strip() else None
-        sex = self.sex.currentData() or None
-        ref = None
-        if pid:
-            existing = self.db.find_patient(pid)
-            if existing is None:
-                ref = self.db.upsert_patient(ExtractedMeta(patient_id=pid, name=name, birth_date=birth, sex=sex))
-            else:
-                ref = existing["id"]
-                changes = {k: v for k, v in (("name", name), ("birth_date", birth), ("sex", sex))
-                           if v and v != existing[k]}
-                if changes:
-                    self.db.update_patient(ref, **changes)
-        eye = self.eye.currentData() or None
-        extra = {}
-        now = self.db.get_image(self.image["id"])
-        if now is not None and eye in ("OD", "OS") and eye != now["laterality"]:
-            # the eye stated here is the user's: not a guess the next search for the macula may turn
-            # round (as 3D 설정 → 눈 writes it)
-            import json
-            try:
-                meta = json.loads(now["meta_json"] or "{}")
-            except (ValueError, TypeError):
-                meta = {}
-            meta.setdefault("sources", {})["laterality"] = "manual"
-            extra["meta_json"] = meta
-        self.db.update_image(
-            self.image["id"], patient_ref=ref, **extra,
-            exam_date=norm_date(self.exam_date.text().strip()) if self.exam_date.text().strip() else None,
-            exam_time=norm_time(self.exam_time.text().strip()) if self.exam_time.text().strip() else None,
-            laterality=self.eye.currentData() or None, modality=self.modality.currentData() or None,
-            note=self.note.text().strip() or None,
-        )
-        return ref
+        """Write the dialog's values; returns the image's patient ref (edits.edit_image)."""
+        return edits.edit_image(
+            self.db, self.image["id"], patient_id=self.pid.currentText(), name=self.name.text(),
+            birth_date=self.birth.text(), sex=self.sex.currentData() or None, exam_date=self.exam_date.text(),
+            exam_time=self.exam_time.text(), laterality=self.eye.currentData() or None,
+            modality=self.modality.currentData() or None, note=self.note.text())
 
 
 class PatientDialog(QDialog):
@@ -237,23 +193,18 @@ class PatientDialog(QDialog):
         if birth and not norm_date(birth):
             QMessageBox.warning(self, "날짜 형식", "생년월일을 YYYY-MM-DD 형식으로 입력하세요.")
             return
-        ref = self.patient["id"]
-        other = self.db.find_patient(pid)
-        if other is not None and other["id"] != ref:
+        values = dict(patient_id=pid, name=self.name.text(), birth_date=birth, sex=self.sex.currentData() or None,
+                      note=self.note.text())
+        try:
+            self.merged_into = edits.edit_patient(self.db, self.patient["id"], **values)
+        except edits.PatientConflict as exc:
             ok = QMessageBox.question(
                 self, "환자 병합",
-                f"환자 ID '{pid}' ({other['name'] or '이름 없음'})가 이미 있습니다.\n"
+                f"환자 ID '{pid}' ({exc.other['name'] or '이름 없음'})가 이미 있습니다.\n"
                 f"이 환자의 영상을 모두 그 환자로 옮기고 합칠까요?")
             if ok != QMessageBox.StandardButton.Yes:
                 return
-            self.db.merge_patients(ref, other["id"])
-            self.merged_into = other["id"]
-            self.accept()
-            return
-        self.db.update_patient(ref, patient_id=pid, name=self.name.text().strip() or None,
-                               birth_date=norm_date(birth) if birth else None,
-                               sex=self.sex.currentData() or None, note=self.note.text().strip() or None)
-        self.merged_into = None
+            self.merged_into = edits.edit_patient(self.db, self.patient["id"], **values, merge=True)
         self.accept()
 
 
