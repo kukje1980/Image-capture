@@ -175,8 +175,10 @@ export class ToolWindow {
     this.el.remove();
     openWindows.splice(openWindows.indexOf(this), 1);
     this.onClose?.();
+    for (const fn of this.cleanups || []) { try { fn(); } catch (e) { /* closing */ } }
   }
-  // tabs over the body: [{key, label, render(box) → (optional) cleanup fn}] — render runs when first shown
+  // tabs over the body: [{key, label, render(box) → (optional) cleanup fn or {dispose()}}] — render runs when
+  // first shown; the cleanups run when the window closes
   tabs(list, first) {
     const bar = el("div", {class: "tw-tabs", role: "tablist"});
     const box = el("div", {class: "tw-tabbox"});
@@ -190,7 +192,12 @@ export class ToolWindow {
         const pane = el("div", {class: "tw-pane"});
         panes.set(key, pane);
         box.append(pane);
-        Promise.resolve(t.render(pane)).catch(e => this.error(e));
+        Promise.resolve(t.render(pane)).then(r => {
+          const fn = typeof r === "function" ? r : typeof r?.dispose === "function" ? () => r.dispose() : null;
+          if (!fn) return;
+          if (this.closed) fn();
+          else (this.cleanups ||= []).push(fn);
+        }).catch(e => this.error(e));
       }
       this.tab = key;
       this.onTab?.(key);
