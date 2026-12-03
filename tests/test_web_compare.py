@@ -144,8 +144,11 @@ def test_timeline_shows_what_the_viewers_tab_shows(app, kim):
 
 def test_timeline_says_why_not(kim):
     db, web, p, od = kim
+    def alone(q, r):                     # the only photo of that eye of the patient (whatever discs are found)
+        return sum(1 for x in db.images_for_patient(q["id"])
+                   if x["laterality"] == r["laterality"] and x["modality"] not in W.SKIP) == 1
     single = next(r for q in db.list_patients() if q["id"] != p["id"] for r in db.images_for_patient(q["id"])
-                  if r["laterality"] in ("OD", "OS") and r["modality"] not in W.SKIP)
+                  if r["laterality"] in ("OD", "OS") and r["modality"] not in W.SKIP and alone(q, r))
     got = ask(web, "timeline", id=single["id"])
     assert got["need"] == W.NEED and got["checked"] == []
     with pytest.raises(EditError, match="사진이 삭제되었습니다. 다시 선택하세요."):
