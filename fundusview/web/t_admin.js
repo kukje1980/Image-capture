@@ -304,6 +304,7 @@ export async function settings(ctx, opts = {}) {
     const r = await w.work("설정을 저장하는 중…", () => post("save_settings", body));
     if (!r) return;
     w.close();
+    window.dispatchEvent(new Event("fv-settings"));      // (the page follows: 16장 보기 · 사진 목록 · 툴바)
     ctx.toast(r.notes.length ? r.notes.join(" · ") : "설정을 저장했습니다", r.notes.length ? 4500 : 2200);
   }, {primary: true});
   w.button("취소", () => w.close());

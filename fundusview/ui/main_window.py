@@ -215,6 +215,7 @@ class Bridge(QObject):
     detected = Signal(object)   # autosetup.detect() result
     shared = Signal()           # another computer changed the shared library (share.py)
     web_settings = Signal(object)   # 설정 changed on a web page (webtools.admin): the settings before
+    web_lens = Signal()             # 카메라 각도 보정 applied on a web page: the photo on screen follows
     checked = Signal(object)    # 자가 점검: the findings of the disks and folders (selfcheck.files)
     newer = Signal(str)         # 새 버전 알림: the version on the download page (updates.newer)
 
@@ -342,6 +343,7 @@ class MainWindow(QMainWindow):
                                          on_status=self.bridge.status.emit)
         self.bridge.shared.connect(self._on_shared_change)
         self.bridge.web_settings.connect(lambda old: self._settings_applied(old))
+        self.bridge.web_lens.connect(self._lens_changed)
         self.bridge.result.connect(self._on_import_result)
         self.bridge.status.connect(self._on_status)
         self.bridge.detected.connect(self._on_detected)
@@ -1915,7 +1917,8 @@ class MainWindow(QMainWindow):
             self.share_server = share.ShareServer(self.db, self.settings, self.service.importer,
                                                   on_change=self.bridge.shared.emit)
             # the web page's 설정 and 감시 폴더 지금 검사 (webtools.admin) — done here, on this window's thread
-            self.share_server.hooks.update(settings=self.bridge.web_settings.emit, scan=self._scan_now)
+            self.share_server.hooks.update(settings=self.bridge.web_settings.emit, scan=self._scan_now,
+                                           lens=self.bridge.web_lens.emit)
             self.share_server.start()
         except OSError as e:
             self.share_server = None

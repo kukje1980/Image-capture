@@ -348,3 +348,74 @@ const fs = require('fs');
     assert "새 사진이 들어오면" in out["toastOn"] and out["stored"] == "1"
     assert "이서연" in out["patient"] and out["listHidden"] and out["mode"] == "simple"
     assert "새 사진이 들어왔습니다 — OS 2026-12-03" in out["toast"]
+
+
+def test_the_page_follows_the_servers_view_settings(web_served, web_browser, tmp_path):
+    """설정 of the server (as its viewer follows them): [Multi] · 16장 보기 only when switched on; a patient
+    opens on 16장 보기 and the whole photo list when chosen; the 영상 처리 buttons taken off are not there;
+    the photo list says the kind of photo, not the date, when so set — and a change in 설정 is followed."""
+    script = r"""
+const { chromium } = require('playwright');
+const fs = require('fs');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  const look = async () => ({
+    multiShown: await page.$eval('[data-key="view:multi"]', e => !e.hidden),
+    blueShown: await page.$eval('#procbar [data-key="chan:blue"]', e => !e.hidden),
+    grid: await page.$eval('#grid', e => !e.hidden),
+    book: await page.$eval('#books button.on', e => e.textContent),
+    dates: await page.$$eval('#rows .th .d', t => t.length),
+    kinds: await page.$$eval('#rows .th .m', t => t.length),
+    thumbs: await page.$$eval('#rows .th', t => t.length),
+  });
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr:has-text("김민수")');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    out.before = await look();
+    await page.keyboard.press('Control+2');
+    out.toast = await page.$$eval('.toast', t => t.map(x => x.textContent).join(' | '));
+    fs.writeFileSync('change', '');                         // the server's 설정 change …
+    while (!fs.existsSync('changed')) await page.waitForTimeout(100);
+    await page.evaluate(() => window.dispatchEvent(new Event('fv-settings')));   // (as 설정 [확인] tells the page)
+    await page.waitForFunction(() => !document.querySelector('[data-key="view:multi"]').hidden);
+    await page.click('[data-key="list"]');
+    await page.dblclick('#ptable tbody tr:has-text("김민수")');
+    await page.waitForSelector('#grid:not([hidden])');
+    await page.waitForTimeout(300);
+    out.after = await look();
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+    import threading
+    import time
+
+    web_served.settings.multi_view = False                 # (the viewer's first setting; the tests' is on)
+
+    def settle(folder):
+        for _ in range(600):
+            if (folder / "change").exists():
+                s = web_served.settings
+                s.multi_view, s.open_view, s.open_book = True, "grid", "all"
+                s.hidden_tools, s.thumb_date, s.thumb_kind = ["chan:blue"], False, True
+                (folder / "changed").write_text("")
+                return
+            time.sleep(0.1)
+    t = threading.Thread(target=settle, args=(tmp_path,), daemon=True)     # (the script's folder)
+    t.start()
+    out = web_browser(script, web_served.base)
+    assert not out["errors"], out["errors"]
+    b, a = out["before"], out["after"]
+    assert not b["multiShown"] and b["blueShown"] and not b["grid"] and b["book"] != "전체"
+    assert b["dates"] == b["thumbs"] > 0 and b["kinds"] == 0
+    assert "Multi · 16장 보기는 설정 → 화면 · 툴바에서 켭니다" in out["toast"]
+    assert a["multiShown"] and not a["blueShown"] and a["grid"] and a["book"] == "전체"
+    assert a["dates"] == 0 and a["kinds"] == a["thumbs"] > b["thumbs"]

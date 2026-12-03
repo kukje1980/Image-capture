@@ -119,3 +119,15 @@ def test_settings_changed_on_a_web_page_reach_the_window(window, tmp_path, demo_
     shutil.copy(_photo(demo_dir), new / "web.jpg")
     assert _wait(app, lambda: _images(db) == before + 1, timeout=30)
     assert not shown
+
+
+def test_a_calibration_on_a_web_page_redraws_the_photo_on_screen(window, monkeypatch):
+    """카메라 각도 보정 applied on the web page (the server's "lens" hook, from its thread): the window shows
+    its photo again — measurements and the 3D eye follow the new lens — on its own thread."""
+    app, w, db, shown = window
+    w.current = {"id": 7}
+    seen = []
+    monkeypatch.setattr(w, "_show_image", lambda image_id, *a, **k: seen.append(image_id))
+    import threading
+    threading.Thread(target=w.bridge.web_lens.emit).start()
+    assert _wait(app, lambda: seen == [7], timeout=10)

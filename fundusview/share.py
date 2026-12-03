@@ -1000,8 +1000,10 @@ def serve(settings: Settings, db) -> int:
     """``--serve``: the server without a window — watches the folders, imports, and answers the
     other computers until it is stopped (Ctrl+C)."""
     from . import autosetup
+    from .profiles import set_lens_curves
     from .watcher import ImportService
 
+    set_lens_curves(settings.lens_curves)           # 카메라 각도 보정: as the window does at its start
     if not settings.share_key:
         settings.share_key = new_key()
         settings.save()

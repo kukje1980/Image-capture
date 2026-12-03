@@ -58,6 +58,10 @@ const S = {
   // 새 영상 자동 표시: a photo taken (or dropped in a watched folder) is opened at once — in this browser
   // only when asked for (off by default: tablets in other rooms would jump to another patient)
   follow: localStorage.getItem("fv.follow") === "1", newest: null, defaultPicks: [],
+  // the server's 설정 → 일반 · 화면 · 툴바, as the viewer on it follows them: [Multi] · 16장 보기 at all, what a
+  // patient opens on (Simple / 16장 보기) and its photo list (최근 검사일 / 전체), the 영상 처리 buttons taken
+  // off, what is written on the photos of the list (날짜 · 종류)
+  cfg: {multi_view: false, open_view: "odos", open_book: "latest", hidden_tools: [], thumb_date: true, thumb_kind: false},
 };
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;
@@ -106,11 +110,28 @@ $("login").onsubmit = async e => {
 async function start() {
   $("login").hidden = true; $("app").hidden = false;
   buildBars();
+  await loadCfg();
   try { S.rev = (await api("/api/rev")).rev; } catch (e) { /* asked again in a moment */ }
   await loadPatients();
   if (S.ref === null) openPatientList();
   else render();
 }
+
+async function loadCfg() {
+  try {
+    const v = (await api("/api/tool/admin/settings")).values || {};
+    for (const k of Object.keys(S.cfg)) if (v[k] !== undefined) S.cfg[k] = v[k];
+  } catch (e) { /* the defaults, as a new viewer */ }
+  applyCfg();
+}
+function applyCfg() {
+  for (const b of document.querySelectorAll("#procbar .tb")) b.hidden = S.cfg.hidden_tools.includes(b.dataset.key);
+  const m = document.querySelector('#cmdbar [data-key="view:multi"]');
+  if (m) m.hidden = !S.cfg.multi_view;
+  if (!S.cfg.multi_view && (S.mode === "grid" || S.multi)) { S.mode = S.picks.length ? "simple" : "detail"; S.multi = false; }
+  if (S.ref !== null) render();
+}
+window.addEventListener("fv-settings", () => loadCfg());
 
 // =====================================================================================================
 // toolbars (명령 툴바 · 영상 처리 툴바), as in ui/toolbars.py
@@ -397,6 +418,7 @@ window.addEventListener("fv-rev", e => { if (e.detail && e.detail.before === S.r
 
 // -- Multi: 16장 보기 ↔ the photos picked there ----------------------------------------------------------
 function toggleMulti() {
+  if (!S.cfg.multi_view) { toast("Multi · 16장 보기는 설정 → 화면 · 툴바에서 켭니다", 3000); return; }
   if (!S.photos.length) return;
   if (S.mode === "simple" && S.multi) { S.mode = "grid"; S.multi = false; return render(); }
   if (S.mode === "grid") {
@@ -771,6 +793,8 @@ async function openPatient(ref, {exam = null, keep = false} = {}) {
     S.mode = S.picks.length ? "simple" : "detail";
     S.defaultPicks = [...S.picks];
     S.multi = false; S.gridPage = 0;
+    if (S.cfg.open_book === "all") S.book = "";                             // 사진 목록: 전체
+    if (S.cfg.multi_view && S.cfg.open_view !== "odos" && S.photos.length) S.mode = "grid";   // 16장 보기
     S.current = S.picks[0] || ex?.photos.slice(-1)[0]?.id || null;
     S.tool = S.tool.startsWith("mark-") ? "pan" : S.tool;
   }
@@ -1040,10 +1064,10 @@ function renderStrip() {
       const n = S.picks.indexOf(p.id);
       const t = el("div", {class: "th" + (p.id === S.current ? " cur" : "") + (n >= 0 && S.mode !== "detail" ? " pick" : ""), "data-id": p.id,
         title: `${p.exam_date || ""} ${(p.exam_time || "").slice(0, 5)} · ${p.laterality || "눈 미상"} · ${p.modality_label || ""}${p.note ? " · " + p.note : ""}\n클릭: Simple에 더하기 / 빼기 · 더블클릭: 크게 (Detail)`},
-        el("img", {src: `/api/file/${p.id}/thumb`, loading: "lazy", alt: ""}),
-        el("div", {class: "d", text: `${(p.exam_date || "").slice(2)} ${(p.exam_time || "").slice(0, 5)}`}));
+        el("img", {src: `/api/file/${p.id}/thumb`, loading: "lazy", alt: ""}));
+      if (S.cfg.thumb_date) t.append(el("div", {class: "d", text: `${(p.exam_date || "").slice(2)} ${(p.exam_time || "").slice(0, 5)}`}));
       if (n >= 0 && S.mode !== "detail") t.append(el("span", {class: "n", text: String(n + 1)}));
-      if (p.modality && p.modality !== "color") t.append(el("span", {class: "m", text: p.modality_label}));
+      if (S.cfg.thumb_kind && p.modality_label) t.append(el("span", {class: "m", text: p.modality_label}));
       l.append(t);
     }
     if (!list.length) l.append(el("span", {class: "dim small", style: "align-self:center", text: "이 날짜에는 사진이 없습니다"}));
