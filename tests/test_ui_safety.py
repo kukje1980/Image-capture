@@ -107,7 +107,6 @@ def test_failed_or_empty_selection_clears_every_patient_panel(window, failure):
         assert w.current["id"] == ids[failure] and "Synthetic B" in w.banner.text()
     _assert_detail_empty(w)
     assert all(cell.image_id is None and not cell.view.has_image() for cell in w.multi.cells)
-    assert all(not view.has_image() for cell in w.multi.cells for view in cell.zooms.values())
 
 
 def test_3d_reload_failure_clears_the_previous_texture(window):

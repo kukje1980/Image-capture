@@ -373,7 +373,6 @@ def test_gamma_drag_follows_without_redoing_red_free(app, tmp_path, demo_dir, im
         for i in range(w.thumbs.count()):
             w._toggle_pick(w.thumbs.item(i).data(Qt.ItemDataRole.UserRole))
         w._go("multi")
-        w._set_closeups(True)
         app.processEvents()
         w._select_from_multi(w._picks[0])
         w._on_action("chan:redfree")
@@ -385,7 +384,7 @@ def test_gamma_drag_follows_without_redoing_red_free(app, tmp_path, demo_dir, im
         for g in (80, 60, 43):
             w.s_gamma.setValue(g)
             w._apply_adjust()
-        assert calls == []                       # (the photo, its cell and its 황반 · 디스크: kept, not filtered again)
+        assert calls == []                       # (the photo and its cell: kept, not filtered again)
         whole = w._processed(w.current)
         assert np.array_equal(w.view2d._rgb, imaging.adjust(whole, gamma=0.43, channel="redfree"))
         # the photo follows a drag: redrawn while the steps keep coming (a timer started again at every
