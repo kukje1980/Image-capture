@@ -5,7 +5,7 @@
 // worked out by the program's own code (webapi.py).
 import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS } from "./util.js";
 import { PhotoView, Closeup, newState, copyState, sameState, turn, orientation, drawMarks, tableOf, toneIsIdentity } from "./view.js";
-import { openTool, windowOpen } from "./tools.js";
+import { openTool, windowOpen, tabOf } from "./tools.js";
 
 // =====================================================================================================
 // the server
@@ -111,6 +111,8 @@ async function start() {
   $("login").hidden = true; $("app").hidden = false;
   buildBars();
   await loadCfg();
+  if ((localStorage.getItem("fv-patient-screen") || "").includes('"on":true'))   // 환자 화면 on again, as it was
+    tabOf("explain", "resume_screen").then(f => f?.(toolCtx())).catch(() => {});
   try { S.rev = (await api("/api/rev")).rev; } catch (e) { /* asked again in a moment */ }
   await loadPatients();
   if (S.ref === null) openPatientList();
@@ -379,7 +381,17 @@ function toolCtx() {
     reload: () => reloadScreen(),                                   // after a tool changed the library
     show: (id, mode) => showPhoto(id, mode),                        // a photo on the screen (its patient opened)
     openPatient: (ref, o) => openPatient(ref, o),
+    viewState: id => viewState(id),                                 // where the doctor's view of it is (환자 화면)
   };
+}
+// a photo's view on the screen as 환자 화면 follows it: [zoom × the whole-photo fit, centre x, y as fractions of
+// the photo, fitted] — null when it is not on the screen
+function viewState(id) {
+  const v = S.mode === "detail" ? (S.current === id ? detailView : null) : cells.get(id)?.view;
+  if (!v || !v.W || !v.H) return null;
+  const [vw, vh] = v._size(), [cx, cy] = v.toImage(vw / 2, vh / 2);
+  const r = k => Math.round(k * 1000) / 1000;
+  return [r(v.s / v._fitScale()), r(cx / v.W), r(cy / v.H), !!v.fitted];
 }
 function tool(area, entry, opts = {}) {
   closePop(); $("menu").hidden = true;

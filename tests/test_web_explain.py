@@ -680,3 +680,42 @@ def test_the_page_explains(c, web_browser, size):
     assert out["handoutDrawn"] and out["handoutButtons"] == ["PDF로 저장…", "인쇄…"]
     assert out["sightDrawn"] and out["panelDrawn"] and out["diseases"] >= 10 and out["thumbs"] >= 1
     assert out["screenDrawn"] and out["waitingOpen"] == 1 and out["waitingLeft"] == 0 and out["tvTitle"] == "대기실 화면"
+
+
+def test_the_patient_screen_follows_the_doctors_zoom_and_comes_back_after_a_reload(c, web_browser):
+    """환자 화면 left on is on again when the doctor's page is opened again (app.js at start), and the
+    patient's screen is told where the doctor's view of the photo is: fitted, then zoomed in (app.js
+    viewState: zoom × the fit, the centre as fractions of the photo)."""
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  const told = () => page.evaluate(() => fetch('/api/tool/explain/screen?ch=5&since=0').then(r => r.json()));
+  try {
+    await page.goto(base + '/');
+    await page.evaluate(() => localStorage.setItem('fv-patient-screen', JSON.stringify({on: true, ch: '5'})));
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr:has-text("김민수")');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell canvas').length > 0);
+    await page.waitForTimeout(1800);
+    out.fitted = (await told()).state;
+    const box = await (await page.$('#simple .cell canvas')).boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, -240); await page.waitForTimeout(80); }
+    await page.waitForTimeout(1800);
+    out.zoomed = (await told()).state;
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", c.base)
+    assert not out["errors"], out["errors"]
+    f, z = out["fitted"], out["zoomed"]
+    assert f["kind"] == "photo" and f["view"][3] is True and abs(f["view"][0] - 1) < 0.01
+    assert z["kind"] == "photo" and z["id"] == f["id"] and z["view"][3] is False and z["view"][0] > 1.5
+    assert 0 < z["view"][1] < 1 and 0 < z["view"][2] < 1
