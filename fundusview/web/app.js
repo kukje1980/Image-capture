@@ -5,6 +5,7 @@
 // worked out by the program's own code (webapi.py).
 import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS } from "./util.js";
 import { PhotoView, Closeup, newState, copyState, sameState, turn, orientation, drawMarks, tableOf, toneIsIdentity } from "./view.js";
+import { openTool, windowOpen } from "./tools.js";
 
 // =====================================================================================================
 // the server
@@ -50,6 +51,7 @@ const S = {
   picks: [], split: 0, current: null, infos: new Map(), procs: new Map(),
   tool: "pan", showMarks: false, captions: true, recent: JSON.parse(localStorage.getItem("fv.recent") || "[]"),
   procbar: localStorage.getItem("fv.procbar") !== "0", slideshow: null,
+  gridPage: 0,                    // 16장 보기 (Multi): the page of 16
 };
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;
@@ -113,15 +115,22 @@ const CMDS = [
   ["next", "다음", "다음 사진 (→ · PageDown)", "next"],
   null,
   ["view:simple", "Simple", "Simple (Ctrl+1) — 최신 OD | OS 두 장. 아래 사진 목록을 누르면 더하고(번호) 다시 누르면 뺍니다 · ▾ 화면 분할", "simple", true],
+  ["view:multi", "Multi", "Multi (Ctrl+2) — 이 환자의 사진 16장씩: 클릭해 고른 사진(번호)만 한 화면에\n다시 누르면 16장 보기로 (고른 번호는 그대로) · 더블클릭: 크게", "multi"],
   ["view:detail", "Detail", "Detail (Ctrl+5) — 사진 한 장을 크게, 오른쪽에 황반과 시신경 유두 확대 · 큰 사진을 더블클릭: Simple로", "detail"],
   ["fit", "화면 맞춤", "화면에 맞춤 (0) — ▾ 배율(100~800%)과 확대 위치(후극부 · 주변부)", "fit", true],
   ["tools", "도구", "영상 처리 툴바 보이기/숨기기", "tools"],
   null,
+  ["view3d", "3D", "광각 사진을 3D 안구 모형으로 보기 (Ctrl+3) — Simple에 사진이 두 장이면 두 장 모두 나란히 · ▾ 3D 보기 설정", "eye3d", true],
+  ["montage", "Montage", "몽타주 — 고른 사진(2장 이상, 같은 눈)을 자동 · 수동으로 맞춰 한 장으로\n반투명 겹치기 · 기준점 맞추기 · 3D 안구에서 보기", "montage", true],
+  ["glaucoma", "Glaucoma", "녹내장 분석 — 보고 있는 사진의 디스크 C/D · 3D · 그린 필터 · 경과 비교(깜빡임)\n▾ 스테레오 보기 · 시간별 비교 · 변화 지도 · OD · OS 비교", "glaucoma", true],
+  ["explain", "설명", "진료실 설명 모드 (F5) — 화면 전체에 사진 · 핀 → 3D 안구 → 질환 설명 → 환자가 보는 모습을 차례로\n▾ 환자용 한 장 요약 · 시야 시뮬레이션 · 질환 설명 그림 · 질환 샘플 · 환자 화면", "explain", true],
+  null,
   ["edit", "정보 수정", "이 사진의 환자 · 검사 정보 수정 / 환자 지정", "edit"],
-  ["import", "가져오기", "사진 파일 가져오기 (환자 정보 확인 창) — 화면에 끌어다 놓아도 됩니다", "import"],
-  ["save", "저장", "편집 영상 저장 — ▾ 파일 · 환자 기록", "save", true],
+  ["import", "가져오기", "사진 파일 가져오기 (환자 정보 확인 창) — 화면에 끌어다 놓아도 됩니다 · ▾ 감시 폴더 지금 검사", "import", true],
+  ["save", "저장", "편집 영상 저장 — ▾ 파일 · 환자 기록 · 클립보드", "save", true],
   ["print", "인쇄", "화면의 사진과 환자 정보를 인쇄", "print"],
   ["view", "보기", "화면 글자 · 황반 · 유두 표시 · 사진 목록", "more", true],
+  ["settings", "설정", "설정 · DICOM (PACS) · 데이터베이스 관리 · 가져오기 실패 목록 · 질환 샘플 · 진단 파일", "settings", true],
   null,
   ["logout", "나가기", "이 브라우저에서 접속을 끝냅니다", "logout"],
 ];
@@ -173,7 +182,8 @@ function buildBars() {
 function syncBars() {
   const info = curInfo(), st = info ? proc(info.id).st : null;
   const on = {
-    "view:simple": S.mode === "simple", "view:detail": S.mode === "detail", tools: S.procbar,
+    "view:simple": S.mode === "simple" && !S.multi, "view:multi": S.mode === "grid" || (S.mode === "simple" && S.multi),
+    "view:detail": S.mode === "detail", tools: S.procbar,
     "chan:red": st?.channel === "red", "chan:green": st?.channel === "green", "chan:blue": st?.channel === "blue",
     "chan:redfree": st?.channel === "redfree", negative: !!st?.invert, auto: !!st?.auto,
     "adj:gamma": st && st.gamma !== 100, "adj:contrast": st && st.contrast !== 100, "adj:bright": st && st.bright !== 0,
@@ -224,7 +234,11 @@ function commandMenu(key, b) {
       ["후극부 (황반 · 시신경)", reg("posterior")], ["위쪽 주변부", reg("superior")], ["아래쪽 주변부", reg("inferior")],
       ["코쪽 주변부", reg("nasal")], ["귀쪽 주변부", reg("temporal")]], b);
   } else if (key === "save") {
-    menu([["파일로 저장…", () => saveFile()], ["환자 기록에 새 사진으로 저장", () => saveRecord()]], b);
+    menu([["파일로 저장…", () => saveFile()], ["환자 기록에 새 사진으로 저장", () => saveRecord()], ["클립보드로 복사 (Ctrl+C)", () => copyView()]], b);
+  } else if (key === "import") {
+    menu([["파일 · 폴더 가져오기…", () => openImport()], null, ["감시 폴더 지금 검사", () => tool("admin", "scan")]], b);
+  } else if (TOOL_MENUS[key]) {
+    menu(TOOL_MENUS[key].map(it => Array.isArray(it) ? [it[0], () => tool(it[1], it[2], it[3] || {}), it[4] || {}] : it), b);
   } else if (key === "view") {
     menu([["화면 글자 표시 (사진 번호 · 눈)", () => { S.captions = !S.captions; render(); }, {on: S.captions}],
       ["황반 · 시신경 유두 표시", () => { S.showMarks = !S.showMarks; render(); }, {on: S.showMarks}],
@@ -260,8 +274,14 @@ async function command(key, b) {
     case "list": return openPatientList();
     case "prev": return step(-1);
     case "next": return step(1);
-    case "view:simple": S.mode = "simple"; if (!S.picks.length && S.current) S.picks = [S.current]; return render();
-    case "view:detail": if (S.current) { S.mode = "detail"; render(); } return;
+    case "view:simple": S.mode = "simple"; S.multi = false; if (!S.picks.length && S.current) S.picks = [S.current]; return render();
+    case "view:detail": if (S.current) { S.mode = "detail"; S.multi = false; render(); } return;
+    case "view:multi": return toggleMulti();
+    case "view3d": return tool("eye3d", "view");
+    case "montage": return tool("montage", "montage");
+    case "glaucoma": return tool("glaucoma", "analysis");
+    case "explain": return tool("explain", "mode");
+    case "settings": return tool("admin", "settings");
     case "fit": return v?.fit();
     case "tools": S.procbar = !S.procbar; localStorage.setItem("fv.procbar", S.procbar ? "1" : "0"); syncBars(); return;
     case "edit": return editPhoto();
@@ -283,6 +303,95 @@ async function command(key, b) {
   if (key.startsWith("chan:")) { const ch = key.slice(5); return change(st => { st.channel = st.channel === ch ? "rgb" : ch; }); }
   if (key.startsWith("tool:")) { const t = key.slice(5); return setTool(S.tool === t ? "pan" : t); }
   if (key.startsWith("adj:")) return openAdjust(key, b);
+}
+
+// =====================================================================================================
+// the viewer's tools — 분석 · 3D · 환자 설명 · 관리 (tools.js opens them; t_<area>.js draws them, the
+// server's webtools/<area>.py answers them)
+// =====================================================================================================
+// [label, area, entry, opts, menu opts] | null (line) | "title"
+const TOOL_MENUS = {
+  view3d: [["3D — 보고 있는 사진", "eye3d", "view", {which: "current"}], ["3D — 화면의 사진 모두 (나란히)", "eye3d", "view", {which: "shown"}],
+    null, ["3D 보기 설정…", "eye3d", "settings"]],
+  montage: [["몽타주 만들기 (고른 사진)…", "montage", "montage"], ["몽타주 다시 편집 (보고 있는 몽타주)…", "montage", "edit"],
+    null, ["몽타주를 3D 안구에서 보기", "eye3d", "view", {which: "current"}]],
+  glaucoma: [["녹내장 분석…", "glaucoma", "analysis"], ["스테레오 보기 (고른 두 사진)…", "stereo", "stereo"], null,
+    ["시간별 비교 (이 눈의 유두 사진 여러 장)…", "compare", "timeline"], ["변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…", "compare", "changemap"],
+    ["OD · OS 비교 (양안)…", "compare", "fellow"]],
+  explain: [["진료실 설명 모드 (화면 전체) — F5", "explain", "mode"], null,
+    ["환자용 한 장 요약 (PDF · 인쇄)…", "explain", "handout"], ["환자가 보는 모습 (시야 시뮬레이션)…", "explain", "sight"], null,
+    ["질환 설명 그림… (Ctrl+Shift+D)", "explain", "disease"], ["질환 샘플과 비교… (Ctrl+D)", "explain", "samples"], null,
+    ["환자 화면 (다른 모니터 · 태블릿에 사진만)…", "explain", "patient_screen"], ["대기실 화면 (홍보 슬라이드)…", "explain", "waiting"]],
+  settings: [["설정…", "admin", "settings"], null, "DICOM (PACS)",
+    ["PACS로 전송…", "admin", "dicom_send"], ["보고 있는 사진을 DICOM 파일로 저장", "admin", "dicom_file"], ["워크리스트 (예약 환자)…", "admin", "worklist"], null,
+    ["가져오기 실패 목록…", "admin", "failed"], ["데이터베이스 관리 (백업 · 점검)…", "admin", "dbadmin"], ["카메라 각도 보정…", "admin", "calibration"],
+    ["다시 분석 (원 · 시신경 검출)", "admin", "reanalyse"], null, "질환 샘플",
+    ["보고 있는 사진을 질환 샘플로 등록…", "explain", "register_sample"], ["프로그램 기본 샘플 다시 넣기", "explain", "restore_samples"], null,
+    ["진단 파일 만들기…", "admin", "diagnostics"], ["마우스 · 단축키 · 프로그램 정보", "admin", "about"]],
+};
+// what a tool is given: the screen as it is (tools.js, ctx)
+function toolCtx() {
+  return {
+    api, post, dbcall, toast, say, fail, ask, menu,
+    patient: S.patient, ref: S.ref, exams: S.exams, photos: S.photos.slice(), picks: S.picks.slice(),
+    current: S.current, mode: S.mode, shown: shownIds(), patients: S.patients,
+    info: (id, fresh = false) => ensureInfo(id, fresh),            // a photo's describe() (patient, marks, pins …)
+    state: id => copyState(proc(id).st),                            // its processing on the screen (view.js newState)
+    rendered: id => rendered(id),                                   // {canvas, info, st}: as the screen shows it
+    reload: () => reloadScreen(),                                   // after a tool changed the library
+    show: (id, mode) => showPhoto(id, mode),                        // a photo on the screen (its patient opened)
+    openPatient: (ref, o) => openPatient(ref, o),
+  };
+}
+function tool(area, entry, opts = {}) {
+  closePop(); $("menu").hidden = true;
+  return openTool(area, entry, toolCtx(), opts);
+}
+// the photos on the screen, in order
+function shownIds() {
+  if (S.mode === "simple") return S.picks.slice(0, 16);
+  if (S.mode === "detail") return S.current ? [S.current] : [];
+  return S.picks.slice(0, 16);
+}
+async function reloadScreen() {
+  await loadPatients();
+  if (S.ref === null) return render();
+  for (const v of allViews()) if (v.info) S.infos.delete(v.info.id);
+  await openPatient(S.ref, {keep: true});
+  window.dispatchEvent(new Event("fv-changed"));
+}
+async function showPhoto(id, mode = "detail") {
+  let p = thumbOf(id);
+  if (!p) {
+    const info = await ensureInfo(id, true);
+    await openPatient(info.patient_ref ?? "none");
+    p = thumbOf(id);
+    if (!p) return;
+  }
+  S.book = S.book === "" ? "" : p.exam_date || "";
+  S.current = id;
+  S.multi = false;
+  if (mode === "simple") { S.mode = "simple"; if (!S.picks.includes(id)) S.picks.push(id); }
+  else S.mode = "detail";
+  await render();
+}
+window.addEventListener("fv-unauthorized", () => showLogin());
+window.addEventListener("fv-rev", e => { if (e.detail && e.detail.before === S.rev) S.rev = e.detail.rev; });
+
+// -- Multi: 16장 보기 ↔ the photos picked there ----------------------------------------------------------
+function toggleMulti() {
+  if (!S.photos.length) return;
+  if (S.mode === "simple" && S.multi) { S.mode = "grid"; S.multi = false; return render(); }
+  if (S.mode === "grid") {
+    if (!S.picks.length) { say("16장 보기에서 사진을 클릭해 고른 다음 [Multi]를 다시 누르세요"); return; }
+    S.mode = "simple"; S.multi = true; S.split = 0;
+    if (!S.picks.includes(S.current)) S.current = S.picks[0];
+    return render();
+  }
+  S.mode = "grid";
+  const order = stripOrder(), i = order.indexOf(S.current);
+  S.gridPage = i >= 0 ? Math.floor(i / 16) : 0;
+  render();
 }
 
 function setTool(t) {
@@ -639,6 +748,7 @@ async function openPatient(ref, {exam = null, keep = false} = {}) {
       }
     }
     S.mode = S.picks.length ? "simple" : "detail";
+    S.multi = false; S.gridPage = 0;
     S.current = S.picks[0] || ex?.photos.slice(-1)[0]?.id || null;
     S.tool = S.tool.startsWith("mark-") ? "pan" : S.tool;
   }
@@ -659,6 +769,7 @@ async function render() {
   const empty = $("empty");
   $("simple").hidden = S.mode !== "simple";
   $("detail").hidden = S.mode !== "detail";
+  $("grid").hidden = S.mode !== "grid";
   if (S.ref === null) {
     empty.hidden = false;
     empty.textContent = "[환자 목록]에서 환자를 고르세요 (Ctrl+0)\n\n환자를 찾아 두 번 누르면 그 환자의 최신 OD | OS 사진이 나옵니다.";
@@ -674,7 +785,7 @@ async function render() {
     return;
   }
   empty.hidden = true;
-  if (S.mode === "simple") await renderSimple(); else await renderDetail();
+  if (S.mode === "simple") await renderSimple(); else if (S.mode === "grid") renderGrid(); else await renderDetail();
   renderStatus();
   syncBars();
 }
@@ -742,6 +853,42 @@ function togglePick(id) {
   else { S.picks.push(id); S.current = id; }
   if (S.picks.length > 16) S.picks.shift();
   render();
+}
+
+// -- 16장 보기 (Multi) -------------------------------------------------------------------------------
+function renderGrid() {
+  const box = $("grid"), order = stripOrder(), pages = Math.max(1, Math.ceil(order.length / 16));
+  S.gridPage = Math.min(Math.max(S.gridPage, 0), pages - 1);
+  const ids = order.slice(S.gridPage * 16, S.gridPage * 16 + 16);
+  box.innerHTML = "";
+  const cellsBox = el("div", {class: "g16"});
+  for (const id of ids) {
+    const p = thumbOf(id), n = S.picks.indexOf(id);
+    const c = el("div", {class: "gcell" + (id === S.current ? " cur" : "") + (n >= 0 ? " pick" : ""), "data-id": id,
+      title: "클릭: 고르기 · 다시 클릭: 빼기 · 더블클릭: 크게 (Detail)"},
+      el("img", {src: `/api/file/${id}/view`, alt: "", loading: "lazy"}),
+      el("span", {class: "cap", text: `${(p?.exam_date || "").slice(2)} ${(p?.exam_time || "").slice(0, 5)}  ${p?.laterality || ""}`}),
+      n >= 0 ? el("span", {class: "n", text: String(n + 1)}) : null);
+    let t = null;
+    c.onclick = () => { clearTimeout(t); t = setTimeout(() => {
+      const i = S.picks.indexOf(id);
+      if (i >= 0) S.picks.splice(i, 1);
+      else if (S.picks.length >= 16) { say("한 번에 16장까지 고를 수 있습니다"); return; }
+      else S.picks.push(id);
+      S.current = id;
+      renderGrid(); renderStatus(); renderStrip(); syncBars();
+      say(S.picks.length ? `${S.picks.length}장 고름 — [Multi]를 다시 누르면 고른 사진만 한 화면에` : "");
+    }, 230); };
+    c.ondblclick = () => { clearTimeout(t); S.current = id; S.mode = "detail"; render(); };
+    cellsBox.append(c);
+  }
+  box.append(cellsBox);
+  if (pages > 1) {
+    box.append(el("div", {class: "gpages"},
+      el("button", {text: "◀", disabled: S.gridPage === 0, onclick: () => { S.gridPage--; renderGrid(); }}),
+      el("span", {text: `${S.gridPage + 1} / ${pages}`}),
+      el("button", {text: "▶", disabled: S.gridPage >= pages - 1, onclick: () => { S.gridPage++; renderGrid(); }})));
+  }
 }
 
 // -- Detail ------------------------------------------------------------------------------------------
@@ -825,6 +972,11 @@ function stripOrder() {
 }
 function step(d) {
   if (!S.current) return;
+  if (S.mode === "grid") {
+    const pages = Math.ceil(stripOrder().length / 16);
+    if (S.gridPage + d >= 0 && S.gridPage + d < pages) { S.gridPage += d; renderGrid(); }
+    return;
+  }
   if (S.mode === "detail") {
     const order = stripOrder(), i = order.indexOf(S.current);
     const j = i < 0 ? 0 : i + d;
@@ -864,11 +1016,11 @@ function renderStrip() {
     const l = el("div", {class: "list"});
     for (const p of list) {
       const n = S.picks.indexOf(p.id);
-      const t = el("div", {class: "th" + (p.id === S.current ? " cur" : "") + (n >= 0 && S.mode === "simple" ? " pick" : ""), "data-id": p.id,
+      const t = el("div", {class: "th" + (p.id === S.current ? " cur" : "") + (n >= 0 && S.mode !== "detail" ? " pick" : ""), "data-id": p.id,
         title: `${p.exam_date || ""} ${(p.exam_time || "").slice(0, 5)} · ${p.laterality || "눈 미상"} · ${p.modality_label || ""}${p.note ? " · " + p.note : ""}\n클릭: Simple에 더하기 / 빼기 · 더블클릭: 크게 (Detail)`},
         el("img", {src: `/api/file/${p.id}/thumb`, loading: "lazy", alt: ""}),
         el("div", {class: "d", text: `${(p.exam_date || "").slice(2)} ${(p.exam_time || "").slice(0, 5)}`}));
-      if (n >= 0 && S.mode === "simple") t.append(el("span", {class: "n", text: String(n + 1)}));
+      if (n >= 0 && S.mode !== "detail") t.append(el("span", {class: "n", text: String(n + 1)}));
       if (p.modality && p.modality !== "color") t.append(el("span", {class: "m", text: p.modality_label}));
       l.append(t);
     }
@@ -886,6 +1038,7 @@ $("rows").addEventListener("click", e => {
   clearTimeout(clickTimer);
   clickTimer = setTimeout(() => {
     if (S.mode === "simple") togglePick(id);
+    else if (S.mode === "grid") { const i = S.picks.indexOf(id); if (i >= 0) S.picks.splice(i, 1); else if (S.picks.length < 16) S.picks.push(id); S.current = id; render(); }
     else { S.mode = "simple"; if (!S.picks.includes(S.current)) S.picks = [S.current]; if (!S.picks.includes(id)) S.picks.push(id); S.current = id; render(); }
   }, 230);
 });
@@ -901,11 +1054,20 @@ $("rows").addEventListener("contextmenu", e => {
   if (!t) return;
   e.preventDefault();
   const id = +t.dataset.id;
+  const p = thumbOf(id), picked = S.picks.includes(id);
   menu([["크게 보기 (Detail)", () => { S.current = id; S.mode = "detail"; render(); }],
-    ["정보 수정…", () => { S.current = id; editPhoto(); }], null, ["목록에서 제거…", () => removePhoto(id)]], [e.clientX, e.clientY]);
+    [picked ? "고른 사진에서 빼기" : "고르기 (번호)", () => { if (S.mode === "detail") { S.mode = "simple"; } S.current = id; if (S.mode === "simple") togglePick(id); else { if (picked) S.picks.splice(S.picks.indexOf(id), 1); else S.picks.push(id); render(); } }],
+    ...(S.picks.length >= 2 ? [[`몽타주 만들기 (고른 ${S.picks.length}장)…`, () => tool("montage", "montage")]] : []),
+    ...(p && p.modality === "montage" ? [["몽타주 다시 편집…", () => tool("montage", "edit", {id})]] : []), null,
+    ["녹내장 분석…", () => tool("glaucoma", "analysis", {id})], ["시간별 비교…", () => tool("compare", "timeline", {id})],
+    ["환자용 한 장 요약…", () => tool("explain", "handout", {id})], null,
+    ["정보 수정…", () => { S.current = id; editPhoto(); }], ["DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: [id]})], null,
+    ["목록에서 제거…", () => removePhoto(id)]], [e.clientX, e.clientY]);
 });
 
 function renderStatus() {
+  // what is on the screen, for the tools that follow it (환자 화면 · 설명 모드): the photo looked at, the photos shown
+  window.dispatchEvent(new CustomEvent("fv-screen", {detail: {ref: S.ref, current: S.current, mode: S.mode, shown: shownIds()}}));
   const p = S.patient;
   $("stPatient").innerHTML = S.ref === null ? "" : S.ref === "none" ? '<b style="color:var(--orange)">★ 미분류</b>'
     : `<b>${esc(p?.name || "이름 없음")}</b> ${esc(p?.patient_id || "")}${p?.birth_date ? " · " + esc(p.birth_date) + (ageOn(p.birth_date) !== null ? ` (${ageOn(p.birth_date)}세)` : "") : ""}${p?.sex ? " · " + esc(SEX[p.sex] || p.sex) : ""}`;
@@ -967,7 +1129,8 @@ async function markPhoto(what, point) {
   for (const v of allViews()) if (v.info?.id === id) v.setInfo(info);
   if (S.tool.startsWith("mark-")) setTool("pan");
   syncCloseups();
-  say({disc: "시신경 유두 위치를 저장했습니다", fovea: "황반 위치를 저장했습니다", redetect: "직접 정한 위치를 지우고 다시 찾았습니다"}[what] || "");
+  say({disc: "시신경 유두 위치를 저장했습니다", fovea: "황반 위치를 저장했습니다", redetect: "직접 정한 위치를 지우고 다시 찾았습니다",
+    reanalyse: "다시 분석했습니다 (영상 원 · 시신경 · 황반)"}[what] || "");
 }
 function photoMenu(v, pin, x, y, p) {
   if (v.info && v.info.id !== S.current) { S.current = v.info.id; markCells(); renderStatus(); syncBars(); }
@@ -977,7 +1140,13 @@ function photoMenu(v, pin, x, y, p) {
   }
   menu([["여기를 황반으로", () => markPhoto("fovea", p)], ["여기를 시신경 유두로", () => markPhoto("disc", p)], ["황반 · 유두 다시 찾기", () => markPhoto("redetect")], null,
     ["화면에 맞춤", () => v.fit()], [S.mode === "simple" ? "크게 보기 (Detail)" : "Simple로", () => viewOptions().onOpen(v)], null,
-    ["정보 수정…", () => editPhoto()], ["목록에서 제거…", () => removePhoto(v.info.id)]], [x, y]);
+    "분석 · 환자 설명", ["녹내장 분석…", () => tool("glaucoma", "analysis", {id: v.info.id})],
+    ...(S.picks.length >= 2 || S.picks.some(i => i !== v.info.id) ? [["스테레오 보기 (고른 사진과)…", () => tool("stereo", "stereo", {id: v.info.id})]] : []),
+    ["시간별 비교…", () => tool("compare", "timeline", {id: v.info.id})], ["변화 지도…", () => tool("compare", "changemap", {id: v.info.id})],
+    ["3D — 이 사진", () => tool("eye3d", "view", {id: v.info.id})],
+    ["환자용 한 장 요약…", () => tool("explain", "handout", {id: v.info.id})], ["환자가 보는 모습 (시야 시뮬레이션)…", () => tool("explain", "sight", {id: v.info.id})], null,
+    ["정보 수정…", () => editPhoto()], ["DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: [v.info.id]})],
+    ["다시 분석 (원 · 시신경 검출)", () => markPhoto("reanalyse")], ["목록에서 제거…", () => removePhoto(v.info.id)]], [x, y]);
 }
 
 // =====================================================================================================
@@ -1073,8 +1242,10 @@ async function removePhoto(id) {
 // =====================================================================================================
 // 저장 · 인쇄: the photo as on the screen (processing, tones, turn, measurements, pins) at its own size
 // =====================================================================================================
-async function rendered() {
-  const v = activeView(), info = v?.info;
+async function rendered(id = activeView()?.info?.id) {
+  if (!id) return null;
+  const v = [activeView(), ...allViews()].find(x => x?.info?.id === id) || null;
+  const info = v?.info || await ensureInfo(id);
   if (!info) return null;
   const st = proc(info.id).st;
   say("저장할 사진을 만드는 중…");
@@ -1095,9 +1266,9 @@ async function rendered() {
     for (let i = 0; i < a.length; i += 4) { a[i] = t[a[i]]; a[i + 1] = t[a[i + 1]]; a[i + 2] = t[a[i + 2]]; }
     ctx.putImageData(img, 0, 0);
   }
-  const k = W / (v.W || W), u = Math.max(1, Math.max(ow, oh) / 1400);
+  const k = W / (v?.W || W), u = Math.max(1, Math.max(ow, oh) / 1400);
   drawMarks(ctx, (x, y) => [m[0] * x * k + m[2] * y * k + m[4], m[1] * x * k + m[3] * y * k + m[5]], u,
-    {info, annots: v.annots, showMarks: false});
+    {info, annots: v ? v.annots : [], showMarks: false});
   say("");
   return {canvas: c, info, st};
 }
@@ -1129,6 +1300,15 @@ async function saveRecord() {
     await openPatient(S.ref, {keep: true});
     if (id) { S.current = id; render(); }
   } catch (e) { fail(e); }
+}
+// 클립보드로 복사 (Ctrl+C): the photo as the screen shows it (a browser allows it on https or this computer)
+async function copyView() {
+  if (!navigator.clipboard || !window.ClipboardItem) { toast("이 브라우저(또는 http 접속)에서는 클립보드로 복사할 수 없습니다 — [저장 ▾ 파일로 저장]을 쓰세요", 4000); return; }
+  try {
+    const blob = rendered().then(r => { if (!r) throw new Error("복사할 사진이 없습니다"); return new Promise(res => r.canvas.toBlob(res, "image/png")); });
+    await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]);
+    toast("사진을 클립보드로 복사했습니다");
+  } catch (e) { fail(e.message ? e : new Error("클립보드로 복사하지 못했습니다")); }
 }
 async function printView() {
   let r;
@@ -1312,7 +1492,7 @@ document.addEventListener("drop", async e => {
 // =====================================================================================================
 document.addEventListener("keydown", e => {
   if (S.slideshow) { stopShow(); return; }
-  if ($("app").hidden) return;
+  if ($("app").hidden || windowOpen()) return;
   const typing = /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || document.querySelector("dialog[open]");
   const k = e.key, ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && k === "0") { e.preventDefault(); return openPatientList(); }
@@ -1320,6 +1500,12 @@ document.addEventListener("keydown", e => {
   if (typing || !$("plw").hidden || !$("imw").hidden) return;
   if (ctrl && k === "1") { e.preventDefault(); return command("view:simple"); }
   if (ctrl && k === "5") { e.preventDefault(); return command("view:detail"); }
+  if (ctrl && k === "2") { e.preventDefault(); return command("view:multi"); }
+  if (ctrl && k === "3") { e.preventDefault(); return command("view3d"); }
+  if (ctrl && e.shiftKey && (k === "d" || k === "D")) { e.preventDefault(); return tool("explain", "disease"); }
+  if (ctrl && (k === "d" || k === "D")) { e.preventDefault(); return tool("explain", "samples"); }
+  if (ctrl && (k === "c" || k === "C") && !window.getSelection()?.toString()) { e.preventDefault(); return copyView(); }
+  if (k === "F5" && !ctrl) { e.preventDefault(); return tool("explain", "mode"); }
   if (ctrl && (k === "t" || k === "T")) { e.preventDefault(); $("strip").classList.toggle("closed"); return renderStrip(); }
   if (ctrl && (k === "z" || k === "Z")) { e.preventDefault(); return undo(); }
   if (k === "ArrowLeft" || k === "PageUp") { e.preventDefault(); return step(-1); }

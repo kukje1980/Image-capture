@@ -115,5 +115,14 @@ const I = {
   mark: `<circle cx="9" cy="12" r="4" stroke="${P.yellow}"/><circle cx="17" cy="12" r="2" stroke="${P.blue}"/>`,
   search: '<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
   trash: '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/>', caret: '<path d="M7 10l5 5 5-5"/>',
+  multi: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
+  eye3d: '<circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="3.5" ry="8.5"/><path d="M3.5 12h17"/>',
+  montage: `<rect x="3" y="7" width="9" height="9" rx="1.5"/><rect x="12" y="8" width="9" height="9" rx="1.5"/><rect x="7.5" y="3" width="9" height="9" rx="1.5" stroke="${P.yellow}"/>`,
+  glaucoma: `<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.5" stroke="${P.green}"/>`,
+  explain: `<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M10 7.5v5l4-2.5z" fill="${P.blue}" stroke="${P.blue}"/><path d="M12 16v4M8 20h8"/>`,
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+  cd: `<circle cx="12" cy="12" r="8" stroke="${P.green}"/><circle cx="12" cy="12" r="3.5" stroke="${P.yellow}"/><path d="M4 12h16" stroke-opacity=".5"/>`,
+  profile: '<path d="M3 20h18"/><path d="M3 16l4-6 3 3 4-8 3 6 4-3"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
 };
 export const icon = name => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ""}</svg>`;

@@ -1,0 +1,213 @@
+"""The viewer's tools on the web page (webtools: /api/tool/<area>/<action>): an action is asked with GET or
+POST, answers JSON or a picture / a file, changes the library and says so, tells the program running the
+server through its hooks, and gives the page the words of a value to correct — as the page's tools.js
+expects."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from fundusview import edits, webtools
+from fundusview.webtools import Reply, Req
+
+
+@pytest.fixture
+def actions():
+    """Actions of a test area, gone again after the test."""
+    added = []
+
+    def add(name, fn, **kw):
+        webtools.action("zz_test", name, **kw)(fn)
+        added.append(("zz_test", name))
+    yield add
+    for key in added:
+        webtools._ACTIONS.pop(key, None)
+
+
+def test_actions_are_found_by_area_name_and_method(actions):
+    actions("hello", lambda req: {"hi": req.str("who", "you")})
+    actions("make", lambda req: {"ok": True}, method="POST", write=True)
+    actions("both", lambda req: {}, method="ANY")
+    assert webtools.find("zz_test", "hello", "GET").method == "GET"
+    assert webtools.find("zz_test", "make", "POST").write
+    assert webtools.find("zz_test", "both", "POST") and webtools.find("zz_test", "both", "GET")
+    for area, name, method in (("zz_test", "hello", "POST"), ("zz_test", "make", "GET"), ("zz_test", "nope", "GET"),
+                               ("nowhere", "hello", "GET")):
+        with pytest.raises(LookupError):
+            webtools.find(area, name, method)
+    assert webtools.actions()["zz_test"] == ["both", "hello", "make"]
+    result, changed = webtools.call(None, "zz_test", "hello", "GET", {"who": ["의사"]})
+    assert result == {"hi": "의사"} and not changed
+
+
+def test_a_request_reads_the_query_then_the_json_body():
+    body = json.dumps({"n": 3, "ids": [4, 5], "flag": True, "name": "황반", "x": 1.5}).encode()
+    req = Req(None, {"n": ["7"], "list": ["1,2, 3"], "bad": ["x"], "nan": ["nan"]}, body,
+              {"content-type": "application/json"})
+    assert req.int("n") == 7                      # the query first
+    assert req.ids("ids") == [4, 5] and req.ids("list") == [1, 2, 3] and req.ids("none") == []
+    assert req.bool("flag") and not req.bool("other") and req.str("name") == "황반"
+    assert req.float("x") == 1.5 and req.int("missing", 9) == 9
+    assert req.has("x") and req.has("n") and not req.has("missing")
+    for bad in (lambda: req.int("bad"), lambda: req.float("nan"), lambda: req.int("missing"),
+                lambda: req.ids("bad")):
+        with pytest.raises(ValueError):
+            bad()
+    # a body that is not JSON is the action's to read (an upload); one that says JSON and is not: 400
+    assert Req(None, {}, b"\x89PNG", {"content-type": "image/png"}).json is None
+    with pytest.raises(ValueError):
+        Req(None, {}, b"{oops", {"content-type": "application/json"}).json
+
+
+def test_a_picture_or_a_file_as_the_answer():
+    rgb = np.zeros((6, 8, 3), np.float32)
+    rgb[..., 1] = 300                              # (clipped into bytes)
+    png = Reply.png(rgb)
+    assert png.ctype == "image/png" and png.data.startswith(b"\x89PNG") and not png.headers
+    jpg = Reply.jpeg(np.zeros((6, 8, 4), np.uint8), name="눈.jpg")
+    assert jpg.data.startswith(b"\xff\xd8") and jpg.headers["Content-Disposition"].startswith("inline;")
+    f = Reply.file(b"%PDF-1.4", "application/pdf", "환자 요약 OD.pdf")
+    cd = f.headers["Content-Disposition"]
+    assert cd.startswith('attachment; filename="______OD.pdf"') and "filename*=UTF-8''%ED%99%98%EC%9E%90" in cd
+
+
+def test_the_settings_as_they_were():
+    from fundusview.config import Settings
+
+    s = Settings(library_dir="/lib", inbox_dir="/inbox", share_key="k", watch_folders=["/a"])
+    snap = webtools.settings_snapshot(s)
+    assert snap["lib"] == "/lib" and snap["inbox"] == "/inbox" and snap["watch"] == ["/a"]
+    assert snap["share"] == (s.share_mode, s.share_port, "k", s.server_url)
+    s.watch_folders.append("/b")
+    assert snap["watch"] == ["/a"]                 # (a copy: what they were)
+
+
+# -- over the network, as the page asks ---------------------------------------------------------------
+def test_the_server_answers_the_tools(web_served, actions):
+    c = web_served
+    row = c.db.list_patients()[0]
+    image = c.db.images_for_patient(row["id"])[0]
+
+    def describe(req):
+        r = req.row("id")
+        return {"id": r["id"], "eye": r["laterality"], "shape": list(req.pixels(r).shape)}
+    actions("describe", describe)
+
+    def note(req):
+        c.db.update_image(req.int("id"), note=req.str("note"))
+        return {"ok": True}
+    actions("note", note, method="POST", write=True)
+    actions("picture", lambda req: Reply.png(np.full((4, 5, 3), 200, np.uint8)))
+    actions("sheet", lambda req: Reply.file(b"%PDF-1.4 test", "application/pdf", "요약.pdf"), method="POST", write=True)
+
+    def strict(req):
+        what = req.str("what")
+        if what == "edit":
+            raise edits.EditError("생년월일은 YYYY-MM-DD 로 적어 주세요")
+        if what == "perm":
+            raise PermissionError("no")
+        if what == "value":
+            raise ValueError("bad")
+        raise LookupError("image")
+    actions("strict", strict, method="ANY")
+    hooked = []
+    c.server.hooks["zz"] = lambda *a: hooked.append(a)
+    actions("hook", lambda req: {"heard": req.hook("zz", 1, "둘"), "nobody": req.hook("missing")}, method="POST")
+
+    assert "zz_test" in c.get("/api/tool")["areas"]
+    got = c.get(f"/api/tool/zz_test/describe?id={image['id']}")
+    assert got["id"] == image["id"] and got["shape"][2] == 3
+    # a change: answered as every change ({result, before, rev}), and the server's window is told
+    status, data, _ = c.raw("/api/tool/zz_test/note", {"id": image["id"], "note": "웹에서"})
+    answer = json.loads(data)
+    assert status == 200 and answer["result"] == {"ok": True} and answer["rev"] != answer["before"]
+    assert c.db.get_image(image["id"])["note"] == "웹에서" and c.changes
+    status, data, head = c.raw("/api/tool/zz_test/picture")
+    assert status == 200 and head["Content-Type"] == "image/png" and data.startswith(b"\x89PNG")
+    assert head["Cache-Control"] == "no-store"
+    n = len(c.changes)
+    status, data, head = c.raw("/api/tool/zz_test/sheet", {})
+    assert data.startswith(b"%PDF") and "attachment" in head["Content-Disposition"] and len(c.changes) == n + 1
+    # what went wrong, as the page shows it
+    status, data, _ = c.raw("/api/tool/zz_test/strict?what=edit")
+    assert status == 400 and json.loads(data) == {"error": "생년월일은 YYYY-MM-DD 로 적어 주세요", "user": True}
+    assert c.raw("/api/tool/zz_test/strict?what=perm")[0] == 403
+    assert c.raw("/api/tool/zz_test/strict?what=value", {})[0] == 400
+    assert c.raw("/api/tool/zz_test/strict?what=gone")[0] == 404
+    assert c.raw("/api/tool/zz_test/describe?id=999999")[0] == 404
+    assert c.raw("/api/tool/zz_test/note")[0] == 404                 # (a POST action asked with GET)
+    assert c.raw("/api/tool/zz_test/nothing")[0] == 404
+    assert c.raw("/api/tool/ZZ/../share")[0] == 404
+    # the program running the server is told
+    assert c.post("/api/tool/zz_test/hook") == {"heard": True, "nobody": False} and hooked == [(1, "둘")]
+    # and only with the password
+    status, _, _ = c.raw(f"/api/tool/zz_test/describe?id={image['id']}", headers={"Cookie": ""})
+    assert status == 401
+
+
+def test_the_tools_page_files_are_served(web_served):
+    web = Path(webtools.__file__).parents[1] / "web"
+    for name in ("tools.js", "app.js", "app.css"):
+        status, data, head = web_served.raw(f"/web/{name}")
+        assert status == 200 and data == (web / name).read_bytes()
+    assert web_served.raw("/web/tools.js")[2]["Content-Type"].startswith("text/javascript")
+
+
+def test_the_page_opens_a_tool_and_says_what_is_not_there_yet(web_served, web_browser):
+    """The menus of the new commands open (3D · Montage · Glaucoma · 설명 · 설정 ▾); an entry whose area is
+    not on the page says so instead of failing; Multi shows the patient's photos 16 to a page."""
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    out.buttons = await page.$$eval('#cmdbar .tb', t => t.map(x => x.dataset.key));
+    for (const key of ['glaucoma', 'explain', 'settings', 'montage', 'view3d']) {
+      await page.click(`[data-key="${key}"] .caret`);
+      await page.waitForSelector('#menu:not([hidden])');
+      out['menu_' + key] = await page.$$eval('#menu button', t => t.length);
+      await page.keyboard.press('Escape');
+      await page.mouse.click(700, 888);
+    }
+    await page.click('[data-key="view:multi"]');
+    await page.waitForSelector('#grid:not([hidden])');
+    out.grid = await page.$$eval('#grid .gcell', t => t.length);
+    await page.click('#grid .gcell');
+    await page.waitForFunction(() => document.querySelector('#grid .gcell.pick'));
+    await page.waitForTimeout(300);
+    await page.click('[data-key="view:multi"]');
+    await page.waitForSelector('#simple:not([hidden])');
+    out.multiCells = await page.$$eval('#simple .cell', t => t.length);
+    out.multiOn = await page.$eval('[data-key="view:multi"]', e => e.classList.contains('on'));
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", web_served.base)
+    assert not out["errors"], out["errors"]
+    assert {"view:multi", "view3d", "montage", "glaucoma", "explain", "settings"} <= set(out["buttons"])
+    assert all(out["menu_" + k] >= 2 for k in ("glaucoma", "explain", "settings", "montage", "view3d"))
+    assert out["grid"] >= 2 and out["multiCells"] == 1 and out["multiOn"]
+
+
+def test_a_tools_picture_goes_into_the_patients_record(web_library):
+    """A picture a tool made (몽타주 · 디스크 2장 …) is kept next to its photo, as the viewer keeps it."""
+    db, web, _, _ = web_library
+    row = next(r for p in db.list_patients() for r in db.images_for_patient(p["id"]) if r["laterality"] == "OD")
+    req = Req(web, {})
+    with req.work():
+        rgb = np.zeros((40, 60, 3), np.uint8)
+    new = req.add_derived(row, rgb, "녹내장 분석", suffix="녹내장", modality="glaucoma")
+    got = db.get_image(new)
+    assert got["patient_ref"] == row["patient_ref"] and got["note"] == "녹내장 분석" and got["modality"] == "glaucoma"
+    assert json.loads(got["meta_json"])["derived_from"] == row["id"] and (got["width"], got["height"]) == (60, 40)

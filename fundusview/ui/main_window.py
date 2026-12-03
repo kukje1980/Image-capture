@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, photos, pins, placement, selfcheck, updates
+from .. import webtools
 from .. import projection as proj
 from ..config import Settings
 from ..db import Database
@@ -213,6 +214,7 @@ class Bridge(QObject):
     status = Signal(str)
     detected = Signal(object)   # autosetup.detect() result
     shared = Signal()           # another computer changed the shared library (share.py)
+    web_settings = Signal(object)   # 설정 changed on a web page (webtools.admin): the settings before
     checked = Signal(object)    # 자가 점검: the findings of the disks and folders (selfcheck.files)
     newer = Signal(str)         # 새 버전 알림: the version on the download page (updates.newer)
 
@@ -339,6 +341,7 @@ class MainWindow(QMainWindow):
             self.service = ImportService(db, settings, on_result=self.bridge.result.emit,
                                          on_status=self.bridge.status.emit)
         self.bridge.shared.connect(self._on_shared_change)
+        self.bridge.web_settings.connect(lambda old: self._settings_applied(old))
         self.bridge.result.connect(self._on_import_result)
         self.bridge.status.connect(self._on_status)
         self.bridge.detected.connect(self._on_detected)
@@ -1911,6 +1914,8 @@ class MainWindow(QMainWindow):
         try:
             self.share_server = share.ShareServer(self.db, self.settings, self.service.importer,
                                                   on_change=self.bridge.shared.emit)
+            # the web page's 설정 and 감시 폴더 지금 검사 (webtools.admin) — done here, on this window's thread
+            self.share_server.hooks.update(settings=self.bridge.web_settings.emit, scan=self._scan_now)
             self.share_server.start()
         except OSError as e:
             self.share_server = None
@@ -2051,50 +2056,64 @@ class MainWindow(QMainWindow):
     def _open_settings(self) -> None:
         dlg = SettingsDialog(self.settings, self)
         if dlg.exec():
-            old_lib = str(self.settings.library)
-            old_inbox = str(self.settings.inbox)
-            old_share = (self.settings.share_mode, self.settings.share_port, self.settings.share_key,
-                         self.settings.server_url)
-            before = list(self.settings.watch_folders)
-            old_view = self._grid_mode()
+            old = webtools.settings_snapshot(self.settings)
+            old["view"] = self._grid_mode()
             dlg.apply()
-            configure_reading(self.settings)          # (날짜 순서 · 정보 파일 키 이름: from the next photo)
-            self._apply_buttons()
-            self.set_patient_monitor(bool(self.settings.patient_monitor))
-            self._set_3d_detail(self.settings.view3d_detail, save=False)
-            self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
-            self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
-            if self._grid_mode() != old_view and self.current is not None:
-                self._set_default_picks(self.patient_list.current_exam())   # the other way at once:
-                self._show_opening()                                        # Simple (OD | OS) / 16장 보기
-            autosetup.remember_removed(self.settings, before)
-            if dlg.redetect:
-                autosetup.apply(self.settings, autosetup.detect(), force=True)   # (the button: asked by hand)
-            try:   # a new 가져오기 폴더 is watched at once, the old one no longer
-                inbox = autosetup.change_inbox(self.settings, old_inbox)
-            except OSError as e:
-                inbox = None
-                QMessageBox.warning(self, "가져오기 폴더", f"가져오기 폴더를 만들 수 없습니다: {e}")
-            self.settings.save()
-            if str(self.settings.library) != old_lib:
-                QMessageBox.information(self, "설정", "라이브러리 폴더 변경은 프로그램을 다시 시작하면 적용됩니다.")
-            new_share = (self.settings.share_mode, self.settings.share_port, self.settings.share_key,
-                         self.settings.server_url)
-            if new_share != old_share:
-                if self.remote or self.settings.share_mode == share.MODE_CLIENT:
-                    QMessageBox.information(self, "공유", "서버 연결 설정은 프로그램을 다시 시작하면 적용됩니다.")
-                else:
-                    self._apply_share()       # sharing this computer's library: on / off at once
-            if self.remote:
-                return
-            if self.settings.watch_folders:   # importing is automatic: (re)start watching
-                if self.act_watch.isChecked():
-                    self._toggle_watch(True)
-                else:
-                    self.act_watch.setChecked(True)
-            if inbox is not None:             # after the restart, whose "폴더 감시 중" would hide it
-                self.lbl_status.setText(f"가져오기 폴더: {inbox.path} — 넣은 사진을 바로 가져옵니다")
-                self.db.log("info", f"가져오기 폴더 변경: {old_inbox} → {inbox.path}")
+            self._settings_applied(old, redetect=dlg.redetect)
+
+    def _settings_applied(self, old: dict, redetect: bool = False) -> None:
+        """After 설정 changed — in the window's dialog, or on a web page (``old``: what they were,
+        webtools.settings_snapshot): apply what can be at once, save, and say what needs a restart."""
+        old_lib, old_inbox, old_share, before = old["lib"], old["inbox"], old["share"], old["watch"]
+        old_view = old.get("view", self._grid_mode())
+        configure_reading(self.settings)          # (날짜 순서 · 정보 파일 키 이름: from the next photo)
+        self._apply_buttons()
+        self.set_patient_monitor(bool(self.settings.patient_monitor))
+        self._set_3d_detail(self.settings.view3d_detail, save=False)
+        self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
+        self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
+        if self._grid_mode() != old_view and self.current is not None:
+            self._set_default_picks(self.patient_list.current_exam())   # the other way at once:
+            self._show_opening()                                        # Simple (OD | OS) / 16장 보기
+        autosetup.remember_removed(self.settings, before)
+        if redetect:
+            autosetup.apply(self.settings, autosetup.detect(), force=True)   # (the button: asked by hand)
+        try:   # a new 가져오기 폴더 is watched at once, the old one no longer
+            inbox = autosetup.change_inbox(self.settings, old_inbox)
+        except OSError as e:
+            inbox = None
+            self._settings_note("가져오기 폴더", f"가져오기 폴더를 만들 수 없습니다: {e}", old, warn=True)
+        self.settings.save()
+        if str(self.settings.library) != old_lib:
+            self._settings_note("설정", "라이브러리 폴더 변경은 프로그램을 다시 시작하면 적용됩니다.", old)
+        new_share = (self.settings.share_mode, self.settings.share_port, self.settings.share_key,
+                     self.settings.server_url)
+        if new_share != old_share:
+            if self.remote or self.settings.share_mode == share.MODE_CLIENT or old.get("web"):
+                # (from a web page: not the server answering it pulled away under it — at the next start)
+                self._settings_note("공유", "서버 연결 설정은 프로그램을 다시 시작하면 적용됩니다.", old)
+            else:
+                self._apply_share()       # sharing this computer's library: on / off at once
+        if self.remote:
+            return
+        if self.settings.watch_folders:   # importing is automatic: (re)start watching
+            if self.act_watch.isChecked():
+                self._toggle_watch(True)
+            else:
+                self.act_watch.setChecked(True)
+        if inbox is not None:             # after the restart, whose "폴더 감시 중" would hide it
+            self.lbl_status.setText(f"가져오기 폴더: {inbox.path} — 넣은 사진을 바로 가져옵니다")
+            self.db.log("info", f"가져오기 폴더 변경: {old_inbox} → {inbox.path}")
+
+    def _settings_note(self, title: str, text: str, old: dict, warn: bool = False) -> None:
+        """A word after 설정 changed: a message box for this window's own dialog, the status line when the
+        change came from a web page (no box pops up on this screen for someone else's change)."""
+        if old.get("web"):
+            self.lbl_status.setText(f"{title}: {text} (웹 화면에서 바꾼 설정)")
+        elif warn:
+            QMessageBox.warning(self, title, text)
+        else:
+            QMessageBox.information(self, title, text)
 
     def _on_status(self, text: str) -> None:
         self.lbl_status.setText(text)

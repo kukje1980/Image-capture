@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import APP_NAME, __version__, edits
+from . import APP_NAME, __version__, edits, webtools
 from .config import Settings, WatchFolder, config_dir
 from .importer import ImportResult
 from .models import ExtractedMeta, PatientAssign
@@ -57,7 +57,8 @@ FILE_KINDS = {"file": "file_path", "display": "display_path", "thumb": "thumb_pa
 CACHE_LIMIT = 4 * 1024 ** 3      # the client's photo cache: the oldest files go beyond this
 WEB_DIR = Path(__file__).with_name("web")       # the page a web browser gets (index.html, app.js, app.css)
 WEB_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
+             ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+             ".jpg": "image/jpeg", ".json": "application/json; charset=utf-8", ".woff2": "font/woff2"}
 
 
 def token_for(key: str) -> str:
@@ -145,6 +146,9 @@ class ShareServer:
         self.importer = importer or Importer(db, settings)
         self.key = settings.share_key if key is None else key
         self.on_change = on_change or (lambda: None)
+        # what the web page's tools may ask of the program running the server (its window, or --serve):
+        # "settings" (설정 changed on a web page: apply them), "scan" (감시 폴더 지금 검사) … (webtools)
+        self.hooks: dict[str, Callable] = {}
         self.boot = uuid.uuid4().hex[:8]
         self._import_lock = threading.Lock()
         self.web = WebService(db, settings, self.importer)
@@ -333,8 +337,8 @@ class _Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def _static(self, name: str) -> None:
-        """A file of the web page (``fundusview/web``) — only those, by their plain names."""
-        if not re.fullmatch(r"[A-Za-z0-9_-]+\.(html|js|css|svg|png)", name):
+        """A file of the web page (``fundusview/web``, a folder in it at most) — only those, by their plain names."""
+        if not re.fullmatch(r"([A-Za-z0-9_-]+/)?[A-Za-z0-9_-]+\.(html|js|css|svg|png|jpg|json|woff2)", name):
             self._json({"error": "not found"}, 404)
             return
         f = WEB_DIR / name
@@ -364,6 +368,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(web.patients(q("start") or None, q("end") or None))
         elif m := re.fullmatch(r"/api/exams/(\d+|none)", path):
             self._json(web.exams(None if m.group(1) == "none" else int(m.group(1))))
+        elif path == "/api/tool":
+            self._json({"areas": webtools.actions()})
+        elif m := re.fullmatch(r"/api/tool/([a-z0-9_]+)/([a-z0-9_]+)", path):
+            result, changed = webtools.call(web, m.group(1), m.group(2), "GET", query, b"",
+                                            dict(self.headers.items()), self.share)
+            if changed:
+                self._changed()
+            if isinstance(result, webtools.Reply):
+                self._send(200, result.data, result.ctype, {"Cache-Control": "no-store", **result.headers})
+            else:
+                self._json(result)
         else:
             self._json({"error": "not found"}, 404)
 
@@ -431,6 +446,14 @@ class _Handler(BaseHTTPRequestHandler):
                 result, changed = self._web_upload(path, query)
             elif path.startswith(("/api/photo/", "/api/patient/")):
                 result, changed = self._web_post(path)
+            elif m := re.fullmatch(r"/api/tool/([a-z0-9_]+)/([a-z0-9_]+)", path):
+                result, changed = webtools.call(self.share.web, m.group(1), m.group(2), "POST", query,
+                                                self._body(), dict(self.headers.items()), self.share)
+                if isinstance(result, webtools.Reply):       # a picture, a PDF …: as it is
+                    if changed:
+                        self._changed()
+                    self._send(200, result.data, result.ctype, {"Cache-Control": "no-store", **result.headers})
+                    return
             else:
                 self._body()
                 self._json({"error": "not found"}, 404)
@@ -975,6 +998,18 @@ def serve(settings: Settings, db) -> int:
     service = ImportService(db, settings)
     service.start_watching()
     server = ShareServer(db, settings, service.importer)
+
+    def settings_changed(old: dict) -> None:          # 설정 changed on a web page (webtools.admin)
+        from .importer import configure_reading
+        configure_reading(settings)
+        settings.save()
+        if settings.watch_folders and old.get("watch") != list(settings.watch_folders):
+            service.stop_watching()
+            service.start_watching()
+
+    server.hooks.update(settings=settings_changed,
+                        scan=lambda: threading.Thread(target=service.scan_all, kwargs={"full": True},
+                                                      name="fundus-scan", daemon=True).start())
     print(f"{APP_NAME} 서버: {server.address}  (접속 암호: {settings.share_key})", flush=True)
     try:
         server.serve_forever()
