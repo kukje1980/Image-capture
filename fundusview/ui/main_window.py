@@ -3831,7 +3831,6 @@ class MainWindow(QMainWindow):
             control.setEnabled(False)
         if patient:
             self.multi.clear()
-            self.ov_multi.clear()
             self.grid.set_items([], None)
         self._sync_samples()
 
@@ -5642,8 +5641,6 @@ class MainWindow(QMainWindow):
         side.setObjectName("ovSide")
         side.setChildrenCollapsible(False)
         side.setHandleWidth(4)
-        self.ov_multi = MultiView(compact=True)          # (no longer shown beside the photo)
-        self.ov_multi.hide()
         # the two places looked at first, enlarged: the macula and the optic disc of the big photo
         self.ov_macula = ImageView()
         self.ov_zoom = ImageView()                       # the disc

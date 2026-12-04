@@ -96,7 +96,7 @@ def test_overview_is_the_photo_with_its_macula_and_disc(tmp_path, demo_dir, impo
 
         # -- 모두 보기: the big photo, 황반 and 시신경 유두 enlarged; no 다중 · 3D panes --
         assert _inside(w.view2d, w.page_all) and w.view2d.has_image()
-        assert list(w.ov_heads) == ["macula", "zoom"] and not w.ov_multi.isVisible()
+        assert list(w.ov_heads) == ["macula", "zoom"] and not hasattr(w, "ov_multi")
         assert not w._ov_gl and _inside(w.split3d, w.page3d)
         row = w.current
         fovea, disc = QPointF(row["fovea_x"], row["fovea_y"]), QPointF(row["disc_x"], row["disc_y"])

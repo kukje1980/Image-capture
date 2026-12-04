@@ -10,8 +10,6 @@ Click a cell to select it: the info panel, the other views and the image-process
 follow, and the processing applies to that photo only. Double-click opens it large (Detail).
 Each cell can be zoomed (wheel) and panned (drag) on its own. A right click selects the cell and
 opens its menu, with the main window's entries (3D · Montage · Glaucoma …) first (``menuRequested``).
-
-``compact=True`` (a small pane, no longer shown): no layout row, always 4 photos (2 × 2).
 """
 from __future__ import annotations
 
@@ -80,7 +78,7 @@ class MultiView(QWidget):
     stepped = Signal(int, int)          # (the photo of a cell, -1 / +1): ◀ ▶ at its sides · ← / →
     menuRequested = Signal(int, object)  # (the photo of a cell, its right-click QMenu to put entries in)
 
-    def __init__(self, parent=None, compact: bool = False):
+    def __init__(self, parent=None):
         super().__init__(parent)
         self.topbar = QWidget()
         top = QHBoxLayout(self.topbar)
@@ -108,9 +106,6 @@ class MultiView(QWidget):
         lay.addWidget(self.topbar)
         lay.addLayout(self.grid, 1)
         lay.addWidget(self.empty, 1)
-        if compact:
-            self.grid.setSpacing(2)
-            self.topbar.hide()
         self.cells: list[_Cell] = []
         self.hover_loupe = False             # the loupe under the mouse over a whole photo (set_hover_loupe)
 

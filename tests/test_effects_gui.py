@@ -467,7 +467,7 @@ def test_3d_wheel_always_zooms(app, tmp_path, demo_dir, import_and_wait):
     from test_motion import _screen
 
     s, db, w = _window_on_3d(app, tmp_path, demo_dir, import_and_wait,
-                             wheel3d="depth", walk_click3d=True)        # (an older choice: not used)
+                             wheel3d="depth")                           # (an older choice: not used)
     try:
         eye = w.eye3d
         centre = QPoint(eye.width() // 2, eye.height() // 2)

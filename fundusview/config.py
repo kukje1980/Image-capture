@@ -123,7 +123,6 @@ class Settings:
     # (depth_bar.FloatBar.state(): "" as at first, "h", "v:0.250:0.900" — fractions of the free room)
     depth_bar3d: str = ""
     zoom_bar3d: str = ""
-    walk_click3d: bool = True       # (0.13.17: not used — the wheel always zooms; kept so old settings load)
     bars_movable3d: bool = False    # 3D 막대 옮기기: 깊이 · 배율 막대 dragged / laid down by hand (off: fixed)
     # Motion and 3D effects (보기 → 부드러운 움직임; 3D 안구: 입체 조명, 자동 회전)
     smooth_motion: bool = True
@@ -134,7 +133,6 @@ class Settings:
     surface3d: bool = False         # 3D 망막 입체: 표면 높낮이 (the retina raised by its relief, relief.py;
                                     # off: the photo lies smooth on the retina, as taken)
     surface_height3d: int = 45      # … 높이 0 … 100
-    simple3d: bool = False          # (0.13.17: not used — 간단히 | 자세히 is the one choice; kept so old settings load)
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
     autofind3d: bool = True         # 3D 사진: the macula and disc found automatically are used (off: only marked ones)
     # the look this settings file was last used with: a newer one may adopt new defaults once
