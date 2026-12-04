@@ -57,9 +57,7 @@ https://github.com/kukje1980/Image-capture/releases/download/fundus-viewer-lates
 **직접 빌드:** Windows는 `build_windows.bat` 실행 → `dist\FundusViewer\FundusViewer.exe` (폴더째 복사해
 사용). GitHub Actions(`fundus-viewer` 워크플로)가 커밋마다 Linux에서 시험(3D 안구 OpenGL 렌더링 포함)하고 Windows exe를
 빌드·시험하며, 기본 브랜치(`fundus-viewer`)의 빌드만 위 주소(릴리스 `fundus-viewer-latest`)에 올립니다(다른
-브랜치·PR은 빌드·시험만). Mac 앱은 워크플로에서 빌드하지 않습니다 — Mac에서 `./build_mac.sh`를 실행하면
-`dist/FundusViewer.app`과 dmg가 만들어지고, 앱의 최소 macOS(Info.plist `LSMinimumSystemVersion`)는 `macos_bundle.py`가
-앱에 들어간 라이브러리에서 읽어 정합니다.
+브랜치·PR은 빌드·시험만). Mac 앱을 만드는 파일(`build_mac.sh` · `macos_bundle.py`)은 0.13.35에서 지웠습니다.
 
 **3D 안구 미리보기 (웹 페이지):** `web3d/eye3d.html` 하나를 브라우저(Chrome·Edge·Safari·Firefox)로 열면 프로그램의
 3D 안구를 설치 없이 돌려 볼 수 있습니다. 새 3D 기능은 여기서 먼저 확인한 뒤 프로그램에 넣습니다. 자세한 내용은

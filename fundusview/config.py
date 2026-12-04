@@ -116,14 +116,12 @@ class Settings:
     panel3d: bool = False           # 3D: the settings beside the eye are open ([설정] in the bar; closed at first)
     # 3D 마우스 휠 (3D 설정 → 마우스 휠 · 설정 → 일반): "zoom" — 커서 쪽으로 확대 (the depth on the 깊이
     # 막대 beside the eye) · "depth" — 자르는 깊이 (내부에서는 확대) · "walk" — 들어가기 (각막 → 망막, 뒤로
-    # 나오기). walk_click3d: a click on the cornea picks the anterior segment, and the wheel walks in meanwhile
-    # (zoom · depth)
+    # 나오기)
     wheel3d: str = "zoom"
     # 3D 깊이 막대 · 배율 막대 over the eye: lying ("h") or standing ("v") and where they were dragged to
     # (depth_bar.FloatBar.state(): "" as at first, "h", "v:0.250:0.900" — fractions of the free room)
     depth_bar3d: str = ""
     zoom_bar3d: str = ""
-    walk_click3d: bool = True       # (0.13.17: not used — the wheel always zooms; kept so old settings load)
     bars_movable3d: bool = False    # 3D 막대 옮기기: 깊이 · 배율 막대 dragged / laid down by hand (off: fixed)
     # Motion and 3D effects (보기 → 부드러운 움직임; 3D 안구: 입체 조명, 자동 회전)
     smooth_motion: bool = True
@@ -134,7 +132,6 @@ class Settings:
     surface3d: bool = False         # 3D 망막 입체: 표면 높낮이 (the retina raised by its relief, relief.py;
                                     # off: the photo lies smooth on the retina, as taken)
     surface_height3d: int = 45      # … 높이 0 … 100
-    simple3d: bool = False          # (0.13.17: not used — 간단히 | 자세히 is the one choice; kept so old settings load)
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
     autofind3d: bool = True         # 3D 사진: the macula and disc found automatically are used (off: only marked ones)
     # the look this settings file was last used with: a newer one may adopt new defaults once
@@ -160,15 +157,13 @@ class Settings:
     # where the command toolbar is (dragged by the handle at its top): "left", "right", "top" — or "under"
     # (its right-click menu: in a row under the large photos, over the photo list)
     cmdbar_area: str = "left"
-    # the look of the toolbar icons (보기 → 아이콘 모양; ui/icons.py STYLES): "accent" 모노 라인 + 포인트 색 (처음 설정) · "group" ·
-    # "mono" · "color" · "dark" · "tint" · "flat" · "tile" (the colour tiles of before 0.13.6)
+    # the look of the toolbar icons (보기 → 아이콘 모양; ui/icons.py STYLES): "accent" 모노 라인 + 포인트 색 (처음 설정) ·
+    # "mono" · "flat" · "tile" (the colour tiles of before 0.13.6); one of the looks gone in 0.13.35 is "accent" again
     icon_style: str = "accent"
     # … and what is written on its photos (보기 → 사진 목록 표시): the exam date, the kind of photo
     # (컬러 · 몽타주 …). The eye is said once per row, at its left.
     thumb_date: bool = True
     thumb_kind: bool = False
-    # Simple · Multi: 황반 · 디스크 — each photo's macula and optic disc enlarged under it, as on Detail
-    simple_closeups: bool = False
     # 환자를 열면 (설정 → 일반): "odos" = Simple (처음 설정) — 최신 OD | OS 두 장을 나란히, 아래 사진
     # 목록은 날짜 책갈피로 · "grid" = 16장 보기 (VK-2 방식) — 사진 16장을 한 화면에, 골라서 [Multi]로
     # 고른 사진만 보기. Anything else (an older "overview") is 16장 보기.
@@ -233,7 +228,6 @@ class Settings:
     clinic_info: str = ""
     clinic_logo: str = ""
     check_updates: bool = True      # 새 버전 알림: look at the download page at start (updates.py)
-    patient_monitor: bool = False   # 환자 모니터: a second monitor facing the patient shows the photo only
 
     @property
     def library(self) -> Path:

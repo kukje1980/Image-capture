@@ -91,7 +91,7 @@ PROCBAR = (
 )
 PROCBAR_KEYS = tuple(spec[0] for spec in PROCBAR if spec is not None)
 
-BOOLS = ("watch_on_startup", "auto_detect", "multi_view", "patient_monitor", "thumb_date", "thumb_kind",
+BOOLS = ("watch_on_startup", "auto_detect", "multi_view", "thumb_date", "thumb_kind",
          "check_updates", "mwl_own_station", "dicom_jpeg")
 TEXTS = ("clinic_name", "clinic_info")
 CHOICES = {"opengl": OPENGL, "open_view": OPEN_VIEWS, "open_book": OPEN_BOOKS, "disc3d_method": DISC3D_METHODS,

@@ -10,11 +10,6 @@ Click a cell to select it: the info panel, the other views and the image-process
 follow, and the processing applies to that photo only. Double-click opens it large (Detail).
 Each cell can be zoomed (wheel) and panned (drag) on its own. A right click selects the cell and
 opens its menu, with the main window's entries (3D · Montage · Glaucoma …) first (``menuRequested``).
-
-황반 · 디스크 (``set_closeups``): under each photo its macula and optic disc enlarged, as on Detail —
-with at most ``CLOSEUP_MAX`` cells on screen (smaller cells have no room for them).
-
-``compact=True`` (a small pane, no longer shown): no layout row, always 4 photos (2 × 2).
 """
 from __future__ import annotations
 
@@ -27,8 +22,6 @@ from .image_view import ImageView
 from .widgets import RoundCorners
 
 LAYOUTS = {1: (1, 1), 2: (1, 2), 4: (2, 2), 6: (2, 3), 9: (3, 3), 16: (4, 4)}
-CLOSEUP_MAX = 4                 # 황반 · 디스크 under the photos up to this many cells
-CLOSEUPS = (("macula", "황반"), ("disc", "시신경 유두"))
 HEAD_MARGIN = 8                 # the cell's title: this far from the photo pane's top-left corner
 HEAD_BG = "rgba(0, 0, 0, 150)"  # … on a dark see-through pill, readable on the retina too
 
@@ -57,34 +50,7 @@ class _Cell(QFrame):
                                  "border-radius: 6px; padding: 2px 7px; font-size: 12px; }")
         self.label.hide()
         # (the photo the processing toolbar works on: framed in blue — select)
-        lay.addWidget(self.view, 3)
-        # 황반 · 디스크: the photo's macula and optic disc enlarged, side by side under it (set_closeups)
-        self.closeups = QWidget()
-        cl = QHBoxLayout(self.closeups)
-        cl.setContentsMargins(0, 2, 0, 0)
-        cl.setSpacing(2)
-        self.zooms: dict[str, ImageView] = {}
-        self.zoom_heads: dict[str, QLabel] = {}
-        for key, title in CLOSEUPS:
-            box = QWidget()
-            bl = QVBoxLayout(box)
-            bl.setContentsMargins(0, 0, 0, 0)
-            bl.setSpacing(0)
-            head = QLabel(title)
-            head.setStyleSheet(f"background:{theme.CARD}; color:{theme.TEXT2}; padding:2px 6px; font-size:11px")
-            view = ImageView()
-            view.set_navigator(False)
-            view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            view.setToolTip(f"{title} 확대 — 휠: 배율 · 드래그: 이동 · 더블클릭: 화면 맞춤")
-            view.setMinimumHeight(60)
-            bl.addWidget(head)
-            bl.addWidget(view, 1)
-            cl.addWidget(box, 1)
-            self.zooms[key] = view
-            self.zoom_heads[key] = head
-        self.closeups.hide()
-        lay.addWidget(self.closeups, 2)
+        lay.addWidget(self.view, 1)
         self.image_id: int | None = None
         self.round = RoundCorners(self)     # the cell's corners are round, and so is its frame
         self.select(False)
@@ -108,12 +74,11 @@ class _Cell(QFrame):
 class MultiView(QWidget):
     selected = Signal(int)
     opened = Signal(int)
-    paneOpened = Signal(int)            # a double click on a 황반 · 디스크 pane of a cell
     layoutChanged = Signal(int)
     stepped = Signal(int, int)          # (the photo of a cell, -1 / +1): ◀ ▶ at its sides · ← / →
     menuRequested = Signal(int, object)  # (the photo of a cell, its right-click QMenu to put entries in)
 
-    def __init__(self, parent=None, compact: bool = False):
+    def __init__(self, parent=None):
         super().__init__(parent)
         self.topbar = QWidget()
         top = QHBoxLayout(self.topbar)
@@ -141,11 +106,7 @@ class MultiView(QWidget):
         lay.addWidget(self.topbar)
         lay.addLayout(self.grid, 1)
         lay.addWidget(self.empty, 1)
-        if compact:
-            self.grid.setSpacing(2)
-            self.topbar.hide()
         self.cells: list[_Cell] = []
-        self.closeups_on = False             # 황반 · 디스크 under the photos (set_closeups)
         self.hover_loupe = False             # the loupe under the mouse over a whole photo (set_hover_loupe)
 
     @property
@@ -182,9 +143,6 @@ class MultiView(QWidget):
             cell.view.activated.connect(lambda c=cell: c.image_id is not None and self.opened.emit(c.image_id))
             cell.nav.stepped.connect(lambda d, c=cell: c.image_id is not None and self.stepped.emit(c.image_id, d))
             cell.view.menuOpening.connect(lambda m, c=cell: self._menu(c, m))
-            for z in cell.zooms.values():
-                z.clicked.connect(lambda c=cell: self._select(c))
-                z.activated.connect(lambda c=cell: c.image_id is not None and self.paneOpened.emit(c.image_id))
             self.cells.append(cell)
         for cell in self.cells:
             self.grid.removeWidget(cell)
@@ -206,11 +164,8 @@ class MultiView(QWidget):
                 cell.image_id = None
                 cell.set_head("")
                 cell.view.set_rgb(None)
-                for z in cell.zooms.values():
-                    z.set_rgb(None)
                 cell.select(False)
                 cell.nav.set_available(False, False)
-        self._show_closeups()
         for r in range(4):
             self.grid.setRowStretch(r, 1 if r < rows else 0)
         for c in range(4):
@@ -230,8 +185,6 @@ class MultiView(QWidget):
             cell.image_id = None
             cell.set_head("")
             cell.view.set_rgb(None)
-            for view in cell.zooms.values():
-                view.set_rgb(None)
             cell.select(False)
 
     def set_mode_text(self, text: str) -> None:
@@ -243,25 +196,11 @@ class MultiView(QWidget):
         tip = "화면 분할 — 휠: 확대·축소 · 드래그: 이동 · 클릭: 선택 · 더블클릭: 화면 맞춤 (크게 보기 Detail: 아래 사진을 더블클릭)"
         self.combo.setToolTip(f"{self.mode_text}\n{tip}" if self.mode_text else tip)
 
-    # -- 황반 · 디스크 ------------------------------------------------------------------------------
-    def closeups_shown(self) -> bool:
-        """황반 · 디스크 are under the photos now (switched on, and few enough cells for them)."""
-        return self.closeups_on and self.count <= CLOSEUP_MAX
-
     def set_hover_loupe(self, on: bool) -> None:
         """보기 → 큰 사진에 마우스를 올리면 돋보기: over a whole photo (not zoomed) the loupe, no button."""
         self.hover_loupe = bool(on)
         for cell in self.cells:
             cell.view.set_hover_loupe(on)
-
-    def set_closeups(self, on: bool) -> None:
-        self.closeups_on = bool(on)
-        self._show_closeups()
-
-    def _show_closeups(self) -> None:
-        shown = self.closeups_shown()
-        for cell in self.cells:
-            cell.closeups.setVisible(shown and cell.image_id is not None)
 
     def update_cell(self, image_id: int, rgb) -> bool:
         """Show new pixels for one photo, keeping that cell's zoom and position."""

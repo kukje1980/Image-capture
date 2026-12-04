@@ -2005,7 +2005,7 @@ def restore_samples(req):
 
 
 # ==================================================================================================
-# 환자 화면 (explain_mode.PatientScreen): what the doctor's page shows, passed on to the patient's screen — a
+# 환자 화면 (as the program's 환자 모니터 was until 0.13.35): what the doctor's page shows, passed on to the patient's screen — a
 # second browser window, a tablet, a TV — by 화면 번호. The doctor's page posts each change; the patient's
 # page asks with the number it has seen and is answered when there is a newer one (or after a while).
 # ==================================================================================================

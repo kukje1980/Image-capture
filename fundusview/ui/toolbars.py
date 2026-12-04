@@ -98,7 +98,6 @@ PROCESSING = (
     ("tool:angle", "각도", TOOL_HINTS["angle"], "angle", "ANGLE"),
     ("tool:pin", "병변 핀", "병변 핀 — " + TOOL_HINTS["pin"] + " (▾ 메모 · 골라 지우기 · 모두 지우기 · 되돌리기) · "
      "3D 안구에도 같은 핀이 보입니다", "pin", "—"),
-    ("slideshow", "연속", "이 환자의 사진을 차례로 (클릭하면 멈춤)", "loop", "LOOP"),
     ("undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터 (지운 핀 되살리기)", "undo", "UNDO"),
     ("original", "원본", "모든 처리·조정·측정 해제", "fundus:original", "ORIGINAL"),
     None,
@@ -106,19 +105,17 @@ PROCESSING = (
                                  "(녹내장 분석 → 그린 필터 탭의 레드프리와 같음 · 다시 누르면 컬러)", "fundus:redfree", "—"),
     ("auto", "자동대비", "밝기 범위 자동 맞춤", "fundus:auto", "—"),
     ("histogram", "히스토그램", "히스토그램·레벨 조정", "histogram", "—"),
-    ("tool:pan", "이동", TOOL_HINTS["pan"], "pan", "—"),
-    ("tool:loupe", "돋보기", TOOL_HINTS["loupe"], "loupe", "—"),
     ("rot_cw", "회전", "오른쪽으로 90° — ▾ 로 왼쪽", "rot_cw", "—"),
     ("tool:text", "글자", TOOL_HINTS["text"] + " (▾ 화살표)", "text", "—"),
-    ("tool:profile", "회색조", TOOL_HINTS["profile"], "profile", "—"),
     ("annot_undo", "지우기", "마지막 측정·글자 지우기 (Delete) — ▾ 로 모두", "annot_clear", "—"),
 )
 
-# in the 영상 처리 menu (and the keys: wheel · drag · Delete) but not on the toolbar — 0.13.9
+# in the 영상 처리 menu (and the keys: Delete) but not on the toolbar — 0.13.9
 # (C/D: 0.13.17 — measured in Glaucoma → 디스크 C/D, by length and by area; not in the menu either)
-PROCBAR_HIDDEN = ("tool:zoom", "slideshow", "histogram", "tool:pan", "tool:loupe", "tool:profile", "annot_undo",
-                  "tool:cd_length")
-MENU_HIDDEN = ("tool:cd_length",)
+# (확대: the mouse's own mode — wheel zooms, a drag moves, held down a loupe — the one the other tools go back to;
+#  its menu line went in 0.13.35 with 이동 · 돋보기 (the same mouse) · 회색조 · 연속)
+PROCBAR_HIDDEN = ("tool:zoom", "histogram", "annot_undo", "tool:cd_length")
+MENU_HIDDEN = ("tool:cd_length", "tool:zoom")
 # the image processing toolbar, left to right
 PROCBAR = tuple(spec for spec in PROCESSING if spec is None or spec[0] not in PROCBAR_HIDDEN)
 
@@ -136,7 +133,6 @@ MENUS = {
                  ("pin_clear", "이 사진의 핀 모두 지우기"), ("pin_restore", "되돌리기 — 지운 핀 되살리기 (Ctrl+Z)"),
                  ("pin_sight", "환자가 보는 모습 (시야 시뮬레이션)…")),
     "annot_undo": (("annot_undo", "마지막 측정 지우기"), ("annot_clear", "측정·글자 모두 지우기")),
-    "multi": tuple((f"multi:{n}", f"{n}장") for n in (1, 2, 4, 6, 9, 16)),     # Simple's 화면 분할
     "glaucoma": (("glaucoma", "녹내장 분석"), ("discpair", "스테레오 보기 (고른 두 사진)"),
                  ("timeline", "시간별 비교 (이 눈의 유두 사진 여러 장)")),
     # None = separator; region:* zoom onto a part of an (ultra-)wide-field photo
@@ -150,7 +146,7 @@ MENUS = {
     "save": (("save_file", "파일로 저장…"), ("save_record", "환자 기록에 새 사진으로 저장"),
              ("copy", "클립보드로 복사 (Ctrl+C)")),
 }
-CHECKABLE = ("negative", "auto", "slideshow", "list", "tools") + VIEW_COMMANDS
+CHECKABLE = ("negative", "auto", "list", "tools") + VIEW_COMMANDS
 
 
 # ---------------------------------------------------------------------------

@@ -3,10 +3,10 @@
 ``icon(name)`` returns a QIcon for the toolbar keys used in the main window, in the look chosen
 with ``set_style`` (보기 → 아이콘 모양; ``STYLES``): the glyph alone as a line drawing that fills its
 square — light grey with colour only on the part that says what it is ("accent", as first set: the
-retina in the colour of a fundus photo, the disc green and its cup yellow, what is measured yellow …),
-in one colour per kind of command ("group"), light grey ("mono") or a colour of its own ("color") — or the glyph on a rounded square ("squircle") tile: a dark one ("dark"), one
-tinted with the glyph's colour ("tint"), a flat one in the colour of its kind ("flat"), or the
-colour tile with a gradient and a white glyph of before 0.13.6 ("tile").
+retina in the colour of a fundus photo, the disc green and its cup yellow, what is measured yellow …)
+or all light grey ("mono") — or the glyph on a rounded square ("squircle") tile: a flat one in the
+colour of its kind ("flat"), or the colour tile with a gradient and a white glyph of before 0.13.6
+("tile"). (기능별 색 라인 · 컬러 라인 · 어두운 타일 · 옅은 색 타일 went in 0.13.35.)
 ``icon(name, plain=True)`` is the glyph alone, as a light line drawing, for places that bring their
 own background (the ◀ ▶ over a photo, a badge) — the same in every look.
 """
@@ -51,10 +51,10 @@ TILE_OF = {
     "eye3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green",
     "print": "slate", "settings": "gray", "exit": "red", "explain": "purple",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
-    "zoom": "blue", "loupe": "sky", "pan": "indigo",
+    "zoom": "blue",
     "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink",
-    "profile": "purple", "histogram": "purple", "equalize": "purple", "denoise": "teal",
-    "loop": "pink", "undo": "gray", "annot_clear": "red",
+    "histogram": "purple", "equalize": "purple", "denoise": "teal",
+    "undo": "gray", "annot_clear": "red",
     "red": "red", "green": "green", "blue": "blue", "redfree": "mint", "color": "gray",
     "sharpen": "sky", "gamma": "amber", "enhance": "amber", "contrast": "slate", "bright": "orange",
     "negative": "slate", "auto": "slate", "original": "orange",
@@ -67,18 +67,12 @@ TILE_OF = {
 STYLES = (
     ("accent", "모노 라인 + 포인트 색", "밝은 회색 선에, 뜻이 있는 곳에만 색 — 사진·망막은 망막색, 고른 것·보는 곳 파랑, "
                                 "측정 노랑, 디스크 초록 · 컵 노랑, 종료·지우기 빨강"),
-    ("group", "기능별 색 라인", "타일 없이 그림만 크게 — 색은 기능별로: 탐색·파일 회색, 보기 파랑, 분석 초록, 측정 주황, "
-                           "영상 처리 보라, 방향 청록, 종료·지우기 빨강"),
     ("mono", "모노 라인", "타일 없이 그림만 크게 — 모두 밝은 회색 선"),
-    ("color", "컬러 라인", "타일 없이 그림만 크게 — 그림마다 제 색"),
-    ("dark", "어두운 타일 + 컬러 그림", "차분한 어두운 타일 위에 색 그림"),
-    ("tint", "옅은 색 타일 + 컬러 그림", "제 색을 옅게 깐 타일 위에 색 그림"),
     ("flat", "단색 타일 + 큰 흰 그림", "그라데이션 없는 타일(색은 기능별) 위에 흰 그림을 크게"),
     ("tile", "컬러 타일 (이전 모양)", "그라데이션 색 타일 위에 흰 그림 — 0.13.4까지의 모양"),
 )
 DEFAULT_STYLE = STYLES[0][0]
 PAGE = QColor("#1c1c1e")           # the bars the icons sit on (theme.BG): behind a glyph with no tile
-DARK_TILE = QColor("#2f3136")
 MONO_INK, MONO_SOFT = QColor("#e6e9ee"), QColor("#8f97a3")
 # "accent": light grey lines, and colour only on the part that says what the glyph is —
 A_RETINA = "#ef7f45"       # a fundus photo, the retina
@@ -92,21 +86,21 @@ A_TEAL = "#4fd1d9"         # the axis a photo is turned about
 GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
                      "folder", "import"), "nav"),
-    **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "loupe", "pan", "loop"), "view"),
+    **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom"), "view"),
     **dict.fromkeys(("eye3d", "montage", "glaucoma", "discpair", "watch_on", "explain"), "exam"),
-    **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "profile", "histogram", "pin"), "measure"),
+    **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off"), "danger"),
 }
-# … and the colour of each kind: (the line of "group", the tile of "flat")
+# … and the colour of each kind: the tile of "flat"
 GROUPS = {
-    "nav": ("#aeb4bf", "#5b6577"),
-    "view": ("#4da3ff", "#1f7ae0"),
-    "exam": ("#34d399", "#12936b"),
-    "measure": ("#ffb340", "#b9770a"),
-    "image": ("#c08cff", "#7d4fd1"),
-    "turn": ("#4fd1d9", "#0f8f9c"),
-    "danger": ("#ff6b61", "#d6453b"),
+    "nav": "#5b6577",
+    "view": "#1f7ae0",
+    "exam": "#12936b",
+    "measure": "#b9770a",
+    "image": "#7d4fd1",
+    "turn": "#0f8f9c",
+    "danger": "#d6453b",
 }
 _style = DEFAULT_STYLE
 
@@ -291,30 +285,21 @@ def _draw(name: str, g: _Glyph) -> None:
         path.cubicTo(QPointF(48, 50), QPointF(30, 54), QPointF(22, 46))
         p.drawPath(path)
         g.arrow(QPointF(24, 30), QPointF(12, 22))
-    elif name in ("rot_cw", "rot_ccw", "loop"):
+    elif name in ("rot_cw", "rot_ccw"):
         g.stroke()
-        span = 300 if name == "loop" else 270
         start = 60 if name == "rot_cw" else 120
-        sweep = -span if name == "rot_cw" else span
+        sweep = -270 if name == "rot_cw" else 270
         p.drawArc(QRectF(12, 12, 40, 40), start * 16, sweep * 16)
         end_ang = math.radians(start + sweep)
         tip = QPointF(32 + 20 * math.cos(end_ang), 32 - 20 * math.sin(end_ang))
         tangent = end_ang + (math.pi / 2 if name != "rot_cw" else -math.pi / 2)
         g.arrow(QPointF(tip.x() - 6 * math.cos(tangent), tip.y() + 6 * math.sin(tangent)), tip)
-        if name == "loop":
-            g.fill(g.hi(A_GREEN, soft if not g.tiled else ink))
-            p.drawPolygon(QPolygonF([QPointF(27, 23), QPointF(42, 32), QPointF(27, 41)]))
     elif name == "zoom":
         g.magnifier()
         g.line(17, 23, 33, 23, g.hi(A_BLUE, soft if not g.tiled else ink), 4)
         g.line(25, 15, 25, 31, g.hi(A_BLUE, soft if not g.tiled else ink), 4)
-    elif name == "loupe":
-        g.magnifier(g.hi(A_RETINA, _with_alpha(soft, 130) if not g.tiled else _with_alpha(ink, 110), alpha=230))
     elif name == "search":
         g.magnifier()
-    elif name == "pan":
-        for b in ((32, 5), (32, 59), (5, 32), (59, 32)):
-            g.arrow(QPointF(32, 32), QPointF(*b), head=10)
     elif name == "length":    # a ruler
         p.translate(32, 32)
         p.rotate(-30)
@@ -345,13 +330,6 @@ def _draw(name: str, g: _Glyph) -> None:
         g.line(32, 14, 32, 52, w=6.5)
     elif name == "arrow":
         g.arrow(QPointF(52, 52), QPointF(14, 14), g.hi(A_YELLOW), head=15)
-    elif name == "profile":
-        g.line(6, 54, 58, 54, soft, 3)
-        path = QPainterPath(QPointF(6, 44))
-        for x, y in ((14, 32), (20, 38), (28, 12), (34, 42), (42, 26), (50, 32), (58, 20)):
-            path.lineTo(QPointF(x, y))
-        g.stroke(g.hi(A_YELLOW), w=4)
-        p.drawPath(path)
     elif name == "histogram":
         for i, h in enumerate((16, 30, 46, 36, 22, 12)):
             g.fill(g.hi(A_BLUE) if h == 46 else ink)
@@ -754,23 +732,10 @@ def tile_colors(name: str) -> tuple[QColor, QColor]:
     return QColor(top), QColor(bottom)
 
 
-def _own_color(name: str) -> QColor:
-    """The colour of glyph ``name`` drawn as a coloured line: that of its tile, light enough for a dark bar."""
-    top, bottom = tile_colors(name)
-    c = QColor((top.red() * 2 + bottom.red()) // 3, (top.green() * 2 + bottom.green()) // 3,
-               (top.blue() * 2 + bottom.blue()) // 3)
-    h, sat, light, _a = c.getHslF()
-    return QColor.fromHslF(h, sat, max(light, 0.66))
-
-
-def _flat_tile(p: QPainter, color: QColor, border: QColor | None = None) -> None:
+def _flat_tile(p: QPainter, color: QColor) -> None:
     shape = QPainterPath()
     shape.addRoundedRect(TILE, TILE_RADIUS, TILE_RADIUS)
     p.fillPath(shape, QBrush(color))
-    if border is not None:
-        p.setPen(QPen(border, 1.2))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(TILE.adjusted(0.6, 0.6, -0.6, -0.6), TILE_RADIUS - 0.6, TILE_RADIUS - 0.6)
 
 
 def _glyph(p: QPainter, name: str, ink: QColor, soft: QColor, hole: QColor, scale: float, k: float,
@@ -784,26 +749,12 @@ def _glyph(p: QPainter, name: str, ink: QColor, soft: QColor, hole: QColor, scal
 def _paint(p: QPainter, name: str, look: str) -> None:
     """Glyph ``name`` in look ``look`` on the 64-unit canvas."""
     white = QColor(255, 255, 255)
-    line, flat = (QColor(c) for c in GROUPS[group_of(name)])
     if look == "mono":
         _glyph(p, name, MONO_INK, MONO_SOFT, PAGE, 0.92, 1.0)
     elif look == "accent":
         _glyph(p, name, MONO_INK, MONO_SOFT, PAGE, 0.92, 1.0, accents=True)
-    elif look == "color":
-        c = _own_color(name)
-        _glyph(p, name, c, _with_alpha(c, 150), PAGE, 0.92, 1.0)
-    elif look == "group":
-        _glyph(p, name, line, _with_alpha(line, 150), PAGE, 0.92, 1.0)
-    elif look == "dark":
-        c = _own_color(name)
-        _flat_tile(p, DARK_TILE, QColor(255, 255, 255, 26))
-        _glyph(p, name, c, _with_alpha(c, 150), DARK_TILE, 0.70, 1.2)
-    elif look == "tint":
-        c = _own_color(name)
-        base = QColor(*(int(b + (v - b) * 0.2) for b, v in zip((28, 28, 30), (c.red(), c.green(), c.blue()))))
-        _flat_tile(p, base, _with_alpha(c, 70))
-        _glyph(p, name, c, _with_alpha(c, 150), base, 0.70, 1.2)
     elif look == "flat":
+        flat = QColor(GROUPS[group_of(name)])
         _flat_tile(p, flat)
         _glyph(p, name, white, _with_alpha(white, 190), flat, 0.74, 1.15)
     else:                                  # "tile": a gradient colour tile, the glyph on it in white

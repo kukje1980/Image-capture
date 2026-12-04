@@ -439,8 +439,8 @@ def test_the_left_button_on_a_photo_not_zoomed_yet_shows_the_loupe(win):
     assert not view._loupe.isVisible() and view._drag["kind"] == "pan"
     QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=at)
     view.fit()
-    # Detail's big photo the same; other views (the 황반 · 디스크 panes …) as before
-    assert w.view2d.click_loupe and not cell.zooms["disc"].click_loupe
+    # Detail's big photo the same; other views (Detail's 황반 · 시신경 유두 panes …) as before
+    assert w.view2d.click_loupe and not w.ov_macula.click_loupe
 
 
 def test_the_mouse_over_a_photo_not_zoomed_yet_shows_the_loupe_without_a_button(win):
@@ -463,7 +463,7 @@ def test_the_mouse_over_a_photo_not_zoomed_yet_shows_the_loupe_without_a_button(
     assert not view._loupe.isVisible()                                     # at first: no loupe without a button
     w.act_hover_loupe.setChecked(True)                                     # 보기: on (remembered)
     assert w.settings.hover_loupe and view.hover_loupe and w.view2d.hover_loupe
-    assert not cell.zooms["disc"].hover_loupe
+    assert not w.ov_macula.hover_loupe
     QTest.mouseMove(vp, at)
     assert view._loupe.isVisible() and abs(view._loupe.geometry().center().x() - at.x()) <= 1
     QTest.mouseMove(vp, at + QPoint(40, 10))                               # it follows the mouse

@@ -147,16 +147,21 @@ def test_double_click_turns_on_a_loupe_that_follows_the_mouse(view):
     assert not view.loupe_on                                         # another tool: off
 
 
-def test_pan_with_middle_button_or_pan_tool(view):
+def test_pan_with_middle_button_or_left_drag(view):
+    """Zoomed in, the middle button and — with 확대, the mouse's own mode (0.13.35: no 이동 tool besides) — the
+    left button move the photo."""
     from PySide6.QtCore import Qt
     view.zoom_to(3.0)
     h0 = view.horizontalScrollBar().value()
     _drag(view, Qt.MouseButton.MiddleButton, (400, 300), (300, 300))
     h1 = view.horizontalScrollBar().value()
     assert h1 == h0 + 100 and view.zoom == pytest.approx(3.0)
-    view.set_tool("pan")
+    assert view.tool == "zoom"
     _drag(view, Qt.MouseButton.LeftButton, (300, 300), (360, 300))
     assert view.horizontalScrollBar().value() == h1 - 60 and view.zoom == pytest.approx(3.0)
+    for gone in ("pan", "loupe", "profile"):                           # 0.13.35: those tools went
+        view.set_tool(gone)
+        assert view.tool == "zoom"
 
 
 def test_length_measurement_in_retinal_units(view):
@@ -320,10 +325,16 @@ def test_main_window_tools(app, tmp_path, demo_dir, import_and_wait):
         assert w.tb_proc.isHidden() and not w.acts["tools"].isChecked()
         w._on_action("tools")
         assert w.tb_proc.isVisible()
-        # 0.13.9: 확대 · 연속 · 히스토그램 · 이동 · 돋보기 · 회색조 · 지우기 are not on the toolbar (the 영상 처리
-        # menu has them); a lit tool button again: back to 확대
-        for gone in ("tool:zoom", "slideshow", "histogram", "tool:pan", "tool:loupe", "tool:profile", "annot_undo"):
+        # 0.13.9: 확대 · 히스토그램 · 지우기 are not on the toolbar (the 영상 처리 menu has 히스토그램 · 지우기;
+        # 0.13.35: 확대 — the mouse's own mode — is not in it, and 연속 · 이동 · 돋보기 · 회색조 are gone);
+        # a lit tool button again: back to 확대
+        for gone in ("tool:zoom", "histogram", "annot_undo"):
             assert w.tb_proc.widgetForAction(w.acts[gone]) is None, gone
+        for gone in ("slideshow", "tool:pan", "tool:loupe", "tool:profile"):
+            assert gone not in w.acts, gone
+        proc = next(a.menu() for a in w.menuBar().actions() if a.text().startswith("영상 처리"))
+        texts = [a.text() for a in proc.actions()]
+        assert "히스토그램" in texts and not {"확대", "이동", "돋보기", "회색조", "연속"} & set(texts)
         length = w.tb_proc.widgetForAction(w.acts["tool:length"])
         length.click()
         assert w.view2d.tool == "length" and w.acts["tool:length"].isChecked()
@@ -373,7 +384,6 @@ def test_gamma_drag_follows_without_redoing_red_free(app, tmp_path, demo_dir, im
         for i in range(w.thumbs.count()):
             w._toggle_pick(w.thumbs.item(i).data(Qt.ItemDataRole.UserRole))
         w._go("multi")
-        w._set_closeups(True)
         app.processEvents()
         w._select_from_multi(w._picks[0])
         w._on_action("chan:redfree")
@@ -385,7 +395,7 @@ def test_gamma_drag_follows_without_redoing_red_free(app, tmp_path, demo_dir, im
         for g in (80, 60, 43):
             w.s_gamma.setValue(g)
             w._apply_adjust()
-        assert calls == []                       # (the photo, its cell and its 황반 · 디스크: kept, not filtered again)
+        assert calls == []                       # (the photo and its cell: kept, not filtered again)
         whole = w._processed(w.current)
         assert np.array_equal(w.view2d._rgb, imaging.adjust(whole, gamma=0.43, channel="redfree"))
         # the photo follows a drag: redrawn while the steps keep coming (a timer started again at every

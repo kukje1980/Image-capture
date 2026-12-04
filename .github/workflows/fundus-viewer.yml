@@ -86,8 +86,8 @@ jobs:
           path: FundusViewer-windows.zip
 
   # The Mac build (build_mac.sh · macos_bundle.py, Apple Silicon on macos-15) is no longer made or
-  # published after 0.13.13: the owner asked for Windows only. Its files stay in the repository and the
-  # last Mac download (0.13.13) stays on the release page; the job is in the history to bring it back.
+  # published after 0.13.13: the owner asked for Windows only. Its files went in 0.13.35 and the
+  # last Mac download (0.13.13) stays on the release page; the job and the files are in the history.
 
   # Fixed download addresses for the newest builds:
   # https://github.com/<owner>/<repo>/releases/download/fundus-viewer-latest/FundusViewer-windows.zip

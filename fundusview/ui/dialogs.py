@@ -348,12 +348,6 @@ class SettingsDialog(QDialog):
         self.multi_view.setChecked(bool(settings.multi_view))
         self.multi_view.toggled.connect(self.open_view.setEnabled)
         l7.addWidget(self.multi_view)
-        self.patient_monitor = QCheckBox("두 번째 모니터를 환자용 화면으로 사용 — 지금 보는 사진(핀은 번호만) · 3D · 설명 모드만")
-        self.patient_monitor.setToolTip("진료실에 환자 쪽 모니터가 따로 있을 때 켭니다 (처음 설정: 끔).\n"
-                                        "그 모니터 전체에 사진만 크게 나오고, 메뉴 · 환자 목록 · 이름은 보이지 않습니다.\n"
-                                        "모니터가 하나뿐이면 아무 일도 하지 않습니다 · 보기 메뉴에서도 켜고 끕니다.")
-        self.patient_monitor.setChecked(bool(settings.patient_monitor))
-        l7.addWidget(self.patient_monitor)
         l7.addWidget(QLabel("아래 영상 처리 툴바에 둘 단추 — 체크를 끄면 툴바와 영상 처리 메뉴에서 빠집니다."))
         grid7 = QGridLayout()
         hidden = set(settings.hidden_tools or ())
@@ -729,7 +723,6 @@ class SettingsDialog(QDialog):
         s.opengl = self.opengl.currentData()
         s.open_view = self.open_view.currentData()
         s.multi_view = self.multi_view.isChecked()
-        s.patient_monitor = self.patient_monitor.isChecked()
         s.check_updates = self.check_updates.isChecked()
         s.clinic_name = self.clinic_name.text().strip()
         s.clinic_info = self.clinic_info.text().strip()

@@ -322,6 +322,17 @@ def test_menus_are_grouped_by_what_they_are_for(tmp_path):
         assert w.act_samples.shortcut().toString() == "Ctrl+D" and w.act_explain.shortcut().toString() == "Ctrl+Shift+D"
         samples = next(a.menu() for a in bars["설정"].actions() if a.text() == "질환 샘플")
         assert "보고 있는 사진을 질환 샘플로 등록…" in texts(samples)
+        # 0.13.35: each in one place — 환자 목록 · 워크리스트 in 환자 (Ctrl+0 · Ctrl+L), 화면 분할 in Simple's top
+        # row; the 사진 목록 on/off went (내리기 does it, keeping the 날짜 책갈피)
+        view = texts(bars["보기"])
+        assert not {"환자 목록", "Simple 화면 분할 (장수)", "사진 목록 (썸네일)"} & set(view)
+        assert "사진 목록 내리기 (날짜 책갈피만)" in view
+        dicom = next(a.menu() for a in bars["파일"].actions() if a.text() == "DICOM (PACS)")
+        assert not any("워크리스트" in t for t in texts(dicom))
+        patient = bars["환자"].actions()
+        assert w.act_patients in patient and w.act_worklist in patient
+        assert (w.act_patients.shortcut().toString(), w.act_worklist.shortcut().toString()) == ("Ctrl+0", "Ctrl+L")
+        assert w.multi.combo.parent() is w.multi.topbar and w.multi.combo.count() == 6     # 1 · 2 · 4 · 6 · 9 · 16장
     finally:
         w.close()
         db.close()
