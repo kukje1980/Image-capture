@@ -520,40 +520,28 @@ class MainWindow(QMainWindow):
         sub = m.addMenu("DICOM (PACS)")              # dicomnet.py: 설정 → DICOM
         sub.addAction("PACS로 전송…", lambda: self.dicom_send("ask"))     # (보낼 범위 is chosen in the window)
         sub.addSeparator()
-        sub.addAction("보고 있는 사진을 DICOM 파일로 저장…", self.save_dicom_file)
-        sub.addSeparator()
-        sub.addAction(self.act_worklist)
+        sub.addAction("보고 있는 사진을 DICOM 파일로 저장…", self.save_dicom_file)   # (워크리스트: 환자 메뉴 · Ctrl+L)
         m.addAction("원본 폴더 열기", self._open_folder)
         m.addSeparator()
         m.addAction(A["exit"])
 
-        m = mb.addMenu("보기(&V)")
-        # (as [환자 목록] on the command toolbar: up, and again away — it only opened before 0.13.14)
-        self.act_patients = m.addAction("환자 목록", lambda: self._on_action("list"))
+        # 환자 목록 (in the 환자 menu; as [환자 목록] on the command toolbar: up, and again away — it only opened
+        # before 0.13.14; out of 보기 since 0.13.35)
+        self.act_patients = QAction("환자 목록", self)
+        self.act_patients.triggered.connect(lambda: self._on_action("list"))
         self.act_patients.setShortcut(QKeySequence(PATIENT_LIST_KEY))
         self.act_patients.setToolTip("환자 목록 창 — 환자를 찾아 누르면 그 환자의 사진이 한 화면에 16장씩 나옵니다")
-        m.addSeparator()
+
+        m = mb.addMenu("보기(&V)")
         self.view_acts = {}
         for key, label, shortcut in VIEWS:
             # as the command toolbar's icon (0.13.14): 3D again goes back, and Simple's two go on two eyes
             a = m.addAction(label, lambda k=key: self._show_view(k, toggle=True))
             a.setShortcut(QKeySequence(shortcut))
             self.view_acts[key] = a
-        sub = m.addMenu("Simple 화면 분할 (장수)")
-        for a in self.menus["multi"].actions():
-            sub.addAction(a)
-        self.act_patient_screen = m.addAction("환자 모니터 (두 번째 모니터에 사진만)")
-        self.act_patient_screen.setCheckable(True)
-        self.act_patient_screen.setChecked(bool(self.settings.patient_monitor))
-        self.act_patient_screen.setToolTip("환자 쪽 모니터가 따로 있을 때: 그 모니터 전체에 지금 보는 사진(핀은 번호만) · 3D · "
-                                           "설명 모드만 보여 줍니다 — 메뉴 · 환자 목록 · 이름은 보이지 않습니다")
-        self.act_patient_screen.toggled.connect(self.set_patient_monitor)
         m.addAction("대기실 화면 (홍보 슬라이드)…", lambda: self.open_waiting_room()).setToolTip(
             "대기실 TV에 장비 소개 · 일반 사진과 비교 · 질환 그림 · 검진 권고를 차례로 (가상 사진만 — 환자 사진 · 이름은 나오지 않음)")
         m.addSeparator()
-        self.act_thumbs = m.addAction("사진 목록 (썸네일)")
-        self.act_thumbs.setCheckable(True)
-        self.act_thumbs.setChecked(True)
         # 내리기 · 올리기: the photos of the list go down out of sight (the bookmarks and ▲ stay), and up again
         self.act_thumbs_fold = m.addAction("사진 목록 내리기 (날짜 책갈피만)")
         self.act_thumbs_fold.setCheckable(True)
@@ -872,7 +860,6 @@ class MainWindow(QMainWindow):
         self.view2d.pinMenu.connect(self._show_pin_menu)
         self.view2d.measured.connect(self._on_measured)
         self.view2d.hovered.connect(lambda t: self.lbl_hover.setText(t))
-        self.view2d.clicked.connect(self._stop_slideshow)
         # the 2D page holds view2d — Detail borrows it (see _place_overview)
         self.page2d = QWidget()
         self._lay2d = QVBoxLayout(self.page2d)
@@ -1039,7 +1026,6 @@ class MainWindow(QMainWindow):
             mb.installEventFilter(self)
         else:                                    # the system's menu bar (Mac): a row of its own
             self._centre_lay.insertWidget(0, self.top_w)
-        self.act_thumbs.toggled.connect(lambda _on: self._sync_strip())
         self.acts["captions"].toggled.connect(self.view2d.toggle_captions)
         self.acts["overlay"].toggled.connect(self.view2d.toggle_overlays)
 
@@ -1119,7 +1105,6 @@ class MainWindow(QMainWindow):
         a.setShortcut(QKeySequence("Ctrl+C"))
         a.triggered.connect(lambda: self._on_action("copy"))
         self.addAction(a)
-        self._slide_timer = QTimer(self, interval=2000, timeout=lambda: self._step(1, wrap=True))
         self._adjust_timer = QTimer(self, singleShot=True, timeout=self._apply_adjust)
         self._results: list[ImportResult] = []
         self._result_timer = QTimer(self, singleShot=True, timeout=self._flush_results)
@@ -1567,7 +1552,6 @@ class MainWindow(QMainWindow):
         self._full3d: QWidget | None = None
         self._explain = None                  # 진료실 설명 모드 (explain_mode.py)
         self._explain_from = ""               # the view it was opened from
-        self._patient_screen = None           # 환자 모니터
         self._set_3d_detail(self.settings.view3d_detail, save=False)
         self._wheel_texts()
         lay.addWidget(bar)
@@ -1823,10 +1807,6 @@ class MainWindow(QMainWindow):
             return
         self._apply_share()
         self._remember_recent()
-        app = QApplication.instance()
-        app.screenAdded.connect(self._on_screens)       # (a monitor plugged in / out: the 환자 모니터 follows)
-        app.screenRemoved.connect(self._on_screens)
-        self._sync_patient_screen()
         self.bridge.checked.connect(self._on_checked)
         self.bridge.newer.connect(self._on_newer)
         if not self.remote:                     # (a computer of a server: the server looks after its disks)
@@ -2056,7 +2036,6 @@ class MainWindow(QMainWindow):
         old_view = old.get("view", self._grid_mode())
         configure_reading(self.settings)          # (날짜 순서 · 정보 파일 키 이름: from the next photo)
         self._apply_buttons()
-        self.set_patient_monitor(bool(self.settings.patient_monitor))
         self._set_3d_detail(self.settings.view3d_detail, save=False)
         self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
         self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
@@ -3102,8 +3081,8 @@ class MainWindow(QMainWindow):
 
     def _sync_strip(self) -> None:
         """The photo list and the eyes of its rows (by eye) are on screen together — not on 16장 보기
-        (the grid is the photo list there), not when 보기 → 사진 목록 is off."""
-        on = self._tab() != "grid" and self.act_thumbs.isChecked()
+        (the grid is the photo list there)."""
+        on = self._tab() != "grid"
         # 내리기: the photo rows down, the bookmarks stay — with 마우스를 올리면 보이기 the rows wait in the
         # RowsPopup, on screen while it is up
         popup = on and self._strip_folded and self._strip_auto
@@ -3576,7 +3555,6 @@ class MainWindow(QMainWindow):
         """A plain click on a photo of the strip (``_click_pick``) — on Multi (16장 보기, ``stay``)
         it is picked or taken out there. The double click it may begin takes it back
         (``_open_photo``)."""
-        self._stop_slideshow()
         self._pick_pre = (image_id, list(self._picks), self._multi_auto, time.monotonic(),
                           list(self._default_picks))
         if stay:
@@ -4253,7 +4231,6 @@ class MainWindow(QMainWindow):
             A[f"chan:{ch}"].setChecked(self._channel == ch)
         A["auto"].setChecked(self._auto)
         A["negative"].setChecked(self._invert)
-        A["slideshow"].setChecked(self._slide_timer.isActive())
         A["adj:gamma"].setChecked(self.s_gamma.value() != 100)
         A["adj:contrast"].setChecked(self.s_contrast.value() != 100)
         A["adj:bright"].setChecked(self.s_bright.value() != 0)
@@ -4286,7 +4263,7 @@ class MainWindow(QMainWindow):
         if key.startswith("tool:"):
             tool = key[5:]
             if checked is not None and tool == v.tool:   # the lit button again: back to 확대 (wheel · drag),
-                tool = "zoom"                            # which has no button of its own (0.13.9)
+                tool = "zoom"                            # which has no button (0.13.9) nor menu line (0.13.35)
                 self.acts["tool:zoom"].setChecked(True)
             v.set_tool(tool)
             self.lbl_status.setText(f"{TOOLS[tool]} — {TOOL_HINTS[tool]}")
@@ -4332,8 +4309,6 @@ class MainWindow(QMainWindow):
             v.flip(key == "flip_h")
         elif key in ("prev", "next"):
             self._step_shown(-1 if key == "prev" else 1)
-        elif key == "slideshow":
-            self._stop_slideshow() if self._slide_timer.isActive() else self._start_slideshow()
         elif key in ("pin_undo", "pin_clear", "pin_note", "pin_restore"):
             self._pin_command(key)
         elif key == "pin_sight":
@@ -4381,9 +4356,6 @@ class MainWindow(QMainWindow):
             self.open_montage()
         elif key == "explain":
             self.open_explain_mode()
-        elif key.startswith("multi:"):           # 보기 → Simple 화면 분할: Simple with that many to a screen
-            self.open_picks()
-            self.multi.set_count(int(key[6:]))   # -> _on_multi_layout (nothing picked: consecutive photos)
         elif key == "tools":
             self.tb_proc.setVisible(self.tb_proc.isHidden() if checked is None else checked)
         elif key == "edit":
@@ -4442,24 +4414,22 @@ class MainWindow(QMainWindow):
         dlg.levelsChanged.connect(on_levels)
         dlg.exec()
 
-    # -- navigation / slideshow (VK-2 previous / next / loop) ------------------------------
-    def _step(self, d: int, wrap: bool = False) -> None:
-        """이전 / 다음 (PageUp · PageDown, ← · →, ◀ ▶ at the sides of a photo, 연속): the photo before
+    # -- navigation (VK-2 previous / next) ------------------------------------------------
+    def _step(self, d: int) -> None:
+        """이전 / 다음 (PageUp · PageDown, ← · →, ◀ ▶ at the sides of a photo): the photo before
         / after the one shown — of the photo list; on Simple with picked photos the picked one
-        before / after (the photo list's ← / → and 연속; the toolbar's 이전 / 다음: ``_step_shown``)."""
+        before / after (the photo list's ← / →; the toolbar's 이전 / 다음: ``_step_shown``)."""
         cur = self.current["id"] if self.current is not None else None
         if self._tab() == "multi" and cur in self._picks:
             ids = list(self._picks)
             k = ids.index(cur) + d
-            if wrap:
-                k %= len(ids)
             if 0 <= k < len(ids) and ids[k] != cur:
                 self._select_from_multi(ids[k])
             return
         if self._tab() == "grid":              # 16장 보기: through every photo (the list has one exam's)
             ids = [i for i, _eye, _day in self._listed]
             if cur in ids:
-                k = (ids.index(cur) + d) % len(ids) if wrap else ids.index(cur) + d
+                k = ids.index(cur) + d
                 if 0 <= k < len(ids) and ids[k] != cur:
                     self._select_from_multi(ids[k])
             return
@@ -4467,8 +4437,6 @@ class MainWindow(QMainWindow):
         if n == 0:
             return
         i = self.thumbs.currentRow() + d
-        if wrap:
-            i %= n
         if 0 <= i < n:
             self.thumbs.setCurrentRow(i)
 
@@ -4542,18 +4510,6 @@ class MainWindow(QMainWindow):
             self._step(-1 if e.key() == Qt.Key.Key_Left else 1)
             return
         super().keyPressEvent(e)
-
-    def _start_slideshow(self) -> None:
-        if self.thumbs.count() > 1:
-            self._slide_timer.start()
-            self.lbl_status.setText("연속 보기 중 — 사진을 클릭하면 멈춥니다")
-        self._sync_palette()
-
-    def _stop_slideshow(self) -> None:
-        if self._slide_timer.isActive():
-            self._slide_timer.stop()
-            self.lbl_status.setText("연속 보기 멈춤")
-        self._sync_palette()
 
     # -- output: clipboard / file / patient record / print -----------------------------------
     def _rendered(self) -> QImage | None:
@@ -6371,61 +6327,6 @@ class MainWindow(QMainWindow):
             self.lbl_status.setText("대기실 화면을 켰습니다 — 그 화면에서 Esc 또는 두 번 클릭으로 끕니다")
         return win
 
-    def set_patient_monitor(self, on: bool) -> None:
-        """보기 → 환자 모니터 (also 설정 → 화면 · 툴바): the option, kept, and the window on or off."""
-        on = bool(on)
-        if self.act_patient_screen.isChecked() != on:
-            self.act_patient_screen.setChecked(on)        # (-> here again)
-            return
-        if bool(self.settings.patient_monitor) != on:
-            self.settings.patient_monitor = on
-            try:
-                self.settings.save()
-            except OSError:
-                pass
-        self._sync_patient_screen(say=True)
-
-    def _sync_patient_screen(self, say: bool = False) -> None:
-        """The 환자 모니터 window: on the second monitor when the option is on and there is one."""
-        from .explain_mode import PatientScreen, other_screen
-
-        screen = other_screen(self) if self.settings.patient_monitor else None
-        if screen is None:
-            if self._patient_screen is not None:
-                self._patient_screen.stop()
-            if say and self.settings.patient_monitor:
-                self.lbl_status.setText("환자 모니터: 두 번째 모니터가 연결되어 있지 않습니다 — 연결하면 바로 나옵니다")
-            elif say:
-                self.lbl_status.setText("환자 모니터를 껐습니다")
-            return
-        if self._patient_screen is None:
-            self._patient_screen = PatientScreen(self._patient_view)
-        self._patient_screen.start(screen)
-        if say:
-            self.lbl_status.setText(f"환자 모니터: {screen.name() or '두 번째 모니터'}에 지금 보는 사진을 보여 줍니다")
-
-    def _on_screens(self, *_a) -> None:
-        if not self._closing:
-            QTimer.singleShot(300, self._sync_patient_screen)
-
-    def _patient_view(self) -> tuple:
-        """What the 환자 모니터 shows now (explain_mode.PatientScreen.follow)."""
-        if self._explain is not None:
-            return ("mirror", self._explain.stack)
-        if self._full3d is not None:
-            return ("mirror", self._full3d)
-        tab = self._tab()
-        if tab == "3d":
-            return ("mirror", self.split3d)
-        if tab == "3d2":
-            return ("mirror", self.pair3d)
-        row = self.current
-        if row is None:
-            return ("none",)
-        pins = tuple((x, y) for x, y, _t in self._pin_texts(row))
-        state = self.view2d.view_state() if tab in ("all", "2d") else None
-        return ("photo", row["id"], lambda r=row: self._load(r), pins, state)
-
     def open_sight(self) -> None:
         dlg, why = self._build_sight()
         if dlg is None:
@@ -6873,10 +6774,6 @@ class MainWindow(QMainWindow):
             self._explain.close()
         if getattr(self, "_waiting", None) is not None:
             self._waiting.close()
-        if self._patient_screen is not None:
-            self._patient_screen.stop()
-            self._patient_screen.deleteLater()
-            self._patient_screen = None
         self._exit_full_3d()
         if not self._cmdbar_parked:
             self.settings.cmdbar_area = self.cmdbar_where()   # the command toolbar where it was dragged to

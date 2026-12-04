@@ -11,10 +11,8 @@ Mouse
     double click only says so (``activated``: Detail is left); elsewhere it fits.
   * with ``hover_loupe`` (Simple · Multi cells, Detail's big photo) the loupe is under the mouse
     whenever it is over the whole photo (not zoomed yet), no button needed.
-  * left button depends on the active tool: 확대/축소 · 이동 (default, above), 돋보기 (hold for a loupe; wheel while holding changes its power),
-    길이 / 각도 / C/D 비 (길이·면적) measurements, 글자 / 화살표+글자
-    annotations, 회색조 분석 (hold: grey-level profile of the row under the
-    cursor).
+  * left button depends on the active tool: 확대/축소 · 이동 (default, above),
+    길이 / 각도 / C/D 비 (길이·면적) measurements, 글자 / 화살표+글자 annotations, 병변 핀.
 
 Zooming in shows a mini-map (미니맵) in the top-right corner: the whole photo
 with the visible part framed; click or drag in it to move there. Keys: + / −
@@ -36,7 +34,7 @@ from PySide6.QtGui import (
     QAction, QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTransform,
 )
 from PySide6.QtWidgets import (
-    QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsOpacityEffect, QGraphicsPathItem,
+    QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsOpacityEffect,
     QGraphicsPixmapItem,
     QGraphicsPolygonItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QInputDialog, QLabel, QMenu,
     QWidget,
@@ -47,23 +45,20 @@ from . import motion
 from .widgets import RoundCorners
 
 TOOLS = {
-    "pan": "이동", "zoom": "확대/축소", "loupe": "돋보기", "length": "길이 측정", "angle": "각도 측정",
+    "zoom": "확대/축소", "length": "길이 측정", "angle": "각도 측정",
     "cd_length": "C/D 비 (길이)", "cd_area": "C/D 비 (면적)", "text": "글자 입력", "arrow": "화살표+글자",
-    "profile": "회색조 분석", "pin": "병변 핀",
+    "pin": "병변 핀",
 }
 TOOL_HINTS = {
     "pin": "클릭한 곳에 핀 — 시계 방향과 유두에서의 거리가 붙습니다 · 핀을 다시 클릭하면 지워집니다 "
            "(Ctrl+Z: 되돌리기) · 핀을 오른쪽 클릭: 메모 · 지우기",
-    "pan": "드래그: 이동 · 휠: 확대·축소 · 더블클릭: 돋보기 켜기·끄기 · 0: 화면 맞춤",
     "zoom": "휠: 확대·축소 (커서 위치 중심) · 드래그: 이동 · 더블클릭: 돋보기 켜기·끄기 · 0: 화면 맞춤",
-    "loupe": "누르고 있는 동안 돋보기 · 누른 채 휠: 배율",
     "length": "드래그해서 길이 측정 (px · 망막 각도 · mm)",
     "angle": "세 점 클릭 (가운데 점이 꼭짓점)",
     "cd_length": "① 시신경 함몰(cup) 지름을 드래그 → ② 유두(disc) 지름을 드래그",
     "cd_area": "① cup 둘레를 클릭(최대 12점, 더블클릭/Enter로 닫기) → ② disc 둘레",
     "text": "클릭한 곳에 글자 입력",
     "arrow": "드래그해서 화살표 → 글자 입력",
-    "profile": "누르고 있는 동안 그 가로줄의 밝기 그래프",
 }
 YELLOW, CYAN = QColor(255, 214, 64), QColor(110, 215, 255)
 CAPTION = QColor(242, 242, 247, 225)   # the labels on the photo (photo number, eye): quiet, not the VK-2 green
@@ -167,7 +162,7 @@ class ImageView(QGraphicsView):
     zoomChanged = Signal(float)
     measured = Signal(str)       # result of a measurement
     hovered = Signal(str)        # pixel / retinal position under the cursor
-    clicked = Signal()           # any left press (multi-view selection, slideshow stop)
+    clicked = Signal()           # any left press (multi-view selection)
     activated = Signal()         # double click
     stepped = Signal(int)        # ← (-1) / → (+1) while ``step_keys``: the photo before / after
     pinPlaced = Signal(float, float)   # 병변 핀: a click on the photo (image pixel)
@@ -227,7 +222,6 @@ class ImageView(QGraphicsView):
         self._pts: list[QPointF] = []
         self._cd: dict = {}
         self._rubber: QGraphicsLineItem | None = None
-        self._profile: list[QGraphicsItem] = []
         self._loupe = QLabel(self.viewport())
         self._loupe.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self._loupe.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -639,8 +633,7 @@ class ImageView(QGraphicsView):
         self._refresh_loupe()
 
     def _restore_cursor(self) -> None:
-        cursors = {"pan": Qt.CursorShape.OpenHandCursor, "zoom": Qt.CursorShape.OpenHandCursor,
-                   "loupe": Qt.CursorShape.CrossCursor, "text": Qt.CursorShape.IBeamCursor}
+        cursors = {"zoom": Qt.CursorShape.OpenHandCursor, "text": Qt.CursorShape.IBeamCursor}
         self.viewport().setCursor(cursors.get(self.tool, Qt.CursorShape.CrossCursor))
 
     def _pen(self, color: QColor = YELLOW) -> QPen:
@@ -758,7 +751,7 @@ class ImageView(QGraphicsView):
         text, ok = QInputDialog.getText(self, title, "글자:")
         return text.strip() if ok and text.strip() else None
 
-    # -- loupe / profile -------------------------------------------------------------
+    # -- loupe -------------------------------------------------------------------
     @property
     def loupe_on(self) -> bool:
         """The double-click loupe is on (it follows the mouse)."""
@@ -783,7 +776,7 @@ class ImageView(QGraphicsView):
 
     def _hover_loupe_now(self) -> bool:
         """``hover_loupe``: the mouse is on the photo, all of it on screen, with 확대/축소 · 이동."""
-        return (self.hover_loupe and self._mouse_in and self._fit and self.tool in ("pan", "zoom")
+        return (self.hover_loupe and self._mouse_in and self._fit and self.tool == "zoom"
                 and self.isEnabled() and self._pix.sceneBoundingRect().contains(self.mapToScene(self._mouse_at)))
 
     def _refresh_loupe(self) -> None:
@@ -835,32 +828,6 @@ class ImageView(QGraphicsView):
         self._loupe.show()
         self._loupe.raise_()                           # over a photo still fading out
 
-    def _show_profile(self, sp: QPointF) -> None:
-        for it in self._profile:
-            self.scene().removeItem(it)
-        self._profile = []
-        if self._rgb is None:
-            return
-        h, w = self._rgb.shape[:2]
-        y = int(min(max(sp.y(), 0), h - 1))
-        row = self._rgb[y].astype(np.float32) @ np.array([0.299, 0.587, 0.114], np.float32)
-        step = max(1, w // 1500)
-        amp = h * 0.22
-        path = QPainterPath(QPointF(0, y - row[0] / 255 * amp))
-        for x in range(step, w, step):
-            path.lineTo(QPointF(x, y - row[x] / 255 * amp))
-        base = QGraphicsLineItem(QLineF(0, y, w, y))
-        pen = QPen(QColor(110, 215, 255, 180), 0)
-        base.setPen(pen)
-        curve = QGraphicsPathItem(path)
-        cpen = QPen(YELLOW, 0)
-        curve.setPen(cpen)
-        for it in (base, curve):
-            it.setZValue(25)
-            self.scene().addItem(it)
-        self._profile = [base, curve]
-        x = int(min(max(sp.x(), 0), w - 1))
-        self.measured.emit(f"회색조: 줄 y={y} · x={x} 밝기 {row[x]:.0f} / 255 (줄 평균 {row.mean():.0f})")
 
     # =====================================================================
     # mouse
@@ -898,20 +865,14 @@ class ImageView(QGraphicsView):
         self.clicked.emit()
         sp = self.mapToScene(pos)
         t = self.tool
-        if t in ("pan", "zoom") and self.click_loupe and self._fit:
+        if t == "zoom" and self.click_loupe and self._fit:
             # the whole photo on screen (not zoomed yet — nothing to move): held down, the loupe,
             # following the mouse; the wheel meanwhile changes its power
             self._drag = {"kind": "loupe"}
             self._show_loupe(pos)
-        elif t in ("pan", "zoom"):                    # 확대/축소 · 이동: a drag moves the photo (the wheel zooms)
+        elif t == "zoom":                             # 확대/축소 · 이동: a drag moves the photo (the wheel zooms)
             self._drag = {"kind": "pan", "last": pos}
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
-        elif t == "loupe":
-            self._drag = {"kind": "loupe"}
-            self._show_loupe(pos)
-        elif t == "profile":
-            self._drag = {"kind": "profile"}
-            self._show_profile(sp)
         elif t in ("length", "arrow", "cd_length"):
             color = CYAN if (t == "cd_length" and not self._cd.get("cup")) else YELLOW
             line = QGraphicsLineItem(QLineF(sp, sp))
@@ -958,8 +919,6 @@ class ImageView(QGraphicsView):
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
         elif kind == "loupe":
             self._show_loupe(pos)
-        elif kind == "profile":
-            self._show_profile(sp)
         elif kind == "line":
             d["item"].setLine(QLineF(d["a"], sp))
             if self.tool == "length":
@@ -982,10 +941,6 @@ class ImageView(QGraphicsView):
         elif kind == "loupe":
             self._loupe.hide()
             self._refresh_loupe()                     # (``hover_loupe``: it stays under the mouse)
-        elif kind == "profile":
-            for it in self._profile:
-                self.scene().removeItem(it)
-            self._profile = []
         elif kind == "line":
             self._line_done(d["a"], sp, d["item"], d["color"])
         e.accept()
@@ -996,9 +951,9 @@ class ImageView(QGraphicsView):
             return
         if self.tool in ("angle", "cd_area", "length", "arrow", "cd_length", "text", "pin"):
             return
-        if self.dblclick_leaves and self.tool in ("zoom", "pan"):
+        if self.dblclick_leaves and self.tool == "zoom":
             pass                                                         # (the window leaves the view)
-        elif self.dblclick_loupe and self.tool in ("zoom", "pan") and self.has_image():
+        elif self.dblclick_loupe and self.tool == "zoom" and self.has_image():
             self.set_loupe(not self._loupe_on, e.position().toPoint())   # the loupe on / off
         else:
             self.fit(animate=True)

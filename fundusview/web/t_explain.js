@@ -838,7 +838,7 @@ export async function mode(ctx, opts = {}) {
     e.preventDefault(); e.stopImmediatePropagation();
   };
   document.addEventListener("keydown", keys, true);
-  // 환자 화면: while the mode is on, the patient's screen shows its scene (explain_mode.PatientScreen "mirror")
+  // 환자 화면: while the mode is on, the patient's screen shows its scene (a "mirror")
   relay.mirror = () => scenes[index]?.snapshot?.() || null;
   relay.live = () => !!scenes[index]?.live;
   relay.dirty = true;

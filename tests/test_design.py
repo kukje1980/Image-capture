@@ -257,8 +257,8 @@ def test_toolbar_icons_are_colour_tiles_with_white_glyphs(app):
 
 
 def test_icon_looks_put_the_glyph_first(app):
-    """0.13.6: 보기 → 아이콘 모양 — the line looks have no tile and a glyph that fills its square, in few
-    colours with a meaning ("group", as first set); the tile looks keep a tile but a quiet one."""
+    """0.13.6: 보기 → 아이콘 모양 — the line looks have no tile and a glyph that fills its square; the tile
+    looks keep a tile. 0.13.35: four looks are left (모노 라인 + 포인트 색 · 모노 라인 · 단색 타일 · 컬러 타일)."""
     from PySide6.QtGui import QColor
 
     from fundusview.config import Settings
@@ -266,6 +266,7 @@ def test_icon_looks_put_the_glyph_first(app):
     from fundusview.ui.toolbars import COMMANDS, PROCESSING
 
     assert Settings().icon_style == icons.DEFAULT_STYLE == "accent"
+    assert [k for k, _l, _t in icons.STYLES] == ["accent", "mono", "flat", "tile"]
     names = [c[3] for c in COMMANDS] + [c[3] for c in PROCESSING if c and not c[3].startswith("fundus:")]
 
     def picture(name, look):
@@ -277,23 +278,19 @@ def test_icon_looks_put_the_glyph_first(app):
         return max(max(xs) - min(xs), max(ys) - min(ys))        # (a chevron is narrow, but tall)
 
     for name in names:
-        for look in ("group", "mono", "color", "accent"):
+        for look in ("mono", "accent"):
             img = picture(name, look)
             assert img.pixelColor(1, 1).alpha() == 0 and img.pixelColor(62, 62).alpha() == 0, (name, look)
             assert box(img) >= 34, (name, look)                     # the glyph is large …
             clear = sum(img.pixelColor(x, y).alpha() < 30 for x in range(64) for y in range(64))
             assert clear > 64 * 64 * 0.3, (name, look)              # … and there is no tile behind it
-        for look in ("dark", "tint", "flat", "tile"):
+        for look in ("flat", "tile"):
             img = picture(name, look)
             assert img.pixelColor(32, 5).alpha() == 255 and img.pixelColor(0, 0).alpha() == 0, (name, look)
-        # "group": the colour says what kind of command it is
-        img = picture(name, "group")
-        want = QColor(icons.GROUPS[icons.group_of(name)][0])
-        hit = sum(1 for x in range(64) for y in range(64)
-                  if img.pixelColor(x, y).alpha() == 255
-                  and abs(img.pixelColor(x, y).red() - want.red()) + abs(img.pixelColor(x, y).green() - want.green())
-                  + abs(img.pixelColor(x, y).blue() - want.blue()) < 12)
-        assert hit > 25, name
+        # "flat": the tile's colour says what kind of command it is
+        img = picture(name, "flat")
+        want, got = QColor(icons.GROUPS[icons.group_of(name)]), img.pixelColor(32, 8)
+        assert abs(got.red() - want.red()) + abs(got.green() - want.green()) + abs(got.blue() - want.blue()) < 12, name
     # 0.13.10 "accent": the mono lines, and colour only where it says something — the retina in the colour of
     # a fundus photo, the end in red; a glyph with nothing to say (a chevron) is the mono one
     def near(img, color, tol=40):
@@ -311,11 +308,13 @@ def test_icon_looks_put_the_glyph_first(app):
     assert near(picture("glaucoma", "accent"), "#e6e9ee") > 30          # … on light grey lines
     assert icons.group_of("simple") == icons.group_of("multi16") == icons.group_of("detail") == "view"
     assert icons.group_of("glaucoma") == icons.group_of("eye3d") == "exam" and icons.group_of("exit") == "danger"
-    # the tiles of "dark" are all the same quiet grey; an unknown look is the first one
-    assert picture("simple", "dark").pixelColor(32, 6) == picture("exit", "dark").pixelColor(32, 6)
+    assert picture("simple", "flat").pixelColor(32, 8) != picture("exit", "flat").pixelColor(32, 8)
+    # an unknown look — and one of those gone in 0.13.35 — is the first one
     was = icons.style()
     try:
         assert icons.set_style("nonsense") == "accent"
+        for gone in ("group", "color", "dark", "tint"):
+            assert icons.set_style(gone) == "accent"
     finally:
         icons.set_style(was)
 
@@ -346,11 +345,13 @@ def test_icon_look_is_chosen_in_the_view_menu(app, tmp_path):
     finally:
         icons.set_style(icons.DEFAULT_STYLE)
         window.close()
-    # a settings file of before 0.13.10 takes the new first look once; one of now keeps what was chosen
-    for version, before, after in ((9, "group", "accent"), (MainWindow.UI_VERSION, "group", "group")):
-        s = Settings(library_dir=str(tmp_path / f"lib{version}"), stable_seconds=0.05, rescan_seconds=0,
+    # a settings file of before 0.13.10 takes the new first look once; one of now keeps what was chosen,
+    # unless that look is gone (0.13.35)
+    for i, (version, before, after) in enumerate(((9, "group", "accent"), (MainWindow.UI_VERSION, "mono", "mono"),
+                                                  (MainWindow.UI_VERSION, "tint", "accent"))):
+        s = Settings(library_dir=str(tmp_path / f"lib{i}"), stable_seconds=0.05, rescan_seconds=0,
                      watch_on_startup=False, auto_detect=False, icon_style=before, ui_version=version)
-        w = MainWindow(s, Database(tmp_path / f"lib{version}" / "fundus.db"))
+        w = MainWindow(s, Database(tmp_path / f"lib{i}" / "fundus.db"))
         try:
             assert s.icon_style == icons.style() == after
         finally:

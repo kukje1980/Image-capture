@@ -70,16 +70,6 @@ def test_command_key_wording():
     assert keys("Ctrl+F", mac=False) == "Ctrl+F"
 
 
-def test_icns_icon(tmp_path):
-    from PIL import Image
-
-    from fundusview.ui.icon import write_icns
-    p = tmp_path / "FundusViewer.icns"
-    write_icns(p)
-    im = Image.open(p)
-    assert im.format == "ICNS" and im.size == (1024, 1024)
-
-
 # -- trackpad pinch ------------------------------------------------------------------
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

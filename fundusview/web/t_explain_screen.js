@@ -1,6 +1,6 @@
 // 환자 화면 — the page a patient looks at (a second monitor's window, a tablet, a TV), logged in with the
 // same password: what the doctor's page shows on 화면 번호 ``ch`` (t_explain.js patient_screen) — the photo with
-// its pins by number only, or 설명 모드's scene — and black with nothing to show (explain_mode.PatientScreen).
+// its pins by number only, or 설명 모드's scene — and black with nothing to show (as the program's 환자 모니터 was).
 // ``?waiting=1``: the 대기실 화면 slides instead (waiting_room.py). Double click: the whole screen.
 import * as PT from "./t_explain_paint.js";
 

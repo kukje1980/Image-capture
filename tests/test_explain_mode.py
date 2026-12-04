@@ -103,69 +103,27 @@ def test_explain_mode_needs_a_photo(tmp_path):
         db.close()
 
 
-def test_patient_monitor_is_an_option_off_at_first(tmp_path, monkeypatch):
+def test_the_patient_monitor_is_gone(tmp_path):
+    """0.13.35: 보기 → 환자 모니터 (a second monitor showing only the photo) went, with its 설정 option; a settings
+    file that still has it opens as before."""
+    import json
+
     from fundusview.config import Settings
     from fundusview.ui import explain_mode
 
-    assert Settings().patient_monitor is False
+    assert not hasattr(Settings(), "patient_monitor") and not hasattr(explain_mode, "PatientScreen")
+    f = tmp_path / "settings.json"
+    f.write_text(json.dumps({"patient_monitor": True, "clinic_name": "국제안과"}), encoding="utf-8")
+    assert Settings.load(f).clinic_name == "국제안과"
     app, w, db, row, patient = _window_with_a_photo(tmp_path)
     try:
-        assert not w.act_patient_screen.isChecked() and w._patient_screen is None
-        # one monitor: the option on does nothing but say so
-        monkeypatch.setattr(explain_mode, "other_screen", lambda _w: None)
-        w.set_patient_monitor(True)
-        assert w.settings.patient_monitor and w.act_patient_screen.isChecked()
-        assert w._patient_screen is None and "두 번째 모니터가 연결되어 있지 않습니다" in w.lbl_status.text()
-        # a second monitor: the photo on it, pins by number, no names
-        monkeypatch.setattr(explain_mode, "other_screen", lambda _w: app.primaryScreen())
-        w._sync_patient_screen()
-        ps = w._patient_screen
-        assert ps is not None and ps.isVisible() and ps.timer.isActive()
-        ps.tick()
-        assert ps.mode == "photo" and ps.view.has_image() and ps.stack.currentWidget() is ps.view
-        cx, cy, r = row["circle_cx"], row["circle_cy"], row["circle_r"]
-        w._store_pins(w.current, [pins.Pin(cx, cy - 0.3 * r, "출혈")])
-        ps.tick()
-        assert len(ps.view._pins) == 1 and ps.view._pins[0][2] == ""       # (the number only)
-        # 설명 모드: what is shown is mirrored
-        win = w.open_explain_mode()
-        app.processEvents()
-        ps.tick()
-        assert ps.mode == "mirror"
-        win.close()
-        app.processEvents()
-        ps.tick()
-        assert ps.mode == "photo"
-        # off again: gone, and remembered
-        w.set_patient_monitor(False)
-        assert not ps.isVisible() and not ps.timer.isActive() and w.settings.patient_monitor is False
+        texts = [a.text() for m in w.menuBar().actions() if m.menu() for a in m.menu().actions()]
+        assert not any("환자 모니터" in t for t in texts) and any(t.startswith("대기실 화면") for t in texts)
+        assert not hasattr(w, "act_patient_screen")
     finally:
         w.close()
         w.deleteLater()
         db.close()
-
-
-def test_patient_screen_is_black_with_nothing_to_show():
-    from PySide6.QtWidgets import QApplication
-
-    from fundusview.ui.explain_mode import PatientScreen
-
-    QApplication.instance() or QApplication([])
-    shown = [("none",)]
-    ps = PatientScreen(lambda: shown[0])
-    try:
-        ps.tick()
-        assert ps.stack.currentWidget() is ps.blank
-        rgb = np.zeros((200, 300, 3), np.uint8)
-        shown[0] = ("photo", 1, lambda: rgb, (), None)
-        ps.tick()
-        assert ps.stack.currentWidget() is ps.view
-        shown[0] = ("broken",)
-        ps.follow = lambda: 1 / 0                                 # (an error: black, not a crash)
-        ps.tick()
-        assert ps.stack.currentWidget() is ps.blank
-    finally:
-        ps.deleteLater()
 
 
 def test_an_ordinary_cameras_field_on_a_wide_field_photo():

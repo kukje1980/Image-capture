@@ -1,4 +1,4 @@
-"""진료실 설명 모드 (환자 설명 → 진료실 설명 모드 · F5 · 명령 툴바의 [설명]) and the 환자 모니터 (설정 → 화면 · 툴바).
+"""진료실 설명 모드 (환자 설명 → 진료실 설명 모드 · F5 · 명령 툴바의 [설명]).
 
 **설명 모드**: one window on the whole screen that takes the patient through the photo scene by scene —
 ① 사진 · 표시한 곳 (the photo, its 병변 핀 by number, and what each is in large letters), ② 3D 안구 (the
@@ -8,10 +8,8 @@ PageUp · PageDown go from one to the next, a scene's button goes straight to it
 program's window is seen: no menus, no patient list — and no name: the line over the photo says which eye,
 the day and the kind of photo only.
 
-**환자 모니터**: where a second monitor faces the patient, a window on the whole of it that shows only the photo
-the doctor looks at (with the pins, numbers only), zoomed and moved as on the doctor's screen; the 3D eye
-while the doctor's screen shows it, the 설명 모드 while it is on. With nothing to show it is black. It is an
-option (most exam rooms have one monitor): off at first.
+(The 환자 모니터 — a second monitor showing only the photo — went in 0.13.35; ``other_screen`` stays for the
+대기실 화면.)
 """
 from __future__ import annotations
 
@@ -19,8 +17,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 import numpy as np
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QListWidget, QPushButton, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -343,7 +341,7 @@ class ExplainWindow(QWidget):
         super().closeEvent(e)
 
 
-# -- 환자 모니터 ------------------------------------------------------------------------------------------
+# -- the second monitor (대기실 화면) -----------------------------------------------------------------------
 def other_screen(window: QWidget | None):
     """A monitor that is not the one ``window`` is on (the patient's), or None with one monitor."""
     screens = QApplication.screens()
@@ -351,83 +349,3 @@ def other_screen(window: QWidget | None):
         return None
     mine = window.screen() if window is not None else QApplication.primaryScreen()
     return next((s for s in screens if s is not mine), None)
-
-
-class PatientScreen(QWidget):
-    """The window on the patient's monitor. ``follow`` says each tick what to show:
-    ``("photo", key, rgb_or_loader, pins, view_state)`` · ``("mirror", widget)`` · ``("none",)``."""
-
-    TICK_MS = 120
-
-    def __init__(self, follow: Callable[[], tuple], parent=None):
-        super().__init__(parent, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
-        self.setObjectName("patientScreen")
-        self.setWindowTitle("환자 모니터")
-        self.setStyleSheet(f"QWidget#patientScreen {{ background:{theme.BLACK}; }}")
-        self.follow = follow
-        self.view = ImageView()
-        self.view.set_navigator(False)
-        self.view.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.mirror = QLabel()
-        self.mirror.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.mirror.setStyleSheet(f"background:{theme.BLACK}")
-        self.blank = QLabel()
-        self.blank.setStyleSheet(f"background:{theme.BLACK}")
-        self.stack = QStackedWidget()
-        for w in (self.blank, self.view, self.mirror):
-            self.stack.addWidget(w)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.stack)
-        self.mode = "none"
-        self._key = None
-        self._pins = None
-        self._state = None
-        self.timer = QTimer(self)
-        self.timer.setInterval(self.TICK_MS)
-        self.timer.timeout.connect(self.tick)
-
-    def start(self, screen) -> None:
-        if screen is not None:
-            self.setGeometry(screen.geometry())
-        self.showFullScreen()
-        self.tick()
-        self.timer.start()
-
-    def stop(self) -> None:
-        self.timer.stop()
-        self.hide()
-
-    def tick(self) -> None:
-        try:
-            what = self.follow()
-        except Exception:                    # (the window is closing, a photo is gone: black, try again)
-            what = ("none",)
-        kind = what[0] if what else "none"
-        if kind == "photo":
-            _k, key, rgb, pins, state = what
-            if key != self._key:
-                rgb = rgb() if callable(rgb) else rgb
-                self.view.set_rgb(rgb)
-                self._key, self._pins, self._state = key, None, None
-            if pins != self._pins:
-                self.view.set_pins([(x, y, "") for x, y, *_ in pins])
-                self._pins = pins
-            if state is not None and state != self._state:
-                self.view.set_view_state(state)
-                self._state = state
-            self.stack.setCurrentWidget(self.view if self.view.has_image() else self.blank)
-        elif kind == "mirror":
-            widget = what[1]
-            pm = widget.grab() if widget is not None and widget.isVisible() else QPixmap()
-            if pm.isNull():
-                self.stack.setCurrentWidget(self.blank)
-            else:
-                self.mirror.setPixmap(pm.scaled(self.mirror.size(), Qt.AspectRatioMode.KeepAspectRatio,
-                                                Qt.TransformationMode.SmoothTransformation))
-                self.stack.setCurrentWidget(self.mirror)
-            self._key = None
-        else:
-            self.stack.setCurrentWidget(self.blank)
-            self._key = None
-        self.mode = kind
