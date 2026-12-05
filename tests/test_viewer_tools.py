@@ -296,7 +296,7 @@ def test_main_window_tools(app, tmp_path, demo_dir, import_and_wait):
         assert w.s_gamma.value() == w.s_gamma.maximum() == 400
         QTest.mouseClick(curve, Qt.MouseButton.LeftButton, pos=at(0.99, 0.01))
         assert w.s_gamma.value() == w.s_gamma.minimum() == 20
-        w._on_action("adj_reset")
+        w.pop_gamma.btn_reset.click()           # the popup's [초기화] (0.13.36: the menu line went)
         w._apply_adjust()
         plain = w.view2d._rgb.copy()
         depth = len(w._history)
@@ -315,8 +315,8 @@ def test_main_window_tools(app, tmp_path, demo_dir, import_and_wait):
         assert w.s_gamma.value() == 100
         w.s_gamma.setValue(150)                  # the slider under it still sets it (fine steps): the curve follows
         assert curve.gamma() == 1.5
+        w.pop_gamma.btn_reset.click()
         w.pop_gamma.hide()
-        w._on_action("adj_reset")
         assert w.s_gamma.value() == 100 and not w.acts["adj:gamma"].isChecked()
         # on the photo: its number and the eye — no patient name, ID or date
         assert w.view2d._captions[0] == "1/2" and w.view2d._captions[1] in ("OD (R)", "OS (L)")
@@ -354,6 +354,77 @@ def test_main_window_tools(app, tmp_path, demo_dir, import_and_wait):
         new_id = w.service.importer.add_derived(w.current, w.view2d._rgb, "편집 영상 (테스트)")
         assert db.get_image(new_id)["patient_ref"] == w.current["patient_ref"]
         assert db.get_image(new_id)["note"].startswith("편집 영상")
+    finally:
+        w.close()
+        db.close()
+
+
+def test_processed_chip_letter_keys_and_flips_under_turn(app, tmp_path, demo_dir, import_and_wait):
+    """0.13.36: the status bar says what is applied to the photo (처리됨: …) and its × 원본 takes it off
+    (Ctrl+Z: back); R · A · S · N · O do Red-free · 자동대비 · 선명 · 네거티브 · 원본 — not in a box being
+    typed in; 원본 can be undone; 상하반전 · 좌우반전 are under 회전 ▾, not buttons of their own."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
+
+    from fundusview.config import Settings, WatchFolder
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+    from fundusview.ui.toolbars import MENUS, PROCBAR
+
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_folders=[WatchFolder(path=str(demo_dir))], watch_on_startup=False)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        w.show()
+        import_and_wait(app, w, [demo_dir / "RetiCam"])
+        w._select_patient_ref(db.find_patient("PID20260310-0A1B2C3D")["id"])
+        app.processEvents()
+        assert w.current is not None and w.btn_processed.isHidden()            # the original: no chip
+        # 13: the flips under 회전 ▾ only
+        assert [k for k in ("flip_v", "flip_h") if w.tb_proc.widgetForAction(w.acts[k]) is not None] == []
+        assert ("flip_v", "상하반전") in MENUS["rot_cw"] and ("flip_h", "좌우반전") in MENUS["rot_cw"]
+        assert not any(sp and sp[0] in ("flip_v", "flip_h") for sp in PROCBAR)  # (still lines of 영상 처리)
+        flip = next(a for a in w.menus["rot_cw"].actions() if a.text() == "상하반전")
+        flip.trigger()
+        assert w.view2d._fv and not w.view2d._fh
+        # 12: the keys, on the photo
+        w.view2d.setFocus()
+        app.processEvents()
+        QTest.keyClick(w.view2d, Qt.Key.Key_R)
+        QTest.keyClick(w.view2d, Qt.Key.Key_S)
+        app.processEvents()
+        assert w._channel == "redfree" and w._ops == ["sharpen"]
+        # 8: the chip says so, in the order done
+        assert w.btn_processed.isVisibleTo(w) and w.btn_processed.text().startswith("처리됨: 선명 → Red-free")
+        assert "× 원본" in w.btn_processed.text() and "Ctrl+Z" in w.btn_processed.toolTip()
+        w.btn_processed.click()                                                 # × 원본: the processing goes
+        assert w._channel == "rgb" and w._ops == [] and w.btn_processed.isHidden()
+        w._on_action("undo")                                                    # … and comes back
+        assert w._channel == "redfree" and w._ops == ["sharpen"] and w.btn_processed.isVisibleTo(w)
+        # a box being typed in keeps its letters
+        box = QLineEdit(w)
+        box.show()
+        box.setFocus()
+        app.processEvents()
+        QTest.keyClicks(box, "nao")
+        app.processEvents()
+        assert box.text() == "nao" and not w._invert and not w._auto and w._ops == ["sharpen"]
+        box.deleteLater()
+        w.view2d.setFocus()
+        app.processEvents()
+        QTest.keyClick(w.view2d, Qt.Key.Key_N)
+        QTest.keyClick(w.view2d, Qt.Key.Key_A)
+        app.processEvents()
+        assert w._invert and w._auto
+        assert "외 1" in w.btn_processed.text()                                  # (4 steps: the first three shown)
+        QTest.keyClick(w.view2d, Qt.Key.Key_O)                                   # 원본 …
+        app.processEvents()
+        assert (w._channel, w._ops, w._invert, w._auto) == ("rgb", [], False, False) and w.btn_processed.isHidden()
+        assert "Ctrl+Z" in w.lbl_status.text() or "⌘Z" in w.lbl_status.text()
+        w._on_action("undo")                                                    # … can be undone (0.13.36)
+        assert (w._channel, w._ops, w._invert, w._auto) == ("redfree", ["sharpen"], True, True)
     finally:
         w.close()
         db.close()

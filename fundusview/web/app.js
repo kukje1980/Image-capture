@@ -154,7 +154,7 @@ const CMDS = [
   ["glaucoma", "Glaucoma", "녹내장 분석 — 보고 있는 사진의 디스크 C/D · 3D · 그린 필터 · 경과 비교(깜빡임)\n▾ 스테레오 보기 · 시간별 비교 · 변화 지도 · OD · OS 비교", "glaucoma", true],
   ["explain", "설명", "진료실 설명 모드 (F5) — 화면 전체에 사진 · 핀 → 3D 안구 → 질환 설명 → 환자가 보는 모습을 차례로\n▾ 환자용 한 장 요약 · 시야 시뮬레이션 · 질환 설명 그림 · 질환 샘플 · 환자 화면", "explain", true],
   null,
-  ["edit", "정보 수정", "이 사진의 환자 · 검사 정보 수정 / 환자 지정", "edit"],
+  ["edit", "정보 수정", "사진 정보 수정 · 환자 지정 — 이 사진의 환자 · 검사 정보", "edit"],
   ["import", "가져오기", "사진 파일 가져오기 (환자 정보 확인 창) — 화면에 끌어다 놓아도 됩니다 · ▾ 감시 폴더 지금 검사", "import", true],
   ["save", "저장", "편집 영상 저장 — ▾ 파일 · 환자 기록 · 클립보드", "save", true],
   ["print", "인쇄", "화면의 사진과 환자 정보를 인쇄", "print"],
@@ -164,26 +164,24 @@ const CMDS = [
   ["logout", "나가기", "이 브라우저에서 접속을 끝냅니다", "logout"],
 ];
 const PROCS = [
-  ["op:sharpen", "선명", "선명하게 (누를 때마다 누적) — ▾ 약 · 강", "sharpen", true],
+  ["op:sharpen", "선명", "선명하게 (S — 누를 때마다 누적) — ▾ 약 · 강", "sharpen", true],
   ["adj:gamma", "감마", "감마 조정 — 그래프를 클릭하거나 끌어서", "gamma"],
-  ["op:enhance", "향상", "국소 대비 향상 — 미세 혈관 · 병변 — ▾ 평활화 · 노이즈 감소", "enhance", true],
+  ["op:enhance", "향상", "국소 대비 향상 — 미세 혈관 · 병변 — ▾ 노이즈 감소", "enhance", true],
   ["adj:contrast", "대비", "대비 조정", "contrast"],
   ["adj:bright", "밝기", "밝기 조정", "bright"],
   ["chan:red", "R 필터", "적색 성분만 (다시 누르면 컬러)", "red"],
   ["chan:green", "G 필터", "녹색 성분만 — 흑백 (다시 누르면 컬러)", "green"],
   ["chan:blue", "B 필터", "청색 성분만 (다시 누르면 컬러)", "blue"],
-  ["negative", "네거티브", "반전 영상", "negative"],
-  ["flip_v", "상하반전", "위아래 뒤집기", "flip_v"],
-  ["flip_h", "좌우반전", "좌우 뒤집기", "flip_h"],
+  ["negative", "네거티브", "반전 영상 (N)", "negative"],
   ["tool:length", "길이", "드래그해서 길이 측정 (px · 망막 각도 · mm)", "length"],
   ["tool:angle", "각도", "세 점 클릭 (가운데 점이 꼭짓점)", "angle"],
-  ["tool:pin", "병변 핀", "병변 핀 — 클릭한 곳에 핀: 시계 방향과 유두에서의 거리가 붙습니다 · 핀을 다시 클릭하면 지워집니다 · ▾ 메모 · 지우기 · 되돌리기", "pin", true],
+  ["tool:pin", "병변 핀", "병변 핀 — 클릭한 곳에 핀: 시계 방향과 유두에서의 거리가 붙습니다 · 핀을 다시 클릭하면 지워집니다 · ▾ 메모 · 지우기 (되돌리기: Ctrl+Z)", "pin", true],
   ["undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터", "undo"],
-  ["original", "원본", "모든 처리 · 조정 · 측정 해제", "original"],
+  ["original", "원본", "모든 처리 · 조정 · 측정 해제 (O) — Ctrl+Z로 되살립니다", "original"],
   null,
-  ["chan:redfree", "Red-free", "레드프리 — 녹색 + RNFL 강화 0.9: 신경섬유층 · 혈관 · 출혈 (다시 누르면 컬러)", "redfree"],
-  ["auto", "자동대비", "밝기 범위 자동 맞춤", "auto"],
-  ["rot_cw", "회전", "오른쪽으로 90° — ▾ 왼쪽", "rot_cw", true],
+  ["chan:redfree", "Red-free", "레드프리 (R) — 녹색 + RNFL 강화 0.9: 신경섬유층 · 혈관 · 출혈 (다시 누르면 컬러)", "redfree"],
+  ["auto", "자동대비", "밝기 범위 자동 맞춤 (A)", "auto"],
+  ["rot_cw", "회전", "오른쪽으로 90° — ▾ 왼쪽 · 상하반전 · 좌우반전", "rot_cw", true],
   ["tool:text", "글자", "클릭한 곳에 글자 — ▾ 화살표", "text", true],
   ["more", "더보기", "이동 · 돋보기 · 히스토그램 · 측정 지우기 · 연속 · 황반 / 유두 지정", "more", true],
 ];
@@ -284,10 +282,12 @@ function commandMenu(key, b) {
   } else if (key === "op:sharpen") {
     menu([["선명하게 (약)", () => addOp("sharpen_light")], ["선명하게", () => addOp("sharpen")], ["선명하게 (강)", () => addOp("sharpen_strong")]], b);
   } else if (key === "op:enhance") {
-    menu([["국소 대비 향상", () => addOp("enhance")], ["히스토그램 평활화", () => addOp("equalize")],
-      ["노이즈 감소 (중간값)", () => addOp("denoise")], ["노이즈 감소 (평균)", () => addOp("denoise_avg")]], b);
+    // (0.13.36: 히스토그램 평활화 · 노이즈 감소 (평균) went, as in the viewer)
+    menu([["국소 대비 향상", () => addOp("enhance")], ["노이즈 감소 (중간값)", () => addOp("denoise")]], b);
   } else if (key === "rot_cw") {
-    menu([["오른쪽으로 90°", () => command("rot_cw")], ["왼쪽으로 90°", () => command("rot_ccw")]], b);
+    // 상하반전 · 좌우반전 (0.13.36): here, no more buttons of their own
+    menu([["오른쪽으로 90°", () => command("rot_cw")], ["왼쪽으로 90°", () => command("rot_ccw")], null,
+      ["상하반전", () => command("flip_v")], ["좌우반전", () => command("flip_h")]], b);
   } else if (key === "tool:text") {
     menu([["글자", () => setTool("text")], ["화살표 + 글자", () => setTool("arrow")]], b);
   } else if (key === "tool:pin") {
@@ -734,7 +734,7 @@ function fillExams() {
     $("exList").innerHTML = exams.length ? `<table><thead><tr><th>검사일</th><th>눈</th><th class="num">사진</th><th>촬영 종류</th></tr></thead><tbody>` +
       exams.map((x, i) => `<tr data-date="${esc(x.date)}" class="${x.date === PL.exam ? "on" : ""}"><td>${esc(x.date || "날짜 없음")}${i === 0 && x.date ? " · 최근" : ""}</td><td>${esc(x.eyes)}</td><td class="num">${x.photos.length}</td><td>${esc(x.summary)}</td></tr>`).join("") + "</tbody></table>"
       : '<div class="empty-note">아직 가져온 사진이 없습니다.\n\n아래 [사진 가져오기]로 이 환자의 사진 파일을 넣거나, 감시 폴더에 사진이 들어오기를 기다리세요.</div>';
-    if (ref === "none") $("exHead").textContent += " — 환자 ID를 찾지 못한 사진: 사진을 열어 [정보 수정]으로 환자를 지정하세요";
+    if (ref === "none") $("exHead").textContent += " — 환자 ID를 찾지 못한 사진: 사진을 열어 사진 정보 수정 · 환자 지정으로 환자를 지정하세요";
   }, 120);
 }
 $("exList").onclick = e => {
@@ -1144,7 +1144,7 @@ $("rows").addEventListener("contextmenu", e => {
     ...(p && p.modality === "montage" ? [["몽타주 다시 편집…", () => tool("montage", "edit", {id})]] : []), null,
     ["녹내장 분석…", () => tool("glaucoma", "analysis", {id})], ["시간별 비교…", () => tool("compare", "timeline", {id})],
     ["환자용 한 장 요약…", () => tool("explain", "handout", {id})], null,
-    ["정보 수정…", () => { S.current = id; editPhoto(); }], ["DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: [id]})], null,
+    ["사진 정보 수정 · 환자 지정…", () => { S.current = id; editPhoto(); }], ["DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: [id]})], null,
     ["목록에서 제거…", () => removePhoto(id)]], [e.clientX, e.clientY]);
 });
 
@@ -1183,8 +1183,8 @@ function pinMenu(at) {
     items.push(null, "핀 골라 지우기");
     pins.forEach((p, i) => items.push([`${i + 1}  ${p.short}${p.note ? " — " + p.note : ""}`, () => dropPin(i)]));
   }
-  items.push(null, ["이 사진의 핀 모두 지우기", () => info && savePins(info.id, [], "핀을 모두 지웠습니다"), {disabled: !pins.length}],
-    ["되돌리기 — 지운 핀 되살리기 (Ctrl+Z)", () => undo()]);
+  // (되돌리기: 실행취소 · Ctrl+Z — 0.13.36, as in the viewer)
+  items.push(null, ["이 사진의 핀 모두 지우기", () => info && savePins(info.id, [], "핀을 모두 지웠습니다"), {disabled: !pins.length}]);
   menu(items, at);
 }
 async function notePin(i) {
@@ -1228,7 +1228,7 @@ function photoMenu(v, pin, x, y, p) {
     ["시간별 비교…", () => tool("compare", "timeline", {id: v.info.id})], ["변화 지도…", () => tool("compare", "changemap", {id: v.info.id})],
     ["3D — 이 사진", () => tool("eye3d", "view", {id: v.info.id})],
     ["환자용 한 장 요약…", () => tool("explain", "handout", {id: v.info.id})], ["환자가 보는 모습 (시야 시뮬레이션)…", () => tool("explain", "sight", {id: v.info.id})], null,
-    ["정보 수정…", () => editPhoto()], ["DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: [v.info.id]})],
+    ["사진 정보 수정 · 환자 지정…", () => editPhoto()], ["DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: [v.info.id]})],
     ["원본 파일 내려받기", () => downloadOriginal(v.info)],
     ["다시 분석 (원 · 시신경 검출)", () => markPhoto("reanalyse")], ["목록에서 제거…", () => removePhoto(v.info.id)]], [x, y]);
 }
@@ -1602,6 +1602,10 @@ document.addEventListener("keydown", e => {
   if (k === "ArrowRight" || k === "PageDown") { e.preventDefault(); return step(1); }
   if (k === "Delete" || k === "Backspace") { activeView()?.undoAnnotation(); return; }
   if (k === "0") return activeView()?.fit();
+  // R · A · S · N · O (0.13.36, as the viewer): Red-free · 자동대비 · 선명 · 네거티브 · 원본 (not while typing)
+  const letter = !ctrl && !e.altKey && !e.shiftKey && {r: "chan:redfree", a: "auto", s: "op:sharpen", n: "negative",
+                                                        o: "original"}[k.toLowerCase()];
+  if (letter) { e.preventDefault(); return command(letter); }
   if (k === "Enter" && S.tool === "cd_area") { activeView()?.closePolygon(); return; }
   if (k === "Escape") { $("menu").hidden = true; closePop(); if (S.tool !== "pan") setTool("pan"); for (const v of allViews()) { v.work = null; v.cd = null; v.paint(); } }
 });
