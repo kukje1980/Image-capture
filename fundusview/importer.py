@@ -203,8 +203,11 @@ def wait_until_stable(path: Path, seconds: float, timeout: float = 180.0) -> boo
             # a file nobody has written to for a while (a folder of older photos, the first look at a
             # camera's folder): looked at once more after a moment instead of waiting ``seconds`` —
             # thousands of photos took 1.65 s each
-            last, stable_since = sig, now - seconds + min(seconds, 0.1)
-            step = min(seconds, 0.1) + 0.005       # (the moment itself: a full step slept 0.25 s a photo)
+            # (the moment is the sleep itself, and the next look finds it stable whatever the clock's
+            # step — Windows counts in 16 ms: measured there the moment came out short, and a whole
+            # step of 0.25 s more was slept for every photo)
+            last, stable_since = sig, now - seconds
+            step = min(seconds, 0.1)
         elif sig != last:
             last, stable_since = sig, now
         elif st.st_size == 0:
