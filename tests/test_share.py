@@ -348,7 +348,7 @@ def test_worklist_order_is_kept_on_the_server(shared):
     assert remote.order_for("W1", "2026-11-22") is None and not errors
 
 
-# -- 서버 찾기 (0.13.36) ---------------------------------------------------------------------------
+# -- 서버 찾기 (0.13.37) ---------------------------------------------------------------------------
 def _beaconed(tmp_path, demo_dir, key="비밀 1234"):
     settings = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.0, share_key=key)
     db = Database(settings.library / "fundus.db")
@@ -506,7 +506,7 @@ def test_settings_find_a_server(tmp_path, monkeypatch):
     monkeypatch.setattr(share, "discover", lambda *a, **k: [])
     dlg.share_find.click()
     assert "찾지 못했습니다" in dlg.share_info.text()
-    one = share.Found("7F3A0C21", "JINRYO-SERVER", "192.168.0.23", 8765, "0.13.36")
+    one = share.Found("7F3A0C21", "JINRYO-SERVER", "192.168.0.23", 8765, "0.13.37")
     monkeypatch.setattr(share, "discover", lambda *a, **k: [one])
     dlg.share_key.setText("")
     dlg.share_find.click()

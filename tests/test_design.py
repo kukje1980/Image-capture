@@ -336,10 +336,10 @@ def test_icon_look_is_chosen_in_the_view_menu(app, tmp_path):
         def corner(key):
             return window.acts[key].icon().pixmap(64, 64).toImage().pixelColor(32, 5).alpha()
 
-        assert corner("view:simple") == 0 and corner("flip_v") == 0
+        assert corner("view:simple") == 0 and corner("rot_cw") == 0
         window.icon_style_acts["flat"].trigger()
         assert icons.style() == window.settings.icon_style == "flat"
-        assert corner("view:simple") == 255 and corner("flip_v") == 255       # tiles now, on both toolbars
+        assert corner("view:simple") == 255 and corner("rot_cw") == 255     # tiles now, on both toolbars
         window.icon_style_acts["mono"].trigger()
         assert corner("view:simple") == 0 and window.icon_style_acts["mono"].isChecked()
     finally:

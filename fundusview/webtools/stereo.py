@@ -48,7 +48,7 @@ NEED_SAME_EYE = "같은 눈(OD 또는 OS)이 확인된 사진 두 장이 필요�
 GONE = "사진이 삭제되었습니다. 다시 선택하세요."
 NO_PATIENT = "여러 사진을 비교하려면 먼저 환자를 지정하세요."
 TWO_PATIENTS = "서로 다른 환자의 사진입니다."
-UNASSIGNED = "미분류 사진은 쓸 수 없습니다.\n먼저 [정보 수정]으로 환자를 지정하세요."
+UNASSIGNED = "미분류 사진은 쓸 수 없습니다.\n먼저 사진 정보 수정 · 환자 지정으로 환자를 지정하세요."
 NOT_ANALYSED = ("anterior", "disc", "glaucoma")        # pictures that are no photo of the fundus to analyse
 
 # what a pair tab shows of each photo: (key, label, width in disc diameters — 0: the whole photo)

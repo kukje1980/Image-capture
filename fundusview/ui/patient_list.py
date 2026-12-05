@@ -61,7 +61,7 @@ EMPTY_MATCH = "조건에 맞는 환자가 없습니다"
 NO_PATIENT = "환자를 선택하세요\n\n환자를 누르면 그 환자의 검사 목록이 여기에 나옵니다."
 NO_PHOTOS = ("아직 가져온 사진이 없습니다.\n\n아래 [사진 가져오기]로 이 환자의 사진 파일을 넣거나,\n"
              "감시 폴더에 사진이 들어오기를 기다리세요.")
-UNASSIGNED_INFO = "환자 ID를 찾지 못한 사진 — 사진을 열어 [정보 수정]으로 환자를 지정하세요"
+UNASSIGNED_INFO = "환자 ID를 찾지 못한 사진 — 사진을 열어 사진 정보 수정 · 환자 지정으로 환자를 지정하세요"
 
 
 def age_on(birth: str | None, on: str | None = None) -> int | None:

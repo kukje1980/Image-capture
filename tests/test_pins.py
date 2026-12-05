@@ -112,8 +112,9 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         app.processEvents()
         assert w._tab() == "all" and w.current["id"] == row["id"]
         # the button is on the 영상 처리 toolbar, with its ▾ entries
-        assert any(sp and sp[0] == "tool:pin" for sp in PROCBAR) and len(MENUS["tool:pin"]) == 6
-        assert [k for k, _ in MENUS["tool:pin"]].index("pin_restore") == 4
+        assert any(sp and sp[0] == "tool:pin" for sp in PROCBAR) and len(MENUS["tool:pin"]) == 4
+        # (0.13.36: 되돌리기 is 실행취소 · Ctrl+Z, 시야 시뮬레이션 is in the 환자 설명 menu)
+        assert not {"pin_restore", "pin_sight"} & {k for k, _ in MENUS["tool:pin"]}
         # (+ 핀 골라 지우기 ▸ before 모두 지우기, filled when it opens)
         assert w.menus["tool:pin"].actions()[3].menu() is w.menu_pin_pick
         w._on_action("tool:pin", True)
@@ -204,7 +205,7 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         assert w.pin_acts["pin_clear"].text() == "이 사진의 핀 모두 지우기 (1개)"
         w._on_action("pin_clear")
         assert v._pins == [] and "pins" not in json.loads(db.get_image(row["id"])["meta_json"])
-        assert not w.pin_acts["pin_clear"].isEnabled() and w.pin_acts["pin_restore"].isEnabled()
+        assert not w.pin_acts["pin_clear"].isEnabled()
         # processing after it: Ctrl+Z takes the processing back first, then the pins
         w._on_action("op:sharpen")
         w._on_action("undo")
@@ -212,7 +213,7 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         w._on_action("undo")
         assert len(v._pins) == 1 and "되살렸습니다" in w.lbl_status.text()
         w._on_action("pin_clear")
-        w._on_action("pin_restore")                                     # ▾ 되돌리기: the same
+        w._on_action("undo")                                            # Ctrl+Z right after: the pins
         assert len(v._pins) == 1
         w._on_action("pin_clear")
         w._on_action("pin_undo")

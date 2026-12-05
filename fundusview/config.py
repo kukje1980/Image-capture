@@ -206,7 +206,7 @@ class Settings:
     share_port: int = 8765
     share_key: str = ""             # 접속 암호 (the server's; on a client: the password of its server)
     server_url: str = ""            # client: http://<server>:<port>
-    # 서버 찾기 (0.13.36): a server's own number, made once and kept — what it answers "is there a
+    # 서버 찾기 (0.13.37): a server's own number, made once and kept — what it answers "is there a
     # server?" with; a client keeps the number of its server and finds it again by it when the router
     # gave the server another address
     share_id: str = ""              # server: this computer's

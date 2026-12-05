@@ -864,7 +864,7 @@ class RemoteDatabase:
 
     def ping(self) -> dict:
         """Is the server there, and is the password right? Raises :class:`ShareError`. Learns the
-        server's number and name (a server older than 0.13.36 has none)."""
+        server's number and name (a server older than 0.13.37 has none)."""
         data, _ = self.request("GET", "/api/ping", quiet=True)
         info = _reply(data)
         if info.get("app") != APP_NAME:
@@ -927,7 +927,7 @@ class RemoteDatabase:
 
     def relocate(self, timeout: float = 1.5) -> bool:
         """The server does not answer at its address: is it on the network at another one? Found by
-        its number (without one — a server older than 0.13.36, or never reached yet — only when exactly
+        its number (without one — a server older than 0.13.37, or never reached yet — only when exactly
         one server answers and takes this password). True when this connection moved there."""
         found = discover(timeout, self.server_id, port=self.discovery_port)
         if not self.server_id and len(found) != 1:

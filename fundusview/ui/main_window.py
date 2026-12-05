@@ -95,8 +95,8 @@ from .landmarks_view import LandmarkPhoto
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
 from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SECOND_COLOR, SECOND_ROLE, SHOWN, EyeRail,
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
-from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, MENU_HIDDEN, MENUS, PROCBAR, PROCESSING, FitToolBar, GammaPopup, SliderPopup,
-                       icon_for)
+from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, PROCBAR, PROCESSING,
+                       FitToolBar, GammaPopup, SliderPopup, icon_for)
 from .widgets import ElidedLabel, Segmented, Switch, card, segment
 from .widgets import row as setting_row
 
@@ -476,8 +476,10 @@ class MainWindow(QMainWindow):
         self.acts["overlay"] = self._act("overlay", "원·시신경 표시", "검출한 영상 원과 시신경 유두 위치 표시",
                                          checkable=True)
         for key, seq in (("prev", "PgUp"), ("next", "PgDown"), ("undo", "Ctrl+Z"), ("search", "Ctrl+F"),
-                         ("print", "Ctrl+P")):
+                         ("print", "Ctrl+P"), *LETTER_KEYS.items()):
             self.acts[key].setShortcut(QKeySequence(seq))
+        # R · A · S · N · O (0.13.36): a box being typed in (환자 검색, a memo) keeps its letters — Qt gives
+        # them to the box, not to the shortcut
 
     def _toolbar(self, name: str, title: str, area, specs, icon_px: int) -> QToolBar:
         tb = QToolBar(title, self)
@@ -546,6 +548,11 @@ class MainWindow(QMainWindow):
         m.addAction("대기실 화면 (홍보 슬라이드)…", lambda: self.open_waiting_room()).setToolTip(
             "대기실 TV에 장비 소개 · 일반 사진과 비교 · 질환 그림 · 검진 권고를 차례로 (가상 사진만 — 환자 사진 · 이름은 나오지 않음)")
         m.addSeparator()
+        # 사진 목록 ▸ · 툴바 ▸ (0.13.36): their five settings each under one line; 화면 맞춤 · 배율 · 후극부 …
+        # are on the command toolbar's [화면 맞춤 ▾] (and the wheel · + − 0 1 · the photo's right click)
+        view = m
+        m = view.addMenu("사진 목록")
+        m.setToolTipsVisible(True)
         # 내리기 · 올리기: the photos of the list go down out of sight (the bookmarks and ▲ stay), and up again
         self.act_thumbs_fold = m.addAction("사진 목록 내리기 (날짜 책갈피만)")
         self.act_thumbs_fold.setCheckable(True)
@@ -599,6 +606,7 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _=False, k=k: self._set_preview_scale(k))
             self.peek_scale_acts[k] = a
         self._set_preview_scale(self.settings.preview_scale, save=False)
+        m = view
         self.act_hover_loupe = m.addAction("큰 사진에 마우스를 올리면 돋보기")
         self.act_hover_loupe.setCheckable(True)
         self.act_hover_loupe.setChecked(bool(self.settings.hover_loupe))
@@ -606,6 +614,7 @@ class MainWindow(QMainWindow):
                                         "돋보기가 나옵니다 (사진 전체가 보일 때 — 휠로 확대한 뒤에는 드래그로 이동)\n"
                                         "처음에는 꺼져 있습니다 — 돋보기는 왼쪽 버튼을 누르고 있는 동안 나옵니다")
         self.act_hover_loupe.toggled.connect(self._set_hover_loupe)
+        m = view.addMenu("툴바")
         sub = m.addMenu("아이콘 모양")             # the look of the toolbar icons (icons.STYLES)
         sub.setToolTipsVisible(True)
         self._icon_styles = QActionGroup(self)
@@ -628,6 +637,9 @@ class MainWindow(QMainWindow):
         sub.aboutToShow.connect(lambda: [a.setChecked(k == self.cmdbar_where()) for k, a in self.cmdbar_acts.items()])
         m.addAction(self.tb_proc.toggleViewAction())
         m.addSeparator()
+        m.addAction("툴바 기본 위치로", self._reset_toolbars)
+        m = view
+        m.addSeparator()
         m.addAction(A["captions"])
         m.addAction(A["overlay"])
         m.addSeparator()
@@ -636,10 +648,6 @@ class MainWindow(QMainWindow):
         self.act_smooth.setChecked(bool(self.settings.smooth_motion))
         self.act_smooth.setToolTip("확대·회전·화면 전환이 미끄러지듯 이어집니다 (원격 접속 등 느린 화면에서는 끄세요)")
         self.act_smooth.toggled.connect(self._on_smooth)
-        m.addSeparator()
-        for a in self.menus["fit"].actions():
-            m.addAction(a)
-        m.addAction("툴바 기본 위치로", self._reset_toolbars)
 
         m = mb.addMenu("영상 처리(&I)")
         for spec in PROCESSING:
@@ -647,17 +655,32 @@ class MainWindow(QMainWindow):
                 m.addSeparator()
                 continue
             key, label = spec[0], spec[1]
-            if key in MENU_HIDDEN:
+            if key in MENU_HIDDEN or key in MEASURE:
                 continue
             if key in self.menus:
                 sub = m.addMenu(label)
                 for a in self.menus[key].actions():
+                    if key == "rot_cw" and a.isSeparator():
+                        break                        # (상하반전 · 좌우반전 are lines of this menu already)
                     sub.addAction(a)
             else:
                 m.addAction(A[key])
-        m.addSeparator()
-        m.addAction(self._act("chan:rgb", "컬러 (필터 해제)"))
-        m.addAction(self._act("adj_reset", "감마·대비·밝기 초기화"))
+        # (컬러 · 감마·대비·밝기 초기화 went in 0.13.36: the lit filter again, each popup's [초기화], 원본 · Ctrl+Z)
+
+        # 측정 (0.13.36): 길이 · 각도 · 병변 핀 · 글자 and taking them away — before, in 영상 처리
+        m = mb.addMenu("측정(&M)")
+        self.menu_measure = m
+        for key in MEASURE:
+            if key == "annot_undo":
+                m.addSeparator()
+                for a in self.menus[key].actions():
+                    m.addAction(a)
+            elif key in self.menus:
+                sub = m.addMenu(next(spec[1] for spec in PROCESSING if spec and spec[0] == key))
+                for a in self.menus[key].actions():
+                    sub.addAction(a)
+            else:
+                m.addAction(A[key])
 
         # 분석: what is done with the photos (0.13.22 — before, in 파일)
         m = mb.addMenu("분석(&A)")
@@ -1073,6 +1096,18 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.banner)                 # the patient: name · ID · birth date (age) · sex
         sb.addWidget(self.lbl_info)
         sb.addWidget(self.lbl_status, 1)
+        # 처리됨 (0.13.36): what is applied to the photo on screen — 선명 · 향상 · 감마 … light no button, so
+        # a processed photo (printed, saved) could be taken for the original; pressed: the processing goes
+        self.btn_processed = QToolButton(self)
+        self.btn_processed.setObjectName("processedChip")
+        self.btn_processed.setAutoRaise(True)
+        self.btn_processed.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_processed.setStyleSheet(
+            f"QToolButton#processedChip {{ background:{theme.ORANGE}; color:#1d1d1f; font-weight:600;"
+            f" border:none; border-radius:9px; padding:1px 9px; }}")
+        self.btn_processed.clicked.connect(self._processing_off)
+        self.btn_processed.hide()
+        sb.addPermanentWidget(self.btn_processed)
         sb.addPermanentWidget(self.lbl_measure)
         # 자가 점검 · 새 버전: shown only when there is something to tell (selfcheck.py, updates.py)
         self.btn_check = QToolButton(self)
@@ -1307,12 +1342,10 @@ class MainWindow(QMainWindow):
         self.b_pin_menu3d = QPushButton("▾")
         self.b_pin_menu3d.setObjectName("pinMenu3d")
         self.b_pin_menu3d.setStyleSheet("padding: 6px 8px;")
-        self.b_pin_menu3d.setToolTip("병변 핀: 메모 · 지우기 · 골라 지우기 · 모두 지우기 · 되돌리기")
+        self.b_pin_menu3d.setToolTip("병변 핀: 메모 · 지우기 · 골라 지우기 · 모두 지우기 (되돌리기: Ctrl+Z)")
         self.menu_pin3d = QMenu(self.b_pin_menu3d)
-        for key in ("pin_note", "pin_undo", None, "pin_clear", "pin_restore", "-", "pin_sight"):
-            if key == "-":
-                self.menu_pin3d.addSeparator()
-            elif key is None:
+        for key in ("pin_note", "pin_undo", None, "pin_clear"):
+            if key is None:
                 self.menu_pin3d.addMenu(self.menu_pin_pick)
             else:
                 self.menu_pin3d.addAction(self.pin_acts[key])
@@ -1719,7 +1752,7 @@ class MainWindow(QMainWindow):
             "화면 맞춤 ▾: 400·800%, 후극부·위/아래/코/귀쪽 주변부로 바로 확대<br>"
             "더블클릭: Simple의 큰 사진과 아래 사진 목록의 사진은 Detail에서 크게, "
             "그 밖의 화면(Detail의 큰 사진 · Multi · 16장 보기 · 3D)에서는 Simple로 · "
-            "돋보기는 영상 처리 메뉴의 [돋보기] (누르는 동안)<br>"
+            "돋보기: 사진 전체가 보일 때 왼쪽 버튼을 누르고 있는 동안<br>"
             "오른쪽 클릭: 메뉴 (시신경 유두 · 황반 위치 지정, 돋보기 배율, 미니맵)<br><br>"
             "<b>3D 안구</b><br>"
             "위 막대: 간단히 / 자세히 (가벼운 기본 모형 / 실제 해부 구조) · 외부 / 내부 · ▶ 슬릿 스캔 · "
@@ -1755,6 +1788,8 @@ class MainWindow(QMainWindow):
             "← / → 또는 PageUp / PageDown: 이전 / 다음 사진 · Ctrl+1: Simple · Ctrl+2: Multi (16장) · Ctrl+3: 3D · "
             "Ctrl+5: Detail · Ctrl+0: 환자 목록 · Ctrl+L: 워크리스트<br>"
             "Ctrl+Z: 처리 · 병변 핀 되돌리기 · Delete: 마지막 측정 (병변 핀: 마지막 핀) 지우기 · Ctrl+C: 화면 복사<br>"
+            "R: Red-free · A: 자동대비 · S: 선명 · N: 네거티브 · O: 원본 (Ctrl+Z로 되살림) — 글자를 쓰는 칸에서는 "
+            "글자가 그대로 써집니다<br>"
             "Ctrl+F: 환자 검색 · Ctrl+P: 인쇄 · Ctrl+T: 아래 사진 목록 내리기 / 올리기 (▾: 마우스를 올리면 보이기)<br><br>"
             "<b>환자 목록 (따로 뜨는 창, 처음에 나옴)</b><br>"
             "검색 조건: 환자 ID · 이름 · 생년월일 · 검사일(전체 · 오늘 · 최근 7일 · 기간) · 열 제목을 누르면 정렬<br>"
@@ -2609,7 +2644,7 @@ class MainWindow(QMainWindow):
             return
         patient = self.db.get_patient(row["patient_ref"]) if row["patient_ref"] else None
         if patient is None:
-            self.lbl_status.setText("환자가 지정되지 않은 사진입니다 — 먼저 환자를 지정하세요 (정보 수정)")
+            self.lbl_status.setText("환자가 지정되지 않은 사진입니다 — 먼저 환자를 지정하세요 (사진 정보 수정 · 환자 지정)")
             return
         if dest is None:
             stem = Path(row["original_path"] or row["file_path"]).stem
@@ -2668,7 +2703,7 @@ class MainWindow(QMainWindow):
         if ref is None:
             self.banner.setText("환자를 선택하세요")
         elif ref == UNASSIGNED:
-            self.banner.setText("미분류 영상 — [정보 수정]으로 환자를 지정하세요")
+            self.banner.setText("미분류 영상 — 사진 정보 수정 · 환자 지정(오른쪽 클릭)으로 환자를 지정하세요")
         else:
             self.settings.last_patient = p["patient_id"]
             self._remember_recent(p["patient_id"])
@@ -3675,7 +3710,7 @@ class MainWindow(QMainWindow):
         if row is not None and self._montage_definition(row):
             menu.addAction("몽타주 다시 편집…", lambda: self.edit_montage(iid))
         menu.addSeparator()
-        menu.addAction("환자 지정/정보 수정…", lambda: (self._show_image(iid), self._edit_image()))
+        menu.addAction("사진 정보 수정 · 환자 지정…", lambda: (self._show_image(iid), self._edit_image()))
         cur = self.current["id"] if self.current else None
         # 분석 ▸ (0.13.22: one sub-menu, as the 분석 menu). 녹내장 분석 is always there — one photo is enough
         # (디스크 C/D · 3D · 그린 필터); with a ② photo or another photo of the same eye picked, 스테레오 ·
@@ -3745,7 +3780,7 @@ class MainWindow(QMainWindow):
         menu.addAction("시간별 비교…", lambda: self._cell_run(iid, lambda: self.open_glaucoma(start="timeline")))
         menu.addSeparator()
         menu.addAction(line_icon("detail"), "Detail — 크게 보기", lambda: self.open_large(iid))
-        menu.addAction("환자 지정/정보 수정…", lambda: self._cell_run(iid, self._edit_image))
+        menu.addAction("사진 정보 수정 · 환자 지정…", lambda: self._cell_run(iid, self._edit_image))
         menu.addAction("DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
 
     def _cell_run(self, iid: int, fn) -> None:
@@ -3936,7 +3971,6 @@ class MainWindow(QMainWindow):
             self.pin_acts[key].setEnabled(n > 0)
         self.pin_acts["pin_clear"].setText(f"이 사진의 핀 모두 지우기 ({n}개)" if n else "이 사진의 핀 모두 지우기")
         self.menu_pin_pick.menuAction().setEnabled(n > 0)
-        self.pin_acts["pin_restore"].setEnabled(row is not None and bool(self._pin_undo.get(row["id"])))
 
     def _fill_pin_pick(self) -> None:
         """병변 핀 ▾ → 핀 골라 지우기: every pin of the photo by its number and place — the one picked goes."""
@@ -3963,7 +3997,6 @@ class MainWindow(QMainWindow):
         menu.addAction(f"핀 {index + 1} 지우기", lambda *_: self._remove_pin(index))
         menu.addSeparator()
         menu.addAction(self.pin_acts["pin_clear"])
-        menu.addAction(self.pin_acts["pin_restore"])
         self._popup_pin_menu(menu, gpos)
 
     def _popup_pin_menu(self, menu: QMenu, gpos) -> None:
@@ -4043,12 +4076,8 @@ class MainWindow(QMainWindow):
         return True
 
     def _pin_command(self, key: str) -> None:
-        """병변 핀 ▾: 마지막 핀에 메모 · 마지막 핀 지우기 · 이 사진의 핀 모두 지우기 · 되돌리기."""
+        """병변 핀 ▾: 마지막 핀에 메모 · 마지막 핀 지우기 · 이 사진의 핀 모두 지우기 (되돌리기: 실행취소 · Ctrl+Z)."""
         row = self.current
-        if key == "pin_restore":
-            if not self._undo_pins():
-                self.lbl_status.setText("되돌릴 핀 변경이 없습니다")
-            return
         have = self._pins_of(row) if row is not None else []
         if not have:
             self.lbl_status.setText("이 사진에는 핀이 없습니다 — 병변 핀을 누르고 사진을 클릭하세요")
@@ -4261,12 +4290,53 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText("실행 취소")
 
     def _original(self) -> None:
-        self._history = []
+        """원본 (O): every processing, turn and measurement off — the processing comes back with Ctrl+Z
+        (0.13.36: before, 원본 also forgot what Ctrl+Z had, and O is one key away from typing)."""
+        had = bool(self._processing_steps())
+        if had:
+            self._push_history()
         self._set_adjust_state({})
         self.view2d.reset_orientation()
         self.view2d.clear_annotations()
         self._on_measured("")
-        self.lbl_status.setText("원본으로 되돌렸습니다")
+        self.lbl_status.setText(keys("원본으로 되돌렸습니다 (처리 되살리기: Ctrl+Z)") if had else "원본으로 되돌렸습니다")
+
+    def _processing_off(self) -> None:
+        """The 처리됨 chip pressed: the processing goes (측정 · 핀 · 회전 stay) — Ctrl+Z brings it back."""
+        if not self._processing_steps():
+            return
+        self._push_history()
+        self._set_adjust_state({})
+        self.lbl_status.setText(keys("처리를 끄고 원본으로 (되살리기: Ctrl+Z)"))
+
+    # the 처리됨 chip's short names (the buttons' own)
+    SHORT_OPS = {"sharpen_light": "선명 (약)", "sharpen": "선명", "sharpen_strong": "선명 (강)", "enhance": "향상",
+                 "denoise": "노이즈 감소", "equalize": "평활화", "denoise_avg": "노이즈 감소 (평균)"}
+    SHORT_CHANNELS = {"red": "R 필터", "green": "G 필터", "blue": "B 필터", "redfree": "Red-free"}
+
+    def _processing_steps(self, short: bool = False) -> list[str]:
+        """What is applied to the photo on screen, in order (선명하게 → Red-free … → 감마 1.20 …); [] = the
+        original. ``short``: the buttons' names, one step done again counted (선명 ×2 → Red-free)."""
+        if short:
+            steps: list[str] = []
+            for o in self._ops:
+                name = self.SHORT_OPS.get(o, o)
+                if steps and steps[-1].split(" ×")[0] == name:
+                    n = int(steps[-1].split(" ×")[1]) if " ×" in steps[-1] else 1
+                    steps[-1] = f"{name} ×{n + 1}"
+                else:
+                    steps.append(name)
+        else:
+            steps = [imaging.OP_LABELS.get(o, o) for o in self._ops]
+        if self._channel != "rgb":
+            steps.append((self.SHORT_CHANNELS if short else imaging.CHANNEL_LABELS)[self._channel])
+        steps += [label for on, label in ((self._auto, "자동 대비"), (self._invert, "네거티브"),
+                                          (self.s_gamma.value() != 100, f"감마 {self.s_gamma.value() / 100:.2f}"),
+                                          (self.s_contrast.value() != 100, f"대비 {self.s_contrast.value()}%"),
+                                          (self.s_bright.value() != 0, f"밝기 {self.s_bright.value():+d}"),
+                                          (tuple(self._levels) != (0, 255),
+                                           f"레벨 {self._levels[0]}–{self._levels[1]}")) if on]
+        return steps
 
     def _sync_palette(self) -> None:
         """Light up the toolbar buttons whose effect is on the photo (VK-2 pushed state)."""
@@ -4282,16 +4352,16 @@ class MainWindow(QMainWindow):
         A["op:enhance"].setChecked(any(not o.startswith("sharpen") for o in self._ops))
         tool = self.view2d.tool
         A["tool:" + {"cd_area": "cd_length", "arrow": "text"}.get(tool, tool)].setChecked(True)
-        steps = [imaging.OP_LABELS.get(o, o) for o in self._ops]
-        if self._channel != "rgb":
-            steps.append(imaging.CHANNEL_LABELS[self._channel])
-        steps += [label for on, label in ((self._auto, "자동 대비"), (self._invert, "네거티브"),
-                                          (self.s_gamma.value() != 100, f"감마 {self.s_gamma.value() / 100:.2f}"),
-                                          (self.s_contrast.value() != 100, f"대비 {self.s_contrast.value()}%"),
-                                          (self.s_bright.value() != 0, f"밝기 {self.s_bright.value():+d}"),
-                                          (tuple(self._levels) != (0, 255),
-                                           f"레벨 {self._levels[0]}–{self._levels[1]}")) if on]
+        steps = self._processing_steps()
         self.tb_proc.setToolTip("적용된 처리: " + (" → ".join(steps) if steps else "없음 (원본)"))
+        # 처리됨 chip: the first three steps (the rest as 외 n), × 원본 takes them off
+        if steps:
+            brief = self._processing_steps(short=True)
+            shown = " → ".join(brief[:3]) + (f" 외 {len(brief) - 3}" if len(brief) > 3 else "")
+            self.btn_processed.setText(f"처리됨: {shown}   × 원본")
+            self.btn_processed.setToolTip(keys("이 사진에 적용된 처리: " + " → ".join(steps) + "\n누르면 처리만 "
+                                               "원본으로 (측정 · 핀 · 회전은 그대로) — Ctrl+Z로 되살립니다"))
+        self.btn_processed.setVisible(bool(steps) and self.current is not None)
 
     # -- toolbar commands (toolbars.py: COMMANDS / PROCESSING / MENUS) -----------------------
     TWO_D = ("fit", "actual", "zoom2", "zoom4", "zoom8", "rot_cw", "rot_ccw", "flip_h", "flip_v",
@@ -4327,9 +4397,6 @@ class MainWindow(QMainWindow):
             self.lbl_status.setText(keys(f"{imaging.OP_LABELS.get(op, op)} 적용 (실행 취소: Ctrl+Z)"))
         elif key.startswith("adj:"):
             self._show_slider(key)
-        elif key == "adj_reset":
-            self._push_history()
-            self._set_adjust_state({**self._snapshot(), "bright": 0, "contrast": 100, "gamma": 100})
         elif key in ("auto", "negative"):
             self._push_history()
             attr = "_auto" if key == "auto" else "_invert"
@@ -4353,10 +4420,8 @@ class MainWindow(QMainWindow):
             v.flip(key == "flip_h")
         elif key in ("prev", "next"):
             self._step_shown(-1 if key == "prev" else 1)
-        elif key in ("pin_undo", "pin_clear", "pin_note", "pin_restore"):
+        elif key in ("pin_undo", "pin_clear", "pin_note"):
             self._pin_command(key)
-        elif key == "pin_sight":
-            self.open_sight()
         elif key == "annot_undo":
             v.undo_annotation()
         elif key == "annot_clear":
@@ -5968,7 +6033,7 @@ class MainWindow(QMainWindow):
         if second is None or second["id"] == first["id"]:
             return None, self.NEED_TWO
         if first["patient_ref"] is None or second["patient_ref"] is None:
-            return None, "미분류 사진은 쓸 수 없습니다.\n먼저 [정보 수정]으로 환자를 지정하세요."
+            return None, "미분류 사진은 쓸 수 없습니다.\n먼저 사진 정보 수정 · 환자 지정으로 환자를 지정하세요."
         if first["patient_ref"] != second["patient_ref"]:
             return None, "서로 다른 환자의 사진입니다."
         for row in (first, second):
@@ -6395,7 +6460,7 @@ class MainWindow(QMainWindow):
             return None, "예전 사진과 비교하려면 먼저 환자를 지정하세요."
         eye = self._glaucoma_eye(first)
         if eye not in ("OD", "OS"):
-            return None, "어느 눈(OD · OS)인지 모르는 사진입니다 — 정보 수정에서 눈을 정하세요."
+            return None, "어느 눈(OD · OS)인지 모르는 사진입니다 — 사진 정보 수정에서 눈을 정하세요."
 
         def shot(row) -> Shot:
             circle, disc, fovea = self._marks_of(row)
