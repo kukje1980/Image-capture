@@ -71,7 +71,7 @@ class ImageDialog(QDialog):
         super().__init__(parent)
         self.db = db
         self.image = image
-        self.setWindowTitle("환자 지정 / 영상 정보 수정")
+        self.setWindowTitle("사진 정보 수정 · 환자 지정")
         self.setMinimumWidth(520)
         meta = json.loads(image["meta_json"] or "{}")
         sources = meta.get("sources", {})

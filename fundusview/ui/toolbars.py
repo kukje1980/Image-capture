@@ -53,7 +53,7 @@ COMMANDS = (
                            "사진 목록의 다른 사진을 클릭하면 Simple에서 함께 (여러 장 고르기) · 더블클릭: 그 사진을 크게", "detail", "—"),
     ("fit", "화면 맞춤", "화면에 맞춤 — ▾ 로 배율(100~800%)과 확대 위치(후극부·주변부)", "fit", "SCALE"),
     ("tools", "도구", "영상 처리 툴바 보이기/숨기기", "tools", "TOOLS"),
-    ("edit", "정보 수정", "이 사진의 환자·검사 정보 수정/환자 지정", "edit", "EDIT DATA"),
+    ("edit", "사진 정보 수정 · 환자 지정…", "이 사진의 환자·검사 정보 수정/환자 지정", "edit", "EDIT DATA"),
     ("import", "가져오기", "사진 파일 가져오기 — ▾ 로 폴더·지금 검사", "import", "CAPTURE"),
     ("save", "저장", "편집 영상 저장 — ▾ 로 파일·환자 기록·클립보드", "save", "SAVE"),
     ("discpair", "스테레오 보기", "고른 두 사진(같은 눈 — 사진 목록에서 차례로 클릭)을 스테레오로: 위글 · 평행 · 교차 · "
@@ -81,15 +81,15 @@ VIEW_COMMANDS = ("view:simple", "view:multi", "view:all", "view3d")
 
 # VK-2 order first, then this viewer's extras. icon "fundus:<effect>" = photo thumbnail.
 PROCESSING = (
-    ("op:sharpen", "선명", "선명하게 (누를 때마다 누적) — ▾ 로 약·강", "fundus:sharpen", "SHARPEN"),
+    ("op:sharpen", "선명", "선명하게 (S — 누를 때마다 누적) — ▾ 로 약·강", "fundus:sharpen", "SHARPEN"),
     ("adj:gamma", "감마", "감마 조정 — 그래프(입력 → 출력 곡선)를 클릭하거나 끌어서 (어두운 부분 밝게)", "fundus:gamma", "GAMMA"),
-    ("op:enhance", "향상", "국소 대비 향상 — 미세 혈관·병변 — ▾ 로 평활화·노이즈 감소", "fundus:enhance", "ENHANCE"),
+    ("op:enhance", "향상", "국소 대비 향상 — 미세 혈관·병변 — ▾ 로 노이즈 감소", "fundus:enhance", "ENHANCE"),
     ("adj:contrast", "대비", "대비 조정", "fundus:contrast", "CONTST"),
     ("adj:bright", "밝기", "밝기 조정", "fundus:bright", "BRIGHT"),
     ("chan:red", "R 필터", "적색 성분만 (다시 누르면 컬러)", "fundus:red", "RED FILTER"),
     ("chan:green", "G 필터", "녹색 성분만 — 흑백 (다시 누르면 컬러)", "fundus:green", "GREEN FILTER"),
     ("chan:blue", "B 필터", "청색 성분만 (다시 누르면 컬러)", "fundus:blue", "BLUE FILTER"),
-    ("negative", "네거티브", "반전 영상", "fundus:negative", "NEGATIVE"),
+    ("negative", "네거티브", "반전 영상 (N)", "fundus:negative", "NEGATIVE"),
     ("flip_v", "상하반전", "위아래 뒤집기", "flip_v", "FLIP VRT"),
     ("flip_h", "좌우반전", "좌우 뒤집기", "flip_h", "FLIP HRZ"),
     ("tool:zoom", "확대", TOOL_HINTS["zoom"], "zoom", "ZOOM"),
@@ -99,13 +99,13 @@ PROCESSING = (
     ("tool:pin", "병변 핀", "병변 핀 — " + TOOL_HINTS["pin"] + " (▾ 메모 · 골라 지우기 · 모두 지우기 · 되돌리기) · "
      "3D 안구에도 같은 핀이 보입니다", "pin", "—"),
     ("undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터 (지운 핀 되살리기)", "undo", "UNDO"),
-    ("original", "원본", "모든 처리·조정·측정 해제", "fundus:original", "ORIGINAL"),
+    ("original", "원본", "모든 처리·조정·측정 해제 (O) — 보정은 Ctrl+Z로 되살립니다", "fundus:original", "ORIGINAL"),
     None,
-    ("chan:redfree", "Red-free", "레드프리 — 녹색 + RNFL 강화 0.9: 신경섬유층·혈관·출혈 "
+    ("chan:redfree", "Red-free", "레드프리 (R) — 녹색 + RNFL 강화 0.9: 신경섬유층·혈관·출혈 "
                                  "(녹내장 분석 → 그린 필터 탭의 레드프리와 같음 · 다시 누르면 컬러)", "fundus:redfree", "—"),
-    ("auto", "자동대비", "밝기 범위 자동 맞춤", "fundus:auto", "—"),
+    ("auto", "자동대비", "밝기 범위 자동 맞춤 (A)", "fundus:auto", "—"),
     ("histogram", "히스토그램", "히스토그램·레벨 조정", "histogram", "—"),
-    ("rot_cw", "회전", "오른쪽으로 90° — ▾ 로 왼쪽", "rot_cw", "—"),
+    ("rot_cw", "회전", "오른쪽으로 90° — ▾ 로 왼쪽 · 상하반전 · 좌우반전", "rot_cw", "—"),
     ("tool:text", "글자", TOOL_HINTS["text"] + " (▾ 화살표)", "text", "—"),
     ("annot_undo", "지우기", "마지막 측정·글자 지우기 (Delete) — ▾ 로 모두", "annot_clear", "—"),
 )
@@ -114,8 +114,14 @@ PROCESSING = (
 # (C/D: 0.13.17 — measured in Glaucoma → 디스크 C/D, by length and by area; not in the menu either)
 # (확대: the mouse's own mode — wheel zooms, a drag moves, held down a loupe — the one the other tools go back to;
 #  its menu line went in 0.13.35 with 이동 · 돋보기 (the same mouse) · 회색조 · 연속)
-PROCBAR_HIDDEN = ("tool:zoom", "histogram", "annot_undo", "tool:cd_length")
+# (상하반전 · 좌우반전: 0.13.36 — on the toolbar under 회전 ▾; still in the 영상 처리 menu)
+PROCBAR_HIDDEN = ("tool:zoom", "histogram", "annot_undo", "tool:cd_length", "flip_v", "flip_h")
 MENU_HIDDEN = ("tool:cd_length", "tool:zoom")
+# 0.13.36: the measuring tools have their own 측정 menu (the 영상 처리 menu keeps the photo's processing);
+# their buttons stay on the 영상 처리 toolbar
+MEASURE = ("tool:length", "tool:angle", "tool:pin", "tool:text", "annot_undo")
+# 0.13.36: one key each for the processing used most (not while typing in a box)
+LETTER_KEYS = {"chan:redfree": "R", "auto": "A", "op:sharpen": "S", "negative": "N", "original": "O"}
 # the image processing toolbar, left to right
 PROCBAR = tuple(spec for spec in PROCESSING if spec is None or spec[0] not in PROCBAR_HIDDEN)
 
@@ -123,16 +129,18 @@ PROCBAR = tuple(spec for spec in PROCESSING if spec is None or spec[0] not in PR
 MENUS = {
     "op:sharpen": (("op:sharpen_light", "선명하게 (약)"), ("op:sharpen", "선명하게"),
                    ("op:sharpen_strong", "선명하게 (강)")),
-    "op:enhance": (("op:enhance", "국소 대비 향상"), ("op:equalize", "히스토그램 평활화"),
-                   ("op:denoise", "노이즈 감소 (중간값)"), ("op:denoise_avg", "노이즈 감소 (평균)")),
+    # (0.13.36: 히스토그램 평활화 · 노이즈 감소 (평균) went — imaging still draws them for a state kept from before)
+    "op:enhance": (("op:enhance", "국소 대비 향상"), ("op:denoise", "노이즈 감소 (중간값)")),
     "tool:cd_length": (("tool:cd_length", "C/D 비 (길이)"), ("tool:cd_area", "C/D 비 (면적)")),
-    "rot_cw": (("rot_cw", "오른쪽으로 90°"), ("rot_ccw", "왼쪽으로 90°")),
+    "rot_cw": (("rot_cw", "오른쪽으로 90°"), ("rot_ccw", "왼쪽으로 90°"), None, ("flip_v", "상하반전"),
+               ("flip_h", "좌우반전")),
     "tool:text": (("tool:text", "글자"), ("tool:arrow", "화살표 + 글자")),
     # (+ 핀 골라 지우기 ▸ before 모두 지우기: filled with the photo's pins when it opens — main_window)
+    # (0.13.36: 되돌리기 is 실행취소 · Ctrl+Z — the pins first when they were changed last; 시야 시뮬레이션 is in
+    #  the 환자 설명 menu)
     "tool:pin": (("tool:pin", "병변 핀 꽂기"), ("pin_note", "마지막 핀에 메모…"), ("pin_undo", "마지막 핀 지우기"),
-                 ("pin_clear", "이 사진의 핀 모두 지우기"), ("pin_restore", "되돌리기 — 지운 핀 되살리기 (Ctrl+Z)"),
-                 ("pin_sight", "환자가 보는 모습 (시야 시뮬레이션)…")),
-    "annot_undo": (("annot_undo", "마지막 측정 지우기"), ("annot_clear", "측정·글자 모두 지우기")),
+                 ("pin_clear", "이 사진의 핀 모두 지우기")),
+    "annot_undo": (("annot_undo", "마지막 측정 지우기 (Delete)"), ("annot_clear", "측정·글자 모두 지우기")),
     "glaucoma": (("glaucoma", "녹내장 분석"), ("discpair", "스테레오 보기 (고른 두 사진)"),
                  ("timeline", "시간별 비교 (이 눈의 유두 사진 여러 장)")),
     # None = separator; region:* zoom onto a part of an (ultra-)wide-field photo
@@ -299,11 +307,11 @@ class SliderPopup(QFrame):
         self.slider.valueChanged.connect(self._show)
         self.slider.sliderPressed.connect(self.pressed.emit)
         lay.addWidget(self.slider)
-        reset = QPushButton("초기화")
-        reset.clicked.connect(lambda: (self.pressed.emit(), self.slider.setValue(self.default)))
+        self.btn_reset = QPushButton("초기화")
+        self.btn_reset.clicked.connect(lambda: (self.pressed.emit(), self.slider.setValue(self.default)))
         row = QHBoxLayout()
         row.addStretch()
-        row.addWidget(reset)
+        row.addWidget(self.btn_reset)
         lay.addLayout(row)
         self._show(default)
 

@@ -217,7 +217,8 @@ def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
         app.processEvents()
         assert w.current["id"] == row["id"]
         # the menus have them
-        assert ("pin_sight", "환자가 보는 모습 (시야 시뮬레이션)…") in MENUS["tool:pin"]
+        assert "pin_sight" not in {k for k, _ in MENUS["tool:pin"]}        # (0.13.36: 환자 설명 menu only)
+        assert "환자가 보는 모습 (시야 시뮬레이션)…" in [a.text() for a in w.menu_explain.actions()]
         def every(menu):                    # (0.13.22: in the sub-menus 분석 ▸ · 환자 설명 ▸)
             for x in menu.actions():
                 yield x.text()
@@ -308,7 +309,7 @@ def test_menus_are_grouped_by_what_they_are_for(tmp_path):
     w = MainWindow(s, db)
     try:
         bars = {a.text().replace("&", "").split("(")[0]: a.menu() for a in w.menuBar().actions() if a.menu()}
-        assert list(bars) == ["파일", "보기", "영상 처리", "분석", "환자 설명", "환자", "설정", "도움말"]
+        assert list(bars) == ["파일", "보기", "영상 처리", "측정", "분석", "환자 설명", "환자", "설정", "도움말"]
 
         def texts(menu):
             return [a.text() for a in menu.actions() if a.text()]
@@ -326,7 +327,28 @@ def test_menus_are_grouped_by_what_they_are_for(tmp_path):
         # row; the 사진 목록 on/off went (내리기 does it, keeping the 날짜 책갈피)
         view = texts(bars["보기"])
         assert not {"환자 목록", "Simple 화면 분할 (장수)", "사진 목록 (썸네일)"} & set(view)
-        assert "사진 목록 내리기 (날짜 책갈피만)" in view
+        # 0.13.36: 사진 목록 ▸ · 툴바 ▸ hold their settings; 화면 맞춤 · 배율 · 후극부 … are on [화면 맞춤 ▾] only
+        subs = {a.text(): a.menu() for a in bars["보기"].actions() if a.menu()}
+        assert {"사진 목록", "툴바"} <= set(subs) and len(view) <= 14
+        assert "사진 목록 내리기 (날짜 책갈피만)" in texts(subs["사진 목록"]) and "미리 보기 배율" in texts(subs["사진 목록"])
+        assert {"아이콘 모양", "명령 툴바 위치", "툴바 기본 위치로"} <= set(texts(subs["툴바"]))
+        assert not {"화면에 맞춤", "100%", "후극부"} & set(view)
+        # 영상 처리: the photo's processing only — the measuring tools are in 측정; 컬러 · 초기화 lines went
+        proc = texts(bars["영상 처리"])
+        assert not {"길이", "각도", "병변 핀", "글자", "컬러 (필터 해제)", "감마·대비·밝기 초기화"} & set(proc)
+        assert {"선명", "Red-free", "실행취소", "원본", "상하반전", "좌우반전"} <= set(proc)
+        measure = texts(bars["측정"])
+        assert measure[:4] == ["길이", "각도", "병변 핀", "글자"] and "마지막 측정 지우기 (Delete)" in measure
+        turn = next(a.menu() for a in bars["영상 처리"].actions() if a.text() == "회전")
+        assert texts(turn) == ["오른쪽으로 90°", "왼쪽으로 90°"]          # (the flips are lines of the menu)
+        enhance = next(a.menu() for a in bars["영상 처리"].actions() if a.text() == "향상")
+        assert texts(enhance) == ["국소 대비 향상", "노이즈 감소 (중간값)"]
+        # 환자: the photo's 정보 수정 named as on the photo's right click, beside the patient's
+        assert texts(bars["환자"])[3:5] == ["사진 정보 수정 · 환자 지정…", "환자 정보 수정…"]
+        # one key each (0.13.36)
+        assert {k: w.acts[k].shortcut().toString() for k in ("chan:redfree", "auto", "op:sharpen", "negative",
+                                                            "original")} == {
+            "chan:redfree": "R", "auto": "A", "op:sharpen": "S", "negative": "N", "original": "O"}
         dicom = next(a.menu() for a in bars["파일"].actions() if a.text() == "DICOM (PACS)")
         assert not any("워크리스트" in t for t in texts(dicom))
         patient = bars["환자"].actions()
