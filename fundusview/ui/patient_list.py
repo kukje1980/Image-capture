@@ -388,15 +388,17 @@ class PatientListWindow(QDialog):
             e.blockSignals(True)
             e.clear()
             e.blockSignals(False)
-        self.set_period("all")
-        self.refresh()
+        self.set_period("all")                 # (reads the list again: once)
 
     def set_period(self, key: str) -> None:
         if key not in dict(PERIODS):
             return
         self._period = key
         if not self.period_buttons[key].isChecked():
-            self.period_buttons[key].setChecked(True)
+            b = self.period_buttons[key]
+            blocked = b.blockSignals(True)     # (its toggled comes back here: the list was read twice)
+            b.setChecked(True)
+            b.blockSignals(blocked)
         self.range_w.setVisible(key == "range")
         self.refresh()
 
@@ -463,6 +465,7 @@ class PatientListWindow(QDialog):
         if un["n_images"] and not searching and (seen is None or None in seen):
             entries.insert(0, (UNASSIGNED, ["★ 미분류", "환자 ID 없음", "", "", "", un["last_exam"] or "",
                                             str(un["n_exams"]), str(un["n_images"])]))
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter    # (once, not for every cell)
         with filling(self.table):
             self.table.setRowCount(len(entries))
             for i, (ref, cols) in enumerate(entries):
@@ -470,7 +473,7 @@ class PatientListWindow(QDialog):
                     it = QTableWidgetItem(value)
                     it.setData(Qt.ItemDataRole.UserRole, ref)
                     if j in NUMERIC:
-                        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                        it.setTextAlignment(right)
                     if ref == UNASSIGNED:
                         it.setForeground(QColor(theme.ORANGE))
                     self.table.setItem(i, j, it)

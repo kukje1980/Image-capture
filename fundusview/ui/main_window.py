@@ -1938,6 +1938,8 @@ class MainWindow(QMainWindow):
             self._cache.clear()
             self._small.clear()
             self._proc_cache.clear()
+            self._prepared_cache.clear()          # (a photo's number may be another photo's now)
+            self._pin_undo.clear()
             # Rebuild the current row, placement and close-ups from the server's metadata;
             # an old queued preload must not put previous pixels back after invalidation.
             self._set_patient(self._patient_ref)
@@ -5717,10 +5719,11 @@ class MainWindow(QMainWindow):
             return
         row = self.current
         rgb = self.view2d._rgb if row is not None else None     # what the big view shows now
+        shared = self.view2d.pixmap() if rgb is not None else None   # one pixmap for the three views
         self._ov_busy = True                                    # set_rgb fits the view: not a pan
         try:
             for v in (self.ov_macula, self.ov_zoom):
-                v.set_rgb(rgb)
+                v.set_rgb(rgb, pixmap=shared)
         finally:
             self._ov_busy = False
         if rgb is None:
@@ -6647,15 +6650,27 @@ class MainWindow(QMainWindow):
         self._fovea_tried.add(image_id)
         self._show_image(image_id)
 
+    def _forget_photo(self, image_id: int) -> None:
+        """Everything kept of a photo that is gone. The next photo imported may get its number (the
+        database gives the newest row's number out again): with the removed photo's filtered or
+        sharpened picture still kept under that number, Red-free on the new photo showed the old one."""
+        self._preloader.invalidate()               # (a read of it under way must not bring it back)
+        self._cache.pop(image_id, None)
+        for cache, of in ((self._small, lambda k: k[0]), (self._proc_cache, lambda k: k[0]),
+                          (self._prepared_cache, lambda k: k[0][1])):
+            for key in [k for k in cache if of(k) == image_id]:
+                del cache[key]
+        self._fovea_tried.discard(image_id)
+        self._pin_undo.pop(image_id, None)
+        self._per_photo.pop(image_id, None)
+
     def _remove_image(self, image_id: int) -> None:
         ok = QMessageBox.question(self, "목록에서 제거",
                                   "이 영상을 뷰어 데이터베이스에서 제거할까요?\n"
                                   "(원본 파일과 라이브러리 사본은 지우지 않습니다)")
         if ok == QMessageBox.StandardButton.Yes:
             self.db.delete_image(image_id)
-            self._cache.pop(image_id, None)
-            for key in [k for k in self._small if k[0] == image_id]:
-                del self._small[key]
+            self._forget_photo(image_id)
             if self.compare is not None and self.compare["id"] == image_id:
                 self.compare = None
             self.refresh_patients()

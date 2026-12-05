@@ -140,7 +140,6 @@ def main(argv: list[str] | None = None) -> int:
     errlog.install(config_dir())                      # 오류 기록 (errlog.py): what goes wrong, a file a day
     settings = Settings.load()
     if args.serve:
-        from .db import Database
         from .share import serve
         db = _open_library(settings, gui=False)
         if db is None:
@@ -163,7 +162,6 @@ def main(argv: list[str] | None = None) -> int:
     app.setWindowIcon(qicon())
     theme.apply(app)                  # the dark look: style, palette, fonts, stylesheet, window frames
 
-    from .db import Database
     from .ui.main_window import MainWindow
 
     db = _connect(settings) if settings.share_mode == "client" and settings.server_url else None

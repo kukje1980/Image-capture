@@ -130,7 +130,9 @@ class ImportService:
                 assign: PatientAssign | None = None) -> None:
         p = os.path.normpath(str(path))
         with self._lock:
-            if p in self._pending:
+            # (queued already: once is enough — but not for an import the user confirmed, with the
+            # patient it was given: that one was dropped, and the photo came in unassigned)
+            if p in self._pending and not force and assign is None:
                 return
             self._pending.add(p)
         self._q.put((p, folder, force, assign))
