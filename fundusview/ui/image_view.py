@@ -27,6 +27,7 @@ to the image; labels are counter-rotated to stay readable.
 from __future__ import annotations
 
 import math
+import sys
 
 import numpy as np
 from PySide6.QtCore import QEvent, QLineF, QPoint, QPointF, QRectF, Qt, Signal
@@ -41,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import measure
+from ..imaging import cv2 as _cv2
 from . import motion
 from .widgets import RoundCorners, pin_arrow, pin_tail, to_segment
 
@@ -72,9 +74,21 @@ def to_qimage(rgb: np.ndarray) -> QImage:
 
 
 def to_pixmap(rgb: np.ndarray) -> QPixmap:
-    """A pixmap of the array (converted straight from the array's memory: no intermediate copy)."""
+    """A pixmap of the array (converted straight from the array's memory: no intermediate copy).
+
+    A pixmap is kept as 32-bit pixels, and Qt turns 24-bit RGB into them on one core — 30 ms of a
+    20-megapixel photo, at every step of a 감마 · 대비 · 밝기 drag. OpenCV writes the 32-bit pixels
+    on every core, straight into an image Qt owns, which the pixmap then takes as it is (half the time)."""
     rgb = np.ascontiguousarray(rgb[..., :3], dtype=np.uint8)
     h, w = rgb.shape[:2]
+    if _cv2 is not None and w * h >= 250_000 and sys.byteorder == "little":
+        img = QImage(w, h, QImage.Format.Format_RGB32)          # (memory order B, G, R, 255)
+        if not img.isNull():
+            stride = img.bytesPerLine()
+            dst = np.frombuffer(img.bits(), np.uint8, count=stride * h).reshape(h, stride // 4, 4)[:, :w]
+            if np.may_share_memory(_cv2.cvtColor(rgb, _cv2.COLOR_RGB2BGRA, dst=dst), dst):
+                del dst                                         # (no array on the image's memory any more)
+                return QPixmap.fromImage(img)
     return QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888))
 
 
@@ -301,7 +315,9 @@ class ImageView(QGraphicsView):
             self._fade_lab.hide()
             self._fade_lab.setPixmap(QPixmap())
 
-    def set_rgb(self, rgb: np.ndarray | None, *, keep_view: bool = False) -> None:
+    def set_rgb(self, rgb: np.ndarray | None, *, keep_view: bool = False, pixmap: QPixmap | None = None) -> None:
+        """``pixmap``: ``rgb`` as a pixmap, where another view shows the same picture already (:meth:`pixmap`)
+        — the two share it instead of each converting the photo again."""
         if (not keep_view and self.crossfade and rgb is not None and motion.enabled() and self.isVisible()
                 and self.has_image()):
             self._start_crossfade()
@@ -322,12 +338,18 @@ class ImageView(QGraphicsView):
             self._update_navigator()
             self._hide_loupe()
             return
-        self._pix.setPixmap(to_pixmap(rgb))
+        if pixmap is None or pixmap.isNull() or (pixmap.width(), pixmap.height()) != rgb.shape[1::-1]:
+            pixmap = to_pixmap(rgb)
+        self._pix.setPixmap(pixmap)
         self.scene().setSceneRect(QRectF(self._pix.pixmap().rect()))
         if not keep_view:
             self.fit()
         self._update_navigator()
         self._refresh_loupe()                          # the loupe shows the new photo
+
+    def pixmap(self) -> QPixmap:
+        """The picture on screen as a pixmap (null with no picture), for a view that shows the same."""
+        return self._pix.pixmap()
 
     def set_overlays(self, circle, disc, fovea=None) -> None:
         self._circle_px, self._disc_px, self._fovea_px = circle, disc, fovea
