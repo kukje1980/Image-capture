@@ -31,6 +31,7 @@ import socket
 import threading
 import time
 import uuid
+from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
@@ -43,6 +44,7 @@ from .models import ExtractedMeta, PatientAssign
 from .webapi import WebService
 
 DEFAULT_PORT = 8765
+DISCOVERY_PORT = 8766            # UDP: "is there a server?" (서버 찾기, :func:`discover`)
 MODE_OFF, MODE_SERVER, MODE_CLIENT = "off", "server", "client"
 
 # Database methods another computer may call, and which of them change something.
@@ -100,6 +102,156 @@ def normalize_url(text: str) -> str:
     return f"http://{host}:{port or DEFAULT_PORT}"
 
 
+# -----------------------------------------------------------------------------------------
+# 서버 찾기: a viewer asks the local network "is there a server?" (UDP broadcast); every server
+# answers with its number, its computer's name and its port — never the password, nothing of the
+# library. The answer's sender is the server's address. A viewer keeps its server's number and,
+# when the server stops answering at its address (the router gave it another one), asks for that
+# number and follows it (:meth:`RemoteDatabase.relocate`).
+# -----------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Found:
+    """A server that answered :func:`discover`."""
+    id: str
+    name: str                 # its computer's name
+    host: str                 # the address it answered from
+    port: int                 # its HTTP port (설정 → 공유 → 포트)
+    version: str = ""
+
+    @property
+    def address(self) -> str:
+        return f"{self.host}:{self.port}"
+
+
+def new_server_id() -> str:
+    return secrets.token_hex(4).upper()
+
+
+def _broadcast_targets() -> list[str]:
+    """Where "is there a server?" goes: everyone on the local network, each network of a computer on
+    more than one (a guess: its /24, x.y.z.255 — a router's usual network), and this computer itself."""
+    own = {lan_address()}
+    try:
+        own.update(a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET))
+    except OSError:
+        pass
+    out = ["255.255.255.255"]
+    for ip in sorted(own):
+        parts = ip.split(".")
+        if len(parts) == 4 and not ip.startswith(("127.", "169.254.", "0.")):
+            out.append(".".join(parts[:3] + ["255"]))
+    return out + ["127.0.0.1"]
+
+
+def _found(data: bytes, host: str) -> Found | None:
+    """A server's answer — or None for anything else that came to the port."""
+    try:
+        r = json.loads(data.decode("utf-8"))
+        port = int(r.get("port"))
+    except (ValueError, UnicodeDecodeError, TypeError, AttributeError):
+        return None
+    if (not isinstance(r, dict) or r.get("app") != APP_NAME or r.get("a") != "here"
+            or not isinstance(r.get("id"), str) or not r["id"] or not 0 < port < 65536):
+        return None
+    return Found(r["id"][:32], str(r.get("name") or host)[:64], host, port, str(r.get("version") or "")[:24])
+
+
+def discover(timeout: float = 1.2, want: str = "", *, port: int | None = None,
+             targets: list[str] | None = None) -> list[Found]:
+    """The servers that answer on this computer's local network(s) within ``timeout`` seconds, by
+    name; ``want``: only the server with that number (it answers, the others keep quiet), and no
+    waiting once it has. Never raises: a computer without a network finds nothing."""
+    query = json.dumps({"app": APP_NAME, "q": "find", "id": want}).encode("utf-8")
+    port = DISCOVERY_PORT if port is None else port
+    found: dict[str, Found] = {}
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    except OSError:
+        return []
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        s.bind(("", 0))
+        for target in targets or _broadcast_targets():
+            try:
+                s.sendto(query, (target, port))
+            except OSError:                      # a network that is not there (cable out, Wi-Fi off)
+                pass
+        end = time.monotonic() + timeout
+        while (left := end - time.monotonic()) > 0:
+            s.settimeout(left)
+            try:
+                data, (host, _) = s.recvfrom(2048)
+            except socket.timeout:
+                break
+            except OSError:                      # Windows: "port unreachable" of an earlier datagram
+                time.sleep(0.01)
+                continue
+            f = _found(data, host)
+            if f is None or (want and f.id != want):
+                continue
+            if f.id not in found or found[f.id].host.startswith("127."):
+                found[f.id] = f                  # (the same server by the network rather than by loopback)
+            if want:
+                break
+    except OSError:
+        pass
+    finally:
+        s.close()
+    return sorted(found.values(), key=lambda f: (f.name.lower(), f.host))
+
+
+class _Beacon:
+    """The server's side of 서버 찾기: answers "is there a server?" on the UDP port."""
+
+    def __init__(self, server: "ShareServer", port: int):
+        self.server = server
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.sock.bind(("", port))
+        except OSError:
+            self.sock.close()
+            raise
+        self.sock.settimeout(0.5)
+        self.port = self.sock.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="fundus-beacon", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=2)
+        self.sock.close()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                data, sender = self.sock.recvfrom(1024)
+            except socket.timeout:
+                continue
+            except OSError:                      # closed, or Windows' "port unreachable" of an answer
+                if self._stop.is_set():
+                    break
+                time.sleep(0.05)
+                continue
+            try:
+                q = json.loads(data.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if not isinstance(q, dict) or q.get("app") != APP_NAME or q.get("q") != "find":
+                continue
+            if q.get("id") and q.get("id") != self.server.id:
+                continue                         # asked for another server
+            answer = {"app": APP_NAME, "a": "here", "id": self.server.id, "name": self.server.name,
+                      "port": self.server.port, "version": __version__}
+            try:
+                self.sock.sendto(json.dumps(answer, ensure_ascii=False).encode("utf-8"), sender)
+            except OSError:
+                pass
+
+
 def _reply(data: bytes) -> dict:
     """A server's answer: a JSON object. Anything else at that address (a router's page, a proxy,
     another program) is not this program's server — said so, not a JSONDecodeError."""
@@ -138,7 +290,11 @@ class ShareServer:
     computer changed something, so the server's own window can show it."""
 
     def __init__(self, db, settings: Settings, importer=None, *, port: int | None = None,
-                 key: str | None = None, on_change: Callable[[], None] | None = None):
+                 key: str | None = None, on_change: Callable[[], None] | None = None,
+                 discovery: int | bool | None = None):
+        """``discovery``: the UDP port 서버 찾기 is answered on — by default :data:`DISCOVERY_PORT` for the
+        server of the settings' port, none for any other (``port`` given: a test); ``False``: none.
+        """
         from .importer import Importer
 
         self.db = db
@@ -150,6 +306,14 @@ class ShareServer:
         # "settings" (설정 changed on a web page: apply them), "scan" (감시 폴더 지금 검사) … (webtools)
         self.hooks: dict[str, Callable] = {}
         self.boot = uuid.uuid4().hex[:8]
+        if not settings.share_id:                # made once, kept with the settings (the caller saves them)
+            settings.share_id = new_server_id()
+        self.id = settings.share_id
+        self.name = socket.gethostname() or "server"
+        if discovery is None:
+            discovery = DISCOVERY_PORT if port is None else False
+        self._discovery = discovery
+        self.beacon: _Beacon | None = None
         self._import_lock = threading.Lock()
         self.web = WebService(db, settings, self.importer)
         server = self
@@ -166,11 +330,33 @@ class ShareServer:
     def address(self) -> str:
         return f"http://{lan_address()}:{self.port}"
 
+    @property
+    def discovery_port(self) -> int | None:
+        """The UDP port 서버 찾기 is answered on; None: not answered (off, or the port was taken)."""
+        return self.beacon.port if self.beacon is not None else None
+
+    def _start_beacon(self) -> None:
+        if self._discovery is False or self.beacon is not None:
+            return
+        try:
+            self.beacon = _Beacon(self, int(self._discovery))
+        except OSError:                          # the port is taken (another server on this computer)
+            self.beacon = None
+            return
+        self.beacon.start()
+
+    def _stop_beacon(self) -> None:
+        beacon, self.beacon = self.beacon, None
+        if beacon is not None:
+            beacon.stop()
+
     def start(self) -> None:
+        self._start_beacon()
         self._thread = threading.Thread(target=self.httpd.serve_forever, name="fundus-share", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        self._stop_beacon()
         thread, self._thread = self._thread, None
         if thread is None:                       # not started, or stopped already
             return
@@ -180,7 +366,11 @@ class ShareServer:
         self.web.close()
 
     def serve_forever(self) -> None:
-        self.httpd.serve_forever()
+        self._start_beacon()
+        try:
+            self.httpd.serve_forever()
+        finally:
+            self._stop_beacon()
 
     def rev(self) -> str:
         return f"{self.boot}:{self.db.revision()}"
@@ -260,6 +450,10 @@ class _Handler(BaseHTTPRequestHandler):
     share: ShareServer
     protocol_version = "HTTP/1.1"
     server_version = f"{APP_NAME}/{__version__}"
+    # An answer goes out as two writes (the headers, then the body). On a kept-open connection the
+    # second waited for the other computer's delayed "received" (Nagle): every request took 40 ms
+    # (Linux) to 200 ms (Windows) instead of well under one — a patient's 24 thumbnails a second or more.
+    disable_nagle_algorithm = True
 
     def log_message(self, *args) -> None:        # no console in the packaged program
         pass
@@ -318,7 +512,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._static(path[len("/web/"):])
             elif path == "/api/ping":
                 self._json({"app": APP_NAME, "version": __version__, "auth": self._authorized(),
-                            "rev": self.share.rev() if self._authorized() else ""})
+                            "rev": self.share.rev() if self._authorized() else "",
+                            "id": self.share.id, "name": self.share.name})
             elif path == "/api/rev":
                 if self._guard():
                     self._json(self._rev(parse_qs(url.query)))
@@ -571,18 +766,31 @@ class RemoteDatabase:
     When the server cannot be reached, reading gives nothing (an empty list, ``None``, 0) and a
     change is not stored; ``on_error`` is told either way, and for the next few seconds nothing
     is tried again, so the window does not hang on one timeout after another.
+
+    ``server_id``: the server's number (설정 → 공유, learned by :meth:`ping`) — :meth:`relocate` finds the
+    server by it when the router gave it another address; ``on_moved`` is then told the new one.
+    ``prefetch``: the photos captured since the last look (:meth:`changed`) are fetched into the cache
+    in the background, so they open at once when someone opens them.
     """
     RETRY_AFTER = 4.0
+    PREFETCH_QUEUE = 20
 
     def __init__(self, url: str, key: str = "", cache_dir: Path | str | None = None,
-                 on_error: Callable[[str], None] | None = None, timeout: float = 20.0):
+                 on_error: Callable[[str], None] | None = None, timeout: float = 20.0, *,
+                 server_id: str = "", on_moved: Callable[[str], None] | None = None,
+                 discovery_port: int | None = None, prefetch: bool = False):
         self.url = normalize_url(url)
         parts = urlsplit(self.url)
         self.host, self.port = parts.hostname or "", parts.port or DEFAULT_PORT
+        self._addr = (self.host, self.port, 0)    # what this thread's kept connection must be to
         self.token = token_for(key)
         self.timeout = timeout
         self.on_error = on_error or (lambda message: None)
-        self.cache = Path(cache_dir) if cache_dir else config_dir() / "cache" / f"{self.host}_{self.port}"
+        self.on_moved = on_moved or (lambda url: None)
+        self.server_id, self.name = server_id or "", ""
+        self.discovery_port = DISCOVERY_PORT if discovery_port is None else discovery_port
+        self._own_cache = not cache_dir
+        self.cache = Path(cache_dir) if cache_dir else self._cache_dir()
         self.path = self.url                      # where the data is (Database.path)
         self._local = threading.local()
         self._lock = threading.Lock()
@@ -590,15 +798,27 @@ class RemoteDatabase:
         self._foreign = False                     # another computer changed something
         self._down_until = 0.0
         self.online = True
+        self.prefetch = prefetch
+        self._newest: int | None = None           # the newest photo at the last look (changed)
+        self._fetch_q: list[int] = []
+        self._fetch_wake = threading.Event()
+        self._fetch_thread: threading.Thread | None = None
+        self._closed = False
+
+    def _cache_dir(self) -> Path:
+        """The photo cache: by the server's number when known (it stays when the address changes)."""
+        name = f"server_{self.server_id}" if self.server_id else f"{self.host}_{self.port}"
+        return config_dir() / "cache" / re.sub(r"[^\w.-]", "_", name)
 
     # -- transport ------------------------------------------------------------------------------
     def _conn(self, fresh: bool = False) -> http.client.HTTPConnection:
         con = getattr(self._local, "con", None)
-        if con is None or fresh:
+        addr = self._addr
+        if con is None or fresh or getattr(self._local, "addr", None) != addr:
             if con is not None:
                 con.close()
-            con = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
-            self._local.con = con
+            con = http.client.HTTPConnection(addr[0], addr[1], timeout=self.timeout)
+            self._local.con, self._local.addr = con, addr
         return con
 
     def request(self, method: str, path: str, body: bytes | None = None, headers: dict | None = None,
@@ -643,7 +863,8 @@ class RemoteDatabase:
         return reply.get("result")
 
     def ping(self) -> dict:
-        """Is the server there, and is the password right? Raises :class:`ShareError`."""
+        """Is the server there, and is the password right? Raises :class:`ShareError`. Learns the
+        server's number and name (a server older than 0.13.36 has none)."""
         data, _ = self.request("GET", "/api/ping", quiet=True)
         info = _reply(data)
         if info.get("app") != APP_NAME:
@@ -652,22 +873,128 @@ class RemoteDatabase:
             raise ShareError("접속 암호가 맞지 않습니다", unauthorized=True)
         with self._lock:
             self._rev = info.get("rev")
+        sid = info.get("id") if isinstance(info.get("id"), str) else ""
+        self.name = str(info.get("name") or "")
+        if sid and sid != self.server_id:
+            self.server_id = sid
+            if self._own_cache:                   # the cache follows the number (an older one is kept)
+                new = self._cache_dir()
+                if new != self.cache:
+                    try:
+                        if self.cache.is_dir() and not new.exists():
+                            self.cache.rename(new)
+                    except OSError:
+                        pass
+                    self.cache = new
         return info
 
     def changed(self) -> bool:
-        """Did another computer (or the server itself) change something since the last look?"""
+        """Did another computer (or the server itself) change something since the last look? The
+        photos captured since are fetched in the background (``prefetch``)."""
+        after = -1 if self._newest is None else self._newest
         try:
-            data, _ = self.request("GET", "/api/rev", quiet=True)
+            data, _ = self.request("GET", f"/api/rev?after={after}", quiet=True)
         except ShareError:
             return False
         try:
-            rev = _reply(data).get("rev")
+            reply = _reply(data)
         except ShareError:
             return False
+        rev = reply.get("rev")
+        added = [a.get("id") for a in reply.get("added") or [] if isinstance(a, dict)]
+        if isinstance(reply.get("newest"), int):
+            self._newest = reply["newest"]
+        if self.prefetch and added:
+            self._prefetch([i for i in added if isinstance(i, int)])
         with self._lock:
             hit = self._foreign or (self._rev is not None and rev != self._rev)
             self._rev, self._foreign = rev, False
         return hit
+
+    # -- 서버 찾기: the server at another address -----------------------------------------------------
+    def _probe(self, host: str, port: int) -> dict | None:
+        """The server at ``host:port`` — its ping, with this connection's password — or None."""
+        con = http.client.HTTPConnection(host, port, timeout=min(self.timeout, 5.0))
+        try:
+            con.request("GET", "/api/ping", headers={"X-Fundus-Token": self.token})
+            resp = con.getresponse()
+            info = _reply(resp.read()) if resp.status == 200 else None
+        except (OSError, http.client.HTTPException, ShareError):
+            return None
+        finally:
+            con.close()
+        return info if info and info.get("app") == APP_NAME else None
+
+    def relocate(self, timeout: float = 1.5) -> bool:
+        """The server does not answer at its address: is it on the network at another one? Found by
+        its number (without one — a server older than 0.13.36, or never reached yet — only when exactly
+        one server answers and takes this password). True when this connection moved there."""
+        found = discover(timeout, self.server_id, port=self.discovery_port)
+        if not self.server_id and len(found) != 1:
+            return False
+        for f in found:
+            if (f.host, f.port) == (self.host, self.port):
+                return False                      # it is where it was: only busy, or its door shut
+            info = self._probe(f.host, f.port)
+            if not info or not info.get("auth") or (self.server_id and info.get("id") != self.server_id):
+                continue
+            self._move(f.host, f.port)
+            if not self.server_id:
+                self.server_id = f.id
+            return True
+        return False
+
+    def _move(self, host: str, port: int) -> None:
+        with self._lock:
+            self.url = self.path = f"http://{host}:{port}"
+            self.host, self.port = host, port
+            self._addr = (host, port, self._addr[2] + 1)   # every thread's kept connection is made anew
+            self._down_until, self.online = 0.0, True
+        try:
+            self.on_moved(self.url)
+        except Exception:
+            pass
+
+    # -- 미리 받기: the photos captured since the last look, fetched before anyone opens them ---------------
+    def _prefetch(self, ids: list[int]) -> None:
+        if self._closed:
+            return
+        with self._lock:
+            for i in ids:
+                if i not in self._fetch_q:
+                    self._fetch_q.append(i)
+            del self._fetch_q[:-self.PREFETCH_QUEUE]   # (a bulk import: only the newest)
+            if self._fetch_thread is None:
+                self._fetch_thread = threading.Thread(target=self._fetch_loop, name="fundus-prefetch",
+                                                      daemon=True)
+                self._fetch_thread.start()
+        self._fetch_wake.set()
+
+    def _fetch_loop(self) -> None:
+        while not self._closed:
+            with self._lock:
+                iid = self._fetch_q.pop(0) if self._fetch_q else None
+                if iid is None:
+                    self._fetch_wake.clear()
+            if iid is None:
+                if not self._fetch_wake.wait(30):
+                    with self._lock:              # nothing for a while: the thread ends (a new one starts)
+                        if not self._fetch_q:
+                            self._fetch_thread = None
+                            break
+                continue
+            if not self.online:
+                continue
+            row = self._call("get_image", iid, _quiet=True)
+            if not row:
+                continue
+            self.local_file(row, "thumb_path", quiet=True)
+            column = "display_path" if dict.get(row, "display_path") else "file_path"
+            self.local_file(row, column, quiet=True)
+        with self._lock:
+            if self._fetch_thread is threading.current_thread():
+                self._fetch_thread = None
+        self.close()
 
     # -- database -------------------------------------------------------------------------------
     def _wrap(self, value):
@@ -677,21 +1004,28 @@ class RemoteDatabase:
             return [self._wrap(v) for v in value]
         return value
 
-    def _call(self, method: str, *args, _default=None, **kwargs):
+    def _call(self, method: str, *args, _default=None, _quiet=False, **kwargs):
         body = json.dumps({"method": method, "args": _jsonable(list(args)), "kwargs": _jsonable(kwargs)},
                           ensure_ascii=False).encode("utf-8")
         try:
             return self._wrap(self._post("/api/db", body, {"Content-Type": "application/json"}))
         except ShareError as exc:
             write = method in WRITES and method != "log"
-            self.on_error(f"{exc} — 변경한 내용이 저장되지 않았습니다" if write else str(exc))
+            if not _quiet:
+                self.on_error(f"{exc} — 변경한 내용이 저장되지 않았습니다" if write else str(exc))
             return _default
 
     def close(self) -> None:
+        """This thread's kept connection. (:meth:`shutdown`: the background fetching too.)"""
         con = getattr(self._local, "con", None)
         if con is not None:
             con.close()
             self._local.con = None
+
+    def shutdown(self) -> None:
+        self._closed = True
+        self._fetch_wake.set()
+        self.close()
 
     def upsert_patient(self, meta: ExtractedMeta):
         return self._call("upsert_patient", {k: getattr(meta, k) for k in ("patient_id", "name", "birth_date", "sex")})
@@ -763,7 +1097,7 @@ class RemoteDatabase:
         return {}
 
     # -- files ----------------------------------------------------------------------------------
-    def local_file(self, row: dict, column: str) -> str:
+    def local_file(self, row: dict, column: str, quiet: bool = False) -> str:
         """The local copy of a photo's file (fetched on first use; a photo never changes, so a
         copy is good for ever). The path is returned even when the file could not be fetched —
         the viewer then says that the photo cannot be opened, as for a missing file."""
@@ -785,7 +1119,7 @@ class RemoteDatabase:
             tmp.write_bytes(data)
             os.replace(tmp, dest)
         except (ShareError, OSError) as exc:
-            if not isinstance(exc, ShareError) or "404" not in str(exc):
+            if not quiet and (not isinstance(exc, ShareError) or "404" not in str(exc)):
                 self.on_error(str(exc))
         return str(dest)
 
@@ -1004,8 +1338,9 @@ def serve(settings: Settings, db) -> int:
     from .watcher import ImportService
 
     set_lens_curves(settings.lens_curves)           # 카메라 각도 보정: as the window does at its start
-    if not settings.share_key:
-        settings.share_key = new_key()
+    if not settings.share_key or not settings.share_id:
+        settings.share_key = settings.share_key or new_key()
+        settings.share_id = settings.share_id or new_server_id()
         settings.save()
     if settings.auto_detect:
         autosetup.apply(settings, autosetup.detect())

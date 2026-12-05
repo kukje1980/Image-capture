@@ -206,6 +206,11 @@ class Settings:
     share_port: int = 8765
     share_key: str = ""             # 접속 암호 (the server's; on a client: the password of its server)
     server_url: str = ""            # client: http://<server>:<port>
+    # 서버 찾기 (0.13.36): a server's own number, made once and kept — what it answers "is there a
+    # server?" with; a client keeps the number of its server and finds it again by it when the router
+    # gave the server another address
+    share_id: str = ""              # server: this computer's
+    server_id: str = ""             # client: the server's (learned at the first connection)
     # DICOM (dicomnet.py, 설정 → DICOM): this program's own AE title, the PACS photos are sent to
     # (C-STORE) and the worklist server the day's orders are asked from (MWL C-FIND)
     dicom_ae: str = "FUNDUSVIEWER"
