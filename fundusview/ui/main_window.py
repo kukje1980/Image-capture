@@ -214,6 +214,7 @@ class Bridge(QObject):
     status = Signal(str)
     detected = Signal(object)   # autosetup.detect() result
     shared = Signal()           # another computer changed the shared library (share.py)
+    moved = Signal(str)         # the server was found at another address (share.RemoteDatabase.relocate)
     web_settings = Signal(object)   # 설정 changed on a web page (webtools.admin): the settings before
     web_lens = Signal()             # 카메라 각도 보정 applied on a web page: the photo on screen follows
     checked = Signal(object)    # 자가 점검: the findings of the disks and folders (selfcheck.files)
@@ -334,8 +335,11 @@ class MainWindow(QMainWindow):
             self._relabel_reticam_copies()
         self.share_server: share.ShareServer | None = None
         self._share_sig = None                # the open patient's photos, as last listed
+        self._share_misses = 0                # polls in a row the server did not answer
         if self.remote:
             db.on_error = self.bridge.status.emit
+            db.on_moved = self.bridge.moved.emit
+            self.bridge.moved.connect(self._on_server_moved)
             self.service = share.RemoteImportService(db, settings, on_result=self.bridge.result.emit,
                                                      on_status=self.bridge.status.emit)
         else:
@@ -1911,6 +1915,7 @@ class MainWindow(QMainWindow):
         self.lbl_share.hide()
         if self.settings.share_mode != share.MODE_SERVER:
             return
+        fresh = not self.settings.share_key or not self.settings.share_id
         if not self.settings.share_key:
             self.settings.share_key = share.new_key()
         try:
@@ -1924,9 +1929,15 @@ class MainWindow(QMainWindow):
             self.share_server = None
             self.lbl_status.setText(f"공유를 시작하지 못했습니다 (포트 {self.settings.share_port}): {e}")
             return
+        if fresh:                         # the password and the server's number, made just now: kept
+            self.settings.save()
         self.lbl_share.setText(f"● 공유 중 {self.share_server.address}")
+        found = (f"\n다른 컴퓨터의 [서버 찾기]에는 「{self.share_server.name}」으로 나옵니다"
+                 if self.share_server.discovery_port else
+                 "\n[서버 찾기]에 답하지 못합니다 (UDP 포트 8766을 다른 프로그램이 쓰는 중) — 주소를 직접 입력하세요")
         self.lbl_share.setToolTip("다른 컴퓨터의 뷰어(설정 → 공유 → 서버에 연결)나 웹 브라우저에서\n"
-                                  f"{self.share_server.address} 로 접속합니다 · 접속 암호: {self.settings.share_key}")
+                                  f"{self.share_server.address} 로 접속합니다 · 접속 암호: {self.settings.share_key}"
+                                  + found)
         self.lbl_share.show()
 
     def _poll_share(self) -> None:
@@ -1939,6 +1950,13 @@ class MainWindow(QMainWindow):
             try:
                 was = self.db.online
                 changed = self.db.changed()
+                if not self.db.online:
+                    self._share_misses += 1
+                    # every few misses: is the server on the network at another address (서버 찾기)?
+                    if self._share_misses % 3 == 1 and self.db.relocate():
+                        changed = self.db.changed()
+                if self.db.online:
+                    self._share_misses = 0
                 if changed or (self.db.online and not was):
                     self.bridge.shared.emit()
                 elif not self.db.online:
@@ -1949,6 +1967,17 @@ class MainWindow(QMainWindow):
                 self._share_busy = False
         import threading
         threading.Thread(target=ask, name="fundus-share-poll", daemon=True).start()
+
+    def _on_server_moved(self, url: str) -> None:
+        """The server answered at another address (the router gave it a new one): kept for the next start."""
+        if self._closing or not self.remote:
+            return
+        self.settings.server_url, self.settings.server_id = url, self.db.server_id
+        self.settings.save()
+        self.lbl_watch.setText(f"● 서버 연결: {self.db.host}")
+        self.lbl_watch.setToolTip(f"{self.db.url} 의 자료를 보고 있습니다 (설정 → 공유)\n"
+                                  "사진 자동 가져오기는 서버 컴퓨터가 합니다")
+        self.lbl_status.setText(f"서버 주소가 바뀌어 {self.db.host} 로 다시 연결했습니다")
 
     def _photo_sig(self):
         # dict(row) reads metadata without resolving RemoteRow's lazy photo paths.
@@ -2091,9 +2120,11 @@ class MainWindow(QMainWindow):
         new_share = (self.settings.share_mode, self.settings.share_port, self.settings.share_key,
                      self.settings.server_url)
         if new_share != old_share:
-            if self.remote or self.settings.share_mode == share.MODE_CLIENT or old.get("web"):
+            if old.get("web"):
                 # (from a web page: not the server answering it pulled away under it — at the next start)
                 self._settings_note("공유", "서버 연결 설정은 프로그램을 다시 시작하면 적용됩니다.", old)
+            elif self.remote or self.settings.share_mode == share.MODE_CLIENT:
+                self._offer_restart()     # the library is chosen at the start: the program starts again
             else:
                 self._apply_share()       # sharing this computer's library: on / off at once
         if self.remote:
@@ -2106,6 +2137,19 @@ class MainWindow(QMainWindow):
         if inbox is not None:             # after the restart, whose "폴더 감시 중" would hide it
             self.lbl_status.setText(f"가져오기 폴더: {inbox.path} — 넣은 사진을 바로 가져옵니다")
             self.db.log("info", f"가져오기 폴더 변경: {old_inbox} → {inbox.path}")
+
+    def _offer_restart(self) -> None:
+        """설정 → 공유 changed the server this viewer is connected to (or connects it, or ends it): the
+        library is chosen when the program starts, so it starts again by itself — when the user says so."""
+        if QMessageBox.question(self, "공유", "서버 연결 설정이 바뀌었습니다.\n프로그램을 다시 시작하면 적용됩니다 — "
+                                "지금 다시 시작할까요?\n(아니요: 다음에 켤 때 적용)") == QMessageBox.StandardButton.Yes:
+            QTimer.singleShot(0, self.restart)
+
+    def restart(self) -> None:
+        """Close this window and start the program again (app.main does, once the window is closed)."""
+        self.restart_requested = True
+        if not self.close():              # (closing was stopped: nothing starts again)
+            self.restart_requested = False
 
     def _settings_note(self, title: str, text: str, old: dict, warn: bool = False) -> None:
         """A word after 설정 changed: a message box for this window's own dialog, the status line when the
