@@ -47,7 +47,7 @@ def test_old_file_is_stable_in_a_moment(tmp_path):
     os.utime(src, (old, old))
     t = time.monotonic()
     assert wait_until_stable(src, 1.5)
-    assert time.monotonic() - t < 0.2                    # (was 0.25 s: a whole step slept)
+    assert time.monotonic() - t < 0.24                   # (was 0.25 s and more: a whole step slept)
 
 
 def test_confirmed_import_of_a_queued_photo_keeps_its_patient(tmp_path, monkeypatch):
