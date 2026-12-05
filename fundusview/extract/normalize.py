@@ -64,11 +64,10 @@ def parse_custom_keys(lines) -> tuple[dict[str, str], list[str]]:
 def configure(date_order: str = "auto", custom_keys=()) -> list[str]:
     """Read dates and keys as the clinic set (설정 → 파일명 · 정보 파일) from now on; returns the key lines
     that could not be read. ``configure()`` goes back to the first settings."""
-    global _DATE_ORDER
+    global _DATE_ORDER, _CUSTOM_KEYS
     _DATE_ORDER = date_order if date_order in DATE_ORDERS else "auto"
     keys, bad = parse_custom_keys(custom_keys)
-    _CUSTOM_KEYS.clear()
-    _CUSTOM_KEYS.update(keys)
+    _CUSTOM_KEYS = keys            # (replaced in one step: another thread reading a file never sees them empty)
     return bad
 
 

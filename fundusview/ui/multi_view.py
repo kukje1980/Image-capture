@@ -66,6 +66,9 @@ class _Cell(QFrame):
 
     def select(self, on: bool) -> None:
         """The cell whose photo the processing toolbar works on (the one clicked last): framed in blue."""
+        on = bool(on)
+        if getattr(self, "selected", None) is on:
+            return                          # (as it is: a style sheet set again is polished again, 0.5 ms a cell)
         self.selected = on
         self.setStyleSheet("QFrame { border: 2px solid %s; }" % (theme.ACCENT if on else theme.CARD))
         self.round.set_border(theme.ACCENT if on else theme.CARD)

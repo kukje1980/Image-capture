@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import shutil
@@ -56,7 +55,6 @@ from .extract.embedded_meta import find_sidecars, images_of_sidecar, is_sidecar,
 from .extract.normalize import UNREAD, configure
 from .models import FIELD_LABELS, ExtractedMeta, PatientAssign
 from .profiles import IGNORED_EXTS, IMAGE_EXTS, get_profile
-from .projection import theta_max
 
 
 @dataclass
@@ -200,11 +198,13 @@ def wait_until_stable(path: Path, seconds: float, timeout: float = 180.0) -> boo
         except OSError:
             return False
         now = time.monotonic()
+        step = min(0.25, max(seconds / 4, 0.05))
         if last is None and st.st_size > 0 and time.time() - st.st_mtime >= max(seconds, OLD_FILE_SECONDS):
             # a file nobody has written to for a while (a folder of older photos, the first look at a
             # camera's folder): looked at once more after a moment instead of waiting ``seconds`` —
             # thousands of photos took 1.65 s each
             last, stable_since = sig, now - seconds + min(seconds, 0.1)
+            step = min(seconds, 0.1) + 0.005       # (the moment itself: a full step slept 0.25 s a photo)
         elif sig != last:
             last, stable_since = sig, now
         elif st.st_size == 0:
@@ -217,7 +217,7 @@ def wait_until_stable(path: Path, seconds: float, timeout: float = 180.0) -> boo
                 return True
             except OSError:
                 stable_since = now
-        time.sleep(min(0.25, max(seconds / 4, 0.05)))
+        time.sleep(step)
     return False
 
 
@@ -354,13 +354,28 @@ class Importer:
         spath = str(path)
         if not path.is_file() or not is_candidate(path) or self._in_library(path):
             return ImportResult("skipped", spath, "지원하지 않는 파일")
+        def done(st) -> ImportResult | None:
+            seen = self.db.seen(spath)
+            if (not force and seen is not None and seen["size"] == st.st_size
+                    and abs((seen["mtime"] or 0) - st.st_mtime) < 1e-3 and seen["status"] != "error"):
+                return ImportResult("skipped", spath, "이미 처리됨", seen["image_id"])
+            return None
+
+        if wait and not force:
+            # a photo taken in already, noticed again (a folder watcher tells of one file several times):
+            # answered before the wait — it held the one import worker ``stable_seconds`` for nothing
+            try:
+                res = done(path.stat())
+            except OSError:
+                res = None
+            if res is not None:
+                return res
         if wait and not wait_until_stable(path, self.settings.stable_seconds):
             return ImportResult("pending", spath, "파일 쓰기가 끝나지 않음 (다음 검사에서 재시도)")
         st = path.stat()
-        seen = self.db.seen(spath)
-        if (not force and seen is not None and seen["size"] == st.st_size
-                and abs((seen["mtime"] or 0) - st.st_mtime) < 1e-3 and seen["status"] != "error"):
-            return ImportResult("skipped", spath, "이미 처리됨", seen["image_id"])
+        res = done(st)
+        if res is not None:
+            return res
         try:
             # one photo at a time, whoever asks (the watcher's worker, a photo sent by another
             # computer, a second service): two imports of the same photo both found it "new", and the

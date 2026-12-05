@@ -121,6 +121,10 @@ class Database:
                 # (a sidecar that came after its photo finds the photo by the name it was imported from)
                 self._con.execute("CREATE INDEX IF NOT EXISTS ix_images_original"
                                   " ON images(original_path COLLATE NOCASE)")
+                # (the patient list: counts, the last exam and the last import of every patient from the
+                # index alone — without it every photo's row was read, 0.2 s of 120 000 photos)
+                self._con.execute("CREATE INDEX IF NOT EXISTS ix_images_patient_list"
+                                  " ON images(patient_ref, exam_date, imported_at)")
                 self._con.commit()
         except BaseException:
             self._con.close()                # (a file that is not a database: not left open — it is renamed)
