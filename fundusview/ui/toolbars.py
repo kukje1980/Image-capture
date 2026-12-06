@@ -36,6 +36,9 @@ from .image_view import TOOL_HINTS
 
 # (key, label, tooltip, icon, VK-2 name) — every command; CMDBAR says which are on the command toolbar
 COMMANDS = (
+    ("input", "환자 입력", "환자 정보를 직접 입력 (Ctrl+N) — 환자 ID · 이름 · 생년월일 · 성별을 적어 새 환자를 등록하고 엽니다\n"
+                       "이미 있는 환자 ID를 적으면 그 환자를 엽니다 · 이어서 가져오는 사진을 이 환자로 지정할 수 있습니다",
+     "patient_add", "INPUT DATA"),
     ("search", "환자 검색", "환자 ID·이름으로 찾기 (Ctrl+F)", "search", "ID# SEARCH"),
     ("list", "환자 목록", "환자 목록 창 열기/닫기 (Ctrl+0) — 환자를 찾아 두 번 누르면 그 환자의 사진", "log",
      "OPEN LIST"),
@@ -74,7 +77,7 @@ COMMANDS = (
 )
 # the command toolbar, top to bottom (환자 검색 · 정보 수정 · 가져오기 · 저장 are in the menus; 디스크 2장 is
 # under Glaucoma ▾)
-CMDBAR = ("list", "prev", "next", "view:simple", "view:multi", "view:all", "fit", "tools", "view3d", "montage",
+CMDBAR = ("input", "list", "prev", "next", "view:simple", "view:multi", "view:all", "fit", "tools", "view3d", "montage",
           "glaucoma", "explain", "print", "settings", "exit")
 # the views among them: lit while on screen
 VIEW_COMMANDS = ("view:simple", "view:multi", "view:all", "view3d")

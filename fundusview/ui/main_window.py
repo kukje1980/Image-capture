@@ -68,9 +68,10 @@ from ..profiles import get_profile, set_lens_curves
 from ..review import EYES, eye_series
 from ..extract.reticam_meta import reticam_size
 from ..samples import SampleLibrary
-from .. import share
+from .. import edits, emrlink, share
+from . import emr
 from ..watcher import ImportService
-from .dialogs import ImageDialog, PatientDialog, SettingsDialog, source_label
+from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDialog, source_label
 from .dicom_dialogs import DicomSendDialog, WorklistDialog
 from .disc_pair import DiscPairDialog
 from .glaucoma_dialog import GlaucomaDialog, Photo
@@ -328,6 +329,11 @@ class MainWindow(QMainWindow):
         else:
             relabel = False
         self.bridge = Bridge()
+        # EMR 연동: the patient the hospital's EMR hands over (emrlink.py · ui/emr.py; app.py makes it listen)
+        self.emr = emr.EmrLink(settings, self)
+        self.emr.received.connect(self.receive_patient)
+        self.emr.raised.connect(self._raise_main)
+        self.emr.note.connect(lambda text: self.lbl_status.setText(text))
         # 설정 → 공유: connected to a server, the database and the photos are the server's (share.py)
         self.remote = isinstance(db, share.RemoteDatabase)
         if relabel and not self.remote:      # (a viewer of a server: the server's own program does it)
@@ -471,7 +477,7 @@ class MainWindow(QMainWindow):
         self.acts["captions"].setChecked(True)
         self.acts["overlay"] = self._act("overlay", "원·시신경 표시", "검출한 영상 원과 시신경 유두 위치 표시",
                                          checkable=True)
-        for key, seq in (("prev", "PgUp"), ("next", "PgDown"), ("undo", "Ctrl+Z"), ("search", "Ctrl+F"),
+        for key, seq in (("prev", "PgUp"), ("next", "PgDown"), ("undo", "Ctrl+Z"), ("search", "Ctrl+F"), ("input", "Ctrl+N"),
                          ("print", "Ctrl+P"), *LETTER_KEYS.items()):
             self.acts[key].setShortcut(QKeySequence(seq))
         # R · A · S · N · O (0.13.36): a box being typed in (환자 검색, a memo) keeps its letters — Qt gives
@@ -708,6 +714,12 @@ class MainWindow(QMainWindow):
         m.setToolTipsVisible(True)
 
         m = mb.addMenu("환자(&P)")
+        m.addAction(A["input"])
+        self.act_emr_read = m.addAction("EMR 화면에서 환자 읽기", self.read_emr_screen)
+        self.act_emr_read.setShortcut(QKeySequence("F9"))
+        self.act_emr_read.setToolTip("EMR 프로그램 화면에 떠 있는 환자를 읽어 엽니다 (F9) — 설정 → EMR 연동 → 화면 읽기")
+        m.addAction("EMR 연동 설정…", lambda: self._open_settings(tab="EMR 연동"))
+        m.addSeparator()
         m.addAction(self.act_patients)
         m.addAction(self.act_worklist)
         m.addAction(A["search"])
@@ -1002,6 +1014,7 @@ class MainWindow(QMainWindow):
         self.patient_list.deleteRequested.connect(self._delete_patient)
         self.patient_list.importRequested.connect(self._import_files)
         self.patient_list.worklistRequested.connect(lambda: self.open_worklist())
+        self.patient_list.inputRequested.connect(self.input_patient)
         self.patient_list.filesDropped.connect(self.review_import)
         self.patient_list.shown.connect(lambda on: self.acts["list"].setChecked(on))
         # 미리 보기: the patient list goes away with the mouse resting on the photo list under it
@@ -2083,8 +2096,12 @@ class MainWindow(QMainWindow):
         if self.current is not None:
             self._show_image(self.current["id"])
 
-    def _open_settings(self) -> None:
+    def _open_settings(self, tab: str = "") -> None:
         dlg = SettingsDialog(self.settings, self)
+        tabs = dlg.findChild(QTabWidget)
+        for i in range(tabs.count() if tabs is not None and tab else 0):
+            if tabs.tabText(i) == tab:
+                tabs.setCurrentIndex(i)
         if dlg.exec():
             old = webtools.settings_snapshot(self.settings)
             old["view"] = self._grid_mode()
@@ -2097,6 +2114,7 @@ class MainWindow(QMainWindow):
         old_lib, old_inbox, old_share, before = old["lib"], old["inbox"], old["share"], old["watch"]
         old_view = old.get("view", self._grid_mode())
         configure_reading(self.settings)          # (날짜 순서 · 정보 파일 키 이름: from the next photo)
+        self.emr.apply()                          # (EMR 연동: 로컬 주소 · 환자 파일 폴더 · 화면 읽기)
         self._apply_buttons()
         self._set_3d_detail(self.settings.view3d_detail, save=False)
         self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
@@ -2712,6 +2730,103 @@ class MainWindow(QMainWindow):
             self._fill_thumbs(select_id=keep)
         if changed:                      # Simple · Multi on screen: this patient's photos, not the last one's
             self._refill_multis()
+
+    def input_patient(self, preset: dict | None = None, *, title: str = "환자 입력", lead: str = "",
+                      what: str = "입력한 환자") -> None:
+        """환자 → 환자 입력 (Ctrl+N): a patient typed in by hand is registered and on screen — with
+        photos as [사진 보기] shows them, without any yet ready for the photos to come (as a
+        patient of the worklist). ``preset``: a patient read off the EMR's screen, to be confirmed."""
+        dlg = PatientInputDialog(self.db, self._dialog_parent(), preset=preset or None, title=title, lead=lead)
+        if not dlg.exec():
+            return
+        if dlg.created:
+            p = self.db.get_patient(dlg.ref)
+            self.db.log("info", f"환자 입력 — {p['patient_id']} {p['name'] or ''}".rstrip())
+        self._show_entered(dlg.ref, what)
+
+    def _show_entered(self, ref, what: str, note: str = "") -> None:
+        """A patient that was typed in or handed over by the EMR: on screen, the window in front."""
+        patient = self.db.get_patient(ref)
+        if patient is None:
+            return
+        self.refresh_patients()
+        self._select_patient_ref(ref)
+        who = f"{patient['patient_id']} {patient['name'] or ''}".rstrip()
+        if self._images():
+            self.open_patient(ref)
+            self._raise_main()
+            self.lbl_status.setText(f"{what}: {who}{note}")
+            return
+        self.patient_list.hide()
+        self._raise_main()
+        self.lbl_status.setText(f"{what}: {who} — 아직 사진이 없습니다. [사진 가져오기]로 넣는 사진은 "
+                                f"이 환자로 지정할 수 있습니다{note}")
+
+    # -- EMR 연동 (emrlink.py · ui/emr.py) ---------------------------------------------------------------
+    def receive_patient(self, fields: dict, source: str = "args") -> None:
+        """The patient the EMR handed over (``fields``: emrlink.patient_fields; ``source``: a key of
+        emr.SOURCES): registered when new — what the EMR says fills only what a registered patient
+        has empty — and on screen. A patient read off the screen that is not registered yet is
+        shown to be confirmed first (설정 → EMR 연동), for a number read wrong makes no patient."""
+        fields = emrlink.patient_fields(fields or {})
+        if not fields or getattr(self, "_closing", False):
+            return
+        if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
+            self._emr_waiting = (fields, source)         # a window is being answered: after it
+            QTimer.singleShot(1500, self._receive_waiting)
+            return
+        pid = fields["patient_id"]
+        where = emr.SOURCES.get(source, source)
+        had = self.db.find_patient(pid)
+        if had is not None and had["id"] == self._patient_ref and source == "screen":
+            return                                       # (the patient on screen already)
+        if had is None and source == "screen" and self.settings.emr_confirm:
+            self._raise_main()
+            self.input_patient(fields, title="EMR 화면에서 읽은 환자", what="EMR 환자",
+                               lead="EMR 화면에서 읽은 환자입니다 — 등록되지 않은 환자이니 번호와 이름이 맞는지 "
+                                    "확인하고 [등록]을 누르세요.")
+            return
+        try:
+            ref, created = edits.new_patient(self.db, **fields)
+        except edits.EditError as exc:
+            self.lbl_status.setText(f"EMR 연동 ({where}): {exc}")
+            return
+        note = ""
+        if created:
+            self.db.log("info", f"EMR 연동 ({where}) — 새 환자 {pid} {fields.get('name') or ''}".rstrip())
+        elif fields.get("name") and had["name"] and "".join(fields["name"].split()) != "".join(had["name"].split()):
+            # the same number under another name: the registered one stays — but it is said
+            note = f"   ⚠ EMR의 이름 「{fields['name']}」이 등록된 이름 「{had['name']}」과 다릅니다 — 환자 번호를 확인하세요"
+            self.db.log("warning", f"EMR 연동 ({where}) — {pid}: EMR의 이름 {fields['name']} ≠ 등록된 이름 {had['name']}")
+        self._show_entered(ref, f"EMR 환자 ({where})", note)
+
+    def _receive_waiting(self) -> None:
+        waiting, self._emr_waiting = getattr(self, "_emr_waiting", None), None
+        if waiting is not None:
+            self.receive_patient(*waiting)
+
+    def read_emr_screen(self) -> None:
+        """환자 → EMR 화면에서 환자 읽기 (F9): the patient on the EMR's screen now."""
+        if self.settings.emr_screen not in ("text", "ocr"):
+            if QMessageBox.question(self, "EMR 화면 읽기", "화면 읽기가 꺼져 있습니다. 설정 → EMR 연동을 열까요?") \
+                    == QMessageBox.StandardButton.Yes:
+                self._open_settings(tab="EMR 연동")
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            fields, text = emr.read_screen(self.settings)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not fields:
+            shown = " ".join(text.split())[:120]
+            self.lbl_status.setText("EMR 화면에서 환자를 찾지 못했습니다 — " + (shown or "읽은 글자가 없습니다"))
+            return
+        self.emr.forget_screen()
+        had = self.db.find_patient(fields["patient_id"])
+        if had is not None and had["id"] == self._patient_ref:
+            self.lbl_status.setText(f"EMR 화면의 환자 {fields['patient_id']} — 지금 보고 있는 환자입니다")
+            return
+        self.receive_patient(fields, "screen")
 
     def _edit_patient(self) -> None:
         if self._patient_ref in (None, UNASSIGNED):
@@ -4430,6 +4545,8 @@ class MainWindow(QMainWindow):
         elif key == "timeline":
             self.open_glaucoma(start="timeline")
         # -- command toolbar ---------------------------------------------------------
+        elif key == "input":                        # 환자 입력 (VK-2 INPUT DATA): a patient typed in by hand
+            self.input_patient()
         elif key == "search":                       # 환자 검색: the patient list, the cursor in 환자 ID
             self.show_patient_list(search=True)
         elif key == "list":                         # 환자 목록 (VK-2 OPEN LIST): the window up / away
@@ -6870,6 +6987,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self._closing = True
+        self.emr.stop()
         self._show.stop()
         if self._explain is not None:
             self._explain.close()
