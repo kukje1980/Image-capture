@@ -48,6 +48,9 @@ def test_newer_version_from_the_release_notes():
     assert updates.newer("0.13.24", lambda: notes) == "0.13.30"
     assert updates.newer("0.13.30", lambda: notes) == "" and updates.newer("0.14.0", lambda: notes) == ""
     assert updates.parse("0.13.9") < updates.parse("0.13.10")
+    # 0.13.39: the download is one installer with its version in its name
+    assert updates.download_url("0.13.39").endswith("/fundus-viewer-latest/FundusViewer-0.13.39-Setup.exe")
+    assert updates.download_url("") == updates.PAGE and updates.download_url("최신") == updates.PAGE
 
     def offline():
         raise OSError("no network")

@@ -13,9 +13,19 @@ import urllib.request
 
 API = "https://api.github.com/repos/kukje1980/Image-capture/releases/tags/fundus-viewer-latest"
 PAGE = "https://github.com/kukje1980/Image-capture/releases/tag/fundus-viewer-latest"
-DOWNLOAD = "https://github.com/kukje1980/Image-capture/releases/download/fundus-viewer-latest/FundusViewer-windows.zip"
+DOWNLOADS = "https://github.com/kukje1980/Image-capture/releases/download/fundus-viewer-latest/"
 TIMEOUT = 5.0
 _VER = re.compile(r"버전\s+(\d+(?:\.\d+){1,3})")
+
+
+def installer_name(version: str) -> str:
+    """The file of a build: one installer, its version in its name (0.13.39; the workflow makes it)."""
+    return f"FundusViewer-{version}-Setup.exe"
+
+
+def download_url(version: str) -> str:
+    """Where the installer of ``version`` is downloaded; the page when the version is not a version."""
+    return DOWNLOADS + installer_name(version) if parse(version) else PAGE
 
 
 def parse(version: str) -> tuple[int, ...]:
