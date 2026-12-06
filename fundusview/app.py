@@ -168,7 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)
     from .ui import emr
-    if (handed or args.patient or args.patient_id) and emr.send_to_running(handed):
+    if (handed or args.patient or args.patient_id) and emr.send_to_running(handed):   # (before Qt starts)
         return 0                      # the viewer that is open already shows this patient
     from .ui import gui_gc
     gui_gc.install(app)               # reference cycles (closed windows among them) freed on this thread only

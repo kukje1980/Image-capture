@@ -196,7 +196,7 @@ def test_second_start_hands_its_patient_to_the_running_viewer(tmp_path, monkeypa
 
     monkeypatch.setenv("FUNDUSVIEW_HOME", str(tmp_path / "home"))
     app = QApplication.instance() or QApplication([])
-    assert not emr.send_to_running(HONG, timeout_ms=200)          # nobody is running
+    assert not emr.send_to_running(HONG)                          # nobody is running
     w, db = _window(tmp_path)
     try:
         w.show()
@@ -205,7 +205,7 @@ def test_second_start_hands_its_patient_to_the_running_viewer(tmp_path, monkeypa
         def start(fields):                    # (another start of the program: not this thread's event loop)
             import threading
             out = []
-            t = threading.Thread(target=lambda: out.append(emr.send_to_running(fields, timeout_ms=3000)))
+            t = threading.Thread(target=lambda: out.append(emr.send_to_running(fields)))
             t.start()
             assert _wait(app, lambda: not t.is_alive(), 10)
             return out[0]
@@ -213,13 +213,17 @@ def test_second_start_hands_its_patient_to_the_running_viewer(tmp_path, monkeypa
         assert start(HONG)
         assert _wait(app, lambda: db.find_patient("12345") is not None)
         assert w._patient_ref == db.find_patient("12345")["id"]
+        # only with the key of this viewer's start
+        port = json.loads(emr.instance_file().read_text(encoding="utf-8"))["port"]
+        assert w.emr.answer_http("GET", "/open?id=666&key=wrong", b"", w.emr._inst_key)[0].startswith("403")
+        assert port and db.find_patient("666") is None
         assert start(None)                                        # a start without a patient: to the front
         _wait(app, lambda: False, 0.2)
         assert len(db.list_patients()) == 1
     finally:
         w.close()
         app.processEvents()
-    assert not emr.send_to_running(HONG, timeout_ms=200)          # closed: no longer listening
+    assert not emr.send_to_running(HONG) and not emr.instance_file().exists()   # closed: no longer listening
 
 
 def test_local_address_and_patient_folder(tmp_path):

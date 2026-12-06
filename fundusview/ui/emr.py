@@ -13,12 +13,13 @@ import json
 import os
 import tempfile
 import time
+from urllib.parse import parse_qsl, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
-from PySide6.QtNetwork import QHostAddress, QLocalServer, QLocalSocket, QTcpServer
+from PySide6.QtNetwork import QHostAddress, QTcpServer
 from PySide6.QtWidgets import QDialog
 
 from .. import emrlink
@@ -31,31 +32,33 @@ SCREEN_MODES = (("off", "쓰지 않음"),
 SOURCES = {"args": "실행 인자", "url": "URL", "http": "로컬 주소", "file": "환자 파일", "screen": "EMR 화면"}
 
 
-def instance_name() -> str:
-    """The name the running viewer of this settings folder listens on (a --home of its own: its own)."""
-    return "FundusViewer-" + hashlib.md5(str(config_dir()).encode("utf-8")).hexdigest()[:12]
+def instance_file() -> Path:
+    """Where the running viewer of this settings folder says how to reach it (a --home of its own:
+    its own): the port it listens on (127.0.0.1 only) and a key made at its start."""
+    return config_dir() / "instance.json"
 
 
-def send_to_running(fields: dict | None, timeout_ms: int = 700) -> bool:
+def send_to_running(fields: dict | None, timeout: float = 3.0) -> bool:
     """Hand ``fields`` (None: just "come to the front") to the viewer already running; False when
     none is — this start is the viewer then."""
-    sock = QLocalSocket()
-    sock.connectToServer(instance_name())
-    if not sock.waitForConnected(timeout_ms):
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    try:
+        where = json.loads(instance_file().read_text(encoding="utf-8"))
+        port, key = int(where["port"]), str(where["key"])
+    except (OSError, ValueError, KeyError, TypeError):
         return False
-    sock.write(json.dumps({"patient": fields}, ensure_ascii=False).encode("utf-8") + b"\n")
-    sock.flush()
-    sock.waitForBytesWritten(timeout_ms)
-    # the viewer answers when it has the patient: only then is the pipe let go (on Windows what was
-    # written is lost when the pipe closes before it was read)
-    end = time.monotonic() + timeout_ms / 1000
-    while b"\n" not in bytes(sock.peek(16)) and time.monotonic() < end:
-        if not sock.waitForReadyRead(100) and sock.state() != QLocalSocket.LocalSocketState.ConnectedState:
-            break
-    sock.disconnectFromServer()
-    if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
-        sock.waitForDisconnected(timeout_ms)
-    return True
+    query = urllib.parse.urlencode({"key": key, **(fields or {})})
+    url = f"http://127.0.0.1:{port}/{'open' if fields else 'raise'}?{query}"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # (never through a proxy)
+    try:
+        with opener.open(url, timeout=timeout) as r:
+            answer = json.loads(r.read() or b"{}")
+    except (OSError, ValueError, urllib.error.URLError):
+        return False                                     # (the file of a viewer that is gone)
+    return isinstance(answer, dict) and answer.get("ok") is True and answer.get("app") == "FundusViewer"
 
 
 def _dpr() -> float:
@@ -245,7 +248,8 @@ class EmrLink(QObject):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
-        self._local: QLocalServer | None = None
+        self._local: QTcpServer | None = None     # (later starts of the program: listen_instance)
+        self._inst_key = ""
         self._http: QTcpServer | None = None
         self._http_port = 0
         self._folder, self._seen, self._fresh = "", {}, {}
@@ -258,42 +262,27 @@ class EmrLink(QObject):
 
     # -- one instance ------------------------------------------------------------------------------------
     def listen_instance(self) -> bool:
-        """This viewer takes the patients later starts of the program are given (send_to_running)."""
-        name = instance_name()
-        self._local = QLocalServer(self)
-        if not self._local.listen(name):
-            QLocalServer.removeServer(name)               # (the socket file of a viewer that crashed)
-            if not self._local.listen(name):
-                return False
-        self._local.newConnection.connect(self._on_local)
+        """This viewer takes the patients later starts of the program are given (send_to_running): on a
+        port of its own on 127.0.0.1, said with a key in instance_file()."""
+        import secrets
+
+        server = QTcpServer(self)
+        if not server.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), 0):
+            server.deleteLater()
+            return False
+        self._inst_key = secrets.token_hex(16)
+        server.newConnection.connect(lambda: self._on_http(server, self._inst_key))
+        self._local = server
+        try:
+            path = instance_file()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"port": server.serverPort(), "key": self._inst_key, "pid": os.getpid()}),
+                            encoding="utf-8")
+        except OSError:
+            server.close()
+            self._local = None
+            return False
         return True
-
-    def _on_local(self) -> None:
-        while self._local is not None and self._local.hasPendingConnections():
-            sock = self._local.nextPendingConnection()
-            buf = bytearray()
-
-            def done(sock=sock, buf=buf):
-                buf.extend(bytes(sock.readAll()))
-                if b"\n" not in buf:
-                    return
-                try:
-                    fields = (json.loads(buf.decode("utf-8")) or {}).get("patient")
-                except (ValueError, AttributeError):
-                    fields = None
-                buf.clear()
-                sock.write(b"ok\n")                      # (send_to_running waits for this)
-                sock.flush()
-                fields = emrlink.patient_fields(fields) if isinstance(fields, dict) else None
-                if fields:
-                    QTimer.singleShot(0, lambda: self.received.emit(fields, "args"))
-                else:
-                    self.raised.emit()
-
-            sock.readyRead.connect(done)
-            sock.disconnected.connect(done)               # (what came with the closing of the pipe)
-            sock.disconnected.connect(sock.deleteLater)
-            done()
 
     # -- settings ----------------------------------------------------------------------------------------
     def apply(self) -> None:
@@ -308,7 +297,7 @@ class EmrLink(QObject):
             self._http_port = port
             if port:
                 self._http = QTcpServer(self)
-                self._http.newConnection.connect(self._on_http)
+                self._http.newConnection.connect(lambda: self._on_http(self._http))
                 if not self._http.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), port):
                     self.note.emit(f"EMR 연동: 로컬 주소 127.0.0.1:{port}을 열지 못했습니다 — "
                                    f"{self._http.errorString()} (다른 포트 번호로 바꾸세요)")
@@ -327,6 +316,11 @@ class EmrLink(QObject):
     def stop(self) -> None:
         self._folder_timer.stop()
         self._screen_timer.stop()
+        if self._local is not None:
+            try:
+                instance_file().unlink()
+            except OSError:
+                pass
         for server in (self._local, self._http):
             if server is not None:
                 server.close()
@@ -334,15 +328,15 @@ class EmrLink(QObject):
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     # -- http://127.0.0.1:port/open?id=… -----------------------------------------------------------------
-    def _on_http(self) -> None:
-        while self._http is not None and self._http.hasPendingConnections():
-            sock = self._http.nextPendingConnection()
+    def _on_http(self, server, key: str | None = None) -> None:
+        while server is not None and server.hasPendingConnections():
+            sock = server.nextPendingConnection()
             buf = bytearray()
-            sock.readyRead.connect(lambda sock=sock, buf=buf: self._http_read(sock, buf))
+            sock.readyRead.connect(lambda sock=sock, buf=buf: self._http_read(sock, buf, key))
             sock.disconnected.connect(sock.deleteLater)
             QTimer.singleShot(5000, sock, sock.abort)     # (a connection that says nothing)
 
-    def _http_read(self, sock, buf: bytearray) -> None:
+    def _http_read(self, sock, buf: bytearray, key: str | None = None) -> None:
         buf.extend(bytes(sock.readAll()))
         if len(buf) > 65536:
             sock.abort()
@@ -363,7 +357,7 @@ class EmrLink(QObject):
                 length = int(v.strip())
         if len(body) < length:
             return
-        status, answer = self.answer_http(method, target, body[:length])
+        status, answer = self.answer_http(method, target, body[:length], key)
         data = json.dumps(answer, ensure_ascii=False).encode("utf-8")
         sock.write((f"HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\n"
                     f"Content-Length: {len(data)}\r\nAccess-Control-Allow-Origin: *\r\n"
@@ -372,13 +366,19 @@ class EmrLink(QObject):
                     "Connection: close\r\n\r\n").encode("ascii") + data)
         sock.disconnectFromHost()
 
-    def answer_http(self, method: str, target: str, body: bytes = b"") -> tuple[str, dict]:
+    def answer_http(self, method: str, target: str, body: bytes = b"", key: str | None = None) -> tuple[str, dict]:
         """What a request is answered with; a patient in it is ``received``. The address only opens
-        a patient here — nothing of the library is given out through it."""
+        a patient here — nothing of the library is given out through it. ``key``: the request must
+        carry it (a later start of this program, on the port of listen_instance)."""
         path = target.split("?", 1)[0].rstrip("/").lower()
         if method == "OPTIONS":
             return "204 No Content", {}
+        if key is not None and dict(parse_qsl(urlsplit(target).query)).get("key") != key:
+            return "403 Forbidden", {"ok": False}
         if path in ("", "/ping"):
+            return "200 OK", {"ok": True, "app": "FundusViewer"}
+        if path == "/raise" and key is not None:
+            QTimer.singleShot(0, self.raised.emit)
             return "200 OK", {"ok": True, "app": "FundusViewer"}
         if path not in ("/open", "/patient") or method not in ("GET", "POST"):
             return "404 Not Found", {"ok": False, "error": "use /open?id=<patient id>&name=…&birth=…&sex=…"}
@@ -387,8 +387,9 @@ class EmrLink(QObject):
             fields = emrlink.parse_text(emrlink.decode(body))
         if fields is None:
             return "400 Bad Request", {"ok": False, "error": "no patient id (id=…)"}
-        QTimer.singleShot(0, lambda: self.received.emit(fields, "http"))
-        return "200 OK", {"ok": True, **fields}
+        source = "http" if key is None else "args"
+        QTimer.singleShot(0, lambda: self.received.emit(fields, source))
+        return "200 OK", {"ok": True, "app": "FundusViewer", **fields}
 
     # -- 환자 파일 ---------------------------------------------------------------------------------------
     def _listing(self) -> dict:
