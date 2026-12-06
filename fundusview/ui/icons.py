@@ -59,7 +59,7 @@ TILE_OF = {
     "sharpen": "sky", "gamma": "amber", "enhance": "amber", "contrast": "slate", "bright": "orange",
     "negative": "slate", "auto": "slate", "original": "orange",
     "copy": "sky", "save": "blue", "record": "green", "edit": "orange", "folder": "sky", "import": "green",
-    "watch_on": "green", "watch_off": "red",
+    "watch_on": "green", "watch_off": "red", "patient_add": "green",
 }
 
 # -- the looks (보기 → 아이콘 모양) -------------------------------------------------------------
@@ -85,7 +85,7 @@ A_TEAL = "#4fd1d9"         # the axis a photo is turned about
 # what kind of command a glyph is (the rest: "image") …
 GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
-                     "folder", "import"), "nav"),
+                     "folder", "import", "patient_add"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom"), "view"),
     **dict.fromkeys(("eye3d", "montage", "glaucoma", "discpair", "watch_on", "explain"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
@@ -431,6 +431,15 @@ def _draw(name: str, g: _Glyph) -> None:
         p.drawRoundedRect(QRectF(17, 36, 30, 22), 3, 3)
         g.fill(hole)
         p.drawEllipse(QPointF(49, 28), 2.6, 2.6)
+    elif name == "patient_add":   # a person (head · shoulders) and a plus: a patient typed in by hand
+        g.stroke()
+        p.drawEllipse(QPointF(25, 20), 11, 11)
+        body = QPainterPath(QPointF(6, 56))
+        body.cubicTo(QPointF(6, 38), QPointF(44, 38), QPointF(44, 56))
+        p.drawPath(body)
+        plus = g.hi(A_GREEN)
+        g.line(49, 12, 49, 30, plus, 5)
+        g.line(40, 21, 58, 21, plus, 5)
     elif name == "edit":      # a pencil
         p.translate(32, 32)
         p.rotate(45)

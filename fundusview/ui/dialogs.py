@@ -208,6 +208,87 @@ class PatientDialog(QDialog):
         self.accept()
 
 
+class PatientInputDialog(QDialog):
+    """환자 → 환자 입력 (Ctrl+N · VK-2 INPUT DATA): a patient typed in by hand — ``ref`` is the patient
+    to open, ``created`` whether it is new. An ID that is registered already shows that patient (its
+    fields are not changed here) and opens it."""
+
+    def __init__(self, db: Database, parent=None):
+        super().__init__(parent)
+        self.db, self.ref, self.created = db, None, False
+        self._typed = None                 # what was typed, kept while a registered patient is shown
+        self.setWindowTitle("환자 입력")
+        self.setMinimumWidth(380)
+        form = QFormLayout()
+        self.pid, self.name, self.birth, self.note = QLineEdit(), QLineEdit(), QLineEdit(), QLineEdit()
+        self.pid.setPlaceholderText("차트 번호 (필수)")
+        self.birth.setPlaceholderText("YYYY-MM-DD 또는 19800101")
+        self.sex = _combo(SEXES, "")
+        for label, w in (("환자 ID", self.pid), ("이름", self.name), ("생년월일", self.birth),
+                         ("성별", self.sex), ("메모", self.note)):
+            form.addRow(label, w)
+        self.lbl_hint = QLabel("")
+        self.lbl_hint.setObjectName("caption")
+        self.lbl_hint.setWordWrap(True)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(self.lbl_hint)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.btn_ok = bb.button(QDialogButtonBox.StandardButton.Ok)
+        self.btn_ok.setObjectName("primary")
+        bb.button(QDialogButtonBox.StandardButton.Cancel).setText("취소")
+        bb.accepted.connect(self._accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.pid.textChanged.connect(self._on_id)
+        self._on_id("")
+
+    def _fields(self) -> tuple:
+        return self.name.text(), self.birth.text(), self.sex.currentData() or "", self.note.text()
+
+    def _show(self, name, birth, sex, note) -> None:
+        self.name.setText(name or "")
+        self.birth.setText(birth or "")
+        self.sex.setCurrentIndex(max(self.sex.findData(sex or ""), 0))
+        self.note.setText(note or "")
+
+    def _on_id(self, text: str) -> None:
+        """The ID as it is typed: a registered patient is shown as it is (and opened by 확인)."""
+        pid = text.strip()
+        row = self.db.find_patient(pid) if pid else None
+        if row is not None:
+            if self._typed is None:
+                self._typed = self._fields()
+            self._show(row["name"], row["birth_date"], row["sex"], row["note"])
+            self.lbl_hint.setText(f"이미 등록된 환자입니다 — [환자 열기]를 누르면 이 환자를 엽니다. "
+                                  f"정보를 고치려면 환자 → 환자 정보 수정")
+            self.lbl_hint.setStyleSheet(f"color: {theme.ORANGE};")
+        else:
+            if self._typed is not None:
+                self._show(*self._typed)
+                self._typed = None
+            self.lbl_hint.setText("새 환자로 등록하고 엽니다 — 이어서 [사진 가져오기]로 넣는 사진을 이 환자로 지정할 수 있습니다"
+                                  if pid else "환자 ID(차트 번호)를 적으세요. 이름 · 생년월일 · 성별은 비워도 됩니다")
+            self.lbl_hint.setStyleSheet("")
+        for w in (self.name, self.birth, self.sex, self.note):
+            w.setEnabled(row is None)
+        self.btn_ok.setText("환자 열기" if row is not None else "등록")
+        self.btn_ok.setEnabled(bool(pid))
+
+    def _accept(self) -> None:
+        if not self.pid.text().strip():
+            QMessageBox.warning(self, "환자 ID", "환자 ID는 비울 수 없습니다.")
+            return
+        name, birth, sex, note = self._fields()
+        try:
+            self.ref, self.created = edits.new_patient(self.db, patient_id=self.pid.text(), name=name,
+                                                       birth_date=birth, sex=sex or None, note=note)
+        except edits.EditError as exc:
+            QMessageBox.warning(self, "환자 입력", str(exc))
+            return
+        self.accept()
+
+
 class SettingsDialog(QDialog):
     COLS = ("경로", "카메라 프로필", "하위 폴더", "처리 방식", "폴링(네트워크)", "사용")
 

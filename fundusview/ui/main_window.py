@@ -70,7 +70,7 @@ from ..extract.reticam_meta import reticam_size
 from ..samples import SampleLibrary
 from .. import share
 from ..watcher import ImportService
-from .dialogs import ImageDialog, PatientDialog, SettingsDialog, source_label
+from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDialog, source_label
 from .dicom_dialogs import DicomSendDialog, WorklistDialog
 from .disc_pair import DiscPairDialog
 from .glaucoma_dialog import GlaucomaDialog, Photo
@@ -471,7 +471,7 @@ class MainWindow(QMainWindow):
         self.acts["captions"].setChecked(True)
         self.acts["overlay"] = self._act("overlay", "원·시신경 표시", "검출한 영상 원과 시신경 유두 위치 표시",
                                          checkable=True)
-        for key, seq in (("prev", "PgUp"), ("next", "PgDown"), ("undo", "Ctrl+Z"), ("search", "Ctrl+F"),
+        for key, seq in (("prev", "PgUp"), ("next", "PgDown"), ("undo", "Ctrl+Z"), ("search", "Ctrl+F"), ("input", "Ctrl+N"),
                          ("print", "Ctrl+P"), *LETTER_KEYS.items()):
             self.acts[key].setShortcut(QKeySequence(seq))
         # R · A · S · N · O (0.13.36): a box being typed in (환자 검색, a memo) keeps its letters — Qt gives
@@ -708,6 +708,7 @@ class MainWindow(QMainWindow):
         m.setToolTipsVisible(True)
 
         m = mb.addMenu("환자(&P)")
+        m.addAction(A["input"])
         m.addAction(self.act_patients)
         m.addAction(self.act_worklist)
         m.addAction(A["search"])
@@ -1002,6 +1003,7 @@ class MainWindow(QMainWindow):
         self.patient_list.deleteRequested.connect(self._delete_patient)
         self.patient_list.importRequested.connect(self._import_files)
         self.patient_list.worklistRequested.connect(lambda: self.open_worklist())
+        self.patient_list.inputRequested.connect(self.input_patient)
         self.patient_list.filesDropped.connect(self.review_import)
         self.patient_list.shown.connect(lambda on: self.acts["list"].setChecked(on))
         # 미리 보기: the patient list goes away with the mouse resting on the photo list under it
@@ -2685,6 +2687,29 @@ class MainWindow(QMainWindow):
             self._fill_thumbs(select_id=keep)
         if changed:                      # Simple · Multi on screen: this patient's photos, not the last one's
             self._refill_multis()
+
+    def input_patient(self) -> None:
+        """환자 → 환자 입력 (Ctrl+N): a patient typed in by hand is registered and on screen — with
+        photos as [사진 보기] shows them, without any yet ready for the photos to come (as a
+        patient of the worklist)."""
+        dlg = PatientInputDialog(self.db, self._dialog_parent())
+        if not dlg.exec():
+            return
+        ref = dlg.ref
+        patient = self.db.get_patient(ref)
+        if patient is None:
+            return
+        if dlg.created:
+            self.db.log("info", f"환자 입력 — {patient['patient_id']} {patient['name'] or ''}".rstrip())
+        self.refresh_patients()
+        self._select_patient_ref(ref)
+        if self._images():
+            self.open_patient(ref)
+            return
+        self.patient_list.hide()
+        self._raise_main()
+        self.lbl_status.setText(f"입력한 환자: {patient['patient_id']} {patient['name'] or ''} — 아직 사진이 "
+                                "없습니다. [사진 가져오기]로 넣는 사진은 이 환자로 지정할 수 있습니다")
 
     def _edit_patient(self) -> None:
         if self._patient_ref in (None, UNASSIGNED):
@@ -4398,6 +4423,8 @@ class MainWindow(QMainWindow):
         elif key == "timeline":
             self.open_glaucoma(start="timeline")
         # -- command toolbar ---------------------------------------------------------
+        elif key == "input":                        # 환자 입력 (VK-2 INPUT DATA): a patient typed in by hand
+            self.input_patient()
         elif key == "search":                       # 환자 검색: the patient list, the cursor in 환자 ID
             self.show_patient_list(search=True)
         elif key == "list":                         # 환자 목록 (VK-2 OPEN LIST): the window up / away

@@ -73,6 +73,26 @@ def edit_image(db, image_id: int, *, patient_id: str = "", name: str | None = No
     return ref
 
 
+def new_patient(db, *, patient_id: str, name: str | None = None, birth_date: str | None = None,
+                sex: str | None = None, note: str | None = None) -> tuple[int, bool]:
+    """환자 → 환자 입력: register the patient typed in by hand — returns ``(ref, created)``.
+
+    An ID that is registered already is that patient (``created`` False): what was typed fills only
+    the fields that patient has empty, as an import does — nothing of a registered patient is
+    overwritten here (환자 정보 수정 is where it is changed)."""
+    pid = (patient_id or "").strip()
+    if not pid:
+        raise EditError("환자 ID는 비울 수 없습니다.")
+    birth = _date(birth_date, "생년월일")
+    had = db.find_patient(pid)
+    ref = db.upsert_patient(ExtractedMeta(patient_id=pid, name=(name or "").strip() or None, birth_date=birth,
+                                          sex=sex if sex in SEXES else None))
+    note = (note or "").strip()
+    if note and not (had is not None and had["note"]):
+        db.update_patient(ref, note=note)
+    return ref, had is None
+
+
 def edit_patient(db, ref: int, *, patient_id: str, name: str | None = None, birth_date: str | None = None,
                  sex: str | None = None, note: str | None = None, merge: bool = False) -> int | None:
     """Write a patient's details. When another patient has the ID asked for: :class:`PatientConflict`,

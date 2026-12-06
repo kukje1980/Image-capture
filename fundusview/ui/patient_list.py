@@ -91,6 +91,7 @@ class PatientListWindow(QDialog):
     editRequested = Signal()                # 정보 수정
     deleteRequested = Signal()              # 환자 삭제
     importRequested = Signal()              # 사진 가져오기
+    inputRequested = Signal()               # 환자 입력 (a patient typed in by hand)
     worklistRequested = Signal()            # 워크리스트 (the day's orders of the worklist server)
     filesDropped = Signal(list)             # files / folders dropped on the window
     shown = Signal(bool)                    # the window came up / went away
@@ -131,6 +132,11 @@ class PatientListWindow(QDialog):
         self.lbl_count.setObjectName("caption")
         head.addWidget(self.lbl_count)
         head.addStretch(1)
+        self.btn_input = QPushButton("환자 입력")
+        self.btn_input.setObjectName("plain")
+        self.btn_input.setToolTip("환자 정보를 직접 입력 (Ctrl+N) — 환자 ID · 이름 · 생년월일 · 성별을 적어 새 환자를 등록하고 엽니다")
+        self.btn_input.clicked.connect(self.inputRequested.emit)
+        head.addWidget(self.btn_input)
         self.btn_worklist = QPushButton("워크리스트")
         self.btn_worklist.setObjectName("plain")
         self.btn_worklist.setToolTip("워크리스트 서버의 오늘 예약 환자 (Ctrl+L) — 두 번 누르면 그 환자를 엽니다\n"
