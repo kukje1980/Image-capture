@@ -44,7 +44,14 @@ def send_to_running(fields: dict | None, timeout_ms: int = 700) -> bool:
     if not sock.waitForConnected(timeout_ms):
         return False
     sock.write(json.dumps({"patient": fields}, ensure_ascii=False).encode("utf-8") + b"\n")
+    sock.flush()
     sock.waitForBytesWritten(timeout_ms)
+    # the viewer answers when it has the patient: only then is the pipe let go (on Windows what was
+    # written is lost when the pipe closes before it was read)
+    end = time.monotonic() + timeout_ms / 1000
+    while b"\n" not in bytes(sock.peek(16)) and time.monotonic() < end:
+        if not sock.waitForReadyRead(100) and sock.state() != QLocalSocket.LocalSocketState.ConnectedState:
+            break
     sock.disconnectFromServer()
     if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
         sock.waitForDisconnected(timeout_ms)
@@ -275,13 +282,16 @@ class EmrLink(QObject):
                 except (ValueError, AttributeError):
                     fields = None
                 buf.clear()
+                sock.write(b"ok\n")                      # (send_to_running waits for this)
+                sock.flush()
                 fields = emrlink.patient_fields(fields) if isinstance(fields, dict) else None
                 if fields:
-                    self.received.emit(fields, "args")
+                    QTimer.singleShot(0, lambda: self.received.emit(fields, "args"))
                 else:
                     self.raised.emit()
 
             sock.readyRead.connect(done)
+            sock.disconnected.connect(done)               # (what came with the closing of the pipe)
             sock.disconnected.connect(sock.deleteLater)
             done()
 

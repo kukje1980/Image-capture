@@ -83,40 +83,50 @@ def test_not_windows_answers_with_nothing(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
-def test_windows_reads_window_texts_and_ocr(tmp_path):
-    """On Windows: this test's own window is found by its title; a picture of digits is read by the
-    OCR where a language for it is installed (said in the skip when not)."""
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor, QFont, QImage, QPainter
-    from PySide6.QtWidgets import QApplication, QLabel
+def test_windows_reads_window_texts():
+    """On Windows: a window of another kind than Qt's (a plain Win32 one, as an EMR's) is found by its
+    title, with its place on the screen."""
+    import ctypes
+    from ctypes import wintypes
 
-    app = QApplication.instance() or QApplication([])
-    if app.platformName() == "windows":
-        w = QLabel("x")
-        w.setWindowTitle("EMRTEST 차트번호: 24680 환자명: 홍길동")
-        w.show()
-        for _ in range(20):
-            app.processEvents()
-            time.sleep(0.02)
+    user32 = ctypes.windll.user32
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
+                                       wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    WS_VISIBLE, WS_POPUP = 0x10000000, 0x80000000
+    hwnd = user32.CreateWindowExW(0, "STATIC", "EMRTEST 차트번호: 24680 환자명: 홍길동", WS_VISIBLE | WS_POPUP,
+                                  40, 50, 320, 60, None, None, None, None)
+    assert hwnd
+    try:
         found = E.window_texts("emrtest", controls=False)
-        w.close()
-        assert found and E.parse_screen(found[0][0]) == {"patient_id": "24680", "name": "홍길동"}
-    img = QImage(900, 160, QImage.Format.Format_RGB32)
-    img.fill(QColor("white"))
-    p = QPainter(img)
-    f = QFont("Arial")
-    f.setPixelSize(64)
-    p.setFont(f)
-    p.setPen(QColor("black"))
-    p.drawText(img.rect(), Qt.AlignmentFlag.AlignCenter, "Chart No 24680")
-    p.end()
+        assert found, [t for t, _r, _x in E.window_texts("", controls=False)]
+        title, rect, _texts = found[0]
+        assert E.parse_screen(title) == {"patient_id": "24680", "name": "홍길동"}
+        assert rect == (40, 50, 320, 60)
+        assert E.window_texts("no such window 987654") == []
+    finally:
+        user32.DestroyWindow(hwnd)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
+def test_windows_ocr_reads_a_picture(tmp_path):
+    """On Windows: a picture of a chart number is read by Windows' OCR where a language for it is
+    installed (said in the skip when not)."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (900, 160), "white")
+    ImageDraw.Draw(img).text((60, 40), "Chart No 24680", fill="black", font=ImageFont.truetype("arial.ttf", 64))
+    assert (np.asarray(img)[..., 0] < 100).sum() > 2000            # (the letters are in the picture)
     path = tmp_path / "ocr.png"
-    assert img.save(str(path))
+    img.save(path)
     try:
         text = E.ocr_image(path)
     except E.OcrError as exc:
         pytest.skip(f"OCR: {exc}")
-    assert E.parse_screen(text) == {"patient_id": "24680"}, text
+    assert E.parse_screen(text) == {"patient_id": "24680"}, repr(text)
 
 
 # -- the running viewer ------------------------------------------------------------------------------------
@@ -191,10 +201,19 @@ def test_second_start_hands_its_patient_to_the_running_viewer(tmp_path, monkeypa
     try:
         w.show()
         assert w.emr.listen_instance()
-        assert emr.send_to_running(HONG)
+
+        def start(fields):                    # (another start of the program: not this thread's event loop)
+            import threading
+            out = []
+            t = threading.Thread(target=lambda: out.append(emr.send_to_running(fields, timeout_ms=3000)))
+            t.start()
+            assert _wait(app, lambda: not t.is_alive(), 10)
+            return out[0]
+
+        assert start(HONG)
         assert _wait(app, lambda: db.find_patient("12345") is not None)
         assert w._patient_ref == db.find_patient("12345")["id"]
-        assert emr.send_to_running(None)                          # a start without a patient: to the front
+        assert start(None)                                        # a start without a patient: to the front
         _wait(app, lambda: False, 0.2)
         assert len(db.list_patients()) == 1
     finally:
