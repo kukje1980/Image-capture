@@ -228,6 +228,16 @@ class Settings:
     clinic_info: str = ""
     clinic_logo: str = ""
     check_updates: bool = True      # 새 버전 알림: look at the download page at start (updates.py)
+    # EMR 연동 (emrlink.py · ui/emr.py): the patient the hospital's EMR hands over. Start arguments and
+    # fundusviewer:// need no setting; these are the ways that listen
+    emr_http_port: int = 0          # http://127.0.0.1:<port>/open?id=… (0: off)
+    emr_folder: str = ""            # the folder the EMR writes a patient file to ("": off)
+    emr_screen: str = "off"         # 화면 읽기: "off" | "text" (the EMR window's texts) | "ocr" (a part of the screen)
+    emr_window: str = ""            # a part of the EMR window's title
+    emr_pattern: str = ""           # a regular expression with (?P<id>…) [name · birth · sex]; "": the usual labels
+    emr_rect: str = ""              # OCR: "x,y,w,h" — from the EMR window's corner
+    emr_auto: bool = False          # watch the EMR's screen (every 2 s) and follow its patient
+    emr_confirm: bool = True        # a patient read off the screen that is not registered yet: ask first
 
     @property
     def library(self) -> Path:

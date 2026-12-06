@@ -213,11 +213,12 @@ class PatientInputDialog(QDialog):
     to open, ``created`` whether it is new. An ID that is registered already shows that patient (its
     fields are not changed here) and opens it."""
 
-    def __init__(self, db: Database, parent=None):
+    def __init__(self, db: Database, parent=None, preset: dict | None = None, title: str = "환자 입력",
+                 lead: str = ""):
         super().__init__(parent)
         self.db, self.ref, self.created = db, None, False
         self._typed = None                 # what was typed, kept while a registered patient is shown
-        self.setWindowTitle("환자 입력")
+        self.setWindowTitle(title)
         self.setMinimumWidth(380)
         form = QFormLayout()
         self.pid, self.name, self.birth, self.note = QLineEdit(), QLineEdit(), QLineEdit(), QLineEdit()
@@ -231,6 +232,10 @@ class PatientInputDialog(QDialog):
         self.lbl_hint.setObjectName("caption")
         self.lbl_hint.setWordWrap(True)
         lay = QVBoxLayout(self)
+        if lead:                           # (EMR 화면에서 읽은 환자 — 맞는지 확인하세요)
+            head = QLabel(lead)
+            head.setWordWrap(True)
+            lay.addWidget(head)
         lay.addLayout(form)
         lay.addWidget(self.lbl_hint)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -241,7 +246,10 @@ class PatientInputDialog(QDialog):
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
         self.pid.textChanged.connect(self._on_id)
-        self._on_id("")
+        preset = preset or {}
+        self._show(preset.get("name"), preset.get("birth_date"), preset.get("sex"), "")
+        self.pid.setText(preset.get("patient_id") or "")
+        self._on_id(self.pid.text())
 
     def _fields(self) -> tuple:
         return self.name.text(), self.birth.text(), self.sex.currentData() or "", self.note.text()
@@ -538,6 +546,97 @@ class SettingsDialog(QDialog):
         f6.addRow("", self.dicom_info)
         tabs.addTab(w6, "DICOM")
 
+        # -- EMR 연동 (emrlink.py · ui/emr.py): the patient the hospital's EMR hands over -----------------
+        from .. import emrlink
+        from .emr import SCREEN_MODES
+        w8 = QWidget()
+        f8 = QFormLayout(w8)
+        cmd = " ".join(f'"{c}"' if " " in c else c for c in emrlink.launch_command())
+        how = QLabel(
+            "병원 EMR이 보고 있는 환자를 이 프로그램으로 넘기는 방법입니다. EMR 업체에 아래 중 되는 것을 알려 주세요 — "
+            "넘어온 환자는 등록되고 바로 열립니다 (이미 켜져 있으면 그 창에서).<br>"
+            f"<b>① 실행 인자</b> (설정 필요 없음): <code>{cmd} 12345 홍길동 19800101 M</code><br>"
+            "&nbsp;&nbsp;&nbsp;&nbsp;또는 <code>--patient-id 12345 --name 홍길동 --birth 19800101 --sex M</code> · "
+            "환자 ID만 넘겨도 됩니다<br>"
+            "<b>② URL</b>: <code>fundusviewer://open?id=12345&amp;name=홍길동&amp;birth=19800101&amp;sex=M</code> "
+            "— 아래 [주소 등록]을 한 번 누른 뒤")
+        how.setWordWrap(True)
+        how.setTextFormat(Qt.TextFormat.RichText)
+        how.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        f8.addRow(how)
+        url_row = QHBoxLayout()
+        self.emr_url_btn = QPushButton("fundusviewer:// 주소 등록")
+        self.emr_url_btn.setToolTip("이 Windows 사용자에게 fundusviewer:// 주소를 이 프로그램으로 연결합니다 (관리자 권한 필요 없음)")
+        self.emr_url_btn.clicked.connect(lambda: self._emr_register(False))
+        self.emr_url_off = QPushButton("등록 지우기")
+        self.emr_url_off.clicked.connect(lambda: self._emr_register(True))
+        self.emr_url_state = QLabel("")
+        url_row.addWidget(self.emr_url_btn)
+        url_row.addWidget(self.emr_url_off)
+        url_row.addWidget(self.emr_url_state, 1)
+        f8.addRow("② URL 주소", url_row)
+        self.emr_http_port = QSpinBox()
+        self.emr_http_port.setRange(0, 65535)
+        self.emr_http_port.setSpecialValueText("쓰지 않음")
+        self.emr_http_port.setValue(int(settings.emr_http_port or 0))
+        self.emr_http_port.setToolTip("웹 EMR용: http://127.0.0.1:<포트>/open?id=12345&name=홍길동 을 호출하면 그 환자를 엽니다\n"
+                                      "이 컴퓨터 안에서만 받습니다 (다른 컴퓨터에서는 접속되지 않음) · 예: 17800")
+        f8.addRow("③ 로컬 주소 포트 (웹 EMR)", self.emr_http_port)
+        folder_row = QHBoxLayout()
+        self.emr_folder = QLineEdit(settings.emr_folder)
+        self.emr_folder.setPlaceholderText("EMR이 환자 파일(txt · ini · json · csv · xml)을 쓰는 폴더 — 비우면 쓰지 않음")
+        self.emr_folder.setToolTip("파일이 새로 생기거나 다시 쓰이면 그 환자를 엽니다. 내용 예:\n"
+                                   "  12345,홍길동,19800101,M\n  또는  차트번호=12345 / 환자명=홍길동 (한 줄에 하나씩)\n"
+                                   "  또는  {\"id\": \"12345\", \"name\": \"홍길동\"}")
+        b = QPushButton("찾기…")
+        b.clicked.connect(self._emr_pick_folder)
+        folder_row.addWidget(self.emr_folder, 1)
+        folder_row.addWidget(b)
+        f8.addRow("④ 환자 파일 폴더", folder_row)
+        self.emr_screen = _combo(SCREEN_MODES, settings.emr_screen)
+        self.emr_screen.setToolTip("EMR 업체의 도움 없이: EMR 화면에 떠 있는 환자를 읽습니다 — 환자 → EMR 화면에서 환자 읽기 (F9)")
+        f8.addRow("⑤ 화면 읽기", self.emr_screen)
+        self.emr_window = QLineEdit(settings.emr_window)
+        self.emr_window.setPlaceholderText("EMR 창 제목의 일부 (예: 의사랑 · 차트)")
+        win_row = QHBoxLayout()
+        b = QPushButton("열린 창에서 고르기…")
+        b.clicked.connect(self._emr_pick_window)
+        win_row.addWidget(self.emr_window, 1)
+        win_row.addWidget(b)
+        f8.addRow("EMR 창 제목", win_row)
+        self.emr_pattern = QLineEdit(settings.emr_pattern)
+        self.emr_pattern.setPlaceholderText(r"비우면 자동 (차트번호 · 환자명 · 생년월일 · 성별) — 예: (?P<id>\d+)\s+(?P<name>[가-힣]+)")
+        self.emr_pattern.setToolTip("읽은 글자에서 환자를 찾는 정규식 — 묶음 이름: id (필수) · name · birth · sex\n"
+                                    "비우면 「차트번호 12345 … 환자명 홍길동」 같은 표기를, 없으면 4 ~ 12자리 숫자와 그 뒤의 한글 이름을 찾습니다")
+        f8.addRow("찾는 규칙 (정규식)", self.emr_pattern)
+        from .emr import rect_of
+        self._emr_rect = rect_of(settings.emr_rect)
+        rect_row = QHBoxLayout()
+        self.emr_rect_btn = QPushButton("영역 지정…")
+        self.emr_rect_btn.setToolTip("글자 인식(OCR)이 읽을 화면 영역 — EMR 화면에서 환자 번호 · 이름이 나오는 곳을 마우스로 끕니다\n"
+                                     "EMR 창 제목을 적어 두면 창을 옮겨도 따라갑니다")
+        self.emr_rect_btn.clicked.connect(self._emr_pick_rect)
+        self.emr_rect_lbl = QLabel("")
+        self.emr_test = QPushButton("지금 읽어 보기")
+        self.emr_test.clicked.connect(self._emr_test)
+        rect_row.addWidget(self.emr_rect_btn)
+        rect_row.addWidget(self.emr_rect_lbl, 1)
+        rect_row.addWidget(self.emr_test)
+        f8.addRow("읽을 영역 (OCR)", rect_row)
+        self.emr_auto = QCheckBox("EMR 화면을 계속 지켜보다가 환자가 바뀌면 따라 열기 (2초마다)")
+        self.emr_auto.setChecked(bool(settings.emr_auto))
+        f8.addRow("", self.emr_auto)
+        self.emr_confirm = QCheckBox("화면에서 읽은 환자가 등록되지 않은 환자면 먼저 확인 창을 띄우기 (권장 — 잘못 읽은 번호로 환자가 만들어지지 않게)")
+        self.emr_confirm.setChecked(bool(settings.emr_confirm))
+        f8.addRow("", self.emr_confirm)
+        self.emr_out = QLabel("")
+        self.emr_out.setWordWrap(True)
+        self.emr_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        f8.addRow("", self.emr_out)
+        self.emr_screen.currentIndexChanged.connect(self._emr_changed)
+        self._emr_changed()
+        tabs.addTab(w8, "EMR 연동")
+
         # -- filename rules -------------------------------------------------------
         w3 = QWidget()
         l3 = QVBoxLayout(w3)
@@ -701,6 +800,99 @@ class SettingsDialog(QDialog):
         finally:
             remote.close()
 
+    # -- EMR 연동 --------------------------------------------------------------------------------------
+    def emr_settings(self) -> Settings:
+        """The EMR 연동 tab as settings of its own ([지금 읽어 보기] tries what is typed, before 확인)."""
+        s = Settings()
+        self._apply_emr(s)
+        return s
+
+    def _apply_emr(self, s: Settings) -> None:
+        s.emr_http_port = self.emr_http_port.value()
+        s.emr_folder = self.emr_folder.text().strip()
+        s.emr_screen = self.emr_screen.currentData()
+        s.emr_window = self.emr_window.text().strip()
+        s.emr_pattern = self.emr_pattern.text().strip()
+        s.emr_rect = ",".join(str(v) for v in self._emr_rect)
+        s.emr_auto = self.emr_auto.isChecked()
+        s.emr_confirm = self.emr_confirm.isChecked()
+
+    def _emr_changed(self) -> None:
+        from .. import emrlink
+        mode = self.emr_screen.currentData()
+        for w in (self.emr_window, self.emr_pattern, self.emr_auto, self.emr_confirm, self.emr_test):
+            w.setEnabled(mode != "off")
+        self.emr_rect_btn.setEnabled(mode == "ocr")
+        r = self._emr_rect
+        self.emr_rect_lbl.setText(f"{r[2]} × {r[3]} (위치 {r[0]}, {r[1]})" if len(r) == 4 else
+                                  ("아직 정하지 않음" if mode == "ocr" else ""))
+        on = emrlink.url_scheme_registered()
+        self.emr_url_state.setText("<span style='color:#34d399'>등록됨</span>" if on else "등록되지 않음")
+        self.emr_url_off.setEnabled(on)
+
+    def _emr_register(self, remove: bool) -> None:
+        from .. import emrlink
+        try:
+            emrlink.register_url_scheme(remove=remove)
+        except OSError as exc:
+            QMessageBox.warning(self, "URL 주소", f"주소를 {'지우지' if remove else '등록하지'} 못했습니다.\n{exc}")
+        self._emr_changed()
+
+    def _emr_pick_folder(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "EMR이 환자 파일을 쓰는 폴더", self.emr_folder.text())
+        if d:
+            self.emr_folder.setText(d)
+
+    def _emr_pick_window(self) -> None:
+        from PySide6.QtWidgets import QInputDialog
+
+        from .. import APP_TITLE, emrlink
+        titles = [t for t, _r, _x in emrlink.window_texts("", controls=False) if APP_TITLE not in t]
+        if not titles:
+            QMessageBox.information(self, "EMR 창", "열려 있는 창을 찾지 못했습니다 (Windows에서만 됩니다). "
+                                                 "EMR 창 제목의 일부를 직접 적으세요.")
+            return
+        title, ok = QInputDialog.getItem(self, "EMR 창", "EMR 프로그램의 창을 고르세요 — 제목에서 환자마다 바뀌는 부분은 "
+                                                       "지우고, 늘 같은 부분만 남기세요", titles, 0, False)
+        if ok and title:
+            self.emr_window.setText(title)
+
+    def _emr_pick_rect(self) -> None:
+        from .emr import pick_region
+        hide = [w for w in (self, self.parentWidget() and self.parentWidget().window()) if w]
+        rect = pick_region(self.emr_settings(), hide)
+        if rect:
+            self._emr_rect = rect
+            self._emr_changed()
+            self._emr_test()
+
+    def _emr_test(self) -> None:
+        """[지금 읽어 보기]: what is read off the EMR's screen now, and the patient found in it."""
+        from html import escape
+
+        from PySide6.QtGui import QGuiApplication
+
+        from .. import emrlink
+        from .emr import read_screen
+        s = self.emr_settings()
+        bad = emrlink.pattern_error(s.emr_pattern)
+        if bad:
+            self.emr_out.setText(f"<span style='color:#ff6961'>{escape(bad)}</span>")
+            return
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            fields, text = read_screen(s)
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        if fields:
+            labels = {"patient_id": "환자 ID", "name": "이름", "birth_date": "생년월일", "sex": "성별"}
+            found = " · ".join(f"{labels[k]}: <b>{escape(str(v))}</b>" for k, v in fields.items())
+            head = f"<span style='color:#34d399'>찾았습니다</span> — {found}"
+        else:
+            head = "<span style='color:#ff6961'>환자를 찾지 못했습니다</span>"
+        shown = escape(" ⏎ ".join(ln for ln in text.splitlines() if ln.strip())[:400])
+        self.emr_out.setText(f"{head}<br><span style='color:#8e8e93'>읽은 글자: {shown}</span>")
+
     def dicom_settings(self) -> Settings:
         """The DICOM tab as settings of its own (연결 시험 tries what is typed, before 확인)."""
         s = Settings()
@@ -818,6 +1010,7 @@ class SettingsDialog(QDialog):
         s.custom_sidecar_keys = [p.strip() for p in self.sidecar_keys.toPlainText().splitlines() if p.strip()]
         s.date_order = self.date_order.currentData()
         self._apply_dicom(s)
+        self._apply_emr(s)
         from .. import share
         s.share_mode = self.share_mode.currentData()
         s.share_port = self.share_port.value()

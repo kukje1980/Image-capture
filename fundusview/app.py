@@ -131,7 +131,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--demo", action="store_true", help="add synthetic demo photos to an empty library")
     ap.add_argument("--serve", action="store_true",
                     help="share the library with other computers without opening a window (share.py)")
+    # EMR 연동 (emrlink.py): the patient the hospital's EMR starts the program with — an ID alone or with
+    # the name · birth date · sex, named or in a row, or a fundusviewer:// address
+    ap.add_argument("--patient-id", "--id", "--pid", dest="patient_id", help="open (register when new) this patient")
+    ap.add_argument("--name", dest="patient_name", help="the patient's name")
+    ap.add_argument("--birth", "--dob", dest="patient_birth", help="the patient's birth date (YYYYMMDD)")
+    ap.add_argument("--sex", "--gender", dest="patient_sex", help="M / F (남 / 여)")
+    ap.add_argument("patient", nargs="*", help="12345 [name] [birth date] [sex], or fundusviewer://open?id=12345&name=…")
     args = ap.parse_args(argv)
+    from . import emrlink
+    handed = emrlink.patient_fields({"patient_id": args.patient_id, "name": args.patient_name,
+                                     "birth_date": args.patient_birth, "sex": args.patient_sex})
+    handed = handed or emrlink.parse_words(args.patient)
     if args.home:
         os.environ["FUNDUSVIEW_HOME"] = str(Path(args.home).resolve())
 
@@ -156,6 +167,9 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)
+    from .ui import emr
+    if (handed or args.patient or args.patient_id) and emr.send_to_running(handed):
+        return 0                      # the viewer that is open already shows this patient
     from .ui import gui_gc
     gui_gc.install(app)               # reference cycles (closed windows among them) freed on this thread only
     from .ui import theme
@@ -183,6 +197,11 @@ def main(argv: list[str] | None = None) -> int:
         win.hold_follow()             # the patient list stays in front while the demo comes in
         win.service.import_paths([str(demo_dir)])
     win.show()
+    win.emr.listen_instance()         # later starts with a patient hand it to this window
+    win.emr.apply()                   # 로컬 주소 · 환자 파일 폴더 · 화면 읽기, as 설정 → EMR 연동 says
+    if handed:
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, lambda: win.receive_patient(handed, "args"))
     code = app.exec()
     db.close()
     return code
