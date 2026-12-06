@@ -139,12 +139,34 @@ def test_a_patient_opens_on_simple_with_its_newest_od_and_os(win):
     app.processEvents()
     assert w._tab() == "3d" and w.current["id"] == ids["od3"] and w.picks() == [ids["od3"], ids["os3"]]
     assert _lit(w) == ["view3d"]
-    # … a click on the list shows that photo in 3D (the two of Simple stay) and [3D] again goes back
+    # … a click on the list puts that photo in 3D too (0.13.39: each on its own eye), a click again takes
+    # it out; a double click leaves 3D for Simple with the photos that were in 3D
     _click(app, w, ids["rf3"])
-    assert w._tab() == "3d" and w.current["id"] == ids["rf3"] and w.picks() == [ids["od3"], ids["os3"]]
-    _press(w, "view3d")
+    assert w._tab() == "3d2" and w.current["id"] == ids["rf3"] and w.picks() == [ids["od3"], ids["rf3"]]
+    assert w.pair3d.image_ids == [ids["od3"], ids["rf3"]] and _lit(w) == ["view3d"]
+    _click(app, w, ids["os3"])
+    assert w._tab() == "3d2" and w.pair3d.image_ids == w.picks() == [ids["od3"], ids["rf3"], ids["os3"]]
+    _click(app, w, ids["rf3"])
+    assert w._tab() == "3d2" and w.pair3d.image_ids == w.picks() == [ids["od3"], ids["os3"]]
+    w._press_photo(ids["rf3"])                # a double click on the list: its first click is taken back
+    assert w.pair3d.image_ids == [ids["od3"], ids["os3"], ids["rf3"]]
+    w._open_photo(ids["rf3"])
+    app.processEvents()
+    assert w._tab() == "multi" and _lit(w) == ["view:simple"] and not w.pair3d.image_ids
+    assert _cells(w)[0] == [ids["od3"], ids["os3"]]
+    _press(w, "view3d")                       # Simple's two in 3D; one clicked away: the 3D view of the other
+    assert w._tab() == "3d2"
+    _click(app, w, ids["os3"])
+    assert w._tab() == "3d" and w.current["id"] == ids["od3"] and w.picks() == [ids["od3"]]
+    _click(app, w, ids["od3"])                # (the one photo in 3D stays)
+    assert w._tab() == "3d" and w.picks() == [ids["od3"]]
+    _click(app, w, ids["os3"])
+    assert w._tab() == "3d2" and w.picks() == [ids["od3"], ids["os3"]]
+    w.pair3d.activated.emit()                 # a double click on one of the eyes: Simple with both
+    app.processEvents()
     assert w._tab() == "multi" and _lit(w) == ["view:simple"]
-    assert _cells(w) == ([ids["od3"], ids["os3"]], ids["od3"])
+    assert _cells(w)[0] == [ids["od3"], ids["os3"]]
+    w._select_from_multi(ids["od3"])
     # from Simple [3D] puts both photos in 3D, side by side (두 장 3D — test_pair3d.py), and back again
     left, right = (c for c in w.multi.cells if c.isVisible())
     QTest_click(right.view.viewport())
