@@ -79,7 +79,7 @@ export const OP_LABELS = {sharpen_light: "선명하게(약)", sharpen: "선명�
   equalize: "히스토그램 평활화", denoise: "노이즈 감소(중간값)", denoise_avg: "노이즈 감소(평균)"};
 
 // mono line icons with a point colour where it means something (보기 → 아이콘 모양: 모노 라인 + 포인트 색)
-const P = {blue: "#0a84ff", yellow: "#ffd60a", green: "#30d158", red: "#ff453a", retina: "#e8774a"};
+const P = {blue: "#0a84ff", yellow: "#ffd60a", green: "#30d158", red: "#ff453a", retina: "#e8774a", pin: "#ff5c8a"};
 const I = {
   list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
   prev: '<path d="M15 5l-7 7 7 7"/>', next: '<path d="M9 5l7 7-7 7"/>',
@@ -105,7 +105,14 @@ const I = {
   rot_cw: '<path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M19 4v4h-4"/>',
   length: `<path d="M4 20L20 4" stroke="${P.yellow}"/><path d="M4 16v4h4M20 8V4h-4"/>`,
   angle: `<path d="M4 20h16M4 20L16 6" /><path d="M10 20a6 6 0 0 0-2-4.5" stroke="${P.yellow}"/>`,
-  pin: `<path d="M12 21s-6-6.2-6-11a6 6 0 0 1 12 0c0 4.8-6 11-6 11z" stroke="${P.red}"/><circle cx="12" cy="10" r="2"/>`,
+  pin: `<circle cx="5.6" cy="18.4" r="2.3" fill="${P.pin}" stroke="none"/><path d="M20 4L8.6 15.4"/><path d="M8.6 9.6v5.8h5.8"/>`,
+  spin: `<circle cx="12" cy="12" r="3.6"/><path d="M18.6 17.4A8.5 8.5 0 1 1 17.8 5.6" stroke="${P.blue}"/><path d="M15.2 17.9l3.4-.5.6 3.3" stroke="${P.blue}"/>`,
+  slit_scan: `<circle cx="10" cy="12" r="7.5" stroke="${P.retina}"/><rect x="9.6" y="3" width="2.8" height="18" rx="1.2" fill="${P.yellow}" stroke="none"/><path d="M15.5 12h6M19.3 9.8l2.2 2.2-2.2 2.2" stroke="${P.blue}"/>`,
+  scan_stop: `<rect x="6" y="6" width="12" height="12" rx="2.5" fill="${P.red}" stroke="none"/>`,
+  expand: `<path d="M9 9L4 4M4 8.5V4h4.5M15 9l5-5M15.5 4H20v4.5M9 15l-5 5M4 15.5V20h4.5M15 15l5 5M20 15.5V20h-4.5" stroke="${P.blue}"/>`,
+  shrink: '<path d="M4 4l5 5M9 4.5V9H4.5M20 4l-5 5M15 4.5V9h4.5M4 20l5-5M4.5 15H9v4.5M20 20l-5-5M19.5 15H15v4.5"/>',
+  eye_out: `<circle cx="12.4" cy="12" r="8.5"/><circle cx="9.4" cy="11.2" r="4" fill="${P.blue}" fill-opacity=".85" stroke="none"/><circle cx="8.6" cy="11.2" r="1.6" fill="#1c1c1e" stroke="none"/>`,
+  eye_in: `<path d="M5.6 7.4A8.6 8.6 0 0 0 5.6 16.6" stroke-opacity=".55"/><path d="M13.6 3.6A8.6 8.6 0 0 1 13.6 20.4" stroke="${P.retina}" stroke-width="2.4"/><path d="M6 12l12.4-5.6M6 12l12.4 5.6" stroke="${P.blue}"/><circle cx="6" cy="12" r="2" fill="${P.blue}" stroke="none"/>`,
   undo: '<path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12" transform="translate(0 -6)"/>',
   original: `<circle cx="12" cy="12" r="8" stroke="${P.retina}"/><path d="M12 8v4l3 2"/>`,
   auto: '<path d="M4 18L9 6l5 12M6 14h6"/><path d="M15 9h5M17.5 6.5v5"/>',
@@ -125,4 +132,26 @@ const I = {
   profile: '<path d="M3 20h18"/><path d="M3 16l4-6 3 3 4-8 3 6 4-3"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
 };
+// 병변 핀 (0.13.37, as widgets.pin_arrow): an arrow with its tip at (x, y) coming from the upper right,
+// PIN_LENGTH × size long, its head about two size long — filled, edged dark (or white: the one under the mouse)
+export const PIN_LENGTH = 5;
+export const pinTail = (x, y, size) => { const k = size * PIN_LENGTH * Math.SQRT1_2; return [x + k, y - k]; };
+export function pinArrow(ctx, x, y, size, {fill = "rgb(255,92,138)", edge = "rgba(0,0,0,0.78)", edgeWidth = 1.3} = {}) {
+  const L = size * PIN_LENGTH, h = size * 2.1, hw = size * 0.95, sw = size * 0.34, c = Math.SQRT1_2;
+  ctx.beginPath();
+  [[0, 0], [h, -hw], [h, -sw], [L, -sw], [L, sw], [h, sw], [h, hw]].forEach(([px, py], i) => {
+    const X = x + c * (px + py), Y = y + c * (py - px);   // (turned 45° up: the tail to the upper right)
+    if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+  });
+  ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill();
+  ctx.lineJoin = "round"; ctx.lineWidth = edgeWidth; ctx.strokeStyle = edge; ctx.stroke();
+  return pinTail(x, y, size);
+}
+// how far (px, py) is from the segment a – b
+export function toSegment(px, py, [ax, ay], [bx, by]) {
+  const dx = bx - ax, dy = by - ay, n = dx * dx + dy * dy;
+  const t = n ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / n)) : 0;
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
 export const icon = name => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ""}</svg>`;

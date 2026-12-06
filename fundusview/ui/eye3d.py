@@ -80,6 +80,7 @@ from .. import relief as rl
 from ..config import config_dir
 from . import eye_model as em
 from . import motion
+from .widgets import pin_arrow, pin_tail, to_segment
 
 # kept for callers of the former module-level names
 LIMBUS_Z, IRIS_Z = em.LIMBUS_Z, em.IRIS_Z
@@ -292,7 +293,13 @@ vec4 photo(vec3 d) {
     float r = gfun(theta) / u_gmax;
     float ph = atan(q.y, q.x) + u_roll;
     vec2 uv = u_center + vec2(cos(ph) * u_radius.x, -sin(ph) * u_radius.y) * r;
+    // The image circle of a wide-field camera is cut off by the frame (RetiCam: above and below): past the
+    // picture's own edge there is no photo — not its last row drawn out into streaks (clamped texture),
+    // but 사진 밖 (UNSEEN), the photo fading out over a couple of its texels (0.13.37)
+    vec2 inb = smoothstep(vec2(0.0), 2.0 * u_texel, uv) * smoothstep(vec2(0.0), 2.0 * u_texel, 1.0 - uv);
+    if (inb.x * inb.y <= 0.0) return vec4(0.0);
     vec4 t = texture2D(u_tex, uv);
+    t.a *= inb.x * inb.y;
     if (u_relief > 0.0 && t.a > 0.0) {
         // The photo's brightness read as height (dark vessels stand up, the pale cup sinks): its
         // slope along the retina, lit from u_rlight — the highlights move as the eye is turned.
@@ -1331,7 +1338,8 @@ class EyeView(QOpenGLWidget):
     # -- 병변 핀 (pins.py): the photo's pins on the retina, and a click there for a new one ---------------
     PIN_COLOR = QColor(255, 92, 138)
 
-    PIN_HIT = 11.0                     # widget pixels round a pin's dot that are "on" the pin
+    PIN_HIT = 11.0                     # widget pixels round a pin's arrow that are "on" the pin
+    PIN_SIZE = 6.8                     # an arrow's size (widgets.pin_arrow): 34 px long
 
     @property
     def pin_mode(self) -> bool:
@@ -1356,14 +1364,15 @@ class EyeView(QOpenGLWidget):
         self.update()
 
     def pin_at(self, pos: QPointF) -> int | None:
-        """The pin whose dot is seen under the widget position ``pos`` (the nearest within ``PIN_HIT``
+        """The pin whose arrow is seen under the widget position ``pos`` (the nearest within ``PIN_HIT``
         pixels) — its index in the photo's pins — or None."""
         if not self._pin_px:
             return None
         mvp, _ = self._camera(max(self.width(), 1) / max(self.height(), 1))
         best, at = None, self.PIN_HIT
+        tail = pin_tail(self.PIN_SIZE)
         for i, pt, _text in self.pins_on_screen(mvp):
-            d = math.hypot(pt.x() - pos.x(), pt.y() - pos.y())
+            d = to_segment(pos, pt, pt + tail)
             if d <= at:
                 best, at = i, d
         return best
@@ -3153,7 +3162,8 @@ class EyeView(QOpenGLWidget):
         return out
 
     def _paint_pins(self, painter: QPainter, mvp: np.ndarray) -> None:
-        """병변 핀: a numbered dot on the retina for each pin of the photo, its text beside it."""
+        """병변 핀: for each pin of the photo an arrow pointing at its place on the retina, its number (and
+        memo) at the tail (0.13.37: no dot and no words of where it is — those when the mouse is on it)."""
         shown = self.pins_on_screen(mvp)
         if not shown:
             return
@@ -3163,15 +3173,16 @@ class EyeView(QOpenGLWidget):
         f.setBold(True)
         painter.setFont(f)
         for i, pt, text in shown:
-            r = 9.0 if i == self._pin_hover else 6.5      # (the one a click takes away: larger, ringed)
-            painter.setPen(QPen(QColor(0, 0, 0, 170), 3.0))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(pt, r + 1.5, r + 1.5)
-            painter.setPen(QPen(QColor(255, 255, 255), 2.4 if i == self._pin_hover else 1.6))
+            on = i == self._pin_hover                      # (the one a click takes away: larger, edged white)
+            size = self.PIN_SIZE * (1.25 if on else 1.0)
+            pen = QPen(QColor(255, 255, 255) if on else QColor(0, 0, 0, 200), 1.6 if on else 1.3)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
             painter.setBrush(self.PIN_COLOR)
-            painter.drawEllipse(pt, r, r)
+            painter.drawPath(pin_arrow(size).translated(pt))
             if text:
-                at = QPointF(pt.x() + r + 5, pt.y() + 4.5)
+                tail = pt + pin_tail(size)
+                at = QPointF(tail.x() + 3, tail.y() - 2)
                 painter.setPen(QColor(0, 0, 0, 200))
                 for dx, dy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
                     painter.drawText(QPointF(at.x() + dx, at.y() + dy), text)

@@ -14,7 +14,7 @@
 // Events on window: "fv-screen" (detail {ref, current, mode, shown}: the main screen changed what it shows),
 // "fv-changed" (the library changed — another computer, or a tool — and the screen was reloaded). The server answers /api/tool/<area>/<action> with the
 // viewer's own code (fundusview/webtools/<area>.py), so pictures and numbers read as in the viewer.
-import { $, el, esc } from "./util.js";
+import { $, el, esc, icon } from "./util.js";
 
 // =====================================================================================================
 // the server
@@ -395,11 +395,14 @@ export function photoPicker(ctx, {chosen = [], max = 16, filter = null, eye = nu
 // small controls
 // =====================================================================================================
 // segmented([[value, label, title?]…], value, onChange) — one of a few, as the viewer's 나란한 단추
-export function segmented(options, value, onChange) {
+export function segmented(options, value, onChange) {   // options [[value, label, title?, icon?]…]: an icon shows instead of the label
   const box = el("div", {class: "seg"});
   const draw = v => { for (const b of box.children) b.classList.toggle("on", b.dataset.value === String(v)); };
-  for (const [v, label, title] of options) {
-    box.append(el("button", {text: label, title: title || "", "data-value": String(v), onclick: () => { draw(v); onChange(v); }}));
+  for (const [v, label, title, ic] of options) {
+    const b = el("button", {text: ic ? null : label, title: ic && title ? `${label}\n${title}` : (title || ""), "aria-label": ic ? label : null,
+      "data-value": String(v), onclick: () => { draw(v); onChange(v); }});
+    if (ic) { b.innerHTML = icon(ic); b.classList.add("seg-ic"); }
+    box.append(b);
   }
   draw(value);
   box.set = draw;

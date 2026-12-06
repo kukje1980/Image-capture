@@ -1,5 +1,6 @@
 """Main window: photos are read ahead while browsing, and the 3D effects (망막 입체 · 단순하게 보기 ·
-입체 조명 · 자동 회전 · 들어가며 보기 · 슬릿 방향) and 보기 → 부드러운 움직임 do what their controls say."""
+입체 조명 · 자동 회전 · 들어가며 보기 · 슬릿 방향) and 보기 → 부드러운 움직임 do what their controls say;
+the 3D bar is pictures and 설정 fits beside the eye."""
 import os
 import time
 
@@ -104,6 +105,22 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         assert not w.inspector.isVisible() and s.panel3d is False
         w._open_3d_settings()
         assert w.inspector.isVisible() and w.b_inspector.isChecked()
+        # (0.13.37) the bar is pictures, each named first in its tip (자동 회전 on it, out of 설정 → 효과);
+        # 간단히 | 자세히 in 설정 → 안구 모형; nothing in 설정 cut off on the right
+        from PySide6.QtWidgets import QAbstractButton, QWidget
+        bar, body = w.findChild(QWidget, "bar3d"), w.inspector.widget()
+        shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
+        assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "병변 핀", "슬릿 스캔", "크게 보기", "설정"}
+        for b in shown:
+            assert not b.text() and not b.icon().isNull() and b.toolTip().startswith(f"<b>{b.accessibleName()}</b>")
+        assert bar.isAncestorOf(w.c_spin3d) and not body.isAncestorOf(w.c_spin3d)
+        assert body.isAncestorOf(w.seg_detail) and not bar.isAncestorOf(w.seg_detail)
+        app.processEvents()
+        assert w.inspector.viewport().width() >= body.minimumSizeHint().width()
+        w._scan_buttons("■ 멈춤")                       # 슬릿 스캔 running: the bar's picture is 멈춤
+        assert w.b_scan.accessibleName() == "멈춤" and w.b_scan2.text() == "■ 멈춤"
+        w._scan_buttons("▶ 슬릿 스캔")
+        assert w.b_scan.accessibleName() == "슬릿 스캔" and w.b_scan2.text() == "▶ 슬릿 스캔"
         # the wheel over the eye zooms from the start and leaves the depth alone (that is the 깊이 막대's)
         from PySide6.QtCore import QPoint, QPointF, Qt
         from PySide6.QtGui import QWheelEvent

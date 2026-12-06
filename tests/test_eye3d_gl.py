@@ -8,6 +8,7 @@ import math
 import os
 import time
 
+import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
@@ -699,3 +700,42 @@ def test_the_pin_labels_text_is_not_sheared_by_the_photos_texture_upload(eye):
             v.doneCurrent()
     finally:
         v.set_pins([])
+
+
+def test_past_the_frame_of_a_cut_off_image_circle_is_no_photo(eye):
+    """A wide-field photo whose image circle the frame cuts off (RetiCam: above and below): past the
+    picture's edge the retina shows 사진 밖 — not the photo's last row drawn out into streaks (0.13.37)."""
+    v, app, errors = eye
+    saved = (v._rgba[..., :3].copy(), v._rgba[..., 3].copy(), v._marks[2])
+    w, h = 400, 200
+    rgb = np.zeros((h, w, 3), np.uint8)
+    rgb[:] = (30, 200, 60)                                   # a green photo …
+    circle = (w / 2, 0.0, 0.45 * w)                          # … whose circle's upper half is off the frame
+    try:
+        v.set_image(rgb, np.full((h, w), 255, np.uint8), circle)
+        v.set_disc("OD", None, circle)
+        v.set_detail("detailed")
+        v.set_mode("inside")                                 # looking at the middle of the circle: the edge
+        v.reset_view()
+        v.update()
+        _settle(app, 0.3)
+        assert not errors, errors
+        img = v.grabFramebuffer()
+
+        def green(y0, y1):
+            n = g = 0
+            for x in range(img.width() // 2 - 60, img.width() // 2 + 60, 3):
+                for y in range(y0, y1, 3):
+                    r_, g_, b_ = img.pixelColor(x, y).getRgb()[:3]
+                    n += 1
+                    g += g_ > r_ + 40 and g_ > b_ + 40
+            return g / n
+
+        c = img.height() // 2
+        up, down = green(c - 60, c - 12), green(c + 12, c + 60)
+        # one side of the edge is the photo, the other no photo (it was the edge's green drawn on)
+        assert max(up, down) > 0.6 and min(up, down) < 0.05, (up, down)
+    finally:
+        v.set_image(saved[0], saved[1], saved[2])
+        v.set_disc("OD", None, saved[2])
+        v.set_mode("outside")
