@@ -297,6 +297,7 @@ const { chromium } = require('playwright');
     out.nogl = await page.$$eval('.e3 .e3-nogl', t => t.map(x => x.textContent));
     out.want = await page.evaluate(async () => (await import('/web/t_eye3d_gl.js')).NO_WEBGL);
     out.title = await page.$eval('.e3 .sheet-head b', e => e.textContent);
+    out.bar = await page.$$eval('.e3 .e3-top button[aria-label]', t => t.map(x => [x.getAttribute('aria-label'), !!x.querySelector('svg'), x.title.split('\n')[0]]));
     if (!out.nogl.length) {
       // the canvas is drawn (not all one colour)
       out.drawn = await page.$eval('.e3 .e3-canvas', c => {
@@ -305,7 +306,7 @@ const { chromium } = require('playwright');
         for (let i = 0; i < d.length; i += 4 * 97) { lo = Math.min(lo, d[i]); hi = Math.max(hi, d[i]); }
         return hi - lo;
       });
-      await page.click('.e3 .e3-top button:has-text("설정")');
+      await page.click('.e3 .e3-top button[aria-label="설정"]');
       out.cards = await page.$$eval('.e3 .e3-card h4', t => t.map(x => x.textContent));
       out.caption = await page.$eval('.e3 .e3-caption', e => e.textContent);
       // the page's placement of each photo (t_eye3d_gl.js), to hold against the viewer's
@@ -361,11 +362,14 @@ const { chromium } = require('playwright');
 """, c.base, json.dumps([r["id"] for r in marked]))
     assert not out["errors"], out["errors"]
     assert out["title"] == "3D 안구" and out["closed"]
+    # (0.13.37) the bar all pictures, each named when the mouse is on it (간단히 | 자세히: in 설정 → 안구 모형)
+    assert [n for n, _svg, _first in out["bar"]] == ["외부", "내부", "자동 회전", "병변 핀", "슬릿 스캔", "크게 보기", "설정"]
+    assert all(svg and first == n for n, svg, first in out["bar"]), out["bar"]
     if out["nogl"]:                                       # no WebGL 2 here: said in Korean, nothing broken
         assert out["nogl"] == [out["want"]] and "WebGL 2" in out["want"]
         return
     assert out["drawn"] > 30
-    assert out["cards"] == ["사진", "망막 입체", "시점", "들어가며 보기", "안구 열기", "슬릿 스캔", "효과", "표시",
+    assert out["cards"] == ["안구 모형", "사진", "망막 입체", "시점", "들어가며 보기", "안구 열기", "슬릿 스캔", "효과", "표시",
                             "사진 맞춤", "조작"]
     assert out["caption"].startswith("망막 범위: 사진 중심에서 ")
     assert out["depth"] == "닫힘" and out["mounted"]

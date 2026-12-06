@@ -3,11 +3,13 @@
 // (imaging.tone), turned and flipped, zoomed and dragged; on it the disc and macula, the pins and the
 // measurements. The page asks the server for every number it shows (길이 · 핀 위치), so they read as
 // in the viewer.
-import { el, toneTable } from "./util.js";
+import { el, toneTable, pinArrow, pinTail, toSegment } from "./util.js";
+
+const PIN_SIZE = 6.8;              // 병변 핀: an arrow's size on screen (34 px long), as on the 3D eye
 
 const STEPS = [512, 1024, 1536, 2048, 3072, 4096];
 const MIN_Z = 0.01, MAX_Z = 40;
-const YELLOW = "#ffd60a", CYAN = "#64d2ff", RED = "#ff453a", TEXT = "#f2f2f7";
+const YELLOW = "#ffd60a", CYAN = "#64d2ff", TEXT = "#f2f2f7";
 const dpr = () => window.devicePixelRatio || 1;
 
 export function newState() {
@@ -144,25 +146,13 @@ export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, cd 
     }
   }
   ctx.setLineDash([]);
-  if (info && !hidePins) {
+  if (info && !hidePins) {   // 병변 핀 (0.13.37): an arrow at each, its number (and memo) at the tail
     info.pins.forEach((pin, i) => {
-      const [x, y] = toScreen(pin.x, pin.y), r = 9 * u;
-      ctx.fillStyle = RED;
-      ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 1.5 * u;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.arc(x, y - 1.6 * r, r, Math.PI * 0.75, Math.PI * 2.25);
-      ctx.closePath();
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = "#fff";
-      ctx.font = `bold ${11 * u}px system-ui, sans-serif`;
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText(String(i + 1), x, y - 1.6 * r + 0.5);
-      ctx.textAlign = "left";
+      const [x, y] = toScreen(pin.x, pin.y);
+      const [tx, ty] = pinArrow(ctx, x, y, PIN_SIZE * u, {edgeWidth: 1.3 * u});
       ctx.save();
-      if (u !== 1) { ctx.translate(x, y); ctx.scale(u, u); ctx.translate(-x, -y); }
-      label(ctx, pin.short + (pin.note ? " — " + pin.note : ""), x + 12, y - 1.6 * r);
+      if (u !== 1) { ctx.translate(tx, ty); ctx.scale(u, u); ctx.translate(-tx, -ty); }
+      label(ctx, String(i + 1) + (pin.note ? "  " + pin.note : ""), tx + 2, ty - 8, "#fff");
       ctx.restore();
     });
   }
@@ -461,15 +451,22 @@ export class PhotoView {
       this.opts.onContext?.(this, i, e.clientX, e.clientY, this.toImage(x, y));
     });
   }
-  _pinAt(X, Y) {
+  _pinAt(X, Y) {   // the pin whose arrow is under (X, Y): the nearest within 11 pixels
     if (!this.info) return -1;
-    let best = -1, at = 16;
+    let best = -1, at = 11;
     this.info.pins.forEach((p, i) => {
-      const [x, y] = this.toScreen(p.x, p.y);
-      const d = Math.min(Math.hypot(x - X, y - Y), Math.hypot(x - X, y - 14 - Y));
+      const [x, y] = this.toScreen(p.x, p.y), d = toSegment(X, Y, [x, y], pinTail(x, y, PIN_SIZE));
       if (d <= at) { best = i; at = d; }
     });
     return best;
+  }
+  _hoverPin(e) {   // 병변 핀: where it is (clock hour · distance from the disc · memo) in the tip of its arrow
+    let t = "";
+    if (this.info?.pins?.length) {
+      const [x, y] = this._pos(e), i = this._pinAt(x, y), p = this.info.pins[i];
+      if (p) t = `핀 ${i + 1} · ${p.short}${p.note ? " — " + p.note : ""}`;
+    }
+    if (t !== (this._pinTip || "")) { this.canvas.title = t; this._pinTip = t; }
   }
   _down(e) {
     this.opts.onSelect?.(this);
@@ -493,6 +490,7 @@ export class PhotoView {
   }
   _move(e) {
     if (!this.pointers.has(e.pointerId)) {
+      if (e.pointerType === "mouse") this._hoverPin(e);
       if ((this.tool === "angle" || this.tool === "cd_area") && this.work) { this.work.p[this.work.p.length - 1] = this.toImage(...this._pos(e)); this.paint(); }
       // 큰 사진에 마우스를 올리면 돋보기 (보기 menu): while the whole photo is seen, the loupe follows the mouse
       else if (this.hoverLoupe && this.tool === "pan" && this.fitted && e.pointerType === "mouse" && this.info) {

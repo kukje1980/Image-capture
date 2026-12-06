@@ -71,6 +71,11 @@
 .e3-unit { display: flex; align-items: center; gap: 4px; }
 .e3-num { width: 90px !important; }
 .e3-btns { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.e3-fix button { flex: 1 1 0; min-width: 0; padding-left: 6px; padding-right: 6px; white-space: nowrap; }
+.e3-card .seg.e3-wide { align-self: stretch; }
+.e3-card .seg.e3-wide button { flex: 1; }
+.e3-ic { padding: 3px 9px; }
+.e3-ic .ic { width: 20px; height: 20px; }
 .e3-btns button, .e3-card > button { padding: 5px 11px; }
 .e3-card > button { align-self: flex-start; }
 .e3-note { color: var(--text3); font-size: 12px; }

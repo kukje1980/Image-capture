@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import (
-    QAbstractButton, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy,
-    QVBoxLayout, QWidget,
+    QAbstractButton, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from . import motion, theme
@@ -311,6 +311,65 @@ def row(label: str, widget: QWidget, tip: str = "") -> QWidget:
         w.setToolTip(tip)
     w.label = lab
     return w
+
+
+class FitScrollWidth(QObject):
+    """A side panel (a scroll area of cards) at least ``width`` wide, and wider when what is in it needs
+    more — room kept for the vertical scroll bar — so that nothing in it is cut off on the right (wider
+    letters, as Windows' fonts, or a row that grew). Followed as the contents change."""
+
+    EVENTS = (QEvent.Type.LayoutRequest, QEvent.Type.FontChange, QEvent.Type.StyleChange, QEvent.Type.Show)
+
+    def __init__(self, area: QScrollArea, width: int):
+        super().__init__(area)
+        self.area, self.base = area, int(width)
+        area.widget().installEventFilter(self)
+        self.fit()
+
+    def need(self) -> int:
+        """The width the contents need, with the scroll bar and the frame."""
+        body = self.area.widget()
+        bar = self.area.verticalScrollBar()
+        return body.minimumSizeHint().width() + max(bar.sizeHint().width(), bar.width() if bar.isVisible() else 0) \
+            + 2 * self.area.frameWidth()
+
+    def fit(self) -> None:
+        w = max(self.base, self.need())
+        if self.area.width() != w or self.area.minimumWidth() != w:
+            self.area.setFixedWidth(w)
+
+    def eventFilter(self, obj, e) -> bool:
+        if e.type() in self.EVENTS:
+            self.fit()
+        return False
+
+
+PIN_LENGTH = 5.0           # 병변 핀: an arrow's length, in units of its size
+
+
+def pin_arrow(size: float) -> QPainterPath:
+    """병변 핀 as drawn on a photo and on the 3D eye (0.13.37): an arrow with its tip at (0, 0), coming
+    from the upper right — ``PIN_LENGTH`` × ``size`` long, its head about two ``size`` long."""
+    length, head, half, shaft = size * PIN_LENGTH, size * 2.1, size * 0.95, size * 0.34
+    path = QPainterPath(QPointF(0, 0))
+    for x, y in ((head, -half), (head, -shaft), (length, -shaft), (length, shaft), (head, shaft), (head, half)):
+        path.lineTo(x, y)
+    path.closeSubpath()
+    return QTransform().rotate(-45).map(path)
+
+
+def pin_tail(size: float) -> QPointF:
+    """Where the tail of :func:`pin_arrow` is (from its tip)."""
+    k = size * PIN_LENGTH / 2 ** 0.5
+    return QPointF(k, -k)
+
+
+def to_segment(p: QPointF, a: QPointF, b: QPointF) -> float:
+    """How far ``p`` is from the segment ``a`` – ``b``."""
+    dx, dy = b.x() - a.x(), b.y() - a.y()
+    n = dx * dx + dy * dy
+    t = 0.0 if n == 0 else max(0.0, min(1.0, ((p.x() - a.x()) * dx + (p.y() - a.y()) * dy) / n))
+    return ((p.x() - a.x() - t * dx) ** 2 + (p.y() - a.y() - t * dy) ** 2) ** 0.5
 
 
 def card(title: str, *rows: QWidget, lines: bool = True) -> QWidget:
