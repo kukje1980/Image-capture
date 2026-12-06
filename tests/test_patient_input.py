@@ -1,4 +1,4 @@
-"""0.13.37: 환자 → 환자 입력 (Ctrl+N · the first button of the command toolbar · [환자 입력] of the patient
+"""0.13.38: 환자 → 환자 입력 (Ctrl+N · the first button of the command toolbar · [환자 입력] of the patient
 list): a patient typed in by hand (edits.new_patient · ui/dialogs.PatientInputDialog)."""
 import pytest
 

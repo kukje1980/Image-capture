@@ -9,7 +9,7 @@
 // Where the photo lies on the eye comes from the server (webtools/eye3d.py: what the viewer gives the
 // eye); the eye itself is t_eye3d_eye.js, the shared drawing t_eye3d_gl.js, the bars and the flat photo
 // t_eye3d_ui.js.
-import { el } from "./util.js";
+import { el, icon } from "./util.js";
 import { ToolWindow, loadCss, toolGet, toolPost, segmented, slider, check, download } from "./tools.js";
 import { createEye, SLIT, WALK_HINT } from "./t_eye3d_eye.js";
 import { NoWebGL, NO_WEBGL, Camera, fitFov, deg } from "./t_eye3d_gl.js";
@@ -21,7 +21,7 @@ const ZOOM3D = [0.3, 16];             // the ends of the 배율 막대 (magnific
 const RELIEF = 0.6, SPIN = 10, HEIGHT_MAX = 0.08;
 const DETAILS = [["simple", "간단히", "가벼운 기본 모형 — 느린 PC에서도 부드럽게 움직입니다"],
   ["detailed", "자세히", "실제 해부 구조 — 각막·홍채·수정체·공막 층·외안근"]];
-const MODES = [["outside", "외부", "안구 모형을 바깥에서 봅니다"], ["inside", "내부", "동공을 지나 안으로 들어가 망막을 바라봅니다 (망막 시점)"]];
+const MODES = [["outside", "외부", "안구 모형을 바깥에서 봅니다", "eye_out"], ["inside", "내부", "동공을 지나 안으로 들어가 망막을 바라봅니다 (망막 시점)", "eye_in"]];
 const VIEWS = [["front", "앞쪽 절개", "앞부분을 잘라 안쪽 망막을 봅니다 (깊이 막대: 자르는 깊이)"],
   ["section", "세로 단면", "사진의 세로 자오선을 따라 안구를 잘라 옆에서 봅니다 — 공막·맥락막·망막 층, 홍채·수정체·각막 단면과 화각 (깊이 막대 맨 아래 = 정확히 반)"]];
 const SLITS = [["down", "↓", "위에서 아래로 (세로 단면)"], ["up", "↑", "아래에서 위로 (세로 단면)"],
@@ -34,8 +34,17 @@ const WHERE = [[0.32, "안구 전체 — 각막 쪽으로"], [1.09, "각막 앞"
   [0.785, "동공 — 홍채 가운데"], [0.46, "수정체"], [0.0, "유리체 — 앞에 망막이 보입니다"]];
 const SCAN_TIP = "슬릿이 고른 방향으로 사진을 훑는 동안 안구에서 같은 망막 위치를 보여 줍니다 — 위아래는 옆에서 본 세로 단면에서 " +
   "빛이 동공을 지나 망막에 닿는 모습, 좌우는 앞을 연 안구의 망막 위로 (사진 나란히). 안구를 누르거나 돌리면 멈춥니다.";
-const PIN_TIP = "켜고 망막을 누르면 그곳에 핀이 꽂힙니다 — 시계 방향과 유두에서의 거리가 붙고, 2D 사진에도 같은 핀이 보입니다 · " +
+const PIN_TIP = "켜고 망막을 누르면 그곳을 가리키는 화살표가 꽂힙니다 — 시계 방향과 유두에서의 거리가 붙고, 2D 사진에도 같은 핀이 보입니다 · " +
   "핀을 다시 누르면 지워집니다 (Ctrl+Z: 되돌리기) · 핀을 오른쪽 클릭: 메모 · 지우기 · ▾: 골라 지우기 · 모두 지우기";
+const SPIN_TIP = "손을 떼고 있으면 안구가 천천히 돕니다 (만지면 멈췄다가 다시 돕니다)";
+const FULL_TIP = "3D 안구와 사진을 화면 전체로 (Esc: 돌아가기 · Space: 슬릿 스캔)";
+// a button of the bar as a picture (0.13.37): its name comes up when the mouse is on it, then what it does
+function barIcon(b, name, what, tip = "") {
+  b.innerHTML = icon(name);
+  b.title = tip ? `${what}\n${tip}` : what;
+  b.setAttribute("aria-label", what);
+  return b;
+}
 const EYE_TIP = "드래그: 회전 · 휠: 커서 쪽으로 확대 · 배율 막대 · 자르는 깊이: 깊이 막대 · 오른쪽 드래그 · +/− · " +
   "가운데/Shift+드래그: 이동 · 0: 처음 보기 · 더블클릭: 사진으로";
 const DEPTH_TIP = "깊이 막대 — 끌어서 안구를 자르는 깊이를 정합니다 (닫힘 = 닫힌 안구, 반대쪽으로 갈수록 깊게) · 막대 위에서 휠로도 조절";
@@ -112,17 +121,20 @@ class EyeWindow {
     this.pinUndo = []; this.changed = false; this.marking = null; this.relKey = ""; this.spanKey = "";
     const tw = this.tw = new ToolWindow({title: "3D 안구", full: true, cls: "e3", onClose: () => this.dispose()});
     tw.say("준비하는 중…");
-    // the bar over the eye
+    // the bar over the eye (0.13.37: 간단히 | 자세히 is in 설정 → 안구 모형; 외부 | 내부 and 병변 핀 as pictures)
     this.segDetail = segmented(DETAILS, this.s.view3d_detail, v => this.setDetail(v));
     this.segMode = segmented(MODES, "outside", v => this.eye?.enter(v));
-    this.bPin = el("button", {text: "병변 핀", title: PIN_TIP, onclick: () => this.setPinMode(!this.eye?.E.pinMode)});
+    this.bSpin = barIcon(el("button", {class: "e3-ic", onclick: () => this.setSpin(!this.s.auto_rotate3d)}), "spin", "자동 회전", SPIN_TIP);
+    this.bSpin.classList.toggle("on", !!this.s.auto_rotate3d);
+    this.bPin = barIcon(el("button", {class: "e3-ic", onclick: () => this.setPinMode(!this.eye?.E.pinMode)}), "pin", "병변 핀", PIN_TIP);
     this.bPinMenu = el("button", {class: "e3-more", text: "▾", title: "병변 핀: 메모 · 지우기 · 골라 지우기 · 모두 지우기 · 되돌리기",
       onclick: e => this.pinMenu([e.clientX, e.clientY])});
-    this.bScan = el("button", {text: "▶ 슬릿 스캔", title: SCAN_TIP, onclick: () => this.toggleScan()});
-    this.bFull = el("button", {text: "크게 보기", title: "3D 안구와 사진을 화면 전체로 (Esc: 돌아가기 · Space: 슬릿 스캔)", onclick: () => this.toggleFull()});
-    this.bPanel = el("button", {text: "설정", title: "3D 보기 설정 열기 / 닫기 — 사진 · 망막 입체 · 시점 · 들어가며 보기 · 안구 열기 · 슬릿 스캔 · 효과 · 표시 · 사진 맞춤",
+    this.bScan = barIcon(el("button", {class: "e3-ic", onclick: () => this.toggleScan()}), "slit_scan", "슬릿 스캔", SCAN_TIP);
+    this.bFull = barIcon(el("button", {class: "e3-ic", onclick: () => this.toggleFull()}), "expand", "크게 보기", FULL_TIP);
+    this.bPanel = el("button", {class: "e3-ic", title: "3D 보기 설정 열기 / 닫기 — 안구 모형 (간단히 · 자세히) · 사진 · 망막 입체 · 시점 · 들어가며 보기 · 안구 열기 · 슬릿 스캔 · 효과 · 표시 · 사진 맞춤",
       onclick: () => this.setPanel(this.panel.hidden)});
-    this.top = el("div", {class: "e3-top"}, this.segDetail, this.segMode, el("span", {class: "e3-pinbox"}, this.bPin, this.bPinMenu),
+    barIcon(this.bPanel, "settings", "설정", this.bPanel.title);
+    this.top = el("div", {class: "e3-top"}, this.segMode, this.bSpin, el("span", {class: "e3-pinbox"}, this.bPin, this.bPinMenu),
       this.bScan, el("span", {class: "grow"}), this.bFull, this.bPanel);
     // the eye, the flat photo beside it (사진 나란히), the name chip, the bars
     this.whereEl = el("div", {class: "e3-where", hidden: true});
@@ -297,8 +309,6 @@ class EyeWindow {
     this.bScan2 = el("button", {text: "▶ 슬릿 스캔", title: SCAN_TIP, onclick: () => this.toggleScan()});
     this.slitText();
     // 효과
-    const spin = check("자동 회전", s.auto_rotate3d, v => { sv("auto_rotate3d", v); eye.setAutoRotate(v ? SPIN : 0); },
-      "손을 떼고 있으면 안구가 천천히 돕니다 (만지면 멈췄다가 다시 돕니다)");
     const fovChk = check("화각 표시", false, v => { this.look.fov = v; eye.setFovMarks(v); },
       "세로 단면에는 안구 중심에서 잰 화각(선·각도), 다른 보기에는 망막 위 촬영 범위의 경계");
     this.sideChk = check("사진 나란히", false, v => this.setSide(v), "3D 안구 오른쪽에 사진을 평면으로 함께 보여 줍니다 (검은 바탕)");
@@ -326,15 +336,16 @@ class EyeWindow {
     this.caption = el("div", {class: "e3-caption"});
     const smooth = check("부드러운 움직임", s.smooth_motion !== false, v => sv("smooth_motion", v), "끄면 돌리기·확대가 미끄러지듯 움직이지 않고 바로 바뀝니다 (느린 PC)");
     this.panel.append(
+      card("안구 모형", Object.assign(this.segDetail, {className: "seg e3-wide"})),
       card("사진", this.nameEl, row("장비", this.devSel), row("눈", this.eyeSel), this.autofind, this.preview, this.foundEl,
-        el("div", {class: "e3-btns"}, el("span", {class: "dim", text: "고치기"}), this.bFovea, this.bDisc, bRedetect), this.markNote),
+        el("div", {class: "e3-btns e3-fix", title: "자동으로 찾은 위치가 틀렸을 때 고치기"}, this.bFovea, this.bDisc, bRedetect), this.markNote),
       card("망막 입체", surface, this.height, reliefChk),
       card("시점", views),
       card("들어가며 보기", el("div", {class: "e3-btns"}, this.bJourney, el("span", {class: "dim", text: "각막 → 동공 → 수정체 → 망막"})), this.journeySl,
         el("div", {class: "e3-btns"}, this.bWalk, el("span", {class: "dim", text: "휠로 들어가기 · 드래그 둘러보기"}))),
       card("안구 열기", this.segView, this.cutSl, glassSl, this.xray),
       card("슬릿 스캔", segSlit, this.slitNote, this.bScan2),
-      card("효과", spin, fovChk, this.sideChk),
+      card("효과", fovChk, this.sideChk),
       card("표시", nerve, this.muscle, grid, adj, movable),
       card("사진 맞춤", align, row("화각", el("span", {class: "e3-unit"}, this.fovIn, "°")), row("화각 기준", this.fovTypeSel),
         row("투영", this.projSel), row("회전", el("span", {class: "e3-unit"}, this.rollIn, "°")), this.bFit, bSave),
@@ -642,12 +653,14 @@ class EyeWindow {
     if (!this.look.side) { this.sideChk.querySelector("input").checked = true; this.setSide(true); }
     this.segMode.set("outside");
     if (this.eye.toggleScan(this.xray.querySelector("input").checked)) {
-      for (const b of [this.bScan, this.bScan2]) b.textContent = "■ 멈춤";
+      this.bScan2.textContent = "■ 멈춤";
+      barIcon(this.bScan, "scan_stop", "멈춤", "슬릿 스캔을 멈춥니다 (안구를 누르거나 돌려도 멈춥니다)");
       this.tw.say("슬릿 스캔 — 안구를 누르거나 돌리면 멈춥니다");
     }
   }
   scanEnded() {
-    for (const b of [this.bScan, this.bScan2]) if (b) b.textContent = "▶ 슬릿 스캔";
+    if (this.bScan2) this.bScan2.textContent = "▶ 슬릿 스캔";
+    barIcon(this.bScan, "slit_scan", "슬릿 스캔", SCAN_TIP);
     if (this.xray) this.xray.querySelector("input").checked = this.eye.E.xray > 0.5;
     this.side.setScan(null);
     this.tw.say("");
@@ -659,6 +672,11 @@ class EyeWindow {
     this.eye.set({black: v || !!fullscreenOf()});
     requestAnimationFrame(() => { this.side.draw(); this.depthBar?.place(); this.zoomBar?.place(); });
   }
+  setSpin(v) {   // 자동 회전 (the bar's picture)
+    this.s.auto_rotate3d = v; saveSetting("auto_rotate3d", v);
+    this.bSpin.classList.toggle("on", v);
+    this.eye?.setAutoRotate(v ? SPIN : 0);
+  }
   toggleFull() {
     if (fullscreenOf()) { document.exitFullscreen().catch(() => {}); return; }
     if (!this.stage.requestFullscreen) { this.tw.say("이 화면에서는 전체 화면을 쓸 수 없습니다"); return; }
@@ -667,6 +685,7 @@ class EyeWindow {
   fullChanged() {
     const on = fullscreenOf() === this.stage;
     this.bFull.classList.toggle("on", on);
+    barIcon(this.bFull, on ? "shrink" : "expand", on ? "돌아가기" : "크게 보기", on ? "화면 전체에서 원래 창으로 (Esc)" : FULL_TIP);
     this.eye?.set({black: this.look.side || on});
     if (on) this.eye?.canvas.focus({preventScroll: true});
   }

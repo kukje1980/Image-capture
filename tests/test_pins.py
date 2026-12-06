@@ -132,6 +132,13 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         kept = json.loads(db.get_image(row["id"])["meta_json"])["pins"]
         assert len(kept) == 2 and abs(kept[0]["x"] - cx) < 3 and abs(kept[0]["y"] - (cy - 0.5 * r)) < 3
         assert len(v._pins) == 2 and "시" in v._pins[0][2] and "유두에서" in v._pins[0][2]
+        # (0.13.37) each an arrow at its place: on its shaft is on the pin, the place in its tip
+        tail = v._pin_tail(*v._pins[0][:2])
+        mid = ((v._pins[0][0] + tail.x()) / 2, (v._pins[0][1] + tail.y()) / 2)
+        assert v.pin_at(*mid) == 0 and v.pin_at(v._pins[0][0] - (tail.x() - v._pins[0][0]), v._pins[0][1]) is None
+        arrow = v._pin_items[0]
+        assert arrow.toolTip().startswith("핀 1 · ") and "유두에서" in arrow.toolTip()
+        assert [c.text() for c in arrow.childItems()] == ["1"]
         assert "핀 2:" in w.lbl_status.text() and "참고용" in w.lbl_status.text()
         # the measurements are cleared, the pins stay; they come back with the photo
         v.clear_annotations()
@@ -146,7 +153,8 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         # the same pins on the 3D eye, numbered alike, where the photo's pixels are on the retina
         eye = w.eye3d
         pts = eye.pin_points()
-        assert len(pts) == 2 and pts[0][1].startswith("1  ") and pts[1][1].startswith("2  ")
+        # (0.13.37: arrows with their numbers — where each is, when the mouse is on it)
+        assert len(pts) == 2 and [p[1] for p in pts] == ["1", "2"]
         cam = eye.photo_camera((cx, cy, r))
         back = cam.pixel(eye.placement.matrix.T @ (pts[0][0] / (pts[0][0] @ pts[0][0]) ** 0.5))
         assert back == pytest.approx((kept[0]["x"], kept[0]["y"]), abs=1.0)
@@ -154,6 +162,7 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         monkeypatch.setattr(w, "_ask_pin_note", lambda old="", n=None: "열공")
         w._on_action("pin_note")
         assert v._pins[1][2].endswith("— 열공") and json.loads(db.get_image(row["id"])["meta_json"])["pins"][1]["note"] == "열공"
+        assert [p[1] for p in eye.pin_points()] == ["1", "2  열공"]       # (the memo by the number)
         click(cx, cy - 0.5 * r)                                         # on pin 1
         assert len(v._pins) == 1 and v._pins[0][2].endswith("— 열공")
         assert "지웠습니다: 핀 1" in w.lbl_status.text() and "Ctrl+Z" in w.lbl_status.text()
@@ -165,7 +174,7 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         said = []
         v.hovered.connect(said.append)
         v._hover(QPointF(cx + 0.4 * r, cy))
-        assert said[-1].startswith("핀 2 — 클릭: 지우기")
+        assert said[-1].startswith("핀 2 · ") and "유두에서" in said[-1] and "— 클릭: 지우기" in said[-1]
         # a right click on a pin (any tool): that pin's own menu — its memo, take it away
         menus = []
         monkeypatch.setattr(w, "_popup_pin_menu", lambda menu, gpos: menus.append(menu))
@@ -239,6 +248,7 @@ def test_a_pin_is_put_on_the_photo_shown_on_the_3d_eye_and_kept(tmp_path, monkey
         assert len(eye.pin_points()) == 1 and len(v._pins) == 1
         # a click on that pin takes it away (Ctrl+Z: back) — beside it, another pin
         assert eye.pin_at(centre) == 0 and eye.pin_at(QPointF(centre.x() + 40, centre.y())) is None
+        assert eye.pin_at(QPointF(centre.x() + 14, centre.y() - 14)) == 0          # (on the arrow's shaft)
         eye._clicked(centre)
         app.processEvents()
         assert eye.pin_points() == [] and v._pins == []

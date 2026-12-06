@@ -617,24 +617,31 @@ export function paintSlide(ctx, Wd, Hd, slide, img, index, n, clinic = "") {
 }
 
 // =====================================================================================================
-// 병변 핀 on a photo (image_view.set_pins): a pink dot in a dark ring, its number (and words) beside it
+// 병변 핀 on a photo (image_view.set_pins, 0.13.37): an arrow pointing at the place from the upper right, its
+// number (and words) at the tail
 // =====================================================================================================
 // ``pins`` [[x, y, text?]…] in the photo's pixels, ``side`` its longer side, ``toScreen`` photo → canvas,
 // ``s`` canvas pixels per photo pixel.
 export function drawPins(ctx, pins, side, toScreen, s) {
   const r = Math.max(5, side / 130), px = Math.floor(Math.max(14, Math.min(140, side / 55)));
+  const size = r * s, L = size * 5, h = size * 2.1, hw = size * 0.95, sw = size * 0.34, c = Math.SQRT1_2;
   pins.forEach((p, i) => {
     const [x, y] = toScreen(p[0], p[1]);
-    ellipse(ctx, x, y, 1.35 * r * s, 1.35 * r * s, null, rgba(0, 0, 0, 170), Math.max(1, r / 4) * s);
-    ellipse(ctx, x, y, r * s, r * s, "rgb(255,92,138)", "#fff", Math.max(1.5, r / 4) * s);
+    ctx.beginPath();
+    [[0, 0], [h, -hw], [h, -sw], [L, -sw], [L, sw], [h, sw], [h, hw]].forEach(([ax, ay], j) => {
+      const X = x + c * (ax + ay), Y = y + c * (ay - ax);
+      if (j) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = "rgb(255,92,138)"; ctx.fill();
+    ctx.lineJoin = "round"; ctx.lineWidth = Math.max(1, r / 5) * s; ctx.strokeStyle = rgba(0, 0, 0, 200); ctx.stroke();
     const text = p[2] ? `${i + 1}  ${p[2]}` : String(i + 1);
     ctx.font = font(px * s, true, 700);
-    const asc = metrics(ctx).asc, lx = x + r * 1.6 * s, ly = y - r * 1.2 * s + asc;
+    const lx = x + c * L + 0.35 * r * s, ly = y - c * L - 0.95 * px * s + metrics(ctx).asc;
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = "#fff";
     ctx.fillText(text, lx, ly);
     ctx.lineWidth = Math.max(1, px / 14) * s;
-    ctx.lineJoin = "round";
     ctx.strokeStyle = rgba(0, 0, 0, 220);
     ctx.strokeText(text, lx, ly);
   });

@@ -1,4 +1,4 @@
-"""0.13.37: EMR 연동 — the patient the hospital's EMR hands over (emrlink.py · ui/emr.py):
+"""0.13.38: EMR 연동 — the patient the hospital's EMR hands over (emrlink.py · ui/emr.py):
 start arguments · fundusviewer:// · http://127.0.0.1 · a patient file · the EMR's screen."""
 import json
 import os

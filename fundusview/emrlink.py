@@ -1,4 +1,4 @@
-"""EMR 연동 — the patient the hospital's EMR hands over, in the ways an EMR usually can (0.13.37).
+"""EMR 연동 — the patient the hospital's EMR hands over, in the ways an EMR usually can (0.13.38).
 
 A clinic's EMR has no PACS or worklist server; it passes "the patient on screen" to another
 program in one of a few plain ways. All of them end in :func:`patient_fields` — a dict with

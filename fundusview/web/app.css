@@ -238,6 +238,8 @@ dialog [data-input] { width: 100%; margin-top: 8px; }
 .seg { display: inline-flex; background: var(--card); border-radius: 8px; padding: 2px; gap: 2px; flex-wrap: wrap; }
 .seg button { background: transparent; padding: 4px 11px; border-radius: 6px; color: var(--text2); }
 .seg button.on { background: var(--accent); color: #fff; }
+.seg button.seg-ic { padding: 2px 9px; }
+.seg button.seg-ic .ic { width: 20px; height: 20px; }
 .sl { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text2); }
 .sl input[type=range] { flex: 1; min-width: 90px; }
 .sl-out { min-width: 42px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }

@@ -35,14 +35,14 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QGraphicsEllipseItem, QGraphicsItem, QGraphicsLineItem, QGraphicsOpacityEffect,
-    QGraphicsPixmapItem,
+    QGraphicsPathItem, QGraphicsPixmapItem,
     QGraphicsPolygonItem, QGraphicsScene, QGraphicsSimpleTextItem, QGraphicsView, QInputDialog, QLabel, QMenu,
     QWidget,
 )
 
 from .. import measure
 from . import motion
-from .widgets import RoundCorners
+from .widgets import RoundCorners, pin_arrow, pin_tail, to_segment
 
 TOOLS = {
     "zoom": "확대/축소", "length": "길이 측정", "angle": "각도 측정",
@@ -217,7 +217,7 @@ class ImageView(QGraphicsView):
         self._annots: list[list[QGraphicsItem]] = []   # one entry per finished annotation
         self._pins: list[tuple[float, float, str]] = []   # 병변 핀 (pins.py): pixel and what is written by it
         self._pin_items: list[QGraphicsItem] = []
-        self._labels: list[QGraphicsSimpleTextItem] = []
+        self._labels: list[QGraphicsItem] = []   # (kept upright and unmirrored as the photo turns)
         self._work: list[QGraphicsItem] = []           # in-progress items
         self._pts: list[QPointF] = []
         self._cd: dict = {}
@@ -677,42 +677,69 @@ class ImageView(QGraphicsView):
         self._work, self._pts, self._cd, self._rubber = [], [], {}, None
 
     # -- 병변 핀: they stay with the photo (not cleared with the measurements) -----------------------------
+    # 0.13.37: each a plain arrow whose tip is on the place, coming from the upper right as the photo is
+    # seen (whatever its turn), its number at the tail (and the memo, if one was written) — where it is
+    # (clock hour · distance from the disc) in its tip, not written on the photo
     PIN_COLOR = QColor(255, 92, 138)
 
     def _pin_radius(self) -> float:
         return max(5.0, self._side / 130.0)
 
+    def _pin_tail(self, x: float, y: float) -> QPointF:
+        """The tail of the arrow of the pin at (x, y), in image pixels (up and right of it on screen)."""
+        d = self._orient().inverted()[0].map(pin_tail(self._pin_radius()))
+        return QPointF(x + d.x(), y + d.y())
+
     def pin_at(self, x: float, y: float) -> int | None:
-        """The pin under the image point (the nearest within a pin's size and a half), or None."""
+        """The pin under the image point — on its arrow, or round its tip (the nearest), or None."""
         best, at = None, self._pin_radius() * 1.5
         for i, (px, py, _text) in enumerate(self._pins):
-            d = math.hypot(px - x, py - y)
+            d = to_segment(QPointF(x, y), QPointF(px, py), self._pin_tail(px, py))
             if d <= at:
                 best, at = i, d
         return best
 
     def set_pins(self, pins) -> None:
-        """Show these pins: ``[(x, y, text), …]`` — each a numbered dot with ``text`` beside it."""
+        """Show these pins: ``[(x, y, text[, label]), …]`` — each an arrow pointing at (x, y), numbered,
+        with ``label`` (a memo) beside the number and ``text`` (where it is) in its tip."""
         for it in self._pin_items:
             if it.scene():
                 self.scene().removeItem(it)
             if it in self._labels:
                 self._labels.remove(it)
         self._pin_items = []
-        self._pins = [(float(x), float(y), str(text)) for x, y, text in (pins or [])] if self.has_image() else []
+        given = [tuple(p) for p in (pins or [])] if self.has_image() else []
+        self._pins = [(float(p[0]), float(p[1]), str(p[2])) for p in given]
         r = self._pin_radius()
-        for n, (x, y, text) in enumerate(self._pins, 1):
-            halo = QGraphicsEllipseItem(x - r * 1.35, y - r * 1.35, 2.7 * r, 2.7 * r)
-            halo.setPen(QPen(QColor(0, 0, 0, 170), max(1.0, r / 4)))
-            halo.setBrush(Qt.BrushStyle.NoBrush)
-            dot = QGraphicsEllipseItem(x - r, y - r, 2 * r, 2 * r)
-            dot.setPen(QPen(QColor(255, 255, 255), max(1.5, r / 4)))
-            dot.setBrush(QBrush(self.PIN_COLOR))
-            for it in (halo, dot):
-                it.setZValue(18)
-                self.scene().addItem(it)
-            lab = self._label(f"{n}  {text}" if text else str(n), QPointF(x + r * 1.6, y - r * 1.2), QColor(255, 255, 255))
-            self._pin_items += [halo, dot, lab]
+        inv = self._orient().inverted()[0]
+        shape = pin_arrow(r)          # tip at the place, the tail up and right
+        size = int(max(14, min(140, self._side / 55)))
+        for n, ((x, y, text), p) in enumerate(zip(self._pins, given), 1):
+            label = str(p[3]) if len(p) > 3 and p[3] else ""
+            tip = f"핀 {n} · {text}" if text else f"핀 {n}"
+            arrow = QGraphicsPathItem(shape)
+            pen = QPen(QColor(0, 0, 0, 200), max(1.0, r / 5))
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            arrow.setPen(pen)
+            arrow.setBrush(QBrush(self.PIN_COLOR))
+            arrow.setPos(x, y)
+            arrow.setTransform(inv)
+            arrow.setZValue(18)
+            arrow.setToolTip(tip)
+            self.scene().addItem(arrow)
+            self._labels.append(arrow)             # (kept upright as the photo turns, as the words)
+            # the number (and memo) at the tail, on the arrow: it turns with it
+            lab = QGraphicsSimpleTextItem(f"{n}  {label}" if label else str(n), arrow)
+            f = QFont()
+            f.setPixelSize(size)
+            f.setBold(True)
+            lab.setFont(f)
+            lab.setBrush(QBrush(QColor(255, 255, 255)))
+            lab.setPen(QPen(QColor(0, 0, 0, 220), max(1.0, size / 14)))
+            tail = pin_tail(r)
+            lab.setPos(tail.x() + 0.35 * r, tail.y() - 0.95 * size)
+            lab.setToolTip(tip)
+            self._pin_items.append(arrow)
 
     def undo_annotation(self) -> None:
         if self._work:
@@ -996,7 +1023,8 @@ class ImageView(QGraphicsView):
             self.viewport().setCursor(Qt.CursorShape.PointingHandCursor if i is not None
                                       else Qt.CursorShape.CrossCursor)
             if i is not None:
-                self.hovered.emit(f"핀 {i + 1} — 클릭: 지우기 · 오른쪽 클릭: 메모 · 지우기")
+                where = f" · {self._pins[i][2]}" if self._pins[i][2] else ""   # (not written on the photo)
+                self.hovered.emit(f"핀 {i + 1}{where} — 클릭: 지우기 · 오른쪽 클릭: 메모 · 지우기")
                 return
         h, w = self._rgb.shape[:2]
         x, y = int(sp.x()), int(sp.y())

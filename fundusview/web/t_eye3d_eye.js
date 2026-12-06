@@ -15,9 +15,11 @@ import {
   removeEye, R, acquire, release, setU, upload, drawMesh, freeMesh, makeTexture, freeTexture, drawingSize, consts,
   model, data,
 } from "./t_eye3d_gl.js";
+import { pinArrow, pinTail, toSegment } from "./util.js";
 
 export const PIN_COLOR = [255, 92, 138];
-const PIN_HIT = 11;                 // pixels round a pin's dot that are "on" the pin
+const PIN_HIT = 11;                 // pixels round a pin's arrow that are "on" the pin
+const PIN_SIZE = 6.8;               // an arrow's size (util.pinArrow): 34 px long
 const FOV_COLOR = [56, 200, 255], BEAM_COLOR = [255, 128, 64], WALK_COLOR = [100, 210, 255];
 const JOURNEY_Z = 0.35;             // where 들어가며 보기 ends: the inside view's eye point (EyeView.in_z)
 const JOURNEY_FRONT = 0.32;         // … where it faces the cornea: from here on along the axis
@@ -1044,31 +1046,29 @@ function makeEye(box, on) {
     }
     return out;
   }
-  function paintPins(ctx, mvp, w, h) {
+  function paintPins(ctx, mvp, w, h) {   // (0.13.37) an arrow at each, its number (and memo) at the tail
     const shown = pinsOnScreen(mvp, w, h);
     if (!shown.length) return;
     ctx.font = `700 13px ${getComputedStyle(canvas).fontFamily}`;
     ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
     for (const [i, [x, y], text] of shown) {
-      const r = i === E.pinHover ? 9 : 6.5;     // (the one a click takes away: larger, ringed)
-      ctx.lineWidth = 3; ctx.strokeStyle = "rgba(0,0,0,0.67)";
-      ctx.beginPath(); ctx.arc(x, y, r + 1.5, 0, 2 * PI); ctx.stroke();
-      ctx.fillStyle = rgba(PIN_COLOR, 1); ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * PI); ctx.fill();
-      ctx.lineWidth = i === E.pinHover ? 2.4 : 1.6; ctx.strokeStyle = "#fff"; ctx.stroke();
+      const on = i === E.pinHover;               // (the one a click takes away: larger, edged white)
+      const [tx, ty] = pinArrow(ctx, x, y, PIN_SIZE * (on ? 1.25 : 1),
+        {fill: rgba(PIN_COLOR, 1), edge: on ? "#fff" : "rgba(0,0,0,0.78)", edgeWidth: on ? 1.6 : 1.3});
       if (text) {
-        const tx = x + r + 5, ty = y + 4.5;
+        const ax = tx + 3, ay = ty - 2;
         ctx.fillStyle = "rgba(0,0,0,0.78)";
-        for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) ctx.fillText(text, tx + dx, ty + dy);
-        ctx.fillStyle = "#fff"; ctx.fillText(text, tx, ty);
+        for (const [dx, dy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) ctx.fillText(text, ax + dx, ay + dy);
+        ctx.fillStyle = "#fff"; ctx.fillText(text, ax, ay);
       }
     }
   }
-  function pinAt(px, py) {   // the pin whose dot is seen under (px, py), the nearest within PIN_HIT pixels
+  function pinAt(px, py) {   // the pin whose arrow is seen under (px, py), the nearest within PIN_HIT pixels
     if (!E.pins.length) return -1;
     const [w, h] = viewSize(), [mvp] = cameraMats(w / h);
     let best = -1, at = PIN_HIT;
     for (const [i, [x, y]] of pinsOnScreen(mvp, w, h)) {
-      const d = Math.hypot(x - px, y - py);
+      const d = toSegment(px, py, [x, y], pinTail(x, y, PIN_SIZE));
       if (d <= at) { best = i; at = d; }
     }
     return best;

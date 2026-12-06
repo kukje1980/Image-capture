@@ -82,15 +82,16 @@ A_GREEN = "#34d399"        # go · the line of the disc
 A_YELLOW = "#ffd24a"       # what is measured or written on the photo
 A_RED = "#ff6b61"          # ends, removes
 A_TEAL = "#4fd1d9"         # the axis a photo is turned about
+A_PINK = "#ff5c8a"         # 병변 핀 (as the arrows on the photo and the eye)
 # what kind of command a glyph is (the rest: "image") …
 GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
                      "folder", "import", "patient_add"), "nav"),
-    **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom"), "view"),
-    **dict.fromkeys(("eye3d", "montage", "glaucoma", "discpair", "watch_on", "explain"), "exam"),
+    **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
+    **dict.fromkeys(("eye3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
-    **dict.fromkeys(("exit", "annot_clear", "watch_off"), "danger"),
+    **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
 }
 # … and the colour of each kind: the tile of "flat"
 GROUPS = {
@@ -307,14 +308,10 @@ def _draw(name: str, g: _Glyph) -> None:
         p.drawRoundedRect(QRectF(-28, -10, 56, 20), 4, 4)
         for i, x in enumerate((-18, -9, 0, 9, 18)):
             g.line(x, -10, x, -1 if i % 2 == 0 else -4, g.hi(A_YELLOW), w=3)
-    elif name == "pin":       # 병변 핀: a map pin standing on the retina (the dot where it points)
-        path = QPainterPath(QPointF(32, 56))
-        path.cubicTo(QPointF(14, 36), QPointF(12, 8), QPointF(32, 8))
-        path.cubicTo(QPointF(52, 8), QPointF(50, 36), QPointF(32, 56))
-        g.stroke(w=3.5)
-        p.drawPath(path)
-        g.fill(g.hi(A_YELLOW))
-        p.drawEllipse(QPointF(32, 25), 6.5, 6.5)
+    elif name == "pin":       # 병변 핀: an arrow pointing at a spot on the retina (0.13.37: no map pin)
+        g.fill(g.hi(A_PINK))
+        p.drawEllipse(QPointF(15, 49), 6.5, 6.5)
+        g.arrow(QPointF(54, 10), QPointF(23, 41), ink, head=17, w=5)
     elif name == "angle":
         g.line(10, 54, 56, 54)
         g.line(10, 54, 46, 12)
@@ -532,6 +529,46 @@ def _draw(name: str, g: _Glyph) -> None:
         p.drawArc(QRectF(20, 7, 24, 50), 90 * 16, 180 * 16)
         g.fill(g.hi(A_BLUE))
         p.drawEllipse(QPointF(43, 27), 8, 8)
+    elif name == "spin":      # 3D 자동 회전: the eyeball, and an arrow going round it
+        g.stroke(w=3.5)
+        p.drawEllipse(QPointF(32, 32), 10.5, 10.5)
+        g.fill(g.hi(A_BLUE, soft))
+        p.drawEllipse(QPointF(28.5, 31), 4.5, 4.5)
+        g.stroke(g.hi(A_BLUE, ink), 4.5)
+        p.drawArc(QRectF(8, 8, 48, 48), 70 * 16, 265 * 16)
+        g.arrow(QPointF(50.5, 47), QPointF(54.6, 41), g.hi(A_BLUE, ink), head=13, w=4.5)
+    elif name == "slit_scan":  # 3D 슬릿 스캔: a slit of light across the retina, going on
+        g.stroke(w=3.5)
+        p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 50), alpha=190)))
+        p.drawEllipse(QPointF(27, 32), 21, 21)
+        g.fill(g.hi(A_YELLOW, ink))
+        p.drawRoundedRect(QRectF(27, 6, 8, 52), 3.5, 3.5)
+        g.arrow(QPointF(42, 32), QPointF(59, 32), g.hi(A_BLUE, ink), head=11, w=4.5)
+    elif name == "scan_stop":  # 슬릿 스캔 멈춤
+        g.fill(g.hi(A_RED, ink))
+        p.drawRoundedRect(QRectF(14, 14, 36, 36), 7, 7)
+    elif name in ("expand", "shrink"):   # 크게 보기 (to the corners) · 돌아가기 (back from them)
+        for cx, cy in ((10, 10), (54, 10), (10, 54), (54, 54)):
+            inner = QPointF(cx + (13 if cx < 32 else -13), cy + (13 if cy < 32 else -13))
+            corner = QPointF(cx, cy)
+            a, b = (inner, corner) if name == "expand" else (corner, inner)
+            g.arrow(a, b, g.hi(A_BLUE, ink) if name == "expand" else ink, head=12, w=4.5)
+    elif name == "eye_out":   # 3D 외부: the whole eyeball, seen from outside (its iris to the front)
+        g.stroke()
+        p.drawEllipse(QPointF(33, 32), 23, 23)
+        g.fill(g.hi(A_BLUE, soft))
+        p.drawEllipse(QPointF(25, 30), 11, 11)
+        g.fill(hole)
+        p.drawEllipse(QPointF(23, 30), 4.5, 4.5)
+    elif name == "eye_in":    # 3D 내부: inside the eye — from the pupil (left) to the retina on the back wall
+        g.stroke(soft if not g.tiled else _with_alpha(ink, 190), 3.5)
+        p.drawArc(QRectF(9, 9, 46, 46), 150 * 16, 60 * 16)            # (the front of the globe, round the pupil)
+        g.stroke(g.hi(A_RETINA), 6)
+        p.drawArc(QRectF(9, 9, 46, 46), -78 * 16, 156 * 16)            # the retina, on the back half
+        g.line(17, 32, 49, 17, g.hi(A_BLUE, ink), 3)
+        g.line(17, 32, 49, 47, g.hi(A_BLUE, ink), 3)
+        g.fill(g.hi(A_BLUE))
+        p.drawEllipse(QPointF(16, 32), 5.5, 5.5)
     elif name in _GLAUCOMA:
         _draw_glaucoma(name, g)
     else:

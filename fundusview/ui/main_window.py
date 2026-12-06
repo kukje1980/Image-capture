@@ -49,7 +49,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QT
 from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QCursor, QDesktopServices, QFont, QIcon, QImage, \
     QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
+    QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
     QFrame, QGraphicsRectItem, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QMenu,
     QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QStatusBar, QStyle,
@@ -98,7 +98,7 @@ from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SEC
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
 from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, PROCBAR, PROCESSING,
                        FitToolBar, GammaPopup, SliderPopup, icon_for)
-from .widgets import ElidedLabel, Segmented, Switch, card, segment
+from .widgets import ElidedLabel, FitScrollWidth, Segmented, Switch, card, segment
 from .widgets import row as setting_row
 
 THUMB_TEXT = Qt.ItemDataRole.UserRole + 1    # a thumbnail's text (date, kind) without the ② mark
@@ -1158,6 +1158,19 @@ class MainWindow(QMainWindow):
         self._result_timer = QTimer(self, singleShot=True, timeout=self._flush_results)
         self._set_thumb_rows(self._thumb_rows)       # the photo list by eye, or one line
 
+    SCAN_TIP = ("슬릿이 고른 방향으로 사진을 훑는 동안 안구에서 같은 망막 위치를 보여 줍니다 — 위아래는 옆에서 본 세로 단면에서 "
+                "빛이 동공을 지나 망막에 닿는 모습, 좌우는 앞을 연 안구의 망막 위로 (사진 나란히). 안구를 누르거나 돌리면 멈춥니다.")
+
+    @staticmethod
+    def _bar_icon(button: QAbstractButton, name: str, what: str, tip: str = "") -> None:
+        """A button of the 3D bar as a picture (0.13.37): its name comes up when the mouse is on it, the
+        name first and then what it does."""
+        button.setText("")
+        button.setIcon(icon_looks.icon(name, style="accent"))
+        button.setIconSize(QSize(20, 20))
+        button.setAccessibleName(what)
+        button.setToolTip(f"<b>{what}</b><br>{tip}" if tip else f"<b>{what}</b>")
+
     def _build_3d(self) -> QWidget:
         """3D tab: the eye, a slim bar with the main choices and actions above it, and the settings in
         grouped cards beside it (each control under the heading it belongs to)."""
@@ -1175,18 +1188,20 @@ class MainWindow(QMainWindow):
         top.setContentsMargins(10, 6, 10, 6)
         top.setSpacing(8)
 
-        # -- the look: 간단히 (the light-weight model) or 자세히 (the anatomical one) -------------------
+        # -- the look: 간단히 (the light-weight model) or 자세히 (the anatomical one) — in 설정, the card
+        # 안구 모형 (0.13.37: off the bar, which keeps the view and the actions) -------------------------
         self._detail_buttons = {}
         for label, key, tip in (("간단히", "simple", "가벼운 기본 모형 — 느린 PC에서도 부드럽게 움직입니다"),
                                 ("자세히", "detailed", "실제 해부 구조 — 각막·홍채·수정체·공막 층·외안근")):
             b = segment(label, tip)
             b.clicked.connect(lambda _=False, k=key: self._set_3d_detail(k))
             self._detail_buttons[key] = b
-        self.seg_detail = Segmented(list(self._detail_buttons.values()), on_card=False)
+        self.seg_detail = Segmented(list(self._detail_buttons.values()))
 
-        # -- the viewpoint -------------------------------------------------------------------------
-        self.r_out = segment("외부", "안구 모형을 바깥에서 봅니다")
-        self.r_in = segment("내부", "동공을 지나 안으로 들어가 망막을 바라봅니다 (망막 시점)")
+        # -- the viewpoint: 외부 | 내부 as two pictures (the eyeball · the retina from inside) -------------
+        self.r_out, self.r_in = segment(""), segment("")
+        self._bar_icon(self.r_out, "eye_out", "외부", "안구 모형을 바깥에서 봅니다")
+        self._bar_icon(self.r_in, "eye_in", "내부", "동공을 지나 안으로 들어가 망막을 바라봅니다 (망막 시점)")
         self.seg_mode = Segmented([self.r_out, self.r_in], on_card=False)
         self.r_out.setChecked(True)
         self.r_out.toggled.connect(self._on_3d_mode)
@@ -1254,8 +1269,12 @@ class MainWindow(QMainWindow):
                                    "꺼 두면(기본) 사진의 밝기를 바꾸지 않습니다")
         self.c_relief3d.setChecked(bool(self.settings.relief3d))
         self.c_relief3d.toggled.connect(self._on_relief)
-        self.c_spin3d = Switch("자동 회전")
-        self.c_spin3d.setToolTip("손을 떼고 있으면 안구가 천천히 돕니다 (만지면 멈췄다가 다시 돕니다)")
+        # 자동 회전: on the bar, as a picture (0.13.37: out of 설정 → 효과)
+        self.c_spin3d = QPushButton()
+        self.c_spin3d.setObjectName("toggle")
+        self.c_spin3d.setCheckable(True)
+        self._bar_icon(self.c_spin3d, "spin", "자동 회전",
+                       "손을 떼고 있으면 안구가 천천히 돕니다 (만지면 멈췄다가 다시 돕니다)")
         self.c_spin3d.setChecked(bool(self.settings.auto_rotate3d))
         self.c_spin3d.toggled.connect(self._on_spin)
         self.c_fov3d = Switch("화각 표시")
@@ -1322,14 +1341,12 @@ class MainWindow(QMainWindow):
 
         # -- the bar: the main choices on the left, the actions on the right --------------------------
         # 슬릿 스캔: the photo flat next to the eye and the scan presentation
-        self.b_scan = QPushButton("▶ 슬릿 스캔")
-        self.b_scan.setObjectName("scan3d")
-        self.b_scan.setToolTip("슬릿이 고른 방향으로 사진을 훑는 동안 안구에서 같은 망막 위치를 보여 줍니다 — 위아래는 "
-                               "옆에서 본 세로 단면에서 빛이 동공을 지나 망막에 닿는 모습, 좌우는 앞을 연 안구의 망막 "
-                               "위로 (사진 나란히). 안구를 누르거나 돌리면 멈춥니다.")
+        self.b_scan = QPushButton()
+        self.b_scan.setObjectName("bar3dIcon")        # (grey as the other pictures: the blue arrow shows)
+        self._bar_icon(self.b_scan, "slit_scan", "슬릿 스캔", self.SCAN_TIP)
         self.b_scan.clicked.connect(self._toggle_scan)
-        self.b_full3d = QPushButton("크게 보기")
-        self.b_full3d.setToolTip("3D 안구와 사진을 화면 전체로 (Esc: 돌아가기 · Space: 슬릿 스캔)")
+        self.b_full3d = QPushButton()
+        self._bar_icon(self.b_full3d, "expand", "크게 보기", "3D 안구와 사진을 화면 전체로 (Esc: 돌아가기 · Space: 슬릿 스캔)")
         self.b_full3d.clicked.connect(self._toggle_full_3d)
         self.eye3d = EyeView()                # (its tool tip and what the wheel does: _set_wheel3d)
         self.eye3d.dblclick_leaves = True     # a double click: Simple (the start view: 0 · [처음 시점])
@@ -1341,12 +1358,13 @@ class MainWindow(QMainWindow):
         self.eye3d.pinPicked.connect(self._remove_pin)           # … a click on a pin: it goes (Ctrl+Z: back)
         self.eye3d.pinMenu.connect(self._show_pin_menu)          # … a right click on a pin: 메모 · 지우기
         self.eye3d.pinHovered.connect(self._on_pin_hover3d)
-        self.b_pin3d = QPushButton("병변 핀")
+        self.b_pin3d = QPushButton()                 # 병변 핀: an arrow at a spot (0.13.37: a picture, no words)
         self.b_pin3d.setObjectName("toggle")
         self.b_pin3d.setCheckable(True)
-        self.b_pin3d.setToolTip(keys("켜고 망막을 누르면 그곳에 핀이 꽂힙니다 — 시계 방향과 유두에서의 거리가 붙고, 2D 사진에도 "
-                                     "같은 핀이 보입니다 · 핀을 다시 누르면 지워집니다 (Ctrl+Z: 되돌리기) · 핀을 오른쪽 "
-                                     "클릭: 메모 · 지우기 · ▾: 골라 지우기 · 모두 지우기"))
+        self._bar_icon(self.b_pin3d, "pin", "병변 핀", keys(
+            "켜고 망막을 누르면 그곳을 가리키는 화살표가 꽂힙니다 — 시계 방향과 유두에서의 거리가 붙고, 2D 사진에도 같은 핀이 "
+            "보입니다 · 핀을 다시 누르면 지워집니다 (Ctrl+Z: 되돌리기) · 핀을 오른쪽 클릭: 메모 · 지우기 · ▾: 골라 지우기 · "
+            "모두 지우기"))
         self.b_pin3d.toggled.connect(self._set_pin_mode3d)
         self.b_pin_menu3d = QPushButton("▾")
         self.b_pin_menu3d.setObjectName("pinMenu3d")
@@ -1377,14 +1395,15 @@ class MainWindow(QMainWindow):
         self.s_zoom3d.valueChanged.connect(lambda v: self.eye3d.set_magnification(2.0 ** (v / 100.0)))
         self.eye3d.zoomChanged.connect(self._on_zoom3d)
         self.eye3d.glError.connect(self._on_gl_error)
-        self.b_inspector = QPushButton("설정")
+        self.b_inspector = QPushButton()
         self.b_inspector.setObjectName("toggle")
         self.b_inspector.setCheckable(True)
         self.b_inspector.setChecked(bool(self.settings.panel3d))
-        self.b_inspector.setToolTip("3D 보기 설정 열기 / 닫기 — 사진 · 망막 입체 · 시점 · 들어가며 보기 · 안구 열기 · "
-                                    "슬릿 스캔 · 효과 · 표시 · 사진 맞춤")
-        top.addWidget(self.seg_detail)
+        self._bar_icon(self.b_inspector, "settings", "설정",
+                       "3D 보기 설정 열기 / 닫기 — 안구 모형 (간단히 · 자세히) · 사진 · 망막 입체 · 시점 · 들어가며 보기 · "
+                       "안구 열기 · 슬릿 스캔 · 효과 · 표시 · 사진 맞춤")
         top.addWidget(self.seg_mode)
+        top.addWidget(self.c_spin3d)
         top.addStretch(1)
         top.addWidget(self.b_pin3d)
         top.addWidget(self.b_pin_menu3d)
@@ -1475,7 +1494,7 @@ class MainWindow(QMainWindow):
         # 슬릿 스캔: the button in its card too (as the bar's)
         self.b_scan2 = QPushButton("▶ 슬릿 스캔")
         self.b_scan2.setObjectName("scan3d")
-        self.b_scan2.setToolTip(self.b_scan.toolTip())
+        self.b_scan2.setToolTip(self.SCAN_TIP)
         self.b_scan2.clicked.connect(self._toggle_scan)
 
         # 사진: the photo on the eye — its device and eye, the disc and the macula found automatically
@@ -1494,8 +1513,10 @@ class MainWindow(QMainWindow):
             self.c_eye3d.addItem(label, key)
         self.c_eye3d.setToolTip("이 사진의 눈 — 자동: 시신경 유두와 황반의 위치로 정합니다")
         self.c_eye3d.activated.connect(lambda _: self._on_eye3d(self.c_eye3d.currentData()))
-        for wdg in (self.c_device3d, self.c_eye3d):
-            wdg.setFixedWidth(170)
+        for wdg in (self.c_device3d, self.c_eye3d):     # (the rest of the row: the names are not cut short)
+            wdg.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            wdg.setMinimumContentsLength(8)
+            wdg.setMinimumWidth(150)
         self.c_autofind3d = Switch("황반·유두 자동으로 찾기")
         self.c_autofind3d.setToolTip("사진의 시신경 유두와 황반을 자동으로 찾아 안구의 제자리에 맞춥니다 (사진을 가져올 때 "
                                      "찾아 둔 것) — 끄면 직접 지정한 것만 씁니다")
@@ -1518,16 +1539,17 @@ class MainWindow(QMainWindow):
         self.b_redetect3d = QPushButton("다시 찾기")
         self.b_redetect3d.setToolTip("직접 정한 위치를 지우고 자동으로 다시 찾습니다")
         self.b_redetect3d.clicked.connect(self._redetect3d)
+        # 고치기: the three side by side, sharing the card's width (0.13.37: the caption beside them made
+        # the row wider than the panel — its right end was cut off)
         fix_row = QWidget()
+        fix_row.setToolTip("자동으로 찾은 위치가 틀렸을 때 고치기")
         fr = QHBoxLayout(fix_row)
         fr.setContentsMargins(0, 0, 0, 0)
         fr.setSpacing(6)
-        fix_note = QLabel("고치기")
-        fix_note.setObjectName("caption")
-        fr.addWidget(fix_note)
-        fr.addStretch(1)
         for b in (self.b_mark_fovea, self.b_mark_disc, self.b_redetect3d):
-            fr.addWidget(b)
+            b.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(b.text()) + 14)
+            fr.addWidget(b, 1)
         self.lbl_mark3d = QLabel("")
         self.lbl_mark3d.setObjectName("caption")
         self.lbl_mark3d.setWordWrap(True)
@@ -1553,7 +1575,12 @@ class MainWindow(QMainWindow):
         bl = QVBoxLayout(body)
         bl.setContentsMargins(12, 10, 12, 12)
         bl.setSpacing(12)
-        bl.addWidget(card("사진", self.lbl_photo3d, setting_row("장비", self.c_device3d), setting_row("눈", self.c_eye3d),
+        bl.addWidget(card("안구 모형", self.seg_detail))
+        device_row, eye_row = setting_row("장비", self.c_device3d), setting_row("눈", self.c_eye3d)
+        for r in (device_row, eye_row):
+            r.layout().setStretch(1, 0)
+            r.layout().setStretch(2, 1)
+        bl.addWidget(card("사진", self.lbl_photo3d, device_row, eye_row,
                           self.c_autofind3d, self.photo3d, self.lbl_found3d, fix_row, self.lbl_mark3d))
         bl.addWidget(card("망막 입체", self.c_surface3d, setting_row("높이", self.s_height3d), self.c_relief3d))
         bl.addWidget(card("시점", view_row))
@@ -1561,7 +1588,7 @@ class MainWindow(QMainWindow):
         bl.addWidget(card("안구 열기", self.seg_view, setting_row("깊이", self.s_cut), setting_row("공막 투명도", self.s_glass),
                           self.c_xray3d))
         bl.addWidget(card("슬릿 스캔", self.seg_slit, self.lbl_slit, self.b_scan2))
-        bl.addWidget(card("효과", self.c_spin3d, self.c_fov3d, self.c_side3d))
+        bl.addWidget(card("효과", self.c_fov3d, self.c_side3d))
         bl.addWidget(card("표시", self.c_nerve, self.c_muscle, self.c_grid, self.c_adj3d, self.c_bars3d))
         bl.addWidget(card("사진 맞춤", self.c_align3d, setting_row("화각", self.sp_fov),
                           setting_row("화각 기준", self.c_fovtype), setting_row("투영", self.c_proj),
@@ -1575,7 +1602,7 @@ class MainWindow(QMainWindow):
         self.inspector.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.inspector.setFrameShape(QFrame.Shape.NoFrame)
         self.inspector.setWidget(body)
-        self.inspector.setFixedWidth(320)
+        self._inspector_fit = FitScrollWidth(self.inspector, 320)   # (wider when what is in it needs it)
         if not self.b_inspector.isChecked():
             self.inspector.hide()             # closed until [설정] opens it
         self.b_inspector.toggled.connect(self._on_panel3d)
@@ -4030,8 +4057,11 @@ class MainWindow(QMainWindow):
         """The pins of the photo on screen: on the big 2D photo and on the 3D eye (numbered alike)."""
         row = self.current
         shown = self._pin_texts(row) if row is not None else []
-        self.view2d.set_pins(shown)
-        self.eye3d.set_pins([(x, y, f"{n}  {text}") for n, (x, y, text) in enumerate(shown, 1)])
+        notes = [pin.note or "" for pin in self._pins_of(row)] if row is not None else []
+        # (0.13.37: an arrow at each, its number by it and the memo if there is one — where it is in its tip)
+        self.view2d.set_pins([(x, y, text, note) for (x, y, text), note in zip(shown, notes)])
+        self.eye3d.set_pins([(x, y, f"{n}  {note}" if note else str(n))
+                             for n, ((x, y, _text), note) in enumerate(zip(shown, notes), 1)])
         self._sync_pin_actions()
 
     def _sync_pin_actions(self) -> None:
@@ -4181,7 +4211,9 @@ class MainWindow(QMainWindow):
     def _on_pin_hover3d(self, index: int) -> None:
         """병변 핀 on, the mouse on a pin of the 3D eye: what a click there does."""
         if index >= 0:
-            self._where.say(f"핀 {index + 1} — 누르면 지워집니다 · 오른쪽 클릭: 메모 · 지우기", hold=1.6)
+            shown = self._pin_texts(self.current) if self.current is not None else []
+            where = f" · {shown[index][2]}" if index < len(shown) else ""
+            self._where.say(f"핀 {index + 1}{where} — 누르면 지워집니다 · 오른쪽 클릭: 메모 · 지우기", hold=2.4)
 
     def _set_pin_mode3d(self, on: bool) -> None:
         self.eye3d.pin_mode = bool(on)
@@ -5077,8 +5109,12 @@ class MainWindow(QMainWindow):
         self.c_xray3d.blockSignals(False)
 
     def _scan_buttons(self, text: str) -> None:
-        self.b_scan.setText(text)
+        """슬릿 스캔 running (■ 멈춤) or not (▶ 슬릿 스캔): the words on the card's button, the picture on the bar's."""
         self.b_scan2.setText(text)
+        if text.startswith("■"):
+            self._bar_icon(self.b_scan, "scan_stop", "멈춤", "슬릿 스캔을 멈춥니다 (안구를 누르거나 돌려도 멈춥니다)")
+        else:
+            self._bar_icon(self.b_scan, "slit_scan", "슬릿 스캔", self.SCAN_TIP)
 
     def _on_scan_finished(self) -> None:
         """The presentation is over; the eye keeps turning until the user takes over."""
@@ -5104,13 +5140,13 @@ class MainWindow(QMainWindow):
         for key, fn in (("Esc", self._esc_full_3d), ("F11", self._exit_full_3d), ("Space", self._toggle_scan)):
             QShortcut(QKeySequence(key), win, activated=fn)
         self._full3d = win
-        self._full3d_note = QLabel("3D 안구를 화면 전체로 보고 있습니다 — Esc 또는 [돌아가기]")
+        self._full3d_note = QLabel("3D 안구를 화면 전체로 보고 있습니다 — Esc 또는 돌아가기 버튼")
         self._full3d_note.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._full3d_note.setObjectName("hint3d")
         self._lay3d.addWidget(self._full3d_note, 1)
         self.scan_photo.hint = "Space: 슬릿 스캔 · Esc: 돌아가기"
         self.eye3d.black = True
-        self.b_full3d.setText("돌아가기")
+        self._bar_icon(self.b_full3d, "shrink", "돌아가기", "화면 전체에서 원래 창으로 (Esc)")
         screen = self.screen() or QApplication.primaryScreen()
         if screen is not None:
             win.setGeometry(screen.geometry())
@@ -5139,7 +5175,7 @@ class MainWindow(QMainWindow):
         win.deleteLater()
         self.scan_photo.hint = ""
         self.eye3d.black = self.c_side3d.isChecked()
-        self.b_full3d.setText("크게 보기")
+        self._bar_icon(self.b_full3d, "expand", "크게 보기", "3D 안구와 사진을 화면 전체로 (Esc: 돌아가기 · Space: 슬릿 스캔)")
 
     # -- 2D zoom ---------------------------------------------------------------------
     def _show_zoom(self, z: float) -> None:
