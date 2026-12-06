@@ -6958,14 +6958,15 @@ class MainWindow(QMainWindow):
     def show_update(self) -> None:
         box = QMessageBox(QMessageBox.Icon.Information, "새 버전",
                           f"새 버전 {self.newer_version}이 있습니다 (지금 {__version__}).\n\n"
-                          "내려받은 zip을 풀어 FundusViewer 폴더를 바꾸면 됩니다 — 설정 · 사진 · 데이터베이스는 그대로 남습니다.\n"
+                          f"내려받은 {updates.installer_name(self.newer_version)} 을 실행하면 이 프로그램 위에 설치됩니다 — "
+                          "설정 · 사진 · 데이터베이스는 그대로 남습니다.\n"
                           "이 알림은 설정 → 일반에서 끌 수 있습니다.", parent=self._dialog_parent())
         b_get = box.addButton("내려받기", QMessageBox.ButtonRole.AcceptRole)
         b_notes = box.addButton("바뀐 것 보기", QMessageBox.ButtonRole.ActionRole)
         box.addButton("나중에", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         if box.clickedButton() is b_get:
-            QDesktopServices.openUrl(QUrl(updates.DOWNLOAD))
+            QDesktopServices.openUrl(QUrl(updates.download_url(self.newer_version)))
         elif box.clickedButton() is b_notes:
             QDesktopServices.openUrl(QUrl(updates.PAGE))
 

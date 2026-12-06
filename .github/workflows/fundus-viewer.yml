@@ -77,20 +77,50 @@ jobs:
         with:
           name: FundusViewer-windows
           path: dist/FundusViewer
-      - name: Zip for the release
-        shell: bash
-        run: (cd dist && 7z a -tzip ../FundusViewer-windows.zip FundusViewer > /dev/null)
+      # The download is one file that is not an archive, with its version in its name (0.13.39):
+      # dist\FundusViewer-<version>-Setup.exe (installer/FundusViewer.iss, Inno Setup)
+      - name: Installer for the release
+        shell: pwsh
+        run: |
+          $v = python -c "import fundusview; print(fundusview.__version__)"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          & $iscc "/DAppVersion=$v" /Q installer\FundusViewer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Item "dist\FundusViewer-$v-Setup.exe" | Format-List Name, Length
+      # … and it installs: silently into a folder of its own, the program and its files there, the
+      # fundusviewer:// address pointing at it; then it uninstalls
+      - name: Try the installer
+        shell: pwsh
+        run: |
+          $v = python -c "import fundusview; print(fundusview.__version__)"
+          $dir = Join-Path $env:RUNNER_TEMP "fv-install"
+          $p = Start-Process "dist\FundusViewer-$v-Setup.exe" -Wait -PassThru -ArgumentList `
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=`"$dir`""
+          if ($p.ExitCode -ne 0) { Write-Error "setup exit code $($p.ExitCode)"; exit 1 }
+          if (-not (Test-Path "$dir\FundusViewer.exe")) { Write-Error "FundusViewer.exe was not installed"; exit 1 }
+          if (-not (Test-Path "$dir\_internal\fundusview\ui\style.qss")) { Write-Error "the program's files are missing"; exit 1 }
+          $cmd = (Get-ItemProperty "HKCU:\Software\Classes\fundusviewer\shell\open\command").'(default)'
+          if ($cmd -notlike "*$dir\FundusViewer.exe*") { Write-Error "fundusviewer:// points at: $cmd"; exit 1 }
+          $un = Start-Process "$dir\unins000.exe" -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          if ($un.ExitCode -ne 0) { Write-Error "uninstall exit code $($un.ExitCode)"; exit 1 }
+          if (Test-Path "$dir\FundusViewer.exe") { Write-Error "uninstall left the program"; exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: FundusViewer-windows.zip
+          path: dist/FundusViewer-*-Setup.exe
 
   # The Mac build (build_mac.sh · macos_bundle.py, Apple Silicon on macos-15) is no longer made or
   # published after 0.13.13: the owner asked for Windows only. Its files went in 0.13.35 and the
   # last Mac download (0.13.13) stays on the release page; the job and the files are in the history.
 
-  # Fixed download addresses for the newest builds:
-  # https://github.com/<owner>/<repo>/releases/download/fundus-viewer-latest/FundusViewer-windows.zip
+  # The download page of the newest build: https://github.com/<owner>/<repo>/releases/tag/fundus-viewer-latest
+  # Its file is …/releases/download/fundus-viewer-latest/FundusViewer-<version>-Setup.exe — the version is in
+  # the name (0.13.39), so the page is the address that stays; the installer of the build before is
+  # taken off the page, as is the zip of 0.13.38 and earlier.
   # (FundusViewer-mac-AppleSilicon.dmg there is the last Mac build, 0.13.13: not replaced any more)
   # Only the default branch publishes: pushes to other branches (and pull requests) still build
   # and test, but must not replace the public download with unmerged work. A manual run on the
@@ -124,9 +154,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: fundus-viewer-latest
-          TITLE: 안저 사진 뷰어 (Windows 최신 빌드)
         run: |
           ls -l out
+          VERSION=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' fundusview/__init__.py)
+          test -n "$VERSION" && test -f "out/FundusViewer-$VERSION-Setup.exe"
+          TITLE="안저 사진 뷰어 $VERSION (Windows)"
           # 1. the tag at this build (moved; deleted and pushed again only where moving is refused)
           git tag -f "$TAG" "$GITHUB_SHA"
           git push -f origin "refs/tags/$TAG" || {
@@ -149,6 +181,16 @@ jobs:
             gh release create "$TAG" out/* --verify-tag --prerelease --title "$TITLE" \
               --notes-file "$RUNNER_TEMP/notes.md"
           fi
+          # 3b. the downloads of the builds before: off the page (the last Mac build stays)
+          gh release view "$TAG" --json assets --jq '.assets[].name' |
+            while read -r name; do
+              case "$name" in
+                "FundusViewer-$VERSION-Setup.exe") ;;
+                FundusViewer-windows.zip|FundusViewer-*-Setup.exe)
+                  echo "removing the older download $name"
+                  gh release delete-asset "$TAG" "$name" -y ;;
+              esac
+            done
           # 4. published, and every file downloadable without logging in
           for try in 1 2 3 4 5 6; do
             draft=$(gh release view "$TAG" --json isDraft --jq .isDraft || echo true)
