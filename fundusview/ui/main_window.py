@@ -6998,7 +6998,7 @@ class MainWindow(QMainWindow):
     def show_update(self) -> None:
         box = QMessageBox(QMessageBox.Icon.Information, "새 버전",
                           f"새 버전 {self.newer_version}이 있습니다 (지금 {__version__}).\n\n"
-                          "내려받은 zip을 풀어 FundusViewer 폴더를 바꾸면 됩니다 — 설정 · 사진 · 데이터베이스는 그대로 남습니다.\n"
+                          "내려받은 FundusViewer-Setup.exe를 실행하면 새 버전으로 바뀝니다 — 설정 · 사진 · 데이터베이스는 그대로 남습니다.\n"
                           "이 알림은 설정 → 일반에서 끌 수 있습니다.", parent=self._dialog_parent())
         b_get = box.addButton("내려받기", QMessageBox.ButtonRole.AcceptRole)
         b_notes = box.addButton("바뀐 것 보기", QMessageBox.ButtonRole.ActionRole)

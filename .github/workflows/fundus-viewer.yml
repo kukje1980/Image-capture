@@ -77,20 +77,44 @@ jobs:
         with:
           name: FundusViewer-windows
           path: dist/FundusViewer
-      - name: Zip for the release
+      # The download is one file to run (0.13.40): FundusViewer-Setup.exe, an Inno Setup installer of the
+      # folder above (installer/FundusViewer.iss) — no zip to unpack. It is installed once here, silently,
+      # to see that it runs and puts the program in place.
+      - name: Installer (FundusViewer-Setup.exe)
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          choco upgrade innosetup -y --no-progress
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          $ver = python -c "import fundusview; print(fundusview.__version__)"
+          & $iscc "/DAppVersion=$ver" installer\FundusViewer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $to = Join-Path $env:RUNNER_TEMP "installed"
+          $p = Start-Process .\FundusViewer-Setup.exe -Wait -PassThru `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$to`""
+          if ($p.ExitCode -ne 0) { throw "the installer ended with $($p.ExitCode)" }
+          if (-not (Test-Path "$to\FundusViewer.exe")) { throw "FundusViewer.exe was not installed" }
+          if (-not (Test-Path "$to\_internal")) { throw "the program's libraries were not installed" }
+          Get-Item FundusViewer-Setup.exe | Format-List Name, Length
+      # The zip is still made: the programs up to 0.13.39 open its address from 새 버전 → 내려받기
+      # (updates.py), and must not get a build that is no longer replaced, or nothing at all.
+      - name: Zip for the release (the address older versions open)
         shell: bash
         run: (cd dist && 7z a -tzip ../FundusViewer-windows.zip FundusViewer > /dev/null)
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
-          path: FundusViewer-windows.zip
+          path: |
+            FundusViewer-Setup.exe
+            FundusViewer-windows.zip
 
   # The Mac build (build_mac.sh · macos_bundle.py, Apple Silicon on macos-15) is no longer made or
   # published after 0.13.13: the owner asked for Windows only. Its files went in 0.13.35 and the
   # last Mac download (0.13.13) stays on the release page; the job and the files are in the history.
 
   # Fixed download addresses for the newest builds:
-  # https://github.com/<owner>/<repo>/releases/download/fundus-viewer-latest/FundusViewer-windows.zip
+  # https://github.com/<owner>/<repo>/releases/download/fundus-viewer-latest/FundusViewer-Setup.exe
+  # (FundusViewer-windows.zip there is the same build as a folder: the address older versions open)
   # (FundusViewer-mac-AppleSilicon.dmg there is the last Mac build, 0.13.13: not replaced any more)
   # Only the default branch publishes: pushes to other branches (and pull requests) still build
   # and test, but must not replace the public download with unmerged work. A manual run on the

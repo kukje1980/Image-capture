@@ -4,7 +4,7 @@ Windows 10 / 11용 안저카메라 전용 뷰어입니다. **감시 폴더에 �
 환자 ID·이름 등 환자 정보를 추출해 뷰어 데이터베이스로 가져오고, 2D로 보거나 **광각 사진을
 실제 안구처럼 입체(3D) 모델**로 돌려 볼 수 있습니다. Mac용은 0.13.13에서 멈췄고 새로 만들지 않습니다.
 
-**버전 0.13.39** — [변경 내역](docs/release_notes.md)
+**버전 0.13.40** — [변경 내역](docs/release_notes.md)
 
 우선 회사 초광각 모델 **SYSEYE RetiCam 3100 Plus (1회 176° · 몽타주 220°)** 에 맞춰
 만들었고, **Microclear APOLLO (WA 135° / UWA 165°)**, **Kowa VK-2 / VK-2s** (nonmyd·VX
@@ -50,14 +50,15 @@ python run_viewer.py --demo
 수 있게 합니다. `--home D:\FundusViewer`를 주면 설정과 라이브러리를 그 폴더 하나에 둡니다(휴대용).
 
 **내려받기 (Windows 10 / 11):**
-https://github.com/kukje1980/Image-capture/releases/download/fundus-viewer-latest/FundusViewer-windows.zip
-— 로그인 없이 받아지며 항상 최신 빌드입니다. 압축을 풀고 `FundusViewer\FundusViewer.exe`를 실행합니다
-("Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**).
+https://github.com/kukje1980/Image-capture/releases/download/fundus-viewer-latest/FundusViewer-Setup.exe
+— 로그인 없이 받아지며 항상 최신 빌드입니다. 압축 파일이 아니라 설치 파일 하나입니다: 내려받아 실행하면 설치되고
+시작 메뉴 · 바탕 화면에 **FundusViewer** 바로 가기가 생깁니다("Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**).
+새 버전도 같은 파일을 받아 실행하면 됩니다(설정 · 사진 · 데이터베이스는 그대로).
 
 **Mac용**은 0.13.13이 마지막 빌드이고 새로 만들지 않습니다 — 내려받기와 설치 방법은 [변경 내역](docs/release_notes.md)에 있습니다.
 
 **직접 빌드:** Windows는 `build_windows.bat` 실행 → `dist\FundusViewer\FundusViewer.exe` (폴더째 복사해
-사용). GitHub Actions(`fundus-viewer` 워크플로)가 커밋마다 Linux에서 시험(3D 안구 OpenGL 렌더링 포함)하고 Windows exe를
+사용 · 설치 파일은 Inno Setup으로 `installer\FundusViewer.iss`). GitHub Actions(`fundus-viewer` 워크플로)가 커밋마다 Linux에서 시험(3D 안구 OpenGL 렌더링 포함)하고 Windows exe를
 빌드·시험하며, 기본 브랜치(`fundus-viewer`)의 빌드만 위 주소(릴리스 `fundus-viewer-latest`)에 올립니다(다른
 브랜치·PR은 빌드·시험만). Mac 앱을 만드는 파일(`build_mac.sh` · `macos_bundle.py`)은 0.13.35에서 지웠습니다.
 
