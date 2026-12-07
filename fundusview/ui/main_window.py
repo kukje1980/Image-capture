@@ -820,7 +820,7 @@ class MainWindow(QMainWindow):
         self.thumbs.setItemDelegate(self.thumb_paint)
         self.thumbs.setToolTip(keys("마우스를 올리면 Dock처럼 사진들이 커집니다 (미리 보기) · Simple — 클릭: 고정(번호), 다시 클릭하면 빼기\n"
                                     "Simple에서 더블클릭: 크게 보기 (Detail) · Detail — 다른 사진을 클릭: Simple에서 함께 보기 (여러 장 고르기), "
-                                    "더블클릭: 그 사진을 크게 · 3D — 클릭: 이 사진 보기, 더블클릭: Simple로\n"
+                                    "더블클릭: 그 사진을 크게 · 3D — 클릭: 그 사진도 3D로 (다시 클릭하면 빼기), 더블클릭: Simple로\n"
                                     "휠: 이전 / 다음 날짜 책갈피 (Shift+휠: 옆으로 넘기기) · ← →: 이전 / 다음 사진\n"
                                     "같은 눈의 사진 두 장을 클릭해 고른 뒤 [Glaucoma]: 스테레오 보기 · 경과 비교 · "
                                     "오른쪽 클릭: 환자 지정·다시 분석"))
@@ -1850,7 +1850,7 @@ class MainWindow(QMainWindow):
             "칸 제목을 누르거나 칸을 더블클릭하면 큰 사진을 그 쪽으로 확대 · 큰 사진 전체로: 0 · "
             "잘못 찾았으면 큰 사진에서 오른쪽 클릭 → 황반 / 시신경 유두로 지정<br>"
             "<b>3D</b>: 보고 있는 사진을 3D 안구로 — Simple에 두 장이면 두 장 모두, 여러 장 골라 두었으면 한 장 / 모두를 물어봄(9장까지) · "
-            "한 번 더 누르면 보던 화면으로 · 여러 장 3D: 안구마다 오른쪽 깊이 막대<br>"
+            "한 번 더 누르면 보던 화면으로 · 여러 장 3D: 안구마다 오른쪽 깊이 막대 · 3D에서 사진 목록의 사진을 클릭하면 그 사진도 3D로(다시 클릭: 빼기), 더블클릭하면 Simple로<br>"
             "<b>질환 샘플</b> (Ctrl+D): 보고 있는 사진과 질환별 샘플 사진을 나란히 — 질환 추가 · 샘플 등록(파일 · 보고 있는 사진) · "
             "설명 · 함께 확대 · 이동<br><br>"
             "<b>사진 목록 (화면 아래)</b><br>"
@@ -2430,6 +2430,8 @@ class MainWindow(QMainWindow):
         self._pick_pre = None
         if self.current is None and not self._picks:
             return                                # (no photo: nothing to show there)
+        if self._tab() == "3d2":
+            self.pair3d.clear()                   # (let go first: open_picks() must not fill the eyes again)
         if self._picks:
             self._split_via = SIMPLE
             self.open_picks()
@@ -3438,10 +3440,13 @@ class MainWindow(QMainWindow):
         """A plain click on a photo of the strip. On Simple the view follows the clicks: a photo
         not picked joins it as the selected cell, a picked one leaves it, and the layout fits the
         number picked (1 · 2 · 4 · 6 · 9 · 16; none: all the photos). On Detail another photo
-        clicked goes to Simple with the two side by side (``_detail_to_simple``). On 3D the photo is
-        shown there — the photos of Simple stay as they are."""
+        clicked goes to Simple with the two side by side (``_detail_to_simple``). On 3D another photo
+        clicked joins the 3D — each on its own eye (``_click_3d``, 0.13.39)."""
         if self._tab() == "all" and self.current is not None and self.current["id"] != image_id:
             self._detail_to_simple(image_id)
+            return
+        if self._tab() in ("3d", "3d2"):
+            self._click_3d(image_id)
             return
         if self._tab() != "multi":
             self._select_from_multi(image_id)
@@ -3466,6 +3471,41 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_status.setText(f"{name} {n}장 고정 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · "
                                     "아래 사진을 더블클릭: 크게 보기 (Detail)")
+
+    def _click_3d(self, image_id: int) -> None:
+        """3D, and a photo of the list clicked (0.13.39): it joins the photos in 3D, each on its own eye
+        (여러 장 3D, up to MAX_3D) — a photo that is there already leaves (one left: the 3D view of
+        that one). The photos in 3D are the photos picked, so a double click (``_to_simple``) shows
+        the same ones on Simple."""
+        if self._tab() == "3d2":
+            shown = list(self.pair3d.image_ids)
+        else:
+            shown = [self.current["id"]] if self.current is not None else []
+        if image_id in shown:
+            if len(shown) == 1:
+                return                            # (the one photo in 3D stays)
+            ids = [i for i in shown if i != image_id]
+        elif len(shown) >= MAX_3D:
+            self.lbl_status.setText(f"3D로는 한 번에 {MAX_3D}장까지 볼 수 있습니다")
+            return
+        else:
+            ids = shown + [image_id]
+        pre = self._pick_pre                  # (the click may begin a double click: ``_open_photo``)
+        before = (list(self._picks), self._multi_auto)
+        self._picks, self._multi_auto = list(ids), True
+        if len(ids) >= 2:
+            if not self._open_pair3d(ids):        # (a photo could not be read: as it was)
+                self._picks, self._multi_auto = before
+                return
+        self._mark_picks()
+        self._fit_multi_count()
+        keep = self.current["id"] if self.current is not None else None
+        self._select_from_multi(image_id if image_id in ids else keep if keep in ids else ids[0])
+        if len(ids) == 1:
+            self._go("3d")
+        self._pick_pre = pre                  # (another view came up: kept for the double click all the same)
+        self.lbl_status.setText(f"3D {len(ids)}장 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · "
+                                "더블클릭: 3D를 끝내고 사진 보기 (Simple)")
 
     def _detail_to_simple(self, image_id: int) -> None:
         """Detail, and another photo of the list clicked: not that photo large, but Simple picking
@@ -3744,7 +3784,7 @@ class MainWindow(QMainWindow):
         on Detail another photo large there (its first click went to Simple: taken back), the photo
         shown itself Simple; anywhere else (3D, 16장 보기, Multi) Simple, as a double click on the view."""
         tab = self._tab()
-        if tab in ("all", "3d", "3d2"):
+        if tab == "all":
             self._to_simple()
             return
         pre = self._pick_pre
@@ -3756,7 +3796,7 @@ class MainWindow(QMainWindow):
             self._mark_picks()
             self._fit_multi_count()
         self._pick_pre = None
-        if tab == "grid":
+        if tab in ("grid", "3d", "3d2"):          # (3D: with the photos that were in 3D before the click)
             self._to_simple()
         elif tab == "multi" and self._split_via == MULTI:
             self.show_simple()                # (Multi: Simple, as a double click on one of its cells)
