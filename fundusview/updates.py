@@ -3,7 +3,8 @@
 The download page (the GitHub release ``fundus-viewer-latest``) carries the release notes, whose first
 "### 버전 X.Y.Z" is the version of its build. Nothing is sent but the request for that page (no patient, no
 computer details); without the internet, or when GitHub does not answer in a few seconds, nothing is said.
-Installing stays by hand: the program only shows where to download.
+Installing stays by hand: the program only shows where to download (FundusViewer-Setup.exe, run over
+the version installed).
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import urllib.request
 
 API = "https://api.github.com/repos/kukje1980/Image-capture/releases/tags/fundus-viewer-latest"
 PAGE = "https://github.com/kukje1980/Image-capture/releases/tag/fundus-viewer-latest"
-DOWNLOAD = "https://github.com/kukje1980/Image-capture/releases/download/fundus-viewer-latest/FundusViewer-windows.zip"
+DOWNLOAD = "https://github.com/kukje1980/Image-capture/releases/download/fundus-viewer-latest/FundusViewer-Setup.exe"
 TIMEOUT = 5.0
 _VER = re.compile(r"버전\s+(\d+(?:\.\d+){1,3})")
 
