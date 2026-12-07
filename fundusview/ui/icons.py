@@ -88,7 +88,7 @@ GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
                      "folder", "import", "patient_add"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
-    **dict.fromkeys(("eye3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain"), "exam"),
+    **dict.fromkeys(("eye3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "reanalyse"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
@@ -537,6 +537,12 @@ def _draw(name: str, g: _Glyph) -> None:
         g.stroke(g.hi(A_BLUE, ink), 4.5)
         p.drawArc(QRectF(8, 8, 48, 48), 70 * 16, 265 * 16)
         g.arrow(QPointF(50.5, 47), QPointF(54.6, 41), g.hi(A_BLUE, ink), head=13, w=4.5)
+    elif name == "reanalyse":  # 다시 분석: the optic disc found again — the disc, and an arrow going round the photo
+        g.stroke(g.hi(A_BLUE, ink), 4.5)
+        p.drawArc(QRectF(8, 8, 48, 48), 110 * 16, 290 * 16)
+        g.arrow(QPointF(43, 9.5), QPointF(50, 14.5), g.hi(A_BLUE, ink), head=13, w=4.5)
+        g.fill(g.hi(A_YELLOW, soft))
+        p.drawEllipse(QPointF(32, 32), 8.5, 8.5)
     elif name == "slit_scan":  # 3D 슬릿 스캔: a slit of light across the retina, going on
         g.stroke(w=3.5)
         p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 50), alpha=190)))

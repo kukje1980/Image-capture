@@ -68,7 +68,7 @@ from ..profiles import get_profile, set_lens_curves
 from ..review import EYES, eye_series
 from ..extract.reticam_meta import reticam_size
 from ..samples import SampleLibrary
-from .. import edits, emrlink, share
+from .. import edits, emrlink, errlog, exportphoto, share
 from . import emr
 from ..watcher import ImportService
 from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDialog, source_label
@@ -381,6 +381,8 @@ class MainWindow(QMainWindow):
         self._books: list[str] = []          # … the dates there are, newest first (then 날짜 없음)
         self._listed: list[tuple[int, str, str]] = []   # every photo of the patient through the filters,
                                              # whatever the bookmark: (id, eye, date) in the list's order
+        self._export_last = ""               # 내보내기: the folder chosen last (while the program runs)
+        self._photo_menu_up = False          # the photo list's right-click menu is open (미리 보기 stays)
         self._peek: int | None = None        # 미리 보기: the photo of the list under the mouse (the largest)
         self._dock_at: tuple[int, int] | None = None   # … the row its photos grow in and the mouse's x there
         self._dock_amp = 0.0                 # … how far they have grown: 0 (as in the list) … 1 (미리 보기 배율)
@@ -3709,6 +3711,8 @@ class MainWindow(QMainWindow):
             return False
         if obj is self.menuBar() and e.type() == QEvent.Type.Resize:
             self._fit_banner()
+        if e.type() == QEvent.Type.Resize and obj is getattr(self, "ov_big", None):
+            self._place_reanalyse()
         if (e.type() == QEvent.Type.Resize and self._dock_at is not None
                 and obj in (getattr(self, "tabs", None), self.thumbs.viewport())):
             QTimer.singleShot(0, self.dock.follow)             # (once the list is where it is now)
@@ -3738,8 +3742,8 @@ class MainWindow(QMainWindow):
                     self._hover_list(e.position().toPoint())
             elif e.type() == QEvent.Type.Enter:
                 self._hover_list(e.position().toPoint())
-            elif e.type() == QEvent.Type.Leave:
-                self._hover_list(None)
+            elif e.type() == QEvent.Type.Leave and not self._photo_menu_up:
+                self._hover_list(None)        # (not for the right-click menu: the photos stay grown under it)
         # Ctrl+click on a thumbnail picks the second photo (②) and leaves the shown one alone
         if (e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
                          QEvent.Type.MouseButtonDblClick)
@@ -3832,64 +3836,120 @@ class MainWindow(QMainWindow):
             self._photo_menu(item.data(Qt.ItemDataRole.UserRole), self.thumbs.viewport().mapToGlobal(pos))
 
     def _photo_menu(self, iid: int, global_pos) -> None:
-        """Right click on a photo of the strip or of 16장 보기."""
-        self._build_photo_menu(iid).exec(global_pos)
+        """Right click on a photo of the strip or of 16장 보기. The photos grown under the mouse (미리 보기)
+        stay as they are while the menu is open (0.13.41: they shrank back under it); when it closes they
+        follow the mouse again, or shrink if it is no longer on the list."""
+        self._photo_menu_up = True
+        try:
+            self._build_photo_menu(iid).exec(global_pos)
+        finally:
+            self._photo_menu_up = False
+            self._hover_list(self._mouse_on_list())
 
     def _build_photo_menu(self, iid: int) -> QMenu:
+        """The photo's menu (0.13.41: one short list, no sub-menus): 삭제 · 수정 · 내보내기 · DICOM 전송, then
+        전체 선택 해제 · Montage · Glaucoma · 환자 설명 · Report. What it no longer has (스테레오 · 시간별 ·
+        변화 지도 · 시야 시뮬레이션 · ② 사진) is in the 분석 · 환자 설명 menus; 다시 분석 is the picture
+        button on Detail's big photo."""
         menu = QMenu(self)
+        menu.setToolTipsVisible(True)
         multi = self._multi_picks()
         pinned = multi if self._own_picks() else []
-        menu.addAction("고른 사진에서 빼기" if iid in pinned else "고르기 (번호)", lambda: self._toggle_pick(iid))
-        if pinned:
-            menu.addAction(f"고른 사진만 보기 — Multi ({len(multi)}장)", self.show_picked)
-        if len(multi) >= 2:
-            menu.addAction(f"몽타주 만들기 ({len(multi)}장)…", lambda: self.open_montage())
-        row = self.db.get_image(iid)
-        if row is not None and self._montage_definition(row):
-            menu.addAction("몽타주 다시 편집…", lambda: self.edit_montage(iid))
-        menu.addSeparator()
-        menu.addAction("사진 정보 수정 · 환자 지정…", lambda: (self._show_image(iid), self._edit_image()))
         cur = self.current["id"] if self.current else None
-        # 분석 ▸ (0.13.22: one sub-menu, as the 분석 menu). 녹내장 분석 is always there — one photo is enough
-        # (디스크 C/D · 3D · 그린 필터); with a ② photo or another photo of the same eye picked, 스테레오 ·
-        # 경과 are in the same window
-        sub = menu.addMenu("분석 (녹내장 · 시간별 · 변화 지도)")
-        sub.setToolTipsVisible(True)
-        sub.addAction("녹내장 분석…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
-            "이 사진 한 장으로 — 같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께")
-        if iid != cur:
-            sub.addAction("스테레오 보기…", lambda: self.open_stereo(iid)).setToolTip("보고 있는 사진과 이 사진 두 장으로")
-        elif self.compare is not None:
-            sub.addAction("스테레오 보기…", lambda: self.open_stereo()).setToolTip("② 사진과 두 장으로")
-        sub.addAction("시간별 비교…",
-                      lambda: (self._show_image(iid) if iid != cur else None, self.open_glaucoma(start="timeline")))
-        sub.addAction("변화 지도…", lambda: self.open_change_map(iid)).setToolTip(
-            "같은 눈의 다른 날짜 사진과 겹쳐 맞추고 달라진 곳을 색으로")
-        if iid != cur:
-            sub.addSeparator()
-            sub.addAction("두 번째 사진(②)으로", lambda: self._set_compare(iid))
-        elif self.compare is not None:
-            sub.addSeparator()
-            sub.addAction("두 번째 사진(②) 선택 해제", lambda: self._pick_second(self.compare["id"]))
-        # 환자 설명 ▸
-        sub = menu.addMenu("환자 설명 (요약 · 시야)")
-        sub.setToolTipsVisible(True)
-        sub.addAction("진료실 설명 모드 (화면 전체)",
-                      lambda: (self._show_image(iid) if iid != cur else None, self.open_explain_mode()))
-        sub.addAction("환자용 한 장 요약…", lambda: self.open_handout(iid)).setToolTip(
-            "사진 + 표시한 곳 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)")
-        sub.addAction("환자가 보는 모습 (시야 시뮬레이션)…",
-                      lambda: (self._show_image(iid) if iid != cur else None, self.open_sight()))
-        if len(pinned) >= 2 and iid in pinned:
+        several = len(pinned) >= 2 and iid in pinned
+        menu.addAction("삭제…", lambda: self._remove_image(iid)).setToolTip(
+            "이 사진을 목록에서 뺍니다 (원본 파일은 지우지 않습니다)")
+        menu.addAction("수정…", lambda: (self._show_image(iid), self._edit_image())).setToolTip(
+            "사진 정보 수정 · 환자 지정")
+        menu.addAction(f"내보내기 — 고른 사진 {len(pinned)}장…" if several else "내보내기…",
+                       lambda: self.export_photos(list(pinned) if several else [iid])).setToolTip(
+            "사진 파일로 저장 — 형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기")
+        if several:
             menu.addAction(f"DICOM 전송 — 고른 사진 {len(pinned)}장 (PACS)…", lambda: self.dicom_send("picked"))
         else:
             menu.addAction("DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
         menu.addSeparator()
-        sub = menu.addMenu("기타 (원본 폴더 · 다시 분석 · 제거)")
-        sub.addAction("원본 폴더 열기", lambda: (self._show_image(iid), self._open_folder()))
-        sub.addAction("다시 분석 (원·시신경 검출)", lambda: self._reanalyse(iid))
-        sub.addAction("목록에서 제거…", lambda: self._remove_image(iid))
+        clear = menu.addAction("전체 선택 해제",
+                               lambda: self._clear_grid_picks() if self._tab() == "grid" else self.clear_picks())
+        clear.setEnabled(bool(pinned))
+        clear.setToolTip("고른 사진을 모두 해제합니다")
+        if len(multi) >= 2:
+            menu.addAction(f"Montage ({len(multi)}장)…", lambda: self.open_montage()).setToolTip(
+                "고른 사진을 한 장으로 합칩니다 (몽타주)")
+        row = self.db.get_image(iid)
+        if row is not None and self._montage_definition(row):
+            menu.addAction("Montage 다시 편집…", lambda: self.edit_montage(iid))
+        menu.addAction("Glaucoma…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
+            "녹내장 분석 — 이 사진 한 장으로 (같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께)")
+        menu.addAction("환자 설명", lambda: (self._show_image(iid) if iid != cur else None,
+                                          self.open_explain_mode())).setToolTip("진료실 설명 모드 (화면 전체 · F5)")
+        menu.addAction("Report…", lambda: self.open_handout(iid)).setToolTip(
+            "환자용 한 장 요약 — 사진 + 표시한 곳 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)")
         return menu
+
+    def export_photos(self, ids: list[int] | None = None, dest: str | None = None) -> list[Path]:
+        """내보내기: the photos ``ids`` (default: the one on screen) written as picture files, as taken —
+        in the format, under the name and into the folder of 설정 → 일반 → 내보내기. Without a folder
+        there (or when it is gone) Windows' own window asks: where to save one photo, or the folder for
+        several. ``dest``: that folder (or, for one photo, the file) without asking. Returns the files."""
+        if ids is None:
+            ids = [self.current["id"]] if self.current is not None else []
+        rows = [r for r in (self.db.get_image(i) for i in ids) if r is not None]
+        if not rows:
+            self.lbl_status.setText("내보낼 사진이 없습니다")
+            return []
+        key = exportphoto.fmt_key(self.settings.export_format)
+        end = exportphoto.ending(key)
+
+        def stem(row) -> str:
+            patient = self.db.get_patient(row["patient_ref"]) if row["patient_ref"] is not None else None
+            return exportphoto.file_stem(self.settings.export_name, exportphoto.values(row, patient))
+
+        folder, one_file = None, None
+        if dest is not None:
+            if len(rows) == 1 and Path(dest).suffix:
+                one_file = Path(dest)
+            else:
+                folder = Path(dest)
+        elif self.settings.export_dir and Path(self.settings.export_dir).is_dir():
+            folder = Path(self.settings.export_dir)
+        else:
+            start = self._export_last or str(Path.home() / "Documents")
+            if len(rows) == 1:
+                filters = [f"{f[0]} (*{f[2]})" for f in exportphoto.FORMATS.values()]
+                path, _ = QFileDialog.getSaveFileName(
+                    self._dialog_parent(), "내보내기", str(Path(start) / f"{stem(rows[0])}{end}"),
+                    ";;".join(filters), filters[list(exportphoto.FORMATS).index(key)])
+                if not path:
+                    return []
+                one_file = Path(path) if Path(path).suffix else Path(path + end)
+                self._export_last = str(one_file.parent)
+            else:
+                path = QFileDialog.getExistingDirectory(self._dialog_parent(), f"내보내기 — {len(rows)}장을 저장할 폴더", start)
+                if not path:
+                    return []
+                folder = Path(path)
+                self._export_last = path
+        done, failed = [], 0
+        for row in rows:
+            rgb = self._load(row)
+            if rgb is None:
+                failed += 1
+                continue
+            try:
+                if one_file is not None:
+                    done.append(exportphoto.save(rgb, one_file))          # (the format: by the ending chosen)
+                else:
+                    done.append(exportphoto.save(rgb, exportphoto.free_path(folder, stem(row), end), key))
+            except (OSError, ValueError) as exc:
+                failed += 1
+                errlog.error("내보내기: %s", type(exc).__name__, exc_info=exc)
+        if done:
+            where = str(done[0]) if len(done) == 1 else f"{done[0].parent} ({len(done)}장)"
+            self.lbl_status.setText(f"내보냈습니다: {where}" + (f" — {failed}장은 저장하지 못했습니다" if failed else ""))
+        else:
+            self.lbl_status.setText("내보내지 못했습니다 — 폴더에 쓸 수 있는지 확인하세요 (설정 → 일반 → 내보내기)")
+        return done
 
     def _cell_menu(self, iid: int, menu: QMenu) -> None:
         """Right click on a photo of Simple · Multi (the cell is selected by it): what the command
@@ -5851,6 +5911,19 @@ class MainWindow(QMainWindow):
         self.ov_big = QWidget()                          # view2d goes here while Detail is shown
         self._ov_big_lay = QVBoxLayout(self.ov_big)
         self._ov_big_lay.setContentsMargins(0, 0, 0, 0)
+        # 다시 분석 (0.13.41: a picture button on Detail's big photo, top right, under the eye — it was in the photo list's
+        # right-click menu → 기타): the image circle, the disc and the macula found again
+        self.b_reanalyse = QToolButton(self.ov_big)
+        self.b_reanalyse.setObjectName("ovTool")
+        self.b_reanalyse.setIcon(icon_looks.icon("reanalyse", style="accent"))
+        self.b_reanalyse.setIconSize(QSize(22, 22))
+        self.b_reanalyse.setFixedSize(36, 36)
+        self.b_reanalyse.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.b_reanalyse.setAccessibleName("다시 분석")
+        self.b_reanalyse.setToolTip("<b>다시 분석</b><br>이 사진의 원 · 시신경 유두 · 황반을 다시 찾습니다 "
+                                    "(직접 지정한 위치는 지워집니다)")
+        self.b_reanalyse.clicked.connect(self._reanalyse_shown)
+        self.ov_big.installEventFilter(self)
         side = QSplitter(Qt.Orientation.Vertical)       # two equal panes, heights can be dragged
         side.setObjectName("ovSide")
         side.setChildrenCollapsible(False)
@@ -5958,6 +6031,7 @@ class MainWindow(QMainWindow):
         self._ov_on = on
         if on:
             self._ov_big_lay.addWidget(self.view2d)
+            self._place_reanalyse()
             if self._ov_gl and self._full3d is None:
                 self._ov_3d_lay.addWidget(self.split3d, 1)
         else:
@@ -6904,6 +6978,19 @@ class MainWindow(QMainWindow):
                              fovea_x=fovea[0] if fovea else None, fovea_y=fovea[1] if fovea else None)
         self._fovea_tried.add(image_id)
         self._show_image(image_id)
+
+    def _reanalyse_shown(self) -> None:
+        """[다시 분석] on Detail: the photo on screen."""
+        if self.current is None:
+            return
+        self._reanalyse(self.current["id"])
+        self.lbl_status.setText("다시 분석했습니다 — 원 · 시신경 유두 · 황반을 다시 찾았습니다")
+
+    def _place_reanalyse(self) -> None:
+        """The 다시 분석 button at the top right of Detail's big photo, over it."""
+        b = self.b_reanalyse
+        b.move(max(0, self.ov_big.width() - b.width() - 12), 46)     # (under the eye written there: OD (R))
+        b.raise_()
 
     def _remove_image(self, image_id: int) -> None:
         ok = QMessageBox.question(self, "목록에서 제거",
