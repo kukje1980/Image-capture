@@ -66,11 +66,7 @@ def test_explain_mode_goes_through_the_scenes_and_shows_no_name(tmp_path):
         assert win.scene.key == keys[-1]
         win.step(1)
         assert win.scene.key == keys[-1]                         # (the last stays the last)
-        if "3d" in keys:                                         # the 3D eye is borrowed and given back
-            win.go(keys.index("3d"))
-            assert w.split3d.window() is win
-            win.go(0)
-            assert w.split3d.window() is w
+        assert "3d" not in keys                                  # (0.13.42: no 3D 안구 scene)
         win.go(keys.index("disease"))
         scene = win.scene.widget
         name = scene.names[-1]
@@ -167,8 +163,54 @@ def test_explain_mode_shows_the_wide_field_scene_for_a_wide_photo(tmp_path):
         assert (scene.narrow != scene.rgb).any()
         scene.b_wide.click()
         assert not scene.narrow_on
+        # 0.13.42: drawn, not swapped — a shade with a hole that opens from the 45° field to the whole photo
+        assert scene.animated and scene.open == 1.0 and not scene._shade.isVisible() and scene._ring.isVisible()
+        scene.show_narrow(True)
+        assert scene.open == 0.0 and scene._shade.isVisible()
+        at = scene._centre
+        from PySide6.QtCore import QPointF
+        assert not scene._shade.path().contains(QPointF(float(at[0]), float(at[1])))     # (the 45° field is lit)
+        assert scene._shade.path().contains(QPointF(2.0, 2.0))                           # (… a corner is not)
+        scene._draw(0.5)
+        half = scene._shade.path()
+        edge = scene._pts[0] + (scene._pts[0] - at) * 0.2                # just outside the 45° line
+        assert not half.contains(QPointF(float(edge[0]), float(edge[1])))   # (half open: lit by now)
+        scene.play()                                                     # (no motion in the tests: at its end)
+        assert scene.open == 1.0 and not scene.narrow_on and scene.b_wide.isChecked()
         win.close()
         app.processEvents()
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()
+
+
+def test_the_toolbar_opens_explain_mode_at_a_scene(tmp_path):
+    """영상 처리 툴바의 병변 표시 · 광각 비교 (0.13.42): 설명 모드, at that scene — and to it when it is open."""
+    from fundusview.ui.toolbars import PROCBAR
+
+    app, w, db, row, patient = _window_with_a_photo(tmp_path)
+    try:
+        keys = [spec[0] for spec in PROCBAR if spec]
+        assert keys.index("explain:photo") == keys.index("tool:pin") + 1 and "explain:wide" in keys
+        assert not w.acts["explain:wide"].icon().isNull() and not w.acts["explain:photo"].icon().isNull()
+        assert w.acts["explain:wide"] in w.menu_explain.actions()
+        w.acts["explain:wide"].trigger()
+        app.processEvents()
+        win = w._explain
+        assert win is not None and win.scene.key == "wide"
+        w.acts["explain:photo"].trigger()
+        assert w._explain is win and win.scene.key == "photo"
+        win.close()
+        app.processEvents()
+        w.acts["explain:photo"].trigger()
+        app.processEvents()
+        assert w._explain.scene.key == "photo"
+        w._explain.close()
+        app.processEvents()
+        w._wide_scene = lambda row, rgb: None                    # a photo of an ordinary camera
+        assert w.open_explain_mode("wide") is None and w._explain is None
+        assert "광각 비교" in w.lbl_status.text()
     finally:
         w.close()
         w.deleteLater()
