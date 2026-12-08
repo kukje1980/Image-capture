@@ -34,7 +34,8 @@ def test_input_patient_from_the_toolbar_menu_and_patient_list(tmp_path, demo_dir
 
     app = QApplication.instance() or QApplication([])
     db = Database(tmp_path / "lib" / "fundus.db")
-    w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_folders=[], watch_on_startup=False), db)
+    w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_folders=[], watch_on_startup=False,
+                            auto_detect=False), db)   # (no folder found at start-up writing over the status line)
     try:
         w.show()
         app.processEvents()
