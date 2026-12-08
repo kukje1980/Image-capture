@@ -167,8 +167,6 @@ QToolBar QToolButton:hover { background: @CARD@; color: @TEXT@; }
 QToolBar QToolButton:pressed { background: @FILL@; }
 QToolBar QToolButton:checked { background: #17365c; color: #7fc0ff; }
 QToolBar QToolButton:disabled { color: @FILL2@; }
-/* the row right of the menus on Simple: 화면 분할 and how many photos are picked */
-QLabel#picksCount { color: @YELLOW@; font-weight: 600; padding: 0 2px 0 8px; }
 /* ◀ ▶ at the sides of a photo (edge_nav.py) */
 QToolButton#edgeNav { background: rgba(20, 20, 22, 190); border: 1px solid rgba(255, 255, 255, 70);
     border-radius: 23px; padding: 0; }

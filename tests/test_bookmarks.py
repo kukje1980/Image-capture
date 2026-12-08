@@ -13,7 +13,7 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from test_open_multi import _cells, _click, _item, _open, _press, win  # noqa: E402,F401  (the same library)
+from test_open_multi import _cells, _click, _item, _open, _pinned, _press, win  # noqa: E402,F401  (the same library)
 
 
 def _books(w):
@@ -241,11 +241,11 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     _press_at(app, w, at)
     # (0.13.43: the newest OD | OS that were shown stay — the photo clicked joins them, all three pinned)
     assert w.picks() == [od3, os3, rf3] and _cells(w) == ([od3, os3, rf3], rf3) and w._peek == rf3 and dock.isVisible()
-    assert _item(w, rf3).data(PICK_ROLE) == 3 and w.lbl_picks.text() == "3장 고정" and w.multi.count == 3
+    assert _item(w, rf3).data(PICK_ROLE) == 3 and _pinned(w) == 3 and w.multi.count == 3
     w._toggle_pick(od3)                                    # (the two let go: the one photo pinned alone)
     w._toggle_pick(os3)
     assert w.picks() == [rf3] and _cells(w) == ([rf3], rf3)
-    assert _item(w, rf3).data(PICK_ROLE) == 1 and w.lbl_picks.text() == "1장 고정"
+    assert _item(w, rf3).data(PICK_ROLE) == 1 and _pinned(w) == 1
     # more photos pinned: as many above as are pinned — looking at a photo never changes them
     at = _hover(app, w, os3)
     assert _cells(w) == ([rf3], rf3) and w.multi.count == 1

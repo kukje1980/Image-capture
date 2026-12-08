@@ -45,7 +45,9 @@ def test_explain_mode_goes_through_the_scenes_and_shows_no_name(tmp_path):
 
     app, w, db, row, patient = _window_with_a_photo(tmp_path)
     try:
-        assert w.acts["explain"] is not None and w.act_explain_mode.shortcut().toString() == "F5"
+        # no [설명] button on the command toolbar: the 환자 설명 menu and F5 open it
+        assert "explain" not in w.acts and w.act_explain_mode.shortcut().toString() == "F5"
+        assert w.act_explain_mode in w.menu_explain.actions()
         cx, cy, r = row["circle_cx"], row["circle_cy"], row["circle_r"]
         w._store_pins(w.current, [pins.Pin(cx + 0.2 * r, cy - 0.3 * r, "출혈")])
         before = w._tab()
