@@ -290,7 +290,9 @@ class DiseaseExplainPanel(QWidget):
     beside it, save and copy."""
     stageChanged = Signal(int)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, stacked: bool = False):
+        """``stacked``: the picture over the words (a column beside the photos of 샘플과 비교, 0.13.43), not
+        the words beside the picture — and without the save · copy buttons."""
         super().__init__(parent)
         self.setObjectName("diseaseExplain")
         self.disease: D.Disease | None = None
@@ -341,7 +343,8 @@ class DiseaseExplainPanel(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedWidth(330)
+        if not stacked:
+            scroll.setFixedWidth(330)
         self.side = side
 
         self.b_save = QPushButton("파일로 저장…")
@@ -362,10 +365,14 @@ class DiseaseExplainPanel(QWidget):
         left.addWidget(self.view, 1)
         left.addWidget(self.lbl_none, 1)
         left.addLayout(bottom)
-        lay = QHBoxLayout(self)
+        lay = QVBoxLayout(self) if stacked else QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addLayout(left, 1)
-        lay.addWidget(scroll)
+        lay.addWidget(scroll, 1 if stacked else 0)
+        if stacked:
+            for w in (self.b_save, self.b_copy, self.status):
+                w.hide()
+            self.stages.setMaximumHeight(112)        # (room for the words under it)
         self.set_disease(None)
 
     # -- what is shown ------------------------------------------------------------------------------

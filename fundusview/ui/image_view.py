@@ -156,6 +156,13 @@ class _Navigator(QWidget):
         e.ignore()          # the viewport zooms (with the position mapped to it)
 
 
+# 돋보기 (0.13.43): one setting for every photo — the right-click menu's 돋보기 ▸ 배율 · 크기 (kept in the
+# settings by the main window)
+LOUPE = {"mag": 3.0, "size": 260}
+LOUPE_MAGS = (2, 3, 4, 6, 8)
+LOUPE_SIZES = (("작게", 180), ("보통", 260), ("크게", 360), ("아주 크게", 480))
+
+
 class ImageView(QGraphicsView):
     discPicked = Signal(float, float)
     foveaPicked = Signal(float, float)
@@ -227,7 +234,6 @@ class ImageView(QGraphicsView):
         self._loupe.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self._loupe.setStyleSheet("background: transparent; border: none;")
         self._loupe.hide()
-        self.loupe_mag, self.loupe_size = 3.0, 260
         self.dblclick_loupe = False      # 확대/축소 · 이동: a double click turns a loupe on that follows the mouse
         self.click_loupe = False         # … the left button held on the whole photo (not zoomed): the loupe
         self.hover_loupe = False         # … the mouse over the whole photo (not zoomed), no button: the loupe
@@ -780,6 +786,22 @@ class ImageView(QGraphicsView):
 
     # -- loupe -------------------------------------------------------------------
     @property
+    def loupe_mag(self) -> float:
+        return LOUPE["mag"]
+
+    @loupe_mag.setter
+    def loupe_mag(self, m: float) -> None:
+        LOUPE["mag"] = float(m)
+
+    @property
+    def loupe_size(self) -> int:
+        return LOUPE["size"]
+
+    @loupe_size.setter
+    def loupe_size(self, px: int) -> None:
+        LOUPE["size"] = int(px)
+
+    @property
     def loupe_on(self) -> bool:
         """The double-click loupe is on (it follows the mouse)."""
         return self._loupe_on
@@ -1150,27 +1172,29 @@ class ImageView(QGraphicsView):
         self.menuOpening.emit(menu)                   # (a cell of Simple · Multi: 3D · Montage · Glaucoma …)
         if not menu.isEmpty():
             menu.addSeparator()
-        act = QAction("여기를 시신경 유두로 지정 (3D 시신경 위치)", menu)
+        from .icons import icon as line_icon
+        act = QAction(line_icon("nerve"), "시신경유두", menu)
+        act.setToolTip("클릭한 곳을 시신경 유두로 지정합니다 (3D 시신경 위치)")
         act.triggered.connect(lambda: self.discPicked.emit(sp.x(), sp.y()))
         menu.addAction(act)
-        act = QAction("여기를 황반(중심와)으로 지정 (3D에서 안구 뒤쪽 한가운데)", menu)
+        act = QAction(line_icon("fovea"), "황반", menu)
+        act.setToolTip("클릭한 곳을 황반(중심와)으로 지정합니다 (3D에서 안구 뒤쪽 한가운데)")
         act.triggered.connect(lambda: self.foveaPicked.emit(sp.x(), sp.y()))
         menu.addAction(act)
-        menu.addSeparator()
-        for label, fn in (("화면에 맞춤", self.fit), ("100% 크기", lambda: self.zoom_to(1.0)),
-                          ("마지막 측정 지우기", self.undo_annotation), ("측정·글자 모두 지우기", self.clear_annotations)):
-            a = QAction(label, menu)
-            a.triggered.connect(fn)
-            menu.addAction(a)
-        nav = QAction("미니맵 표시 (확대했을 때)", menu, checkable=True)
-        nav.setChecked(self.show_navigator)
-        nav.triggered.connect(self.set_navigator)
-        menu.addAction(nav)
-        sub = menu.addMenu("돋보기 배율")
-        for m in (2, 3, 4, 6, 8):
+        # (0.13.43: 화면에 맞춤 · 100% · 측정 지우기 · 미니맵 went — the toolbar · 측정 menu have them, the 미니맵 is
+        #  always there when zoomed in)
+        sub = menu.addMenu(line_icon("search"), "돋보기")
+        sub.addSection("배율")
+        for m in LOUPE_MAGS:
             a = QAction(f"{m}배", sub, checkable=True)
             a.setChecked(abs(self.loupe_mag - m) < 0.01)
             a.triggered.connect(lambda _=False, m=m: setattr(self, "loupe_mag", float(m)))
+            sub.addAction(a)
+        sub.addSection("크기")
+        for name, px in LOUPE_SIZES:
+            a = QAction(name, sub, checkable=True)
+            a.setChecked(self.loupe_size == px)
+            a.triggered.connect(lambda _=False, px=px: setattr(self, "loupe_size", int(px)))
             sub.addAction(a)
         self._popup(menu, gpos)
 

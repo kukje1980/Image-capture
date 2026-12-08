@@ -18,12 +18,13 @@ from dataclasses import dataclass
 from typing import Callable
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QKeySequence, QPainterPath, QPen, QPolygonF, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QGraphicsPathItem, QHBoxLayout, QLabel, QListWidget, QPushButton, QScrollArea,
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QListWidget, QPushButton, QScrollArea,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from . import motion, theme
+from . import theme
+from .field_overlay import FieldOverlay
 from .image_view import ImageView
 
 NUMS = "①②③④⑤⑥⑦⑧⑨⑩"
@@ -100,8 +101,6 @@ class WideScene(QWidget):
     known — is how far the hole has to open (else: to the photo's corners). Without ``pts`` the two pictures
     are swapped as before."""
 
-    WIDEN, SHRINK, HOLD = 2.0, 0.9, 0.6        # seconds: opening out · closing in · 45° alone before it opens
-
     def __init__(self, rgb: np.ndarray, narrow: np.ndarray, words: str, wide_label: str, parent=None,
                  pts: np.ndarray | None = None, circle=None):
         super().__init__(parent)
@@ -133,100 +132,43 @@ class WideScene(QWidget):
         lay.addWidget(self.view, 1)
         lay.addWidget(self.lbl)
         self.narrow_on = None
-        self.open = 1.0                         # how far the field is open: 0 = the 45° field … 1 = all of it
-        self._from = self._to = 1.0
-        self._tween = motion.Tween(self._tick, self.WIDEN, motion.ease_in_out)
-        self._shade = self._ring = None
+        self.fx = None                          # the shade and the 45° line on the photo (field_overlay.py)
         if pts is not None and len(pts) >= 3:
-            self._overlay(np.asarray(pts, dtype=float), circle)
+            self.fx = FieldOverlay(self.view, pts, circle)
         self.show_narrow(False, animate=False)
-
-    def _overlay(self, pts: np.ndarray, circle=None) -> None:
-        h, w = self.rgb.shape[:2]
-        self._pts = pts
-        self._centre = pts.mean(axis=0)
-        corners = np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=float)
-        far = float(np.linalg.norm(corners - self._centre, axis=1).max())
-        if circle is not None:
-            far = min(far, float(np.hypot(circle[0] - self._centre[0], circle[1] - self._centre[1]) + circle[2]))
-        near = float(np.linalg.norm(pts - self._centre, axis=1).min())
-        self._reach = max(1.0, 1.05 * far / max(near, 1.0))      # the hole this many times as large: nothing shaded
-        self._rect = QRectF(0, 0, w, h)
-        scene = self.view.scene()
-        self._shade = QGraphicsPathItem()
-        self._shade.setPen(QPen(Qt.PenStyle.NoPen))
-        self._shade.setBrush(QBrush(QColor(0, 0, 0, 184)))       # (as fieldcompare.picture: 0.28 of the light left)
-        self._shade.setZValue(50)
-        scene.addItem(self._shade)
-        self._ring = QGraphicsPathItem()
-        pen = QPen(QColor(255, 220, 0), 3)
-        pen.setCosmetic(True)
-        self._ring.setPen(pen)
-        self._ring.setZValue(51)
-        ring = QPainterPath()
-        ring.addPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in pts]))
-        ring.closeSubpath()
-        self._ring.setPath(ring)
-        scene.addItem(self._ring)
 
     @property
     def animated(self) -> bool:
-        return self._shade is not None
+        return self.fx is not None
 
-    def _draw(self, k: float) -> None:
-        """The shade with its hole ``k`` of the way open (0: the 45° field, 1: no shade)."""
-        self.open = k = min(1.0, max(0.0, float(k)))
-        if self._shade is None:
-            return
-        if k >= 1.0:
-            self._shade.setVisible(False)
-            return
-        scale = self._reach ** k                                  # (even steps to the eye: the hole doubles, doubles…)
-        hole = self._centre + (self._pts - self._centre) * scale
-        path, cut = QPainterPath(), QPainterPath()
-        path.addRect(self._rect)
-        cut.addPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in hole]))
-        cut.closeSubpath()
-        self._shade.setPath(path.subtracted(cut))                 # (nothing of it outside the photo)
-        self._shade.setVisible(True)
-
-    def _tick(self, t: float) -> None:
-        self._draw(self._from + (self._to - self._from) * t)
+    @property
+    def open(self) -> float:
+        """How far the field is open: 0 = the 45° field … 1 = all of it."""
+        return self.fx.open if self.fx is not None else (0.0 if self.narrow_on else 1.0)
 
     def show_narrow(self, on: bool, animate: bool = True) -> None:
         on = bool(on)
         (self.b_narrow if on else self.b_wide).setChecked(True)
-        if on == self.narrow_on and not self._tween.running() and self.open == (0.0 if on else 1.0):
+        if self.fx is None:
+            if on != self.narrow_on:
+                self.narrow_on = on
+                self.view.set_rgb(self.narrow if on else self.rgb, keep_view=True)
             return
         self.narrow_on = on
-        if self._shade is None:
-            self.view.set_rgb(self.narrow if on else self.rgb, keep_view=True)
-            return
-        self._tween.stop()
-        self._from, self._to = self.open, (0.0 if on else 1.0)
-        if not animate or self._from == self._to:
-            self._draw(self._to)
-            return
-        self._tween._easing = motion.ease_in_out
-        self._tween.start((self.SHRINK if on else self.WIDEN) * abs(self._to - self._from))
+        self.fx.go(0.0 if on else 1.0, animate)
 
     def play(self) -> None:
         """The scene comes on screen: the 45° field alone for a moment, then it opens out to the whole photo."""
-        if self._shade is None:
+        if self.fx is None:
             return
-        self._tween.stop()
         self.narrow_on = False
         self.b_wide.setChecked(True)
-        self._draw(0.0)
-        self._from, self._to = 0.0, 1.0
-        total = self.HOLD + self.WIDEN
-        hold = self.HOLD / total
-        self._tween._easing = lambda t: motion.ease_in_out(max(0.0, (t - hold) / (1.0 - hold)))
-        self._tween.start(total)
+        self.fx.play()
 
     def stop(self) -> None:
         """The scene goes: whatever was moving is at its end."""
-        self._tween.finish()
+        if self.fx is not None:
+            self.fx.finish()
 
 
 class CompareScene(QWidget):

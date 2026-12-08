@@ -164,16 +164,16 @@ def test_explain_mode_shows_the_wide_field_scene_for_a_wide_photo(tmp_path):
         scene.b_wide.click()
         assert not scene.narrow_on
         # 0.13.42: drawn, not swapped — a shade with a hole that opens from the 45° field to the whole photo
-        assert scene.animated and scene.open == 1.0 and not scene._shade.isVisible() and scene._ring.isVisible()
+        assert scene.animated and scene.open == 1.0 and not scene.fx.shade.isVisible() and scene.fx.ring.isVisible()
         scene.show_narrow(True)
-        assert scene.open == 0.0 and scene._shade.isVisible()
-        at = scene._centre
+        assert scene.open == 0.0 and scene.fx.shade.isVisible()
+        at = scene.fx._centre
         from PySide6.QtCore import QPointF
-        assert not scene._shade.path().contains(QPointF(float(at[0]), float(at[1])))     # (the 45° field is lit)
-        assert scene._shade.path().contains(QPointF(2.0, 2.0))                           # (… a corner is not)
-        scene._draw(0.5)
-        half = scene._shade.path()
-        edge = scene._pts[0] + (scene._pts[0] - at) * 0.2                # just outside the 45° line
+        assert not scene.fx.shade.path().contains(QPointF(float(at[0]), float(at[1])))     # (the 45° field is lit)
+        assert scene.fx.shade.path().contains(QPointF(2.0, 2.0))                           # (… a corner is not)
+        scene.fx.draw(0.5)
+        half = scene.fx.shade.path()
+        edge = scene.fx._pts[0] + (scene.fx._pts[0] - at) * 0.2                # just outside the 45° line
         assert not half.contains(QPointF(float(edge[0]), float(edge[1])))   # (half open: lit by now)
         scene.play()                                                     # (no motion in the tests: at its end)
         assert scene.open == 1.0 and not scene.narrow_on and scene.b_wide.isChecked()
@@ -185,32 +185,56 @@ def test_explain_mode_shows_the_wide_field_scene_for_a_wide_photo(tmp_path):
         db.close()
 
 
-def test_the_toolbar_opens_explain_mode_at_a_scene(tmp_path):
-    """영상 처리 툴바의 병변 표시 · 광각 비교 (0.13.42): 설명 모드, at that scene — and to it when it is open."""
+def test_wide_compare_on_the_photo_and_the_samples_button(tmp_path):
+    """영상 처리 툴바 (0.13.43): 광각 비교 plays on the photo being looked at — no other window; 샘플 opens
+    질환 샘플과 비교. (설명 모드 still opens at a scene asked for.)"""
     from fundusview.ui.toolbars import PROCBAR
 
     app, w, db, row, patient = _window_with_a_photo(tmp_path)
     try:
         keys = [spec[0] for spec in PROCBAR if spec]
-        assert keys.index("explain:photo") == keys.index("tool:pin") + 1 and "explain:wide" in keys
-        assert not w.acts["explain:wide"].icon().isNull() and not w.acts["explain:photo"].icon().isNull()
-        assert w.acts["explain:wide"] in w.menu_explain.actions()
-        w.acts["explain:wide"].trigger()
+        assert keys[keys.index("tool:pin") + 1:][:2] == ["samples", "wide_compare"]
+        act = w.acts["wide_compare"]
+        assert act.isCheckable() and not act.icon().isNull() and not w.acts["samples"].icon().isNull()
+        assert act in w.menu_explain.actions()
+        # Simple: on the selected photo's cell, in the cell's (smaller) pixels
+        w.show_simple()
         app.processEvents()
-        win = w._explain
+        act.trigger()
+        app.processEvents()
+        assert w._explain is None and w._field_fx is not None and act.isChecked() and w._tab() == "multi"
+        fx = w._field_fx[0]
+        cell = next(c for c in w.multi.cells if c.image_id == w.current["id"])
+        assert fx.view is cell.view and fx.ring.scene() is cell.view.scene()
+        assert fx.open == 1.0 and not fx.shade.isVisible() and fx.ring.isVisible()      # (no motion: at its end)
+        assert cell.view._pix.pixmap().rect().contains(fx.ring.path().boundingRect().toRect())
+        assert "광각 비교" in w.lbl_status.text()
+        act.trigger()                                            # again: off the photo
+        assert w._field_fx is None and not act.isChecked() and fx.ring.scene() is None
+        # Detail: on the big photo; another page takes it off
+        w.open_large(w.current["id"])
+        app.processEvents()
+        assert w.toggle_wide_compare() and w._field_fx[0].view is w.view2d and act.isChecked()
+        w.show_simple()
+        app.processEvents()
+        assert w._field_fx is None and not act.isChecked()
+        # a photo of an ordinary camera: nothing, and the status line says why
+        w._wide_field = lambda row: None
+        act.trigger()
+        assert w._field_fx is None and not act.isChecked() and "초광각" in w.lbl_status.text()
+        del w._wide_field
+
+        w.acts["samples"].trigger()
+        app.processEvents()
+        assert w._sample_dlg is not None and w._sample_dlg.isVisible() and w._sample_dlg.mode_key() == "compare"
+        w._sample_dlg.close()
+
+        win = w.open_explain_mode("wide")
+        app.processEvents()
         assert win is not None and win.scene.key == "wide"
-        w.acts["explain:photo"].trigger()
-        assert w._explain is win and win.scene.key == "photo"
+        assert w.open_explain_mode("photo") is win and win.scene.key == "photo"
         win.close()
         app.processEvents()
-        w.acts["explain:photo"].trigger()
-        app.processEvents()
-        assert w._explain.scene.key == "photo"
-        w._explain.close()
-        app.processEvents()
-        w._wide_scene = lambda row, rgb: None                    # a photo of an ordinary camera
-        assert w.open_explain_mode("wide") is None and w._explain is None
-        assert "광각 비교" in w.lbl_status.text()
     finally:
         w.close()
         w.deleteLater()

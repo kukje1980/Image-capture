@@ -101,11 +101,12 @@ PROCESSING = (
     ("tool:angle", "각도", TOOL_HINTS["angle"], "angle", "ANGLE"),
     ("tool:pin", "병변 핀", "병변 핀 — " + TOOL_HINTS["pin"] + " (▾ 메모 · 골라 지우기 · 모두 지우기 · 되돌리기) · "
      "3D 안구에도 같은 핀이 보입니다", "pin", "—"),
-    # 0.13.42: straight to a scene of the 진료실 설명 모드 (환자 설명 메뉴에도)
-    ("explain:photo", "병변 표시", "병변 표시 — 진료실 설명 모드를 [사진 · 표시한 곳] 장면으로 엽니다: 화면 전체에 사진과 "
-     "핀 번호, 핀마다 적어 둔 설명 (Esc 끝내기)", "explain_pins", "—"),
-    ("explain:wide", "광각 비교", "광각 비교 — 진료실 설명 모드를 [초광각 vs 일반] 장면으로 엽니다: 일반 안저카메라(45°)가 "
-     "찍는 범위만 보였다가 이 장비의 범위로 넓어집니다 (초광각 사진에서만 · Esc 끝내기)", "explain_wide", "—"),
+    # 0.13.43: 샘플 — 질환 샘플과 비교 (the patient's photo | a sample photo of a disease, with its note);
+    # 광각 비교 — on the photo itself. (0.13.42 had 병변 표시 here: the 설명 모드 at its first scene.)
+    ("samples", "샘플", "샘플 — 환자 사진과 질환 샘플 사진을 나란히 (Ctrl+D): 왼쪽은 보고 있는 환자 사진, 오른쪽은 고른 질환의 "
+     "실제 샘플 사진과 설명", "compare", "—"),
+    ("wide_compare", "광각 비교", "광각 비교 — 보고 있는 초광각 사진 위에서: 일반 안저카메라(45°)가 찍는 범위만 보였다가 "
+     "이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "explain_wide", "—"),
     ("undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터 (지운 핀 되살리기)", "undo", "UNDO"),
     ("original", "원본", "모든 처리·조정·측정 해제 (O) — 보정은 Ctrl+Z로 되살립니다", "fundus:original", "ORIGINAL"),
     None,
@@ -124,7 +125,7 @@ PROCESSING = (
 #  its menu line went in 0.13.35 with 이동 · 돋보기 (the same mouse) · 회색조 · 연속)
 # (상하반전 · 좌우반전: 0.13.36 — on the toolbar under 회전 ▾; still in the 영상 처리 menu)
 PROCBAR_HIDDEN = ("tool:zoom", "histogram", "annot_undo", "tool:cd_length", "flip_v", "flip_h")
-MENU_HIDDEN = ("tool:cd_length", "tool:zoom", "explain:photo", "explain:wide")   # (those two: 환자 설명 메뉴)
+MENU_HIDDEN = ("tool:cd_length", "tool:zoom", "samples", "wide_compare")   # (those two: 환자 설명 메뉴)
 # 0.13.36: the measuring tools have their own 측정 menu (the 영상 처리 menu keeps the photo's processing);
 # their buttons stay on the 영상 처리 toolbar
 MEASURE = ("tool:length", "tool:angle", "tool:pin", "tool:text", "annot_undo")
@@ -162,7 +163,7 @@ MENUS = {
     "save": (("save_file", "파일로 저장…"), ("save_record", "환자 기록에 새 사진으로 저장"),
              ("copy", "클립보드로 복사 (Ctrl+C)")),
 }
-CHECKABLE = ("negative", "auto", "list", "tools") + VIEW_COMMANDS
+CHECKABLE = ("negative", "auto", "list", "tools", "wide_compare") + VIEW_COMMANDS
 
 
 # ---------------------------------------------------------------------------

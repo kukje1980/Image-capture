@@ -40,40 +40,47 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         assert w.current["id"] == other.image_id and other.selected            # the right click selects it
         acts = {a.text(): a for a in menu.actions() if a.text()}
         texts = list(acts)
-        assert texts[0] == "3D — 이 사진" and "3D — 화면의 사진 모두 (2장)" in texts
-        assert acts["Montage — 화면의 사진 2장…"].isEnabled()
-        assert "녹내장 분석…" in texts and "Detail — 크게 보기" in texts
-        # one entry each (0.13.17): no "(② 사진과)" · "(다른 한 장과)" variants
-        assert "스테레오 보기…" in texts and "시간별 비교…" in texts and not any("(다른" in t or "②" in t for t in texts)
-        assert "화면에 맞춤" in texts                                           # the photo's own entries follow
+        # 0.13.43: the lines of the photo list's menu, each with its small picture — then the large photo's own
+        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "전체 선택 해제", "Montage (2장)…",
+                         "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…", "시신경유두", "황반", "돋보기"]
+        assert all(not a.icon().isNull() for a in acts.values())
+        assert texts[:11] == [a.text() for a in w._build_photo_menu(other.image_id).actions() if a.text()]
+        # 돋보기 ▸ 배율 · 크기: one setting for every photo, kept in the settings when the window closes
+        from fundusview.ui import image_view as IV
+        loupe = {a.text(): a for a in acts["돋보기"].menu().actions() if a.text() and not a.isSeparator()}
+        assert {"2배", "3배", "8배", "작게", "보통", "크게", "아주 크게"} <= set(loupe)
+        assert loupe["3배"].isChecked() and loupe["보통"].isChecked()
+        loupe["6배"].trigger()
+        loupe["크게"].trigger()
+        assert (w.view2d.loupe_mag, w.view2d.loupe_size) == (6.0, 360) == (other.view.loupe_mag, other.view.loupe_size)
+        assert IV.LOUPE == {"mag": 6.0, "size": 360}
 
         opened = []
         monkeypatch.setattr(w, "open_montage", lambda *a, **k: opened.append("montage"))
-        monkeypatch.setattr(w, "open_glaucoma", lambda *a, **k: opened.append(("glaucoma", a)))
-        other.view._context_menu(QPoint(0, 0), QPointF(5, 5))
-        acts = {a.text(): a for a in menus[-1].actions() if a.text()}
-        acts["Montage — 화면의 사진 2장…"].trigger()
-        acts["녹내장 분석…"].trigger()                    # this photo (a same-eye pick comes along by itself)
-        assert opened == ["montage", ("glaucoma", ())]
+        monkeypatch.setattr(w, "open_glaucoma", lambda *a, **k: opened.append(("glaucoma", k)))
+        acts["Montage (2장)…"].trigger()
+        acts["Glaucoma…"].trigger()
+        assert opened == ["montage", ("glaucoma", {"first_id": other.image_id})]
 
-        acts["3D — 화면의 사진 모두 (2장)"].trigger()                            # both on 3D eyes
+        acts["3D — 화면의 사진 2장"].trigger()                                   # both on 3D eyes
         app.processEvents()
         assert w._tab() == "3d2" and w.pair3d.image_ids == w._picks
         w._on_action("view3d")                                                 # [3D] again: back
         app.processEvents()
         assert w._tab() == "multi"
-        acts["3D — 이 사진"].trigger()
+        acts["3D"].trigger()
         app.processEvents()
         assert w._tab() == "3d" and w.current["id"] == other.image_id
         w._on_action("view3d")
         app.processEvents()
-        acts["Detail — 크게 보기"].trigger()
-        app.processEvents()
-        assert w._tab() == "all" and w.current["id"] == other.image_id
 
-        # the big photo of Detail has no such entries (its toolbar is right there)
+        # the big photo of Detail: the same menu
+        w.open_large(other.image_id)
+        app.processEvents()
         w.view2d._context_menu(QPoint(0, 0), QPointF(5, 5))
-        assert menus[-1].actions()[0].text().startswith("여기를 시신경 유두로")
+        big = [a.text() for a in menus[-1].actions() if a.text()]
+        assert big[0] == "삭제…" and big[-3:] == ["시신경유두", "황반", "돋보기"] and "3D" in big
+        assert not any(t in big for t in ("화면에 맞춤", "100% 크기", "마지막 측정 지우기", "미니맵 표시 (확대했을 때)"))
         w.show_simple()
         app.processEvents()
 
@@ -98,5 +105,7 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         dlg, why = w._build_glaucoma(first_id=away)       # the window itself: built from that one photo
         assert dlg is not None and why == ""
         dlg.deleteLater()
+        w.close()                                         # the 돋보기 setting is kept
+        assert (s.loupe_mag, s.loupe_size) == (6.0, 360)
     finally:
         w.close()

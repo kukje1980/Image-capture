@@ -21,7 +21,7 @@ from .edge_nav import EdgeNav
 from .image_view import ImageView
 from .widgets import RoundCorners
 
-LAYOUTS = {1: (1, 1), 2: (1, 2), 4: (2, 2), 6: (2, 3), 9: (3, 3), 16: (4, 4)}
+LAYOUTS = {1: (1, 1), 2: (1, 2), 3: (1, 3), 4: (2, 2), 6: (2, 3), 9: (3, 3), 16: (4, 4)}
 HEAD_MARGIN = 8                 # the cell's title: this far from the photo pane's top-left corner
 HEAD_BG = "rgba(0, 0, 0, 150)"  # … on a dark see-through pill, readable on the retina too
 

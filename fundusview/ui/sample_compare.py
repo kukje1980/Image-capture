@@ -107,7 +107,13 @@ class SampleCompareDialog(QDialog):
         photos.setChildrenCollapsible(False)
         photos.addWidget(pane(self.lbl_patient, self.v_patient))
         photos.addWidget(pane(self.lbl_sample, self.v_sample))
-        photos.setSizes([600, 600])
+        # 0.13.43: the disease explained (its drawn pictures stage by stage, what it is · 증상 · 치료) beside the
+        # sample — the patient's photo | a real photo of the disease | the explanation, on one screen
+        self.side_explain = DiseaseExplainPanel(stacked=True)
+        self.lbl_explain = QLabel("<b>질환 설명</b>")
+        self.explain_pane = pane(self.lbl_explain, self.side_explain)
+        photos.addWidget(self.explain_pane)
+        photos.setSizes([440, 440, 360])
 
         # -- the disease's photos, under the sample -------------------------------------------------
         self.strip = QListWidget()
@@ -155,6 +161,11 @@ class SampleCompareDialog(QDialog):
         brow.addWidget(self.b_take)
         brow.addWidget(self.b_remove)
         brow.addWidget(self.c_sync)
+        self.c_explain = QCheckBox("질환 설명 함께")
+        self.c_explain.setChecked(True)
+        self.c_explain.setToolTip("켜면 샘플 사진 옆에 그 질환의 설명 그림(단계별 · 기전)과 설명 글이 함께 나옵니다")
+        self.c_explain.toggled.connect(self._show_side_explain)
+        brow.addWidget(self.c_explain)
 
         compare = QWidget()
         rl = QVBoxLayout(compare)
@@ -197,6 +208,7 @@ class SampleCompareDialog(QDialog):
 
         self._fill_diseases()
         self.refresh_patient()
+        self.side_explain.set_disease(self.current_disease())
 
     # -- 샘플과 비교 | 환자 설명 그림 ----------------------------------------------------------------------
     def set_mode(self, mode: str) -> None:
@@ -206,6 +218,13 @@ class SampleCompareDialog(QDialog):
         self.pages.setCurrentWidget(self.explain if explain else self.pages.widget(0))
         if explain:
             self.explain.set_disease(self.current_disease())
+        elif self.c_explain.isChecked():
+            self.side_explain.set_disease(self.current_disease())
+
+    def _show_side_explain(self, on: bool) -> None:
+        self.explain_pane.setVisible(bool(on))
+        if on:
+            self.side_explain.set_disease(self.current_disease())
 
     def mode_key(self) -> str:
         return "explain" if self.pages.currentWidget() is self.explain else "compare"
@@ -257,6 +276,8 @@ class SampleCompareDialog(QDialog):
         self._fill_samples()
         if self.mode_key() == "explain":       # (drawn only when it is looked at)
             self.explain.set_disease(self.current_disease())
+        elif self.c_explain.isChecked():
+            self.side_explain.set_disease(self.current_disease())
 
     def select_disease(self, name: str) -> None:
         names = self.lib.diseases()
