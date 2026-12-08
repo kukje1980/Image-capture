@@ -207,25 +207,20 @@ def test_the_sample_window_explains_the_chosen_disease(win, monkeypatch):
     dlg.select_disease("정상 안저")
     assert not ex.card_stages.isVisible() or ex.stages.count() == 1
 
-    # 기전: how the disease comes about, step by step (the switch above the words)
+    # 기전: on the same screen, under the stage's picture (0.13.44 — one over the other)
+    from fundusview import diseases as D
+    from fundusview.ui.disease_view import compose
     dlg.select_disease("황반원공")
-    stage_pic = ex.picture()
-    ex.seg_mech.click()
     app.processEvents()
-    assert ex.kind == "mechanism" and not ex.card_stages.isVisible() and not ex.card_stage.isVisible()
-    mech = ex.picture()
-    assert mech.shape[1] == 1600 and mech.shape != stage_pic.shape or not np.array_equal(mech, stage_pic)
-    assert ex.note() == "황반원공 — 기전 (설명용 그림)"
-    dlg.select_disease("망막박리")                               # another disease: still its 기전
+    both = ex.picture()
+    assert ex.both and both.shape[1] == 1600 and both.shape[0] > compose(D.picture("황반원공", 0)).shape[0] + 200
+    dlg.select_disease("망막박리")                               # another disease: its own two pictures
     app.processEvents()
-    assert ex.kind == "mechanism" and ex.disease.name == "망막박리" and not np.array_equal(ex.picture(), mech)
+    assert ex.disease.name == "망막박리" and not np.array_equal(ex.picture()[:400], both[:400])
     out2 = tmp_path / "기전.png"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out2), "")))
     ex.b_save.click()
-    assert out2.is_file()
-    ex.seg_stage.click()
-    app.processEvents()
-    assert ex.kind == "stage" and ex.stages.count() == 3 and "망막박리" in ex.note()
+    assert out2.is_file() and ex.stages.count() == 3 and "망막박리" in ex.note()
     dlg.select_disease("정상 안저")
 
     # save · copy (never into the patient's record: there is no such button here)
@@ -248,7 +243,7 @@ def test_the_sample_window_explains_the_chosen_disease(win, monkeypatch):
     assert dlg.mode_key() == "compare"
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
     dlg.select_disease("망막색소변성")
-    dlg.b_remove.click()
+    dlg.b_remove.trigger()
     assert w.samples.count("망막색소변성") == 0
     w.restore_builtin_samples()
     assert w.samples.count("망막색소변성") == 1 and "1장" in w.lbl_status.text()

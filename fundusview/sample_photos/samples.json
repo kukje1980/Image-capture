@@ -13,6 +13,23 @@
    "title": "Fundus photograph of normal right eye.jpg",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.84,
+     "y": 0.5,
+     "label": "시신경 유두 — 시신경이 눈에서 나가는 곳"
+    },
+    {
+     "x": 0.51,
+     "y": 0.52,
+     "label": "황반 — 시력의 중심"
+    },
+    {
+     "x": 0.62,
+     "y": 0.27,
+     "label": "망막 혈관 (동맥 · 정맥)"
+    }
    ]
   },
   {
@@ -27,6 +44,23 @@
    "title": "Fundus photograph of normal left eye.jpg",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.16,
+     "y": 0.49,
+     "label": "시신경 유두 — 시신경이 눈에서 나가는 곳"
+    },
+    {
+     "x": 0.5,
+     "y": 0.52,
+     "label": "황반 — 시력의 중심"
+    },
+    {
+     "x": 0.3,
+     "y": 0.27,
+     "label": "망막 혈관 (동맥 · 정맥)"
+    }
    ]
   },
   {
@@ -39,7 +73,29 @@
    "license_url": "",
    "source": "https://commons.wikimedia.org/wiki/File:Fundus_Proliferative_retinopathy_EDA01.JPG",
    "title": "Fundus Proliferative retinopathy EDA01.JPG",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.53,
+     "y": 0.37,
+     "label": "신생혈관 — 유두 둘레에 가늘게 엉킨 새 혈관"
+    },
+    {
+     "x": 0.42,
+     "y": 0.27,
+     "label": "면화반 — 피가 통하지 않아 생긴 흰 반점"
+    },
+    {
+     "x": 0.3,
+     "y": 0.8,
+     "label": "면화반"
+    },
+    {
+     "x": 0.45,
+     "y": 0.5,
+     "label": "시신경 유두"
+    }
+   ]
   },
   {
    "disease": "당뇨망막병증",
@@ -53,6 +109,28 @@
    "title": "Fundus Diabetic macular edema EDA04.JPG",
    "changes": [
     "잘라 냄"
+   ],
+   "marks": [
+    {
+     "x": 0.61,
+     "y": 0.36,
+     "label": "경성 삼출물 — 새어 나온 지방 · 단백질이 고리 모양으로"
+    },
+    {
+     "x": 0.45,
+     "y": 0.67,
+     "label": "경성 삼출물"
+    },
+    {
+     "x": 0.57,
+     "y": 0.53,
+     "label": "황반 — 여기가 부으면 시력이 떨어집니다"
+    },
+    {
+     "x": 0.1,
+     "y": 0.55,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -65,7 +143,34 @@
    "license_url": "",
    "source": "https://commons.wikimedia.org/wiki/File:Fundus_photo_showing_scatter_laser_surgery_for_diabetic_retinopathy_EDA09.JPG",
    "title": "Fundus photo showing scatter laser surgery for diabetic retinopathy EDA09.JPG",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.2,
+     "y": 0.2,
+     "label": "레이저 흔적 — 둥글고 흰 자국"
+    },
+    {
+     "x": 0.55,
+     "y": 0.9,
+     "label": "레이저 흔적"
+    },
+    {
+     "x": 0.64,
+     "y": 0.33,
+     "label": "망막 출혈"
+    },
+    {
+     "x": 0.62,
+     "y": 0.52,
+     "label": "황반"
+    },
+    {
+     "x": 0.29,
+     "y": 0.52,
+     "label": "시신경 유두"
+    }
+   ]
   },
   {
    "disease": "나이관련 황반변성",
@@ -79,6 +184,28 @@
    "title": "Macular Soft Drusen.jpg",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.4,
+     "y": 0.4,
+     "label": "연성 드루젠 — 황반에 쌓인 노란 노폐물"
+    },
+    {
+     "x": 0.63,
+     "y": 0.28,
+     "label": "드루젠"
+    },
+    {
+     "x": 0.49,
+     "y": 0.47,
+     "label": "황반 중심"
+    },
+    {
+     "x": 0.95,
+     "y": 0.47,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -93,6 +220,23 @@
    "title": "MacularDegenerationFundus.jpg",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.62,
+     "y": 0.42,
+     "label": "드루젠 — 노란 점들"
+    },
+    {
+     "x": 0.56,
+     "y": 0.55,
+     "label": "색소 변화 — 황반의 얼룩"
+    },
+    {
+     "x": 0.29,
+     "y": 0.5,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -107,6 +251,18 @@
    "title": "Fundus geographic atrophy.jpg",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.68,
+     "y": 0.47,
+     "label": "지도모양 위축 — 망막 세포가 없어져 밝게 비치는 곳"
+    },
+    {
+     "x": 0.49,
+     "y": 0.51,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -119,7 +275,24 @@
    "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
    "source": "https://commons.wikimedia.org/wiki/File:Glaukompapille2.jpg",
    "title": "Glaukompapille2.jpg",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.45,
+     "y": 0.45,
+     "label": "커진 유두 함몰(컵) — 창백하게 패인 가운데"
+    },
+    {
+     "x": 0.62,
+     "y": 0.5,
+     "label": "얇아진 테두리(림) — 남은 신경 섬유"
+    },
+    {
+     "x": 0.49,
+     "y": 0.68,
+     "label": "컵 가장자리에서 꺾이는 혈관"
+    }
+   ]
   },
   {
    "disease": "녹내장 (시신경 유두)",
@@ -133,6 +306,23 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/10.0.Possible glaucoma/1ffa933c-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.64,
+     "y": 0.42,
+     "label": "커진 유두 함몰(컵)"
+    },
+    {
+     "x": 0.69,
+     "y": 0.46,
+     "label": "얇아진 테두리(림)"
+    },
+    {
+     "x": 0.3,
+     "y": 0.44,
+     "label": "황반"
+    }
    ]
   },
   {
@@ -145,7 +335,29 @@
    "license_url": "https://creativecommons.org/licenses/by/2.0/",
    "source": "https://commons.wikimedia.org/wiki/File:Branch_retinal_vein_occlusion.jpg",
    "title": "Branch retinal vein occlusion.jpg",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.5,
+     "y": 0.3,
+     "label": "불꽃 모양 출혈 — 막힌 정맥 가지를 따라"
+    },
+    {
+     "x": 0.79,
+     "y": 0.43,
+     "label": "망막 출혈"
+    },
+    {
+     "x": 0.52,
+     "y": 0.53,
+     "label": "경성 삼출물 — 황반에 쌓인 노란 점"
+    },
+    {
+     "x": 0.2,
+     "y": 0.55,
+     "label": "시신경 유두"
+    }
+   ]
   },
   {
    "disease": "망막정맥폐쇄",
@@ -160,6 +372,28 @@
    "changes": [
     "잘라 냄",
     "글자 지움"
+   ],
+   "marks": [
+    {
+     "x": 0.3,
+     "y": 0.3,
+     "label": "망막 출혈 — 네 방향 모두에"
+    },
+    {
+     "x": 0.75,
+     "y": 0.75,
+     "label": "망막 출혈"
+    },
+    {
+     "x": 0.6,
+     "y": 0.38,
+     "label": "굵고 구불구불해진 정맥"
+    },
+    {
+     "x": 0.67,
+     "y": 0.52,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -172,7 +406,24 @@
    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
    "source": "https://commons.wikimedia.org/wiki/File:Cherry_red_spot_in_patient_with_central_retinal_artery_occlusion_(CRAO).jpg",
    "title": "Cherry red spot in patient with central retinal artery occlusion (CRAO).jpg",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.56,
+     "y": 0.57,
+     "label": "체리빛 반점 — 황반 중심만 붉게 남음"
+    },
+    {
+     "x": 0.4,
+     "y": 0.65,
+     "label": "우윳빛으로 부은 망막 — 피가 통하지 않는 곳"
+    },
+    {
+     "x": 0.13,
+     "y": 0.5,
+     "label": "시신경 유두"
+    }
+   ]
   },
   {
    "disease": "망막동맥폐쇄",
@@ -184,7 +435,24 @@
    "license_url": "https://creativecommons.org/licenses/by/2.0/",
    "source": "https://commons.wikimedia.org/wiki/File:Cherry_Red_Spot_Fiess.jpg",
    "title": "Cherry Red Spot Fiess.jpg",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.53,
+     "y": 0.6,
+     "label": "체리빛 반점"
+    },
+    {
+     "x": 0.62,
+     "y": 0.27,
+     "label": "가늘어진 동맥"
+    },
+    {
+     "x": 0.25,
+     "y": 0.5,
+     "label": "시신경 유두"
+    }
+   ]
   },
   {
    "disease": "고혈압망막병증",
@@ -198,6 +466,28 @@
    "title": "Hypertensiveretinopathy.jpg",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.45,
+     "y": 0.17,
+     "label": "가늘어진 동맥"
+    },
+    {
+     "x": 0.69,
+     "y": 0.42,
+     "label": "동정맥 교차 — 동맥이 정맥을 누르는 곳"
+    },
+    {
+     "x": 0.36,
+     "y": 0.52,
+     "label": "황반"
+    },
+    {
+     "x": 0.71,
+     "y": 0.52,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -210,7 +500,24 @@
    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
    "source": "https://commons.wikimedia.org/wiki/File:Rhegmatogene_amotio_retinae.jpg",
    "title": "Rhegmatogene amotio retinae.jpg",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.47,
+     "y": 0.33,
+     "label": "말굽 모양 열공 — 망막이 찢어진 곳"
+    },
+    {
+     "x": 0.5,
+     "y": 0.75,
+     "label": "말굽 모양 열공"
+    },
+    {
+     "x": 0.62,
+     "y": 0.5,
+     "label": "들뜬 망막"
+    }
+   ]
   },
   {
    "disease": "망막박리",
@@ -222,7 +529,19 @@
    "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
    "source": "https://commons.wikimedia.org/wiki/File:Netzhautloch_Rundforamen.jpg",
    "title": "Netzhautloch Rundforamen.jpg",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.39,
+     "y": 0.43,
+     "label": "원형 열공 — 망막의 둥근 구멍"
+    },
+    {
+     "x": 0.37,
+     "y": 0.52,
+     "label": "떨어진 덮개 — 구멍에서 떨어져 떠 있는 조각"
+    }
+   ]
   },
   {
    "disease": "황반원공",
@@ -236,6 +555,18 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/8.MH/1ffa92e2-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.49,
+     "y": 0.56,
+     "label": "황반원공 — 황반 가운데의 둥근 구멍"
+    },
+    {
+     "x": 0.86,
+     "y": 0.47,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -250,6 +581,18 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/8.MH/1ffa92cf-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.55,
+     "y": 0.66,
+     "label": "황반원공 — 황반 가운데의 둥근 구멍"
+    },
+    {
+     "x": 0.24,
+     "y": 0.6,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -264,6 +607,23 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/7.ERM/1ffa9320-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.48,
+     "y": 0.46,
+     "label": "황반전막 — 하얗게 반짝이는 얇은 막"
+    },
+    {
+     "x": 0.51,
+     "y": 0.65,
+     "label": "황반"
+    },
+    {
+     "x": 0.82,
+     "y": 0.58,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -278,6 +638,23 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/7.ERM/1ffa9321-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.6,
+     "y": 0.55,
+     "label": "황반전막 — 하얗게 비치는 막"
+    },
+    {
+     "x": 0.55,
+     "y": 0.72,
+     "label": "황반"
+    },
+    {
+     "x": 0.86,
+     "y": 0.68,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -292,6 +669,23 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/5.0.CSCR/1ffa9670-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.47,
+     "y": 0.65,
+     "label": "장액이 고인 곳 — 황반이 둥글게 들뜸"
+    },
+    {
+     "x": 0.62,
+     "y": 0.56,
+     "label": "들뜬 망막의 경계"
+    },
+    {
+     "x": 0.17,
+     "y": 0.58,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -306,6 +700,18 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/5.0.CSCR/1ffa9676-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.52,
+     "y": 0.62,
+     "label": "둥글게 들뜬 황반 — 어둡게 보이는 곳"
+    },
+    {
+     "x": 0.87,
+     "y": 0.57,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -320,6 +726,18 @@
    "title": "Large Myopic Crescent Right eye.jpg",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.78,
+     "y": 0.42,
+     "label": "근시성 반월 · 유두 주위 위축 — 하얗게 비치는 곳"
+    },
+    {
+     "x": 0.66,
+     "y": 0.48,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -334,6 +752,28 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/9.Pathological myopia/1ffa94d7-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.52,
+     "y": 0.48,
+     "label": "반점 모양 위축 — 황반의 하얀 부분"
+    },
+    {
+     "x": 0.75,
+     "y": 0.47,
+     "label": "유두 주위 위축"
+    },
+    {
+     "x": 0.35,
+     "y": 0.72,
+     "label": "비쳐 보이는 맥락막 혈관"
+    },
+    {
+     "x": 0.85,
+     "y": 0.43,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -348,6 +788,28 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/9.Pathological myopia/1ffa94e3-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.66,
+     "y": 0.52,
+     "label": "유두 둘레의 넓은 위축"
+    },
+    {
+     "x": 0.43,
+     "y": 0.62,
+     "label": "황반의 색소 반점"
+    },
+    {
+     "x": 0.25,
+     "y": 0.35,
+     "label": "바둑판 모양 안저 — 맥락막 혈관이 비쳐 보임"
+    },
+    {
+     "x": 0.8,
+     "y": 0.54,
+     "label": "시신경 유두"
+    }
    ]
   },
   {
@@ -362,6 +824,23 @@
    "title": "Retina photo of a right eye, patient with Severe Idiopathic Cranial Hypertension (aka Psuedotumor Cerebri).jpg",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.65,
+     "y": 0.45,
+     "label": "부어오른 유두 — 경계가 흐림"
+    },
+    {
+     "x": 0.76,
+     "y": 0.72,
+     "label": "유두 둘레의 출혈"
+    },
+    {
+     "x": 0.38,
+     "y": 0.56,
+     "label": "황반"
+    }
    ]
   },
   {
@@ -376,6 +855,18 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/12.Disc swelling and elevation/1ffa95a6-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.75,
+     "y": 0.47,
+     "label": "부어오른 유두 — 경계가 흐리고 혈관이 묻혀 보임"
+    },
+    {
+     "x": 0.48,
+     "y": 0.53,
+     "label": "황반"
+    }
    ]
   },
   {
@@ -388,7 +879,24 @@
    "license_url": "https://creativecommons.org/licenses/by/2.0/",
    "source": "https://commons.wikimedia.org/wiki/File:Fundus_of_patient_with_retinitis_pigmentosa,_mid_stage.jpg",
    "title": "Fundus of patient with retinitis pigmentosa, mid stage.jpg",
-   "changes": []
+   "changes": [],
+   "marks": [
+    {
+     "x": 0.75,
+     "y": 0.33,
+     "label": "뼈 조각 모양 색소 — 주변부의 검은 무늬"
+    },
+    {
+     "x": 0.35,
+     "y": 0.63,
+     "label": "가늘어진 혈관"
+    },
+    {
+     "x": 0.22,
+     "y": 0.55,
+     "label": "창백한 시신경 유두"
+    }
+   ]
   },
   {
    "disease": "망막색소변성",
@@ -402,6 +910,23 @@
    "title": "Fundus of patient with retinitis pigmentosa, end stage.jpg",
    "changes": [
     "잘라 냄"
+   ],
+   "marks": [
+    {
+     "x": 0.65,
+     "y": 0.3,
+     "label": "색소 침착 — 망막 전체에 퍼짐"
+    },
+    {
+     "x": 0.36,
+     "y": 0.47,
+     "label": "아주 가늘어진 혈관"
+    },
+    {
+     "x": 0.26,
+     "y": 0.29,
+     "label": "창백한 시신경 유두"
+    }
    ]
   },
   {
@@ -416,6 +941,28 @@
    "title": "1000 Fundus images with 39 categories (JSIEC) — 1000images/15.0.Retinitis pigmentosa/1ffa9563-8d87-11e8-9daf-6045cb817f5b..JPG",
    "changes": [
     "크기 줄임"
+   ],
+   "marks": [
+    {
+     "x": 0.22,
+     "y": 0.15,
+     "label": "뼈 조각 모양 색소"
+    },
+    {
+     "x": 0.55,
+     "y": 0.33,
+     "label": "가늘어진 혈관"
+    },
+    {
+     "x": 0.52,
+     "y": 0.65,
+     "label": "황반"
+    },
+    {
+     "x": 0.86,
+     "y": 0.58,
+     "label": "시신경 유두"
+    }
    ]
   }
  ]

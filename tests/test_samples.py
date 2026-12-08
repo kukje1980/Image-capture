@@ -114,7 +114,7 @@ def test_the_compare_window_sets_a_sample_beside_the_patients_photo(win, monkeyp
     files = [str(_photo(tmp_path / f"s{k}.jpg", (40 * k, 80, 60), (200 + 40 * k, 160))) for k in range(3)]
     assert dlg.add_files(files) == 3
     assert dlg.strip.count() == 3 and dlg.v_sample.has_image() and dlg.strip.currentRow() == 2
-    assert "당뇨망막병증  (3)" in [dlg.diseases.item(i).text() for i in range(dlg.diseases.count())]
+    assert "당뇨망막병증  (3)" in [dlg.diseases.itemText(i) for i in range(dlg.diseases.count())]
     assert "3 / 3" in dlg.lbl_sample.text()
     dlg.b_prev.click()
     assert dlg.strip.currentRow() == 1 and "2 / 3" in dlg.lbl_sample.text()
@@ -141,7 +141,7 @@ def test_the_compare_window_sets_a_sample_beside_the_patients_photo(win, monkeyp
 
     # the photo on screen as a sample: as shown, black outside its circle, nothing of the patient
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("환자 사진에서", True)))
-    dlg.b_take.click()
+    dlg.b_take.trigger()
     assert dlg.strip.count() == 4
     saved = dlg._sample
     assert saved.name == "당뇨망막병증_004.jpg" and w.samples.note(saved) == "환자 사진에서"
@@ -155,9 +155,9 @@ def test_the_compare_window_sets_a_sample_beside_the_patients_photo(win, monkeyp
 
     # removing a sample, and a disease with its photos (asked first)
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
-    dlg.b_remove.click()
+    dlg.b_remove.trigger()
     assert dlg.strip.count() == 3 and w.samples.count("당뇨망막병증") == 3
-    dlg.b_del_disease.click()
+    dlg.b_del_disease.trigger()
     assert "당뇨망막병증" not in w.samples.diseases() and dlg.current_disease() != "당뇨망막병증"
 
 
@@ -198,3 +198,152 @@ def test_a_name_too_long_for_a_folder_is_refused_and_never_stays_in_the_list(tmp
     # an index written before this check: the name is listed, and counted as empty (no OSError)
     lib._load()["diseases"].append("y" * 500)
     assert lib.count("y" * 500) == 0
+
+
+# -- 병변 표시 (0.13.44) ---------------------------------------------------------------------------------
+def test_marks_are_kept_with_a_sample_and_the_programs_samples_bring_their_own(tmp_path):
+    lib = SampleLibrary(tmp_path / "lib")
+    p = lib.add_file("당뇨망막병증", _photo(tmp_path / "a.jpg"))
+    assert lib.marks(p) == []
+    lib.set_marks(p, [{"x": 0.25, "y": 1.7, "label": "  면화반   — 흰 반점 "}, {"x": "bad", "y": 0}, {"y": 0.1}])
+    assert lib.marks(p) == [{"x": 0.25, "y": 1.0, "label": "면화반 — 흰 반점"}]   # (cleaned: inside the photo)
+    assert SampleLibrary(tmp_path / "lib").marks(p) == lib.marks(p)               # kept
+    new = lib.rename_disease("당뇨망막병증", "DR")
+    q = lib.photos(new)[0]
+    assert lib.marks(q) and lib.marks(q)[0]["label"] == "면화반 — 흰 반점"
+    lib.remove_photo(q)
+    assert "marks" in lib._load() and not lib._load()["marks"]
+
+    # every one of the program's samples has marks (drafts), inside the photo and with words
+    items = SampleLibrary.builtin_list()
+    assert len(items) >= 31
+    for it in items:
+        assert 1 <= len(it["marks"]) <= 12, it["file"]
+        assert all(0 <= m["x"] <= 1 and 0 <= m["y"] <= 1 and m["label"].strip() for m in it["marks"]), it["file"]
+    lib2 = SampleLibrary(tmp_path / "lib2")
+    lib2.install_builtin()
+    first = lib2.photos("당뇨망막병증")[0]
+    assert len(lib2.marks(first)) >= 3
+
+    # a library that had the samples before they had marks gets them once; marks taken off stay off
+    lib2._load()["marks"].clear()
+    lib2._save()
+    lib3 = SampleLibrary(tmp_path / "lib2")
+    assert lib3.marks(first) == [] and lib3.install_builtin() == 0
+    assert len(lib3.marks(first)) >= 3
+    lib3.set_marks(first, [])
+    lib4 = SampleLibrary(tmp_path / "lib2")
+    lib4.install_builtin()
+    assert lib4.marks(first) == []
+
+
+def test_marks_on_the_sample_are_shown_and_edited(win, monkeypatch):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    from pathlib import Path
+
+    import fundusview.samples as samples_mod
+
+    app, w = win[0], win[1]
+    w.samples.install_builtin(Path(samples_mod.__file__).with_name("sample_photos"))   # (the program's own)
+    dlg = w.open_samples()
+    dlg.resize(1440, 880)
+    dlg.c_sync.setChecked(False)
+    dlg.select_disease("당뇨망막병증")
+    app.processEvents()
+    mk, lib, v = dlg.marks, dlg.lib, dlg.v_sample
+    saved = lib.marks(dlg._sample)
+    assert len(saved) >= 3 and mk.marks() == saved
+    assert len(mk._items) == len(saved) and not mk.legend.isVisible()     # nothing over the photo: a number's
+    name = saved[0]["label"].partition(" — ")[0]                         # words show with the mouse on it
+    at = v.mapFromScene(mk._items[0].pos())
+    assert mk._at(at) == 0 and name in mk.tip(0)
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    QApplication.sendEvent(v.viewport(), QMouseEvent(QMouseEvent.Type.MouseMove, QPointF(at), QPointF(v.viewport().mapToGlobal(at)),
+                                                     Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                                                     Qt.KeyboardModifier.NoModifier))
+    assert mk._tip_k == 0
+    pm = v._pix.pixmap()
+    assert mk._items[0].pos() == QPointF(saved[0]["x"] * pm.width(), saved[0]["y"] * pm.height())
+    dlg.c_marks.setChecked(False)                       # 병변 표시 off: the photo alone
+    assert not mk._items
+    dlg.c_marks.setChecked(True)
+    dlg.strip.setCurrentRow(1)                          # another sample: its own marks
+    app.processEvents()
+    assert mk.marks() == lib.marks(dlg._sample) != saved
+
+    # 병변 편집: a click adds (its words asked), a drag moves, a double click renames, and all is kept
+    said = iter(["새 병변", "고친 이름"])
+    mk._ask = lambda title, text: next(said)
+    dlg.b_marks.setChecked(True)
+    assert mk.editing
+    n = len(mk.marks())
+    vp = v.viewport()
+    at = v.mapFromScene(QPointF(pm.width() * 0.5, pm.height() * 0.08))
+    v.set_rgb(v._rgb)                                    # (fit, so that the place is in the viewport)
+    mk.set_marks(lib.marks(dlg._sample))
+    pm = v._pix.pixmap()
+    at = v.mapFromScene(QPointF(pm.width() * 0.5, pm.height() * 0.08))
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=at)
+    got = lib.marks(dlg._sample)
+    assert len(got) == n + 1 and got[-1]["label"] == "새 병변" and abs(got[-1]["x"] - 0.5) < 0.03
+    to = v.mapFromScene(QPointF(pm.width() * 0.3, pm.height() * 0.08))
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=at)
+    QTest.mouseMove(vp, at + QPoint(8, 0))
+    QTest.mouseMove(vp, to)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=to)
+    got = lib.marks(dlg._sample)
+    assert len(got) == n + 1 and abs(got[-1]["x"] - 0.3) < 0.03
+    QTest.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=to)
+    assert lib.marks(dlg._sample)[-1]["label"] == "고친 이름"
+    mk.remove(n)
+    assert len(lib.marks(dlg._sample)) == n
+    dlg.b_marks.setChecked(False)
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=at)     # (not editing: a click adds nothing)
+    assert len(lib.marks(dlg._sample)) == n
+    dlg.close()
+
+
+def test_the_diseases_in_a_row_drop_their_photos_and_the_tabs_show_photo_or_mechanism(tmp_path):
+    """0.13.44: one tile per disease at the top; the mouse on one with more photos drops them down; a photo
+    picked there is shown beside the patient's; over it the tabs 사진 | 기전."""
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from fundusview import samples as samples_mod
+    from fundusview.ui.sample_compare import SampleCompareDialog
+    qapp = QApplication.instance() or QApplication([])
+    lib = samples_mod.SampleLibrary(tmp_path / "samples")
+    lib.install_builtin(Path(samples_mod.__file__).with_name("sample_photos"))
+    dlg = SampleCompareDialog(lib)
+    dlg.resize(1440, 900)
+    dlg.show()
+    qapp.processEvents()
+    tiles = dlg.bar.tiles()
+    assert [t.name for t in tiles] == lib.diseases()
+    t = next(t for t in tiles if t.name == "당뇨망막병증")
+    assert len(t.paths) == lib.count("당뇨망막병증") > 1
+    dlg.bar._hover(t)
+    drop = dlg.bar.drop
+    assert drop is not None and drop.isVisible()
+    photos = drop.findChildren(QWidget, "dropPhoto")
+    assert len(photos) == len(t.paths)
+    dlg.bar.samplePicked.emit(t.name, str(t.paths[1]))
+    qapp.processEvents()
+    assert dlg.current_disease() == "당뇨망막병증" and dlg._sample == t.paths[1]
+    assert dlg.mode_key() == "compare" and dlg.bar.tiles()[lib.diseases().index("당뇨망막병증")].current
+    dlg.bar.hide_drop()
+    dlg.bar.diseasePicked.emit("나이관련 황반변성")
+    assert dlg.current_disease() == "나이관련 황반변성" and dlg._sample == lib.photos("나이관련 황반변성")[0]
+    dlg.seg_explain.click()                              # 기전: the disease explained, stage by stage
+    assert dlg.mode_key() == "explain" and dlg.explain.disease.name == "나이관련 황반변성"
+    assert not dlg.b_prev.isVisible() and "기전" in dlg.lbl_sample.text() and dlg.explain.both
+    assert dlg.stage_pick.isVisible() and dlg.stage_pick.count() == len(dlg.explain.disease.stages)
+    dlg.stage_pick.setCurrentIndex(1)
+    assert dlg.explain.stage == 1 and dlg.word_cols[0].words.count(dlg.explain.disease.stages[1].name)
+    dlg.seg_compare.click()
+    assert dlg.mode_key() == "compare" and dlg.b_prev.isVisible()
+    dlg.close()

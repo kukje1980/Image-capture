@@ -56,6 +56,7 @@ def folder_name(disease: str) -> str:
 # A disease's name is its folder's and the start of its photos' file names ("이름_001.jpg"): a file
 # name holds 255 bytes, and a Korean letter takes three.
 NAME_MAX = 60
+MARKS_MAX = 12                                              # marks on one sample (① … ⑫)
 
 
 def _check_name(name: str) -> None:
@@ -85,7 +86,7 @@ class SampleLibrary:
             if not isinstance(idx.get("diseases"), list):
                 # a new library: the usual diseases (and the folders put there by hand)
                 idx["diseases"] = list(DEFAULT_DISEASES)
-            for key in ("notes", "credits", "builtin"):
+            for key in ("notes", "credits", "builtin", "marks"):
                 if not isinstance(idx.get(key), dict):
                     idx[key] = {}
             self._index = idx
@@ -135,7 +136,7 @@ class SampleLibrary:
         if src.is_dir() and src != dst:
             src.rename(dst)
         old_pre, new_pre = folder_name(old) + "/", folder_name(new) + "/"
-        for key in ("notes", "credits"):
+        for key in ("notes", "credits", "marks"):
             idx[key] = {(new_pre + k[len(old_pre):] if k.startswith(old_pre) else k): v for k, v in idx[key].items()}
         idx["builtin"] = {f: (new_pre + k[len(old_pre):] if k.startswith(old_pre) else k) for f, k in idx["builtin"].items()}
         idx["diseases"][idx["diseases"].index(old)] = new
@@ -151,7 +152,7 @@ class SampleLibrary:
         if folder.is_dir():
             shutil.rmtree(folder)
         pre = folder_name(name) + "/"
-        for key in ("notes", "credits"):
+        for key in ("notes", "credits", "marks"):
             idx[key] = {k: v for k, v in idx[key].items() if not k.startswith(pre)}
         idx["diseases"].remove(name)
         self._save()
@@ -212,9 +213,10 @@ class SampleLibrary:
         if path.is_file():
             path.unlink()
         idx = self._load()
-        if key in idx["notes"] or key in idx["credits"]:
+        if key in idx["notes"] or key in idx["credits"] or key in idx["marks"]:
             idx["notes"].pop(key, None)
             idx["credits"].pop(key, None)
+            idx["marks"].pop(key, None)
             self._save()
 
     def _key(self, path: Path) -> str:
@@ -231,6 +233,28 @@ class SampleLibrary:
             notes[key] = text
         else:
             notes.pop(key, None)
+        self._save()
+
+    # -- 병변 표시: numbered points on a sample, each with its words ------------------------------------
+    @staticmethod
+    def _clean_marks(marks) -> list[dict]:
+        out = []
+        for m in marks if isinstance(marks, list) else []:
+            try:
+                x, y = float(m["x"]), float(m["y"])
+            except (TypeError, ValueError, KeyError):
+                continue
+            out.append({"x": round(min(1.0, max(0.0, x)), 4), "y": round(min(1.0, max(0.0, y)), 4),
+                        "label": " ".join(str(m.get("label", "")).split())[:80]})
+        return out[:MARKS_MAX]
+
+    def marks(self, path: Path | str) -> list[dict]:
+        """The sample's marks, in order (① ② …): ``{x, y, label}`` — x, y as fractions of the photo."""
+        return self._clean_marks(self._load()["marks"].get(self._key(Path(path))))
+
+    def set_marks(self, path: Path | str, marks: list[dict]) -> None:
+        """(An empty list stays in the index: marks the user took off do not come back.)"""
+        self._load()["marks"][self._key(Path(path))] = self._clean_marks(marks)
         self._save()
 
     def credit(self, path: Path | str) -> str:
@@ -258,6 +282,8 @@ class SampleLibrary:
         if it.get("credit"):
             self._load()["credits"][self._key(dst)] = it["credit"]
         self._load()["builtin"][it["file"]] = self._key(dst)
+        if it.get("marks"):
+            self._load()["marks"][self._key(dst)] = self._clean_marks(it["marks"])
         self._save()
         return dst
 
@@ -266,11 +292,19 @@ class SampleLibrary:
         folder = BUILTIN_DIR if folder is None else Path(folder)
         had = self._load()["builtin"]
         n = 0
+        marks, seeded = self._load()["marks"], False
         for it in self.builtin_list(folder):
             if it["file"] in had:
+                # a library from before the samples had marks (0.13.44): theirs once, where there are none
+                key = had[it["file"]]
+                if it.get("marks") and key not in marks and (self.root / key).is_file():
+                    marks[key] = self._clean_marks(it["marks"])
+                    seeded = True
                 continue
             self._add_builtin(it, folder)
             n += 1
+        if seeded:
+            self._save()
         return n
 
     def restore_builtin(self, folder: Path | None = None) -> int:
