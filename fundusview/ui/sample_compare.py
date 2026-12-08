@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
                                QListView, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSplitter,
                                QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -112,15 +112,13 @@ class SampleCompareDialog(QDialog):
         photos.setChildrenCollapsible(False)
         photos.addWidget(pane(self.lbl_patient, self.v_patient))
         photos.addWidget(pane(self.lbl_sample, self.v_sample))
-        # 0.13.43: the disease's drawn picture (stage by stage · 기전) beside the real photo of it; its words and
-        # the stages are under the photos
+        photos.setSizes([600, 600])
+        # 0.13.44: the two photos have the whole width; the disease's drawn picture is a low strip under them
+        # (what the patient sees · the retina cut through — no drawn fundus: the real photo is above it)
         self.side_explain = DiseaseExplainPanel(stacked=True)
         self.side_explain.scroll.hide()
-        self.side_explain.tall = True
-        self.lbl_explain = QLabel("<b>설명 그림</b>")
-        self.explain_pane = pane(self.lbl_explain, self.side_explain)
-        photos.addWidget(self.explain_pane)
-        photos.setSizes([430, 430, 320])
+        self.side_explain.aside = True
+        self.explain_pane = self.side_explain
 
         # -- the disease's photos, under the sample -------------------------------------------------
         self.strip = QListWidget()
@@ -198,28 +196,34 @@ class SampleCompareDialog(QDialog):
         self.words.setWidgetResizable(True)
         self.words.setFrameShape(QScrollArea.Shape.NoFrame)
         self.words.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.words.setFixedHeight(self.strip.height() + 70)
         self.lbl_words.setContentsMargins(4, 2, 8, 2)
-        self.strip_box = QWidget()
-        sb = QVBoxLayout(self.strip_box)
-        sb.setContentsMargins(0, 0, 0, 0)
-        sb.setSpacing(2)
-        sb.addLayout(srow)
-        sb.addStretch(1)
-        band = QHBoxLayout()
-        band.setSpacing(8)
-        band.addWidget(self.words, 1)
-        band.addWidget(self.strip_box, 1)
+        # the band under the photos: the words | the picture | the samples, 단계별 그림 · 기전 and the stage
+        self.stage_pick = QComboBox()
+        self.stage_pick.setToolTip("설명 그림의 진행 단계")
+        self.stage_pick.currentIndexChanged.connect(lambda k: self.side_explain.set_stage(k) if k >= 0 else None)
+        self.side_explain.stages.hide()                 # (the stages are the combo box here)
         self.stage_box = QWidget()
         gb = QVBoxLayout(self.stage_box)
         gb.setContentsMargins(0, 0, 0, 0)
-        gb.setSpacing(6)
-        gb.addWidget(self.side_explain.kinds)          # (taken out of the panel: 단계별 그림 | 기전, the stages)
-        gb.addWidget(self.side_explain.stages)
-        gb.addStretch(1)
-        self.stage_box.setFixedWidth(300)
+        gb.setSpacing(4)
+        gb.addLayout(srow)
+        pick = QHBoxLayout()
+        pick.setSpacing(6)
+        pick.addWidget(self.side_explain.kinds, 1)      # (taken out of the panel: 단계별 그림 | 기전)
+        pick.addWidget(self.stage_pick, 1)
+        gb.addLayout(pick)
+        self.strip_box = self.stage_box
+        self.stage_box.setFixedWidth(330)
+        self.side_explain.setFixedWidth(500)
+        band_h = self.strip.height() + 40
+        for w in (self.words, self.side_explain, self.stage_box):
+            w.setFixedHeight(band_h)
+        band = QHBoxLayout()
+        band.setSpacing(8)
+        band.addWidget(self.words, 1)
+        band.addWidget(self.side_explain)
         band.addWidget(self.stage_box)
-        self.side_explain.stageChanged.connect(lambda _: self._fill_words())
+        self.side_explain.stageChanged.connect(self._stage_changed)
 
         compare = QWidget()
         rl = QVBoxLayout(compare)
@@ -281,12 +285,21 @@ class SampleCompareDialog(QDialog):
         on = self.c_explain.isChecked()
         name = self.current_disease()
         d = D.find(name)
-        for w in (self.explain_pane, self.stage_box):
+        for w in (self.side_explain, self.words, self.side_explain.kinds, self.stage_pick):
             w.setVisible(on)
-        self.words.setVisible(on)
         if on:
             self.side_explain.set_disease(name)
-        self.stage_box.setEnabled(d is not None)
+            names = [st.name for st in d.stages] if d is not None else []
+            if [self.stage_pick.itemText(i) for i in range(self.stage_pick.count())] != names:
+                self.stage_pick.blockSignals(True)
+                self.stage_pick.clear()
+                self.stage_pick.addItems(names)
+                self.stage_pick.blockSignals(False)
+            self.stage_pick.setEnabled(len(names) > 1 and self.side_explain.kind == "stage")
+            if 0 <= self.side_explain.stage < len(names):
+                self.stage_pick.blockSignals(True)
+                self.stage_pick.setCurrentIndex(self.side_explain.stage)
+                self.stage_pick.blockSignals(False)
         if d is None:
             self.lbl_words.setText("")
             return
@@ -296,10 +309,13 @@ class SampleCompareDialog(QDialog):
         if on and self.side_explain.kind == "stage" and len(d.stages) > 1 and 0 <= k < len(d.stages):
             stage = f"{head}{d.stages[k].name}</span>&nbsp; {d.stages[k].text}<br>"
         self.lbl_words.setText(
-            f"<div style='font-size:14px; line-height:125%'><b style='font-size:16px'>{d.name}</b> "
+            f"<div style='font-size:13px; line-height:122%'><b style='font-size:15px'>{d.name}</b> "
             f"<span style='color:{theme.TEXT3}'>{d.english}</span><br>{stage}"
             f"{head}어떤 병인가요</span>&nbsp; {d.about}<br>{head}증상</span>&nbsp; {d.symptoms}<br>"
             f"{head}치료 · 관리</span>&nbsp; {d.care}</div>")
+
+    def _stage_changed(self, _k: int) -> None:
+        self._fill_words()
 
     def mode_key(self) -> str:
         return "explain" if self.pages.currentWidget() is self.explain else "compare"
@@ -568,6 +584,9 @@ class SampleCompareDialog(QDialog):
         h, w = dst._rgb.shape[:2]
         self._syncing = True
         try:
+            if not src.zoomed_in():        # the whole photo on one side: the whole photo on the other, as
+                dst.fit()                  # large as its place allows (0.13.44 — not its empty margins too)
+                return
             dst.zoom_to_rect(QRectF(part.x() * w, part.y() * h, part.width() * w, part.height() * h), animate=False)
         finally:
             self._syncing = False

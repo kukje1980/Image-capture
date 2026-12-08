@@ -16,9 +16,9 @@ from . import theme
 from .image_view import ImageView
 
 BADGE = QColor(255, 214, 10)
-R = 12                    # the badge's radius (screen pixels)
-OFF = 26                  # how far beside the place the badge is
-GRAB = 15                 # how near a press takes a mark
+R = 9                     # the badge's radius (screen pixels)
+OFF = 19                  # how far beside the place the badge is
+GRAB = 12                 # how near a press takes a mark
 MAX = 12
 
 
@@ -52,18 +52,18 @@ class MarkItem(QGraphicsItem):
         d = self.off
         length = (d.x() ** 2 + d.y() ** 2) ** 0.5
         u = QPointF(d.x() / length, d.y() / length)
-        a, b = u * 7, d - u * R
-        for pen in (QPen(QColor(0, 0, 0, 170), 3.4), QPen(QColor(255, 255, 255, 240), 1.6)):
+        a, b = u * 5, d - u * R
+        for pen in (QPen(QColor(0, 0, 0, 170), 2.8), QPen(QColor(255, 255, 255, 240), 1.3)):
             p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawLine(a, b)
-            p.drawEllipse(QPointF(0, 0), 6, 6)             # the place: an open ring (the lesion shows in it)
-        p.setPen(QPen(QColor(0, 0, 0, 190), 2))
+            p.drawEllipse(QPointF(0, 0), 4.5, 4.5)             # the place: an open ring (the lesion shows in it)
+        p.setPen(QPen(QColor(0, 0, 0, 190), 1.5))
         p.setBrush(BADGE)
         p.drawEllipse(d, R, R)
         f = QFont()
         f.setFamilies(theme.font_families())
-        f.setPixelSize(15)
+        f.setPixelSize(12)
         f.setWeight(QFont.Weight.DemiBold)
         p.setFont(f)
         p.setPen(QColor(20, 20, 20))
@@ -92,7 +92,7 @@ class SampleMarks(QObject):
         self.legend.setWordWrap(True)
         self.legend.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.legend.setStyleSheet("QLabel#markLegend { background: rgba(14,14,16,205); color: #f2f2f4; "
-                                  "border-radius: 8px; padding: 7px 10px; font-size: 14px; }")
+                                  "border-radius: 6px; padding: 4px 8px; font-size: 12px; }")
         self.legend.hide()
         view.installEventFilter(self)
         view.viewport().installEventFilter(self)
