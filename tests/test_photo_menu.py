@@ -62,7 +62,8 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
         # Simple's newest OD | OS are not "picked": nothing to clear
         texts, menu = labels(a)
         assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "전체 선택 해제", "Montage (2장)…",
-                         "Glaucoma…", "환자 설명", "Report…"]
+                         "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…"]      # (0.13.43: 3D)
+        assert all(not x.icon().isNull() for x in menu.actions() if not x.isSeparator())   # … and small pictures
         assert not next(x for x in menu.actions() if x.text() == "전체 선택 해제").isEnabled()
         # two pinned by hand: 내보내기 · DICOM 전송 take both, 전체 선택 해제 lets both go
         w._picks, w._default_picks = [b, a], []

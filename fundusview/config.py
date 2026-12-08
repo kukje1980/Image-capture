@@ -231,6 +231,9 @@ class Settings:
     export_format: str = "jpg"      # "jpg" | "png" | "bmp" | "gif" | "tif"
     export_name: str = "{id}_{date}_{eye}"
     export_dir: str = ""
+    # 돋보기 (the large photos' right-click menu → 돋보기 ▸ 배율 · 크기): one setting for every photo
+    loupe_mag: float = 3.0
+    loupe_size: int = 260           # px across
     check_updates: bool = True      # 새 버전 알림: look at the download page at start (updates.py)
     # EMR 연동 (emrlink.py · ui/emr.py): the patient the hospital's EMR hands over. Start arguments and
     # fundusviewer:// need no setting; these are the ways that listen

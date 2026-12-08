@@ -299,6 +299,10 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
         # click again = it leaves
         _click(w, w.thumbs.item(2))
         app.processEvents()
+        if ids[2] not in pair:               # (0.13.43: it joins the two shown — three pinned, in a row)
+            assert w.picks() == pair + [ids[2]] and w.multi.count == 3 and w.current["id"] == ids[2]
+            for i in pair:
+                w._toggle_pick(i)
         assert w._tab() == "multi" and w.picks() == [ids[2]] and w.multi.count == 1 and w.current["id"] == ids[2]
         _click(w, w.thumbs.item(0))
         assert w.picks() == [ids[2], ids[0]] and w.multi.count == 2 and w.current["id"] == ids[0]
@@ -370,7 +374,7 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
 
         # another patient: the picks belong to the previous one — Simple again, that patient's own newest OD | OS
         _click(w, w.thumbs.item(0))
-        assert w.picks() == [ids[0]]
+        assert w.picks() == ([ids[0]] if ids[0] in pair else pair + [ids[0]])
         other = next(p["id"] for p in db.list_patients() if p["id"] != pid)
         w._select_patient_ref(other)
         theirs = {r["id"] for r in db.images_for_patient(other)}

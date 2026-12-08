@@ -115,12 +115,14 @@ def _wrapped(p: QPainter, rect: QRectF, text: str, px: float, color: QColor = IN
     return r.height()
 
 
-def compose(pic: D.Picture, width: int = W) -> np.ndarray:
+def compose(pic: D.Picture, width: int = W, tall: bool = False) -> np.ndarray:
     """The whole explanation picture (RGB): title, fundus + legend, what the patient sees (+ Amsler grid),
-    the section with its labels, and the stage's words."""
-    k = width / W
+    the section with its labels, and the stage's words. ``tall``: one column (the fundus, under it what the
+    patient sees and the section) without the stage's words — for a narrow place beside photos."""
     fund = 620
-    right_x = M + fund + 40
+    W = M + fund + M if tall else globals()["W"]       # the canvas' width
+    k = width / W
+    right_x = M if tall else M + fund + 40
     right_w = W - right_x - M
     has_grid = pic.amsler is not None
     grid_w = 250 if has_grid else 0
@@ -129,11 +131,12 @@ def compose(pic: D.Picture, width: int = W) -> np.ndarray:
     sight_w = sight_h * pic.sight.shape[1] / pic.sight.shape[0]
     sec_h = right_w * pic.section.shape[0] / pic.section.shape[1]
     legend_rows = (len(pic.fundus_marks) + 1) // 2
-    top = 96
+    top = 122 if tall else 96
     left_h = 34 + fund + 18 + legend_rows * 32
     right_h = 34 + sight_h + 26 + 34 + sec_h
-    body = max(left_h, right_h)
-    text_h = 96
+    body = left_h + 18 + right_h if tall else max(left_h, right_h)
+    text_h = -26 if tall else 96
+    ry = top + left_h + 18 if tall else top            # where the right column starts
     H = int(top + body + 26 + text_h + M)
     img = QImage(int(W * k), int(H * k), QImage.Format.Format_RGB888)
     img.fill(QColor(theme.BG))
@@ -159,8 +162,11 @@ def compose(pic: D.Picture, width: int = W) -> np.ndarray:
     p.drawText(QPointF(M, 80), pic.disease.english)
     p.setFont(_font(16, True))
     p.setPen(QColor(theme.ORANGE))
-    p.drawText(QRectF(W - M - 620, 30, 620, 30), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-               "설명용 모형 — 이 환자의 소견이 아닙니다")
+    if tall:
+        p.drawText(QPointF(M, 106), "설명용 모형 — 이 환자의 소견이 아닙니다")
+    else:
+        p.drawText(QRectF(W - M - 620, 30, 620, 30), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                   "설명용 모형 — 이 환자의 소견이 아닙니다")
 
     # the fundus, numbered, and the legend under it
     y = top
@@ -206,6 +212,7 @@ def compose(pic: D.Picture, width: int = W) -> np.ndarray:
                    mk.label)
 
     # what the patient sees
+    y = ry
     _caption(p, right_x, y + 22, "환자가 보는 모습 (예시)")
     srect = QRectF(right_x, y + 34, sight_w, sight_h)
     _image(p, pic.sight, srect, 12)
@@ -245,6 +252,9 @@ def compose(pic: D.Picture, width: int = W) -> np.ndarray:
               "left" if mk.x * cs > right_w * 0.78 else "right", taken)
 
     # the stage's words
+    if tall:
+        p.end()
+        return from_qimage(img)
     ty = top + body + 26
     p.setPen(QPen(QColor(theme.SEP), 1))
     p.drawLine(QPointF(M, ty - 10), QPointF(W - M, ty - 10))
@@ -290,12 +300,15 @@ class DiseaseExplainPanel(QWidget):
     beside it, save and copy."""
     stageChanged = Signal(int)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, stacked: bool = False):
+        """``stacked``: the picture over the words (a column beside the photos of 샘플과 비교, 0.13.43), not
+        the words beside the picture — and without the save · copy buttons."""
         super().__init__(parent)
         self.setObjectName("diseaseExplain")
         self.disease: D.Disease | None = None
         self.stage = 0
         self.kind = "stage"                     # or "mechanism" (기전)
+        self.tall = False                       # the stage's picture in one column (beside photos)
         self._rgb: np.ndarray | None = None
         self.view = ImageView()
         self.view.set_navigator(False)
@@ -341,8 +354,10 @@ class DiseaseExplainPanel(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setFixedWidth(330)
+        if not stacked:
+            scroll.setFixedWidth(330)
         self.side = side
+        self.scroll = scroll
 
         self.b_save = QPushButton("파일로 저장…")
         self.b_save.setToolTip("이 설명 그림을 그림 파일로 (환자 기록에는 넣지 않습니다)")
@@ -362,10 +377,13 @@ class DiseaseExplainPanel(QWidget):
         left.addWidget(self.view, 1)
         left.addWidget(self.lbl_none, 1)
         left.addLayout(bottom)
-        lay = QHBoxLayout(self)
+        lay = QVBoxLayout(self) if stacked else QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addLayout(left, 1)
-        lay.addWidget(scroll)
+        lay.addWidget(scroll, 1 if stacked else 0)
+        if stacked:
+            for w in (self.b_save, self.b_copy, self.status):
+                w.hide()
         self.set_disease(None)
 
     # -- what is shown ------------------------------------------------------------------------------
@@ -416,6 +434,7 @@ class DiseaseExplainPanel(QWidget):
         has = self.disease is not None
         self.card_stages.setVisible(stage and has and len(self.disease.stages) > 1)
         self.card_stage.setVisible(stage)
+        self.stages.setVisible(stage and has and len(self.disease.stages) > 1)   # (also when it is shown apart)
 
     def set_stage(self, stage: int) -> None:
         if self.disease is None:
@@ -441,7 +460,7 @@ class DiseaseExplainPanel(QWidget):
             if self.kind == "mechanism":
                 self._rgb = compose_mechanism(self.disease)
             else:
-                self._rgb = compose(D.picture(self.disease.name, max(0, self.stage)))
+                self._rgb = compose(D.picture(self.disease.name, max(0, self.stage)), tall=self.tall)
         finally:
             QApplication.restoreOverrideCursor()
         self.view.set_rgb(self._rgb)

@@ -178,16 +178,26 @@ class Preloader(QObject):
         super().__init__(parent)
         from concurrent.futures import ThreadPoolExecutor
 
-        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fundus-preload")
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fundus-preload")
         self.generation = 0
-        self._busy: set[tuple[int, int]] = set()
-        self.loaded.connect(lambda image_id, _, generation: self._busy.discard((image_id, generation)))
+        self._busy: dict[tuple[int, int], object] = {}       # being read: its future
+        self.loaded.connect(lambda image_id, _, generation: self._busy.pop((image_id, generation), None))
 
     def request(self, image_id: int, path: str) -> None:
         key = (image_id, self.generation)
         if key not in self._busy:
-            self._busy.add(key)
-            self._pool.submit(self._run, image_id, path, self.generation)
+            self._busy[key] = self._pool.submit(self._run, image_id, path, self.generation)
+
+    def take(self, image_id: int):
+        """The photo that is being read right now, waited for (0.13.43: a photo clicked while the mouse
+        over it had it read ahead is not read a second time); None when it is not being read."""
+        fut = self._busy.get((image_id, self.generation))
+        if fut is None:
+            return None
+        try:
+            return fut.result()
+        except Exception:
+            return None
 
     def invalidate(self) -> None:
         self.generation += 1
@@ -204,6 +214,7 @@ class Preloader(QObject):
             self.loaded.emit(image_id, rgb, generation)
         except RuntimeError:               # the window is gone
             pass
+        return rgb
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
@@ -289,6 +300,8 @@ class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, db: Database):
         super().__init__()
         self.settings = settings
+        from . import image_view as _iv           # 돋보기 배율 · 크기: one setting for every photo
+        _iv.LOUPE.update(mag=float(settings.loupe_mag or 3.0), size=int(settings.loupe_size or 260))
         self.db = db
         set_lens_curves(settings.lens_curves)         # 카메라 각도 보정: the measured lens of the camera
         configure_reading(settings)                   # 설정 → 파일명 · 정보 파일: 날짜 순서 · 정보 파일 키 이름
@@ -375,6 +388,7 @@ class MainWindow(QMainWindow):
         self._filling = False                # the photo list is being filled (its first photo is not a choice)
         self._picks: list[int] = []          # the photos picked, in pick order: on the Simple page (the newest
                                              # OD | OS when [Simple] is pressed), numbered on Multi (16장 보기)
+        self._field_fx = None                # 광각 비교 on the photo: (FieldOverlay, image id)
         self._default_picks: list[int] = []  # the newest OD | OS Simple was given last (see show_simple)
         self._default_exam: str | None = None   # … of this exam (None: the newest)
         self._book: str = LATEST             # 날짜 책갈피: the exam date whose photos the list shows
@@ -703,8 +717,7 @@ class MainWindow(QMainWindow):
         self.act_explain_mode.setShortcut(QKeySequence("F5"))
         self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 초광각 vs 일반 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
                                          "(F5) — ← → 넘기기 · Esc 끝내기")
-        m.addAction(A["explain:photo"])
-        m.addAction(A["explain:wide"])
+        m.addAction(A["wide_compare"])
         m.addSeparator()
         m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
         m.addAction("환자가 보는 모습 (시야 시뮬레이션)…", self.open_sight)
@@ -884,6 +897,8 @@ class MainWindow(QMainWindow):
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().hide()                # the views are switched with the icons above the photos
         self.view2d = ImageView()
+        # (0.13.43: the same menu as a photo of the list — then 시신경유두 · 황반 · 돋보기)
+        self.view2d.menuOpening.connect(lambda m: self.current is not None and self._fill_photo_menu(m, self.current["id"]))
         self.view2d.crossfade = True            # the next photo fades in over the last
         self.view2d.click_loupe = True          # not zoomed yet: the left button held shows the loupe
         self.view2d.hover_loupe = bool(self.settings.hover_loupe)   # … and the mouse over it, no button, too
@@ -1793,7 +1808,7 @@ class MainWindow(QMainWindow):
             "더블클릭: Simple의 큰 사진과 아래 사진 목록의 사진은 Detail에서 크게, "
             "그 밖의 화면(Detail의 큰 사진 · Multi · 16장 보기 · 3D)에서는 Simple로 · "
             "돋보기: 사진 전체가 보일 때 왼쪽 버튼을 누르고 있는 동안<br>"
-            "오른쪽 클릭: 메뉴 (시신경 유두 · 황반 위치 지정, 돋보기 배율, 미니맵)<br><br>"
+            "오른쪽 클릭: 메뉴 (시신경유두 · 황반 위치 지정, 돋보기 배율 · 크기)<br><br>"
             "<b>3D 안구</b><br>"
             "위 막대: 간단히 / 자세히 (가벼운 기본 모형 / 실제 해부 구조) · 외부 / 내부 · ▶ 슬릿 스캔 · "
             "크게 보기 · 설정 (나머지 설정을 여닫기 — 설정 메뉴 → 3D 보기 설정… 으로도 엽니다)<br>"
@@ -3119,6 +3134,7 @@ class MainWindow(QMainWindow):
         if peek != self._peek:
             self._peek = peek
             self.dock.update()
+            self._preload(peek)               # (0.13.43: read while it is looked at — the click finds it read)
             if peek is not None:
                 if self._tab() == "all":
                     what = "클릭하면 이 사진을 봅니다"
@@ -3404,19 +3420,26 @@ class MainWindow(QMainWindow):
         """The photos picked on Simple or Multi (몽타주 is made of these)."""
         return list(self._picks)
 
-    def _toggle_pick(self, image_id: int) -> bool:
+    def _toggle_pick(self, image_id: int, add_to_shown: bool = False) -> bool:
         """``image_id`` joins the picked (pinned) photos, or leaves them. Simple's newest OD | OS are
         only what is shown while nothing is pinned: the first photo pinned stands alone, and with
-        the last one let go the newest OD | OS are back."""
+        the last one let go the newest OD | OS are back. ``add_to_shown`` (a click on the photo list,
+        0.13.43): another photo clicked while the newest OD | OS are shown joins them — three photos,
+        the two pinned with it (one of the two clicked: that one alone, as before)."""
         simple = self._tab() != "grid"
         if simple and self._picks and self._picks == self._default_picks:
-            self._picks, self._default_picks = [], []
+            if add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
+                self._default_picks = []               # (0.13.43: the two shown stay — the click adds to them)
+            else:
+                self._picks, self._default_picks = [], []
         if image_id in self._picks:
             self._picks.remove(image_id)
             if not self._picks:
                 self._multi_auto = True                # all clicked away: the newest OD | OS again
                 if simple:
                     self._restore_pair()
+            elif simple and add_to_shown and self._picks == self._newest_pair(self._default_exam):
+                self._default_picks = list(self._picks)   # what was added let go: the two are only shown again
         elif len(self._picks) >= MAX_PICKS:
             self.lbl_status.setText(f"한 번에 {MAX_PICKS}장까지 고를 수 있습니다")
             self._refill_multis()
@@ -3456,7 +3479,7 @@ class MainWindow(QMainWindow):
             self._select_from_multi(image_id)
             return
         before = list(self._picks)
-        if not self._toggle_pick(image_id):
+        if not self._toggle_pick(image_id, add_to_shown=True):
             return                                     # (as many as fit are picked already)
         if image_id in self._picks:
             target = image_id
@@ -3854,40 +3877,52 @@ class MainWindow(QMainWindow):
         변화 지도 · 시야 시뮬레이션 · ② 사진) is in the 분석 · 환자 설명 menus; 다시 분석 is the picture
         button on Detail's big photo."""
         menu = QMenu(self)
+        self._fill_photo_menu(menu, iid)
+        return menu
+
+    def _fill_photo_menu(self, menu: QMenu, iid: int) -> None:
+        """The lines of a photo's menu — the same in the photo list, 16장 보기 and on a large photo of
+        Simple · Multi (0.13.43: one menu, with its small pictures)."""
         menu.setToolTipsVisible(True)
         multi = self._multi_picks()
         pinned = multi if self._own_picks() else []
         cur = self.current["id"] if self.current else None
         several = len(pinned) >= 2 and iid in pinned
-        menu.addAction("삭제…", lambda: self._remove_image(iid)).setToolTip(
+        menu.addAction(line_icon("annot_clear"), "삭제…", lambda: self._remove_image(iid)).setToolTip(
             "이 사진을 목록에서 뺍니다 (원본 파일은 지우지 않습니다)")
-        menu.addAction("수정…", lambda: (self._show_image(iid), self._edit_image())).setToolTip(
+        menu.addAction(line_icon("edit"), "수정…", lambda: (self._show_image(iid), self._edit_image())).setToolTip(
             "사진 정보 수정 · 환자 지정")
-        menu.addAction(f"내보내기 — 고른 사진 {len(pinned)}장…" if several else "내보내기…",
+        menu.addAction(line_icon("save"), f"내보내기 — 고른 사진 {len(pinned)}장…" if several else "내보내기…",
                        lambda: self.export_photos(list(pinned) if several else [iid])).setToolTip(
             "사진 파일로 저장 — 형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기")
         if several:
-            menu.addAction(f"DICOM 전송 — 고른 사진 {len(pinned)}장 (PACS)…", lambda: self.dicom_send("picked"))
+            menu.addAction(line_icon("import"), f"DICOM 전송 — 고른 사진 {len(pinned)}장 (PACS)…",
+                           lambda: self.dicom_send("picked"))
         else:
-            menu.addAction("DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
+            menu.addAction(line_icon("import"), "DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
         menu.addSeparator()
-        clear = menu.addAction("전체 선택 해제",
+        clear = menu.addAction(line_icon("undo"), "전체 선택 해제",
                                lambda: self._clear_grid_picks() if self._tab() == "grid" else self.clear_picks())
         clear.setEnabled(bool(pinned))
         clear.setToolTip("고른 사진을 모두 해제합니다")
         if len(multi) >= 2:
-            menu.addAction(f"Montage ({len(multi)}장)…", lambda: self.open_montage()).setToolTip(
+            menu.addAction(line_icon("montage"), f"Montage ({len(multi)}장)…", lambda: self.open_montage()).setToolTip(
                 "고른 사진을 한 장으로 합칩니다 (몽타주)")
         row = self.db.get_image(iid)
         if row is not None and self._montage_definition(row):
-            menu.addAction("Montage 다시 편집…", lambda: self.edit_montage(iid))
-        menu.addAction("Glaucoma…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
+            menu.addAction(line_icon("montage"), "Montage 다시 편집…", lambda: self.edit_montage(iid))
+        menu.addAction(line_icon("glaucoma"), "Glaucoma…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
             "녹내장 분석 — 이 사진 한 장으로 (같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께)")
-        menu.addAction("환자 설명", lambda: (self._show_image(iid) if iid != cur else None,
-                                          self.open_explain_mode())).setToolTip("진료실 설명 모드 (화면 전체 · F5)")
-        menu.addAction("Report…", lambda: self.open_handout(iid)).setToolTip(
+        menu.addAction(line_icon("eye3d"), "3D", lambda: self._cell_3d(iid)).setToolTip("이 사진을 3D 안구로")
+        ids = self._picked_ids()
+        if len(ids) >= 2 and iid in ids:
+            n = min(len(ids), MAX_3D)
+            menu.addAction(line_icon("eye3d"), f"3D — 화면의 사진 {n}장", lambda: self._cell_3d(iid, ids)).setToolTip(
+                "화면의 사진을 각각 3D 안구로 나란히")
+        menu.addAction(line_icon("explain"), "환자 설명", lambda: (self._show_image(iid) if iid != cur else None,
+                                                             self.open_explain_mode())).setToolTip("진료실 설명 모드 (화면 전체 · F5)")
+        menu.addAction(line_icon("print"), "Report…", lambda: self.open_handout(iid)).setToolTip(
             "환자용 한 장 요약 — 사진 + 표시한 곳 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)")
-        return menu
 
     def export_photos(self, ids: list[int] | None = None, dest: str | None = None) -> list[Path]:
         """내보내기: the photos ``ids`` (default: the one on screen) written as picture files, as taken —
@@ -3957,31 +3992,7 @@ class MainWindow(QMainWindow):
         """Right click on a photo of Simple · Multi (the cell is selected by it): what the command
         toolbar does with the photos on screen — 3D · Montage · Glaucoma — at the top of the photo's
         own menu, without going down to the toolbar."""
-        ids = self._picked_ids()
-        n = len(ids)
-        menu.addAction(line_icon("eye3d"), "3D — 이 사진", lambda: self._cell_3d(iid))
-        if n >= 2:
-            more = f" (앞의 {MAX_3D}장)" if n > MAX_3D else f" ({n}장)"
-            menu.addAction(line_icon("eye3d"), f"3D — 화면의 사진 모두{more}", lambda: self._cell_3d(iid, ids))
-        a = menu.addAction(line_icon("montage"), f"Montage — 화면의 사진 {n}장…" if n >= 2 else "Montage…",
-                           lambda: self.open_montage())
-        a.setEnabled(n >= 2)
-        if n < 2:
-            a.setToolTip("몽타주는 사진 2장 이상(같은 눈)을 골라야 만들 수 있습니다")
-        # 녹내장 분석 · 스테레오 보기: one entry each — 스테레오 with the other photo on screen when there are
-        # two (else the ② photo, if one is picked); 시간별 비교 is a tab of the same window
-        others = [i for i in ids if i != iid]
-        other = others[0] if len(others) == 1 else None
-        # (one photo is enough; another photo of the same eye on screen comes along by itself — an OD | OS
-        # pair does not: each eye is analysed on its own)
-        menu.addAction(line_icon("glaucoma"), "녹내장 분석…", lambda: self._cell_run(iid, self.open_glaucoma))
-        if other is not None or (self.compare is not None and self.compare["id"] != iid):
-            menu.addAction("스테레오 보기…", lambda: self._cell_run(iid, lambda: self.open_stereo(other)))
-        menu.addAction("시간별 비교…", lambda: self._cell_run(iid, lambda: self.open_glaucoma(start="timeline")))
-        menu.addSeparator()
-        menu.addAction(line_icon("detail"), "Detail — 크게 보기", lambda: self.open_large(iid))
-        menu.addAction("사진 정보 수정 · 환자 지정…", lambda: self._cell_run(iid, self._edit_image))
-        menu.addAction("DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
+        self._fill_photo_menu(menu, iid)
 
     def _cell_run(self, iid: int, fn) -> None:
         """``fn`` with the photo ``iid`` as the one being looked at."""
@@ -4012,21 +4023,43 @@ class MainWindow(QMainWindow):
         if row["id"] in self._cache:
             self._cache.move_to_end(row["id"])
             return self._cache[row["id"]]
-        path = self._image_path(row)
-        if path is None:
-            return None
-        try:
-            rgb = imaging.load_rgb(path)
-        except Exception as exc:
-            self.lbl_status.setText(f"영상을 열 수 없음: {exc}")
-            return None
+        rgb = self._preloader.take(row["id"])          # (being read ahead: that reading, not a second one)
+        if rgb is None:
+            path = self._image_path(row)
+            if path is None:
+                return None
+            try:
+                rgb = imaging.load_rgb(path)
+            except Exception as exc:
+                self.lbl_status.setText(f"영상을 열 수 없음: {exc}")
+                return None
         self._cache_put(row["id"], rgb)
         return rgb
 
+    CACHE_PHOTOS, CACHE_BYTES = 16, 640 * 1024 * 1024    # photos kept read: so many, and no more than this
+
     def _cache_put(self, image_id: int, rgb: np.ndarray) -> None:
+        """(0.13.43: by size — 16 ordinary photos, about 8 of 25 megapixels; before, 6 of any size, so a
+        photo picked a moment ago was read from its file again.)"""
         self._cache[image_id] = rgb
-        while len(self._cache) > 6:
+        self._cache.move_to_end(image_id)
+        while len(self._cache) > 3 and (len(self._cache) > self.CACHE_PHOTOS
+                                        or sum(a.nbytes for a in self._cache.values()) > self.CACHE_BYTES):
             self._cache.popitem(last=False)
+
+    def _preload(self, image_id: int | None) -> None:
+        """Read a photo ahead on the worker thread (the one the mouse is on in the photo list)."""
+        if image_id is None or image_id in self._cache:
+            return
+        row = self.db.get_image(image_id)
+        if row is None:
+            return
+        if self.remote:
+            self._preloader.request(image_id, lambda row=row: self._image_path(row))
+            return
+        path = self._image_path(row)
+        if path is not None:
+            self._preloader.request(image_id, path)
 
     def _preload_neighbours(self) -> None:
         """Read the next and the previous photo of the strip in the background."""
@@ -4093,6 +4126,8 @@ class MainWindow(QMainWindow):
 
     def _show_image(self, image_id: int | None) -> None:
         row = self.db.get_image(image_id) if image_id is not None else None
+        if self._field_fx is not None and (row is None or row["id"] != self._field_fx[1]):
+            self._end_field_fx()
         prev, self.current = self.current, row
         if prev is not None and prev["id"] in self._picks:
             # a photo of Simple · Multi keeps the processing it is left with (its cell shows it so)
@@ -4672,6 +4707,10 @@ class MainWindow(QMainWindow):
             self.open_montage()
         elif key == "explain":
             self.open_explain_mode()
+        elif key == "samples":
+            self.open_samples()
+        elif key == "wide_compare":
+            self.toggle_wide_compare(checked)
         elif key.startswith("explain:"):         # 병변 표시 · 광각 비교: 설명 모드, at that scene
             self.open_explain_mode(key[8:])
         elif key == "tools":
@@ -4918,7 +4957,10 @@ class MainWindow(QMainWindow):
             self._small.move_to_end(key)
             return self._small[key]
         full = self._cache.get(row["id"])
-        if full is not None:
+        larger = min((k for k in self._small if k[0] == row["id"] and k[1] >= side), key=lambda k: k[1], default=None)
+        if larger is not None:                # (0.13.43: from the reduced copy there is — the layout changed
+            small = imaging.downscale(self._small[larger], side)    # to smaller cells: not from the whole photo again)
+        elif full is not None:
             small = imaging.downscale(full, side)
         else:
             path = self._image_path(row)
@@ -4949,6 +4991,8 @@ class MainWindow(QMainWindow):
         for Multi, each with its own processing; with none, consecutive photos from the shown one
         (VK-2: all of them when 화면 분할 fits the list)."""
         mv = target or self.multi
+        if target is None:
+            self._end_field_fx()              # (the cells are laid out again)
         ids = self._view_ids() if target is None else list(self._picks)
         if ids:                               # the newest OD | OS · the photos pinned · the one previewed
             n = mv.count
@@ -5850,6 +5894,7 @@ class MainWindow(QMainWindow):
     def _go(self, key: str) -> None:
         key = GONE_VIEWS.get(key, key)
         if self.tabs.currentWidget() is not self._pages[key]:
+            self._end_field_fx()
             self._tab_fade.snap()             # the page on screen fades into the next
         self.tabs.setCurrentWidget(self._pages[key])
 
@@ -6609,23 +6654,79 @@ class MainWindow(QMainWindow):
 
         return CompareScene(prepare, f"{old_row['exam_date']} (예전)", f"{row['exam_date'] or ''} (지금)")
 
+    def _wide_field(self, row):
+        """``(camera, the 45° outline in the photo's pixels, the photo's circle)`` of a wide-field photo
+        (fieldcompare.py); None for any other, or when the field cannot be placed."""
+        from .. import fieldcompare as FC
+
+        cam = self._photo_camera(row)
+        if not FC.worth_showing(cam):
+            return None
+        circle, disc, fovea = self._marks_of(row)
+        centre = FC.aim(cam, disc=disc, fovea=fovea)
+        pts = FC.outline(cam, centre) if centre is not None else None
+        return None if pts is None else (cam, pts, circle)
+
     def _wide_scene(self, row, rgb):
         """설명 모드 ② — 초광각 vs 일반 카메라 (fieldcompare.py), for a wide-field photo only; else None."""
         from .. import fieldcompare as FC
         from .explain_mode import WideScene
 
-        cam = self._photo_camera(row)
-        if not FC.worth_showing(cam):
+        field = self._wide_field(row)
+        if field is None:
             return None
-        _circle, disc, fovea = self._marks_of(row)
-        centre = FC.aim(cam, disc=disc, fovea=fovea)
-        pts = FC.outline(cam, centre) if centre is not None else None
-        if pts is None:
-            return None
+        cam, pts, circle = field
         prof = get_profile(row["profile"])
         name = row["device"] or prof.name
         label = f"이 장비{(' — ' + name) if name else ''} (약 {FC.internal_fov(cam):.0f}°)"
-        return WideScene(rgb, FC.picture(rgb, pts), FC.sentence(cam), label, pts=pts, circle=_circle)
+        return WideScene(rgb, FC.picture(rgb, pts), FC.sentence(cam), label, pts=pts, circle=circle)
+
+    def toggle_wide_compare(self, on: bool | None = None) -> bool:
+        """광각 비교 (0.13.43: on the photo being looked at, no other window): the field of an ordinary 45°
+        camera alone, then it opens out to all this camera took; the 45° line stays until the button is
+        pressed again, another photo is shown or the page changes. Simple · Multi: on the selected photo's
+        cell; else on the big 2D photo. False when it is not shown (off, or not a wide-field photo)."""
+        from .. import fieldcompare as FC
+        from .field_overlay import FieldOverlay
+
+        if on is None:
+            on = self._field_fx is None
+        self._end_field_fx()
+        if not on:
+            return False
+        row = self.current
+        field = self._wide_field(row) if row is not None else None
+        if field is None:
+            self.lbl_status.setText("설명할 사진을 먼저 고르세요" if row is None else
+                                    "광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)")
+            return False
+        cam, pts, circle = field
+        view = None
+        if self._tab() == "multi":
+            view = next((c.view for c in self.multi.cells if c.image_id == row["id"] and c.isVisible()), None)
+        if view is None:
+            if self._tab() not in ("2d", "all"):
+                self._go("2d")
+            view = self.view2d
+        if not view.has_image():
+            return False
+        full = self._load(row)
+        k = view._pix.pixmap().width() / float(full.shape[1] if full is not None else (row["width"] or 1))
+        fx = FieldOverlay(view, pts * k, None if circle is None else tuple(float(v) * k for v in circle))
+        self._field_fx = (fx, row["id"])
+        self.acts["wide_compare"].setChecked(True)
+        fx.play()
+        self.lbl_status.setText(f"광각 비교 — {FC.sentence(cam)} (다시 누르면 끝)")
+        return True
+
+    def _end_field_fx(self) -> None:
+        """광각 비교 off the photo (another photo, another page, the button again)."""
+        fx, self._field_fx = self._field_fx, None
+        if fx is not None:
+            fx[0].remove()
+        act = self.acts.get("wide_compare")
+        if act is not None and act.isChecked():
+            act.setChecked(False)
 
     def _explain_closed(self) -> None:
         win, self._explain = self._explain, None
@@ -7108,6 +7209,13 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self._closing = True
+        from . import image_view as _iv
+        if (self.settings.loupe_mag, self.settings.loupe_size) != (_iv.LOUPE["mag"], _iv.LOUPE["size"]):
+            self.settings.loupe_mag, self.settings.loupe_size = _iv.LOUPE["mag"], _iv.LOUPE["size"]
+            try:
+                self.settings.save()
+            except OSError:
+                pass
         self.emr.stop()
         self._show.stop()
         if self._explain is not None:

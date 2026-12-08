@@ -229,18 +229,23 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     od3, os3, rf3, od2, os2, od1 = (ids[k] for k in ("od3", "os3", "rf3", "od2", "os2", "od1"))
     assert w.picks() == [od3, os3] and w.multi.count == 2 and not w._own_picks()
 
-    # a click pins the photo — the first one stands alone (the newest OD | OS were only shown) …
+    # a click pins the photo — with the newest OD | OS that were shown (0.13.43: three, in a row; before,
+    # the first one stood alone) …
     _click(app, w, rf3)
+    assert w.picks() == [od3, os3, rf3] and w.multi.count == 3 and _cells(w) == ([od3, os3, rf3], rf3)
+    assert _item(w, rf3).data(PICK_ROLE) == 3 and _item(w, od3).data(PICK_ROLE) == 1 and w.lbl_picks.text() == "3장 고정"
+    w._toggle_pick(od3)                                    # the two let go: the one photo alone
+    w._toggle_pick(os3)
     assert w.picks() == [rf3] and w.multi.count == 1 and _cells(w) == ([rf3], rf3)
     assert _item(w, rf3).data(PICK_ROLE) == 1 and _item(w, od3).data(PICK_ROLE) == 0
     assert "고정한 사진 1장" in w.multi.mode_text and w.lbl_picks.text() == "1장 고정" and w.btn_clear_picks.isVisible()
-    # … the next ones join it, numbered and selected; the layout grows with them (1 → 2 → 4)
+    # … the next ones join it, numbered and selected; the layout grows with them (1 → 2 → 3)
     _click(app, w, os3)
     assert w.picks() == [rf3, os3] and w.multi.count == 2 and _cells(w) == ([rf3, os3], os3)
     w.set_book("2025-12-01")                               # (another bookmark: the pinned ones stay)
     assert w.picks() == [rf3, os3] and _cells(w) == ([rf3, os3], os3)
     _click(app, w, od2)
-    assert w.picks() == [rf3, os3, od2] and w.multi.count == 4 and _cells(w) == ([rf3, os3, od2], od2)
+    assert w.picks() == [rf3, os3, od2] and w.multi.count == 3 and _cells(w) == ([rf3, os3, od2], od2)
     assert _item(w, od2).data(PICK_ROLE) == 3 and "고정한 사진 3장" in w.multi.mode_text
     assert w.lbl_picks.text() == "3장 고정" and _lit(w) == ["view:simple"]
     # a click on a pinned one lets it go (the selected cell stays)
@@ -283,9 +288,9 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     assert "Simple — 최신 OD | OS" in w.multi.mode_text and w.lbl_picks.text() == ""
     # the last pinned one let go: the newest OD | OS again
     _click(app, w, rf3)
-    assert w.picks() == [rf3]
+    assert w.picks() == [od3, os3, rf3] and w._own_picks()
     _click(app, w, rf3)
-    assert w.picks() == [od3, os3] and not w._own_picks() and _cells(w) == ([od3, os3], od3)
+    assert w.picks() == [od3, os3] and not w._own_picks() and _cells(w)[0] == [od3, os3]
     # … and so does [선택 해제]
     _click(app, w, os3)
     _click(app, w, rf3)
@@ -299,14 +304,15 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     app.processEvents()
     assert w._tab() == "all" and w.current["id"] == os3 and w.picks() == [od3, os3]
 
-    # a patient with one eye's photos: the one photo; a click pins that photo, more clicks add to it
+    # a patient with one eye's photos: the one photo; a click on another photo adds to it (0.13.43),
+    # and a click on a shown photo takes it off again
     w.f_eye.setCurrentIndex(w.f_eye.findData("OD"))
     _open(app, w, refs["kim"])
     assert w.picks() == [od3] and w.multi.count == 1
     _click(app, w, rf3)
-    assert w.picks() == [rf3] and w.multi.count == 1
+    assert w.picks() == [od3, rf3] and w.multi.count == 2 and _cells(w) == ([od3, rf3], rf3)
     _click(app, w, od3)
-    assert w.picks() == [rf3, od3] and w.multi.count == 2 and _cells(w) == ([rf3, od3], od3)
+    assert w.picks() == [rf3] and w.multi.count == 1
     w.f_eye.setCurrentIndex(0)
 
 
@@ -328,8 +334,8 @@ def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
     assert all(w.thumbs.item(i).data(PICK_ROLE) <= 0 for i in range(w.thumbs.count()))
 
     # a click picks the photo: only the picked ones are shown, the clicked one selected; the layout
-    # grows with them: 1 → 2 → 4 → 4 → 6
-    for k, (iid, count) in enumerate(((od3, 1), (os3, 2), (od2, 4), (os2, 4), (od1, 6))):
+    # grows with them: 1 → 2 → 3 → 4 → 6 (one of the two shown clicked first: that one alone)
+    for k, (iid, count) in enumerate(((od3, 1), (os3, 2), (od2, 3), (os2, 4), (od1, 6))):
         _click(app, w, iid)
         assert w.multi.count == count and _cells(w) == ([od3, os3, od2, os2, od1][:k + 1], iid)
         assert _item(w, iid).data(PICK_ROLE) == k + 1
@@ -400,12 +406,12 @@ def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
     _press(w, "view:multi")
     assert w._tab() == "grid" and w.picks() == [] and w.grid._picks == {}
     _press(w, "view:simple")
-    _click(app, w, od2)                                    # (pinned by hand: a pick, numbered on 16장)
-    _click(app, w, os3)
+    _click(app, w, od2)                                    # (pinned by hand, with the two shown: picks, numbered on 16장)
+    _click(app, w, os3)                                    # (… one of them let go)
     _press(w, "view:multi")
-    assert w._tab() == "grid" and w.grid._picks == {od2: 1, os3: 2}
+    assert w._tab() == "grid" and w.grid._picks == {od3: 1, od2: 2}
     _press(w, "view:multi")                                # … and [Multi] shows them
-    assert w._tab() == "multi" and _lit(w) == ["view:multi"] and _cells(w)[0] == [od2, os3]
+    assert w._tab() == "multi" and _lit(w) == ["view:multi"] and _cells(w)[0] == [od3, od2]
 
 
 def test_a_double_click_opens_detail_and_another_goes_back(win):
