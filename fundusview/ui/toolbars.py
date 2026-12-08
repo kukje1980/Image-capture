@@ -69,7 +69,7 @@ COMMANDS = (
                              "사진 목록에서 같은 눈의 사진 두 장을 클릭해 고르면 (몽타주처럼) 스테레오 보기 · 경과 비교(깜빡임)\n"
                              "▾ 스테레오 보기: 고른 두 사진을 위글 · 평행 · 교차 · 적청 · 깊이 지도로 (보험 청구용 한 장도 그 안에)\n"
                              "▾ 시간별 비교: 같은 눈의 유두 사진 여러 장을 시간순으로 나란히 · 겹쳐서", "glaucoma", "—"),
-    ("explain", "설명", "진료실 설명 모드 (F5) — 화면 전체에 사진 · 핀 → 3D 안구 → 질환 설명 → 환자가 보는 모습을 차례로\n"
+    ("explain", "설명", "진료실 설명 모드 (F5) — 화면 전체에 사진 · 핀 → 초광각 vs 일반 → 질환 설명 → 환자가 보는 모습을 차례로\n"
                       "← → 또는 PageUp · PageDown: 넘기기 · Esc: 끝내기 — 메뉴 · 환자 목록 · 이름은 보이지 않습니다", "explain", "—"),
     ("print", "인쇄", "화면 영상과 환자 정보를 인쇄", "print", "PRINT"),
     ("settings", "설정", "감시 폴더·라이브러리·파일 이름 규칙", "settings", "—"),
@@ -101,6 +101,11 @@ PROCESSING = (
     ("tool:angle", "각도", TOOL_HINTS["angle"], "angle", "ANGLE"),
     ("tool:pin", "병변 핀", "병변 핀 — " + TOOL_HINTS["pin"] + " (▾ 메모 · 골라 지우기 · 모두 지우기 · 되돌리기) · "
      "3D 안구에도 같은 핀이 보입니다", "pin", "—"),
+    # 0.13.42: straight to a scene of the 진료실 설명 모드 (환자 설명 메뉴에도)
+    ("explain:photo", "병변 표시", "병변 표시 — 진료실 설명 모드를 [사진 · 표시한 곳] 장면으로 엽니다: 화면 전체에 사진과 "
+     "핀 번호, 핀마다 적어 둔 설명 (Esc 끝내기)", "explain_pins", "—"),
+    ("explain:wide", "광각 비교", "광각 비교 — 진료실 설명 모드를 [초광각 vs 일반] 장면으로 엽니다: 일반 안저카메라(45°)가 "
+     "찍는 범위만 보였다가 이 장비의 범위로 넓어집니다 (초광각 사진에서만 · Esc 끝내기)", "explain_wide", "—"),
     ("undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터 (지운 핀 되살리기)", "undo", "UNDO"),
     ("original", "원본", "모든 처리·조정·측정 해제 (O) — 보정은 Ctrl+Z로 되살립니다", "fundus:original", "ORIGINAL"),
     None,
@@ -119,7 +124,7 @@ PROCESSING = (
 #  its menu line went in 0.13.35 with 이동 · 돋보기 (the same mouse) · 회색조 · 연속)
 # (상하반전 · 좌우반전: 0.13.36 — on the toolbar under 회전 ▾; still in the 영상 처리 menu)
 PROCBAR_HIDDEN = ("tool:zoom", "histogram", "annot_undo", "tool:cd_length", "flip_v", "flip_h")
-MENU_HIDDEN = ("tool:cd_length", "tool:zoom")
+MENU_HIDDEN = ("tool:cd_length", "tool:zoom", "explain:photo", "explain:wide")   # (those two: 환자 설명 메뉴)
 # 0.13.36: the measuring tools have their own 측정 menu (the 영상 처리 menu keeps the photo's processing);
 # their buttons stay on the 영상 처리 toolbar
 MEASURE = ("tool:length", "tool:angle", "tool:pin", "tool:text", "annot_undo")

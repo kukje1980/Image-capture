@@ -701,8 +701,10 @@ class MainWindow(QMainWindow):
         self.menu_explain = m
         self.act_explain_mode = m.addAction("진료실 설명 모드 (화면 전체)", lambda: self.open_explain_mode())
         self.act_explain_mode.setShortcut(QKeySequence("F5"))
-        self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 3D 안구 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
+        self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 초광각 vs 일반 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
                                          "(F5) — ← → 넘기기 · Esc 끝내기")
+        m.addAction(A["explain:photo"])
+        m.addAction(A["explain:wide"])
         m.addSeparator()
         m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
         m.addAction("환자가 보는 모습 (시야 시뮬레이션)…", self.open_sight)
@@ -4670,6 +4672,8 @@ class MainWindow(QMainWindow):
             self.open_montage()
         elif key == "explain":
             self.open_explain_mode()
+        elif key.startswith("explain:"):         # 병변 표시 · 광각 비교: 설명 모드, at that scene
+            self.open_explain_mode(key[8:])
         elif key == "tools":
             self.tb_proc.setVisible(self.tb_proc.isHidden() if checked is None else checked)
         elif key == "edit":
@@ -6517,13 +6521,17 @@ class MainWindow(QMainWindow):
         eye = {"OD": "오른쪽 눈", "OS": "왼쪽 눈"}.get(row["laterality"] or "", "")
         return "  ·  ".join(x for x in (eye, row["exam_date"] or "", MODALITY_LABELS.get(row["modality"] or "", "")) if x)
 
-    def open_explain_mode(self):
-        """진료실 설명 모드: the photo on screen, scene by scene on the whole screen (None: no photo)."""
+    def open_explain_mode(self, scene: str | None = None):
+        """진료실 설명 모드: the photo on screen, scene by scene on the whole screen (None: no photo).
+        ``scene`` — ``"photo"`` · ``"wide"`` … — is the scene it opens at (영상 처리 툴바의 병변 표시 · 광각 비교);
+        None when the photo has no such scene (광각 비교 of a photo that is not wide-field)."""
         from .explain_mode import DiseaseScene, ExplainWindow, PhotoScene, Scene
 
         if self._explain is not None:
             self._explain.raise_()
             self._explain.activateWindow()
+            if scene in self._explain.keys():
+                self._explain.go(self._explain.keys().index(scene))
             return self._explain
         row = self.current
         if row is None:
@@ -6537,26 +6545,10 @@ class MainWindow(QMainWindow):
         scenes = [Scene("photo", "사진 · 표시한 곳", PhotoScene(rgb, marks, self._explain_caption(row)))]
         wide = self._wide_scene(row, rgb)
         if wide is not None:
-            scenes.append(Scene("wide", "초광각 vs 일반", wide))
-        if getattr(self.eye3d, "_ok", True) is not False and self._full3d is None:
-            holder = QWidget()
-            hl = QVBoxLayout(holder)
-            hl.setContentsMargins(0, 0, 0, 0)
-            note = QLabel("마우스로 끌어 돌리고 휠로 확대합니다")
-            note.setStyleSheet(f"color:{theme.TEXT3}; font-size:15px; padding:6px 14px")
-            hl.addWidget(note)
-
-            def enter_3d():
-                if self._tab() != "3d":
-                    self._go("3d")
-                hl.addWidget(self.split3d, 1)
-                self.split3d.show()
-
-            def leave_3d():
-                if self.split3d.parent() is holder:
-                    (self._ov_3d_lay if self._ov_on and self._ov_gl else self._lay3d).addWidget(self.split3d, 1)
-                    self.split3d.show()
-            scenes.append(Scene("3d", "3D 안구", holder, enter_3d, leave_3d))
+            scenes.append(Scene("wide", "초광각 vs 일반", wide, wide.play, wide.stop))
+        elif scene == "wide":
+            self.lbl_status.setText("광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)")
+            return None
         compare = self._compare_scene(row, rgb)
         if compare is not None:
             scenes.append(Scene("compare", "예전 사진과 비교", compare, compare.ready))
@@ -6577,6 +6569,8 @@ class MainWindow(QMainWindow):
         win.closed.connect(self._explain_closed)
         self._explain = win
         win.show_on(self.screen() or QApplication.primaryScreen())
+        if scene in win.keys():
+            win.go(win.keys().index(scene))
         self.lbl_status.setText("진료실 설명 모드 — ← → 넘기기 · Esc 끝내기")
         return win
 
@@ -6631,7 +6625,7 @@ class MainWindow(QMainWindow):
         prof = get_profile(row["profile"])
         name = row["device"] or prof.name
         label = f"이 장비{(' — ' + name) if name else ''} (약 {FC.internal_fov(cam):.0f}°)"
-        return WideScene(rgb, FC.picture(rgb, pts), FC.sentence(cam), label)
+        return WideScene(rgb, FC.picture(rgb, pts), FC.sentence(cam), label, pts=pts, circle=_circle)
 
     def _explain_closed(self) -> None:
         win, self._explain = self._explain, None

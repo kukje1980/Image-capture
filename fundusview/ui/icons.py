@@ -49,7 +49,7 @@ TILE_OF = {
     "log": "blue", "search": "blue", "prev": "slate", "next": "slate",
     "simple": "indigo", "detail": "teal", "fit": "sky", "actual": "sky", "tools": "orange",
     "eye3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green",
-    "print": "slate", "settings": "gray", "exit": "red", "explain": "purple",
+    "print": "slate", "settings": "gray", "exit": "red", "explain": "purple", "explain_pins": "pink", "explain_wide": "amber",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
     "zoom": "blue",
     "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink",
@@ -88,7 +88,7 @@ GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
                      "folder", "import", "patient_add"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
-    **dict.fromkeys(("eye3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "reanalyse"), "exam"),
+    **dict.fromkeys(("eye3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
@@ -418,6 +418,22 @@ def _draw(name: str, g: _Glyph) -> None:
         g.line(20, 56, 44, 56)
         g.fill(g.hi(A_BLUE, soft))
         p.drawPolygon(QPolygonF([QPointF(27, 17), QPointF(42, 26), QPointF(27, 35)]))
+    elif name == "explain_pins":   # 병변 표시: the screen of 설명 모드 with a pin's arrow on a spot
+        g.stroke(w=4)
+        p.drawRoundedRect(QRectF(6, 8, 52, 36), 5, 5)
+        g.line(32, 44, 32, 54)
+        g.line(20, 56, 44, 56)
+        g.fill(g.hi(A_PINK, soft))
+        p.drawEllipse(QPointF(20, 32), 5, 5)
+        g.arrow(QPointF(48, 15), QPointF(27, 28), g.hi(A_PINK, soft), head=11, w=4)
+    elif name == "explain_wide":   # 광각 비교: the small 45° field inside the wide one, opening out
+        g.stroke(w=4)
+        p.drawEllipse(QPointF(32, 32), 26, 26)
+        g.stroke(g.hi(A_YELLOW, soft), 4)
+        p.drawEllipse(QPointF(32, 32), 9, 9)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            g.arrow(QPointF(32 + 12 * dx, 32 + 12 * dy), QPointF(32 + 22 * dx, 32 + 22 * dy),
+                    g.hi(A_YELLOW, soft), head=6, w=3)
     elif name == "print":
         g.stroke(w=3.5)
         p.drawRoundedRect(QRectF(18, 6, 28, 18), 3, 3)
