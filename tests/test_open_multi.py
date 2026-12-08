@@ -304,14 +304,15 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     app.processEvents()
     assert w._tab() == "all" and w.current["id"] == os3 and w.picks() == [od3, os3]
 
-    # a patient with one eye's photos: the one photo; a click pins that photo, more clicks add to it
+    # a patient with one eye's photos: the one photo; a click on another photo adds to it (0.13.43),
+    # and a click on a shown photo takes it off again
     w.f_eye.setCurrentIndex(w.f_eye.findData("OD"))
     _open(app, w, refs["kim"])
     assert w.picks() == [od3] and w.multi.count == 1
     _click(app, w, rf3)
-    assert w.picks() == [rf3] and w.multi.count == 1
+    assert w.picks() == [od3, rf3] and w.multi.count == 2 and _cells(w) == ([od3, rf3], rf3)
     _click(app, w, od3)
-    assert w.picks() == [rf3, od3] and w.multi.count == 2 and _cells(w) == ([rf3, od3], od3)
+    assert w.picks() == [rf3] and w.multi.count == 1
     w.f_eye.setCurrentIndex(0)
 
 
