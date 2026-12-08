@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu,
                                QListView, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSplitter,
                                QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
@@ -52,35 +52,36 @@ class SampleCompareDialog(QDialog):
         self._sample: Path | None = None
         self._syncing = False
 
-        # -- the diseases --------------------------------------------------------------------------
-        left = QWidget()
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
-        title = QLabel("질환")
-        title.setObjectName("sectionTitle")
-        self.diseases = QListWidget()
-        self.diseases.setObjectName("diseaseList")
-        self.diseases.currentItemChanged.connect(lambda *_: self._disease_changed())
-        self.diseases.itemDoubleClicked.connect(lambda _: self._rename_disease())
-        row = QHBoxLayout()
-        self.b_add_disease = QPushButton("+ 질환")
-        self.b_add_disease.setToolTip("질환 추가")
-        self.b_add_disease.clicked.connect(self._add_disease)
-        self.b_rename = QPushButton("이름 바꾸기")
-        self.b_rename.clicked.connect(self._rename_disease)
-        self.b_del_disease = QPushButton("삭제")
+        # -- the diseases: a drop-down over the sample (0.13.44 — the list on the left went: the photos are
+        # wider), and ⋯ for adding · renaming · deleting a disease --------------------------------------
+        self.diseases = QComboBox()
+        self.diseases.setObjectName("diseasePick")
+        self.diseases.setToolTip("질환 — 고르면 그 질환의 샘플 사진이 나옵니다 (괄호: 샘플 장수)")
+        self.diseases.setMinimumWidth(230)
+        self.diseases.setMaxVisibleItems(20)
+        self.diseases.currentIndexChanged.connect(lambda _: self._disease_changed())
+        self.b_disease_menu = QToolButton()
+        self.b_disease_menu.setText("⋯")
+        self.b_disease_menu.setToolTip("질환 추가 · 이름 바꾸기 · 삭제")
+        self.b_disease_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        dm = QMenu(self.b_disease_menu)
+        self.b_add_disease = dm.addAction("질환 추가…")
+        self.b_add_disease.triggered.connect(self._add_disease)
+        self.b_rename = dm.addAction("이름 바꾸기…")
+        self.b_rename.triggered.connect(self._rename_disease)
+        self.b_del_disease = dm.addAction("이 질환 삭제…")
         self.b_del_disease.setToolTip("이 질환과 그 샘플 사진을 모두 지웁니다")
-        self.b_del_disease.clicked.connect(self._remove_disease)
-        for b in (self.b_add_disease, self.b_rename, self.b_del_disease):
-            row.addWidget(b)
-        ll.addWidget(title)
-        ll.addWidget(self.diseases, 1)
-        ll.addLayout(row)
-        where = QLabel(f"보관 폴더: {library.root}")
-        where.setWordWrap(True)
-        where.setObjectName("hint")
-        where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        ll.addWidget(where)
+        self.b_del_disease.triggered.connect(self._remove_disease)
+        dm.addSeparator()
+        where = dm.addAction(f"보관 폴더: {library.root}")
+        where.setEnabled(False)
+        self.b_disease_menu.setMenu(dm)
+        self.pick_row = QWidget()
+        pr = QHBoxLayout(self.pick_row)
+        pr.setContentsMargins(0, 0, 0, 0)
+        pr.setSpacing(4)
+        pr.addWidget(self.diseases)
+        pr.addWidget(self.b_disease_menu)
 
         # -- the two photos ---------------------------------------------------------------------------
         def pane(head: QLabel, view: ImageView) -> QWidget:
@@ -111,8 +112,19 @@ class SampleCompareDialog(QDialog):
         photos = QSplitter(Qt.Orientation.Horizontal)
         photos.setChildrenCollapsible(False)
         photos.addWidget(pane(self.lbl_patient, self.v_patient))
-        photos.addWidget(pane(self.lbl_sample, self.v_sample))
+        sample_pane = pane(self.lbl_sample, self.v_sample)
+        head = QHBoxLayout()                          # the disease drop-down, then which sample · its note
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(8)
+        self.sample_head = head
+        head.addWidget(self.pick_row, 0, Qt.AlignmentFlag.AlignTop)
+        sample_pane.layout().removeWidget(self.lbl_sample)
+        head.addWidget(self.lbl_sample, 1)
+        sample_pane.layout().insertLayout(0, head)
+        photos.addWidget(sample_pane)
         photos.setSizes([600, 600])
+        photos.setStretchFactor(0, 1)
+        photos.setStretchFactor(1, 1)
         # 0.13.44: the two photos have the whole width; the disease's drawn picture is a low strip under them
         # (what the patient sees · the retina cut through — no drawn fundus: the real photo is above it)
         self.side_explain = DiseaseExplainPanel(stacked=True)
@@ -241,28 +253,29 @@ class SampleCompareDialog(QDialog):
         self.seg_explain = segment("환자 설명 그림", "고른 질환을 단계별 그림으로 설명 (안저 모식도 · 단면 · 환자가 보는 모습)")
         self.mode = Segmented([self.seg_compare, self.seg_explain], on_card=False)
         self.mode.setFixedWidth(340)
+        self.mode.hide()                    # 0.13.44: no switch on screen — 환자 설명 그림 is opened from the menu
+        self.b_back = QPushButton("← 샘플과 비교")
+        self.b_back.setToolTip("환자 사진과 질환 샘플 사진을 나란히 보는 화면으로")
+        self.b_back.clicked.connect(lambda: self.set_mode("compare"))
         self.seg_compare.setChecked(True)
         self.seg_compare.clicked.connect(lambda: self.set_mode("compare"))
         self.seg_explain.clicked.connect(lambda: self.set_mode("explain"))
-        top = QHBoxLayout()
-        top.addWidget(self.mode)
+        self.top_bar = QWidget()                     # (only on the 환자 설명 그림 page: back, and the disease)
+        top = QHBoxLayout(self.top_bar)
+        top.setContentsMargins(0, 0, 0, 0)
+        top.addWidget(self.b_back)
+        self.top = top
         top.addStretch(1)
+        self.top_bar.hide()
         right = QWidget()
         rv = QVBoxLayout(right)
         rv.setContentsMargins(0, 0, 0, 0)
         rv.setSpacing(6)
-        rv.addLayout(top)
+        rv.addWidget(self.top_bar)
         rv.addWidget(self.pages, 1)
 
-        split = QSplitter(Qt.Orientation.Horizontal)
-        split.setChildrenCollapsible(False)
-        split.addWidget(left)
-        split.addWidget(right)
-        split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 1)
-        split.setSizes([250, 1190])
         lay = QVBoxLayout(self)
-        lay.addWidget(split, 1)
+        lay.addWidget(right, 1)
 
         self._fill_diseases()
         self.refresh_patient()
@@ -274,6 +287,11 @@ class SampleCompareDialog(QDialog):
         explain = mode == "explain"
         (self.seg_explain if explain else self.seg_compare).setChecked(True)
         self.pages.setCurrentWidget(self.explain if explain else self.pages.widget(0))
+        self.top_bar.setVisible(explain)
+        if explain:                                   # the disease drop-down goes along, to the top
+            self.top.insertWidget(1, self.pick_row)
+        else:
+            self.sample_head.insertWidget(0, self.pick_row, 0, Qt.AlignmentFlag.AlignTop)
         if explain:
             self.explain.set_disease(self.current_disease())
 
@@ -341,8 +359,8 @@ class SampleCompareDialog(QDialog):
 
     # -- diseases ----------------------------------------------------------------------------------
     def current_disease(self) -> str | None:
-        it = self.diseases.currentItem()
-        return it.data(NAME_ROLE) if it is not None else None
+        k = self.diseases.currentIndex()
+        return self.diseases.itemData(k) if k >= 0 else None
 
     def _fill_diseases(self, select: str | None = None) -> None:
         select = select or self.current_disease()
@@ -350,9 +368,7 @@ class SampleCompareDialog(QDialog):
         self.diseases.clear()
         for name in self.lib.diseases():
             n = self.lib.count(name)
-            it = QListWidgetItem(f"{name}  ({n})" if n else name)
-            it.setData(NAME_ROLE, name)
-            self.diseases.addItem(it)
+            self.diseases.addItem(f"{name}  ({n})" if n else name, name)
         self.diseases.blockSignals(False)
         names = self.lib.diseases()
         if not names:
@@ -360,7 +376,7 @@ class SampleCompareDialog(QDialog):
             return
         if select not in names:   # the first one with photos, else the first
             select = next((d for d in names if self.lib.count(d)), names[0])
-        self.diseases.setCurrentRow(names.index(select))
+        self.diseases.setCurrentIndex(names.index(select))
         self._fill_samples()
 
     def _disease_changed(self) -> None:
@@ -372,7 +388,7 @@ class SampleCompareDialog(QDialog):
     def select_disease(self, name: str) -> None:
         names = self.lib.diseases()
         if name in names:
-            self.diseases.setCurrentRow(names.index(name))
+            self.diseases.setCurrentIndex(names.index(name))
 
     def _ask_name(self, title: str, text: str = "") -> str | None:
         name, ok = QInputDialog.getText(self, title, "질환 이름", text=text)
@@ -419,10 +435,9 @@ class SampleCompareDialog(QDialog):
 
     def _sync_counts(self) -> None:
         for i in range(self.diseases.count()):
-            it = self.diseases.item(i)
-            name = it.data(NAME_ROLE)
+            name = self.diseases.itemData(i)
             n = self.lib.count(name)
-            it.setText(f"{name}  ({n})" if n else name)
+            self.diseases.setItemText(i, f"{name}  ({n})" if n else name)
 
     # -- the disease's samples ---------------------------------------------------------------------
     def _fill_samples(self, select: Path | None = None) -> None:

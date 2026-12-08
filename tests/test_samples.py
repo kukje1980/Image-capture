@@ -114,7 +114,7 @@ def test_the_compare_window_sets_a_sample_beside_the_patients_photo(win, monkeyp
     files = [str(_photo(tmp_path / f"s{k}.jpg", (40 * k, 80, 60), (200 + 40 * k, 160))) for k in range(3)]
     assert dlg.add_files(files) == 3
     assert dlg.strip.count() == 3 and dlg.v_sample.has_image() and dlg.strip.currentRow() == 2
-    assert "당뇨망막병증  (3)" in [dlg.diseases.item(i).text() for i in range(dlg.diseases.count())]
+    assert "당뇨망막병증  (3)" in [dlg.diseases.itemText(i) for i in range(dlg.diseases.count())]
     assert "3 / 3" in dlg.lbl_sample.text()
     dlg.b_prev.click()
     assert dlg.strip.currentRow() == 1 and "2 / 3" in dlg.lbl_sample.text()
@@ -157,7 +157,7 @@ def test_the_compare_window_sets_a_sample_beside_the_patients_photo(win, monkeyp
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
     dlg.b_remove.click()
     assert dlg.strip.count() == 3 and w.samples.count("당뇨망막병증") == 3
-    dlg.b_del_disease.click()
+    dlg.b_del_disease.trigger()
     assert "당뇨망막병증" not in w.samples.diseases() and dlg.current_disease() != "당뇨망막병증"
 
 
