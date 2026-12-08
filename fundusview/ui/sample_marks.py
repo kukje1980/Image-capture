@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QGraphicsItem, QInputDialog, QLabel, QMenu
+from PySide6.QtWidgets import QGraphicsItem, QInputDialog, QLabel, QMenu, QToolTip
 
 from . import theme
 from .image_view import ImageView
@@ -87,6 +87,7 @@ class SampleMarks(QObject):
         self._drag: int | None = None
         self._moved = False
         self._press: QPoint | None = None
+        self._tip_k: int | None = None
         self.legend = QLabel(view)
         self.legend.setObjectName("markLegend")
         self.legend.setTextFormat(Qt.TextFormat.RichText)
@@ -98,6 +99,7 @@ class SampleMarks(QObject):
         self.overlay = True                 # False: the owner lists legend_rows() itself (signal shown)
         view.installEventFilter(self)
         view.viewport().installEventFilter(self)
+        view.viewport().setMouseTracking(True)    # (the number's words when the mouse is on it)
 
     # -- what is shown --------------------------------------------------------------------------------
     def marks(self) -> list[dict]:
@@ -162,6 +164,26 @@ class SampleMarks(QObject):
         self.legend.setFixedHeight(self.legend.heightForWidth(width))
         self.legend.move(8, self.view.height() - self.legend.height() - 8)
 
+    def tip(self, k: int) -> str:
+        """The words shown when the mouse is on mark ``k``: its number, its name, then what is after —."""
+        label = self._marks[k]["label"] or "(이름 없음)"
+        name, _, more = label.partition(" — ")
+        return (f"<div style='font-size:13px'><b><span style='color:#ffd60a'>{'①②③④⑤⑥⑦⑧⑨⑩⑪⑫'[k]}</span> {name}</b>"
+                + (f"<br>{more}" if more else "") + "</div>")
+
+    def _hover_tip(self, pos: QPoint, e) -> bool:
+        """The mouse on a number (or its ring): its words at once, beside it."""
+        k = self._at(pos)
+        if k is None:
+            if self._tip_k is not None:
+                QToolTip.hideText()
+                self._tip_k = None
+            return False
+        if k != self._tip_k or e.type() == QEvent.Type.ToolTip:
+            QToolTip.showText(self.view.viewport().mapToGlobal(pos) + QPoint(14, 10), self.tip(k), self.view.viewport())
+            self._tip_k = k
+        return True
+
     # -- editing ------------------------------------------------------------------------------------
     def _ask_dialog(self, title: str, text: str) -> str | None:
         s, ok = QInputDialog.getText(self.view, title, "이 병변의 이름 · 설명 (환자에게 읽어 줄 말)", text=text)
@@ -212,6 +234,9 @@ class SampleMarks(QObject):
             if t == QEvent.Type.Resize:
                 self._place_legend()
             return False
+        if t in (QEvent.Type.MouseMove, QEvent.Type.ToolTip) and self._press is None and self._items:
+            if self._hover_tip(e.position().toPoint() if t == QEvent.Type.MouseMove else e.pos(), e):
+                return t == QEvent.Type.ToolTip        # (the number's words, not the view's own hint)
         if not self.editing or not self.view.has_image():
             return False
         if t == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton:

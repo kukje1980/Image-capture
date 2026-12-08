@@ -16,7 +16,7 @@ from .. import imaging
 from . import theme
 from .image_view import to_qimage
 
-TILE = QSize(104, 78)          # a disease's photo in the row
+TILE = QSize(112, 84)          # a disease's photo in the row
 DROP = QSize(132, 99)          # a photo in the list dropped under it
 
 
@@ -67,13 +67,13 @@ class _Tile(QFrame):
             self.pic.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self.pic.setStyleSheet(f"background: {theme.BLACK}; color: {theme.TEXT4}; font-size: 11px;")
         v.addWidget(self.pic)
-        more = f" <span style='color:{theme.TEXT3}'>{len(paths)}</span>" if len(paths) > 1 else ""
-        self.lbl = QLabel(f"{name}{more}")
+        more = f" <span style='color:{theme.YELLOW}'>{len(paths)}</span>" if len(paths) > 1 else ""
+        self.lbl = QLabel(f"<span style='color:{theme.TEXT}'>{name}</span>{more}")
         self.lbl.setTextFormat(Qt.TextFormat.RichText)
         self.lbl.setWordWrap(True)
         self.lbl.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-        self.lbl.setStyleSheet("font-size: 11px;")
-        self.lbl.setFixedHeight(30)
+        self.lbl.setStyleSheet("font-size: 12px; font-weight: 600;")     # (read from across the room)
+        self.lbl.setFixedHeight(34)
         v.addWidget(self.lbl)
         self.setToolTip(f"{name} — 샘플 {len(paths)}장" + (" (마우스를 대면 사진들이 아래로 나옵니다)" if len(paths) > 1 else ""))
         self.set_current(False)
@@ -153,7 +153,7 @@ class DiseaseBar(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.scroll, 1)
-        self.scroll.setFixedHeight(TILE.height() + 52 + 12)
+        self.scroll.setFixedHeight(TILE.height() + 56 + 12)
         self.drop: QFrame | None = None
         self._drop_tile: _Tile | None = None
         self._watch = QTimer(self)

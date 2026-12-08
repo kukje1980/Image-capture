@@ -243,6 +243,17 @@ def compose(pic: D.Picture, width: int = W, tall: bool = False) -> np.ndarray:
     return from_qimage(img)
 
 
+def _one_over_other(a: np.ndarray, b: np.ndarray, gap: int = 16) -> np.ndarray:
+    """Two pictures one over the other, as wide as the wider (the narrower centred), on the first's ground."""
+    w = max(a.shape[1], b.shape[1])
+    out = np.empty((a.shape[0] + gap + b.shape[0], w, 3), np.uint8)
+    out[:] = a[2, 2]
+    for img, y in ((a, 0), (b, a.shape[0] + gap)):
+        x = (w - img.shape[1]) // 2
+        out[y:y + img.shape[0], x:x + img.shape[1]] = img[..., :3]
+    return out
+
+
 def _draw_section(p: QPainter, pic: D.Picture, crect: QRectF) -> None:
     """The labels of the retina cut through, on its picture in ``crect``."""
     cs = crect.width() / pic.section.shape[1]
@@ -348,6 +359,8 @@ class DiseaseExplainPanel(QWidget):
         self.kind = "stage"                     # or "mechanism" (기전)
         self.tall = False                       # the stage's picture in one column (beside photos)
         self.aside = False                      # … or as a low strip without the drawn fundus (under photos)
+        self.both = False                       # the stage's picture and the 기전 together, one over the other
+        self._mech: tuple[str, np.ndarray] | None = None
         self._rgb: np.ndarray | None = None
         self.view = ImageView()
         self.view.set_navigator(False)
@@ -487,7 +500,7 @@ class DiseaseExplainPanel(QWidget):
             return
         self.stage = stage
         self.lbl_stage.setText(self.disease.stages[stage].text)
-        if self.kind == "stage" or self._rgb is None:
+        if self.kind == "stage" or self.both or self._rgb is None:
             self._draw()
         self.stageChanged.emit(stage)
 
@@ -496,7 +509,12 @@ class DiseaseExplainPanel(QWidget):
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            if self.kind == "mechanism":
+            if self.both:
+                pic = D.picture(self.disease.name, max(0, self.stage))
+                if self._mech is None or self._mech[0] != self.disease.name:
+                    self._mech = (self.disease.name, compose_mechanism(self.disease))
+                self._rgb = _one_over_other(compose(pic), self._mech[1])
+            elif self.kind == "mechanism":
                 self._rgb = compose_mechanism(self.disease)
             else:
                 pic = D.picture(self.disease.name, max(0, self.stage))

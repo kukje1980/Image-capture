@@ -255,12 +255,20 @@ def test_marks_on_the_sample_are_shown_and_edited(win, monkeypatch):
     mk, lib, v = dlg.marks, dlg.lib, dlg.v_sample
     saved = lib.marks(dlg._sample)
     assert len(saved) >= 3 and mk.marks() == saved
-    assert len(mk._items) == len(saved) and not mk.legend.isVisible()     # nothing over the photo: the names
-    assert dlg.lbl_marks.isVisibleTo(dlg) and saved[0]["label"] in dlg.lbl_marks.text()   # are under it
+    assert len(mk._items) == len(saved) and not mk.legend.isVisible()     # nothing over the photo: a number's
+    name = saved[0]["label"].partition(" — ")[0]                         # words show with the mouse on it
+    at = v.mapFromScene(mk._items[0].pos())
+    assert mk._at(at) == 0 and name in mk.tip(0)
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    QApplication.sendEvent(v.viewport(), QMouseEvent(QMouseEvent.Type.MouseMove, QPointF(at), QPointF(v.viewport().mapToGlobal(at)),
+                                                     Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                                                     Qt.KeyboardModifier.NoModifier))
+    assert mk._tip_k == 0
     pm = v._pix.pixmap()
     assert mk._items[0].pos() == QPointF(saved[0]["x"] * pm.width(), saved[0]["y"] * pm.height())
     dlg.c_marks.setChecked(False)                       # 병변 표시 off: the photo alone
-    assert not mk._items and not dlg.lbl_marks.isVisibleTo(dlg)
+    assert not mk._items
     dlg.c_marks.setChecked(True)
     dlg.strip.setCurrentRow(1)                          # another sample: its own marks
     app.processEvents()
@@ -332,7 +340,10 @@ def test_the_diseases_in_a_row_drop_their_photos_and_the_tabs_show_photo_or_mech
     assert dlg.current_disease() == "나이관련 황반변성" and dlg._sample == lib.photos("나이관련 황반변성")[0]
     dlg.seg_explain.click()                              # 기전: the disease explained, stage by stage
     assert dlg.mode_key() == "explain" and dlg.explain.disease.name == "나이관련 황반변성"
-    assert not dlg.b_prev.isVisible() and "기전" in dlg.lbl_sample.text()
+    assert not dlg.b_prev.isVisible() and "기전" in dlg.lbl_sample.text() and dlg.explain.both
+    assert dlg.stage_pick.isVisible() and dlg.stage_pick.count() == len(dlg.explain.disease.stages)
+    dlg.stage_pick.setCurrentIndex(1)
+    assert dlg.explain.stage == 1 and dlg.word_cols[0].text().count(dlg.explain.disease.stages[1].name)
     dlg.seg_compare.click()
     assert dlg.mode_key() == "compare" and dlg.b_prev.isVisible()
     dlg.close()
