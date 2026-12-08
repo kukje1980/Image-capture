@@ -1,15 +1,15 @@
 """질환 샘플과 비교: the patient's photo (as on screen) beside a sample photo of a retinal disease.
 
-The window keeps the sample photos by disease (samples.py): the diseases on the left (how many photos
-each), the patient's photo and the chosen sample side by side, the disease's photos in a row under the
-sample. Register a sample from a file (사진 추가 · or drop files on the window) or take the patient's photo
+The window keeps the sample photos by disease (samples.py): the diseases in a row at the top (each its
+first photo; the mouse on one drops its photos down — ui/sample_bar.py), the patient's photo and the
+chosen sample side by side. Register a sample from a file (사진 추가 · or drop files on the window) or take the patient's photo
 on screen as one (보고 있는 사진을 샘플로 — saved as shown, black outside the photo's circle, where cameras
 write the patient's name, and under a name of its own: nothing of the patient goes with it); each sample
 has a note (설명). Under the photos, the disease in words (what it is · 증상 · 치료 — **질환 설명 함께**). With **함께 확대 · 이동** on, zooming or moving one photo
 does the same on the other (by the part of the photo shown), so the same place of both is seen.
 
 The program's own samples (samples.py, ``sample_photos/``) show who made them and under what licence.
-**환자 설명 그림** (the switch at the top) shows instead the chosen disease explained, stage by stage, with
+The tab **기전** over the sample shows in its place the chosen disease explained, stage by stage, with
 drawn pictures (ui/disease_view.py) — to talk it through with the patient.
 """
 from __future__ import annotations
@@ -29,6 +29,7 @@ from ..samples import PHOTO_EXTS, SampleLibrary
 from . import theme
 from .disease_view import DiseaseExplainPanel
 from .image_view import ImageView, to_qimage
+from .sample_bar import DiseaseBar
 from .sample_marks import SampleMarks
 from .widgets import Segmented, segment
 
@@ -114,25 +115,58 @@ class SampleCompareDialog(QDialog):
         photos = QSplitter(Qt.Orientation.Horizontal)
         photos.setChildrenCollapsible(False)
         photos.addWidget(pane(self.lbl_patient, self.v_patient))
-        sample_pane = pane(self.lbl_sample, self.v_sample)
-        head = QHBoxLayout()                          # the disease drop-down, then which sample · its note
+        # 0.13.44: over the disease's photo, two tabs — 사진 (the sample photo) | 기전 (the disease explained,
+        # stage by stage: ui/disease_view.py) — and ◀ ▶ for its other photos
+        self.explain = DiseaseExplainPanel()
+        self.explain.scroll.hide()                    # (its words are under the photos; its choices over it)
+        self.explain.stages.hide()
+        self.explain_page = QWidget()
+        self.explain_lay = QVBoxLayout(self.explain_page)
+        self.explain_lay.setContentsMargins(0, 0, 0, 0)
+        self.explain_lay.setSpacing(4)
+        self.explain_lay.addWidget(self.explain, 1)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self.v_sample)
+        self.pages.addWidget(self.explain_page)
+        self.seg_compare = segment("사진", "고른 질환의 실제 샘플 사진 (병변 번호)")
+        self.seg_explain = segment("기전", "고른 질환을 단계별 그림 · 기전으로 설명 (환자에게 보여 주기)")
+        self.mode = Segmented([self.seg_compare, self.seg_explain], on_card=False)
+        self.mode.setFixedWidth(170)
+        self.seg_compare.setChecked(True)
+        self.seg_compare.clicked.connect(lambda: self.set_mode("compare"))
+        self.seg_explain.clicked.connect(lambda: self.set_mode("explain"))
+        self.b_prev = QToolButton()
+        self.b_prev.setText("◀")
+        self.b_prev.setToolTip("이 질환의 이전 사진")
+        self.b_prev.clicked.connect(lambda: self._step(-1))
+        self.b_next = QToolButton()
+        self.b_next.setText("▶")
+        self.b_next.setToolTip("이 질환의 다음 사진")
+        self.b_next.clicked.connect(lambda: self._step(1))
+        sample_pane = QWidget()
+        sv = QVBoxLayout(sample_pane)
+        sv.setContentsMargins(0, 0, 0, 0)
+        sv.setSpacing(2)
+        self.lbl_sample.setObjectName("sampleHead")
+        self.lbl_sample.setTextFormat(Qt.TextFormat.RichText)
+        head = QHBoxLayout()
         head.setContentsMargins(0, 0, 0, 0)
-        head.setSpacing(8)
+        head.setSpacing(6)
         self.sample_head = head
-        head.addWidget(self.pick_row, 0, Qt.AlignmentFlag.AlignTop)
-        sample_pane.layout().removeWidget(self.lbl_sample)
+        head.addWidget(self.mode, 0, Qt.AlignmentFlag.AlignTop)
+        head.addWidget(self.b_prev, 0, Qt.AlignmentFlag.AlignTop)
+        head.addWidget(self.b_next, 0, Qt.AlignmentFlag.AlignTop)
         head.addWidget(self.lbl_sample, 1)
-        sample_pane.layout().insertLayout(0, head)
+        sv.addLayout(head)
+        sv.addWidget(self.pages, 1)
         photos.addWidget(sample_pane)
         photos.setSizes([600, 600])
         photos.setStretchFactor(0, 1)
         photos.setStretchFactor(1, 1)
         # 0.13.44: the two photos have the whole width; the disease's drawn picture is a low strip under them
         # (what the patient sees · the retina cut through — no drawn fundus: the real photo is above it)
-        self.side_explain = DiseaseExplainPanel(stacked=True)
-        self.side_explain.scroll.hide()
-        self.side_explain.aside = True
-        self.explain_pane = self.side_explain
+        self.side_explain = self.explain              # (one picture: on the 기전 tab)
+        self.explain_pane = self.explain
 
         # -- the disease's photos, under the sample -------------------------------------------------
         self.strip = QListWidget()
@@ -145,18 +179,8 @@ class SampleCompareDialog(QDialog):
         self.strip.setFixedHeight(THUMB.height() + 34)
         self.strip.setSpacing(4)
         self.strip.currentItemChanged.connect(lambda cur, _: self._show_sample(cur))
-        self.b_prev = QToolButton()
-        self.b_prev.setText("◀")
-        self.b_prev.setToolTip("이전 샘플")
-        self.b_prev.clicked.connect(lambda: self._step(-1))
-        self.b_next = QToolButton()
-        self.b_next.setText("▶")
-        self.b_next.setToolTip("다음 샘플")
-        self.b_next.clicked.connect(lambda: self._step(1))
-        srow = QHBoxLayout()
-        srow.addWidget(self.b_prev)
+        srow = QHBoxLayout()                          # (the disease's photos: chosen from the row at the top now)
         srow.addWidget(self.strip, 1)
-        srow.addWidget(self.b_next)
 
         self.note = QLineEdit()
         self.note.setPlaceholderText("이 샘플의 설명 (예: 증식성 — 시신경 유두 신생혈관)")
@@ -225,20 +249,20 @@ class SampleCompareDialog(QDialog):
         self.stage_pick = QComboBox()
         self.stage_pick.setToolTip("설명 그림의 진행 단계")
         self.stage_pick.currentIndexChanged.connect(lambda k: self.side_explain.set_stage(k) if k >= 0 else None)
-        self.side_explain.stages.hide()                 # (the stages are the combo box here)
         self.stage_box = QWidget()
         gb = QVBoxLayout(self.stage_box)
         gb.setContentsMargins(0, 0, 0, 0)
-        gb.setSpacing(4)
         gb.addLayout(srow)
-        pick = QHBoxLayout()
-        pick.setSpacing(6)
-        pick.addWidget(self.side_explain.kinds, 1)      # (taken out of the panel: 단계별 그림 | 기전)
-        pick.addWidget(self.stage_pick, 1)
-        gb.addLayout(pick)
         self.strip_box = self.stage_box
-        self.stage_box.setFixedWidth(330)
-        self.side_explain.setFixedWidth(420)
+        pick = QHBoxLayout()                            # over the picture on the 기전 tab: 단계별 그림 | 기전 · 단계
+        pick.setSpacing(8)
+        self.explain.kinds.setFixedWidth(260)
+        pick.addWidget(self.explain.kinds)
+        pick.addWidget(QLabel("진행 단계"))
+        self.stage_pick.setMinimumWidth(200)
+        pick.addWidget(self.stage_pick)
+        pick.addStretch(1)
+        self.explain_lay.insertLayout(0, pick)
         # 0.13.44: the names of the numbered marks, in the band (so nothing covers the sample photo)
         self.lbl_marks = QLabel()
         self.lbl_marks.setObjectName("sampleMarkNames")
@@ -248,56 +272,39 @@ class SampleCompareDialog(QDialog):
         self.lbl_marks.setContentsMargins(8, 4, 8, 4)
         self.lbl_marks.setStyleSheet(f"QLabel#sampleMarkNames {{ background: {theme.CARD}; border-radius: 8px; }}")
         self.lbl_marks.setFixedWidth(270)
-        band_h = self.strip.height() + 40
-        for w in (self.words, self.lbl_marks, self.side_explain, self.stage_box):
+        band_h = 118                                 # (low: the photos have the height)
+        for w in (self.words, self.lbl_marks):
             w.setFixedHeight(band_h)
         band = QHBoxLayout()
         band.setSpacing(8)
         band.addWidget(self.words, 1)
         band.addWidget(self.lbl_marks)
-        band.addWidget(self.side_explain)
-        band.addWidget(self.stage_box)
-        self.side_explain.stageChanged.connect(self._stage_changed)
+        self.stage_box.hide()                         # 0.13.44: the stages are on the 기전 tab
+        self.explain.stageChanged.connect(self._stage_changed)
+        for sg in (self.explain.seg_stage, self.explain.seg_mech):
+            sg.clicked.connect(lambda *_: self._fill_words())
+
+        # 0.13.44: the diseases, left to right at the top — each its first photo; the mouse on one drops its
+        # photos down under it (ui/sample_bar.py)
+        self.bar = DiseaseBar(note=self.lib.note)
+        self.bar.diseasePicked.connect(self._pick_disease)
+        self.bar.samplePicked.connect(self._pick_sample)
+        barrow = QHBoxLayout()
+        barrow.setSpacing(6)
+        barrow.addWidget(self.bar, 1)
+        barrow.addWidget(self.b_disease_menu, 0, Qt.AlignmentFlag.AlignTop)
+        self.pick_row.hide()                          # (the drop-down stays as the choice, out of sight)
 
         compare = QWidget()
         rl = QVBoxLayout(compare)
         rl.setContentsMargins(0, 0, 0, 0)
+        rl.addLayout(barrow)
         rl.addWidget(photos, 1)
         rl.addLayout(band)
         rl.addLayout(brow)
 
-        # -- 샘플과 비교 | 환자 설명 그림 ---------------------------------------------------------------------
-        self.explain = DiseaseExplainPanel()
-        self.pages = QStackedWidget()
-        self.pages.addWidget(compare)
-        self.pages.addWidget(self.explain)
-        self.seg_compare = segment("샘플과 비교", "환자 사진과 질환 샘플 사진을 나란히")
-        self.seg_explain = segment("환자 설명 그림", "고른 질환을 단계별 그림으로 설명 (안저 모식도 · 단면 · 환자가 보는 모습)")
-        self.mode = Segmented([self.seg_compare, self.seg_explain], on_card=False)
-        self.mode.setFixedWidth(340)
-        self.mode.hide()                    # 0.13.44: no switch on screen — 환자 설명 그림 is opened from the menu
-        self.b_back = QPushButton("← 샘플과 비교")
-        self.b_back.setToolTip("환자 사진과 질환 샘플 사진을 나란히 보는 화면으로")
-        self.b_back.clicked.connect(lambda: self.set_mode("compare"))
-        self.seg_compare.setChecked(True)
-        self.seg_compare.clicked.connect(lambda: self.set_mode("compare"))
-        self.seg_explain.clicked.connect(lambda: self.set_mode("explain"))
-        self.top_bar = QWidget()                     # (only on the 환자 설명 그림 page: back, and the disease)
-        top = QHBoxLayout(self.top_bar)
-        top.setContentsMargins(0, 0, 0, 0)
-        top.addWidget(self.b_back)
-        self.top = top
-        top.addStretch(1)
-        self.top_bar.hide()
-        right = QWidget()
-        rv = QVBoxLayout(right)
-        rv.setContentsMargins(0, 0, 0, 0)
-        rv.setSpacing(6)
-        rv.addWidget(self.top_bar)
-        rv.addWidget(self.pages, 1)
-
         lay = QVBoxLayout(self)
-        lay.addWidget(right, 1)
+        lay.addWidget(compare, 1)
 
         self._fill_diseases()
         self.refresh_patient()
@@ -305,17 +312,32 @@ class SampleCompareDialog(QDialog):
 
     # -- 샘플과 비교 | 환자 설명 그림 ----------------------------------------------------------------------
     def set_mode(self, mode: str) -> None:
-        """``"compare"``: the patient's photo beside the samples; ``"explain"``: the disease explained."""
+        """``"compare"``: the sample photo (탭 사진); ``"explain"``: the disease explained (탭 기전)."""
         explain = mode == "explain"
         (self.seg_explain if explain else self.seg_compare).setChecked(True)
-        self.pages.setCurrentWidget(self.explain if explain else self.pages.widget(0))
-        self.top_bar.setVisible(explain)
-        if explain:                                   # the disease drop-down goes along, to the top
-            self.top.insertWidget(1, self.pick_row)
-        else:
-            self.sample_head.insertWidget(0, self.pick_row, 0, Qt.AlignmentFlag.AlignTop)
+        self.pages.setCurrentWidget(self.explain_page if explain else self.v_sample)
+        for w in (self.b_prev, self.b_next):
+            w.setVisible(not explain)
+        self.lbl_marks.setVisible(not explain and bool(self.marks.legend_rows()))
         if explain:
             self.explain.set_disease(self.current_disease())
+        self._show_sample_head()
+        self._fill_words()
+
+    def _pick_disease(self, name: str) -> None:
+        self.select_disease(name)
+
+    def _pick_sample(self, name: str, path: str) -> None:
+        """A photo dropped down under a disease: that photo, on the 사진 tab."""
+        self.select_disease(name)
+        self.select_sample(Path(path))
+        self.set_mode("compare")
+
+    def select_sample(self, path: Path) -> None:
+        for i in range(self.strip.count()):
+            if Path(self.strip.item(i).data(PATH_ROLE)) == path:
+                self.strip.setCurrentRow(i)
+                return
 
     def _show_side_explain(self, on: bool) -> None:
         self._fill_words()
@@ -325,8 +347,7 @@ class SampleCompareDialog(QDialog):
         on = self.c_explain.isChecked()
         name = self.current_disease()
         d = D.find(name)
-        for w in (self.side_explain, self.words, self.side_explain.kinds, self.stage_pick):
-            w.setVisible(on)
+        self.words.setVisible(on)
         if on:
             self.side_explain.set_disease(name)
             names = [st.name for st in d.stages] if d is not None else []
@@ -344,9 +365,10 @@ class SampleCompareDialog(QDialog):
             self.lbl_words.setText("")
             return
         head = f"<span style='color:{theme.TEAL}; font-weight:600'>"
-        k = self.side_explain.stage
+        ex = self.explain                              # (the stage chosen on the 기전 tab)
+        k = ex.stage
         stage = ""
-        if on and self.side_explain.kind == "stage" and len(d.stages) > 1 and 0 <= k < len(d.stages):
+        if on and self.mode_key() == "explain" and ex.kind == "stage" and len(d.stages) > 1 and 0 <= k < len(d.stages):
             stage = f"{head}{d.stages[k].name}</span>&nbsp; {d.stages[k].text}<br>"
         link = f"color:{theme.TEAL}; text-decoration:none"
         if self._words_more:
@@ -366,7 +388,7 @@ class SampleCompareDialog(QDialog):
     def _fill_marks(self) -> None:
         """The names of the numbered marks on the sample, beside the words."""
         rows = self.marks.legend_rows()
-        self.lbl_marks.setVisible(bool(rows))
+        self.lbl_marks.setVisible(bool(rows) and self.mode_key() != "explain")
         badge = "background:#ffd60a; color:#1c1c1e; font-weight:700"
         self.lbl_marks.setText(
             f"<div style='font-size:13px; line-height:130%'><b>사진의 병변</b><br>" +
@@ -376,7 +398,7 @@ class SampleCompareDialog(QDialog):
         self._fill_words()
 
     def mode_key(self) -> str:
-        return "explain" if self.pages.currentWidget() is self.explain else "compare"
+        return "explain" if self.pages.currentWidget() is self.explain_page else "compare"
 
     # -- the patient's photo ---------------------------------------------------------------------
     def refresh_patient(self) -> None:
@@ -413,16 +435,22 @@ class SampleCompareDialog(QDialog):
         names = self.lib.diseases()
         if not names:
             self._fill_samples()
+            self._fill_bar()
             return
         if select not in names:   # the first one with photos, else the first
             select = next((d for d in names if self.lib.count(d)), names[0])
         self.diseases.setCurrentIndex(names.index(select))
         self._fill_samples()
+        self._fill_bar()
+
+    def _fill_bar(self) -> None:
+        self.bar.set_diseases([(n, self.lib.photos(n)) for n in self.lib.diseases()], self.current_disease(), self._sample)
 
     def _disease_changed(self) -> None:
         self._fill_samples()
         if self.mode_key() == "explain":       # (drawn only when it is looked at)
             self.explain.set_disease(self.current_disease())
+        self._show_sample_head()
         self._fill_words()
 
     def select_disease(self, name: str) -> None:
@@ -478,6 +506,8 @@ class SampleCompareDialog(QDialog):
             name = self.diseases.itemData(i)
             n = self.lib.count(name)
             self.diseases.setItemText(i, f"{name}  ({n})" if n else name)
+        self.bar.forget_thumbs()
+        self._fill_bar()
 
     # -- the disease's samples ---------------------------------------------------------------------
     def _fill_samples(self, select: Path | None = None) -> None:
@@ -517,16 +547,17 @@ class SampleCompareDialog(QDialog):
         self.b_prev.setEnabled(path is not None and paths.index(path) > 0)
         self.b_next.setEnabled(path is not None and paths.index(path) < len(paths) - 1)
         if path is None:
+            self.bar.set_current(disease or None)
             self.v_sample.set_rgb(None)
             self.note.setText("")
-            self.lbl_sample.setText(f"<b>{disease}</b> — 샘플 사진이 없습니다. [사진 추가…] · 파일을 끌어다 놓기 · "
+            self._head(f"<b>{disease}</b> — 샘플 사진이 없습니다. [사진 추가…] · 파일을 끌어다 놓기 · "
                                     "[보고 있는 사진을 샘플로]로 등록하세요" if disease else "샘플")
             return
         try:
             rgb = imaging.load_rgb(path)
         except Exception as e:
             self.v_sample.set_rgb(None)
-            self.lbl_sample.setText(f"<b>{disease}</b> — 사진을 열 수 없습니다: {e}")
+            self._head(f"<b>{disease}</b> — 사진을 열 수 없습니다: {e}")
             return
         self.v_sample.set_rgb(rgb)
         self.marks.set_marks(self.lib.marks(path))
@@ -534,10 +565,23 @@ class SampleCompareDialog(QDialog):
         self.note.setText(note)
         k = paths.index(path) + 1
         credit = self.lib.credit(path)
-        self.lbl_sample.setText(f"<b>{disease}</b>  {k} / {len(paths)}" + (f"  —  {note}" if note else "") +
+        self._head(f"<b>{disease}</b>  {k} / {len(paths)}" + (f"  —  {note}" if note else "") +
                                 (f"<br><span style='color:{theme.TEXT3}; font-size:11px'>출처: {credit}</span>"
                                  if credit else ""))
+        self.bar.set_current(disease, path)
         QTimer.singleShot(0, self, lambda: self._follow(self.v_patient))
+
+    def _head(self, text: str) -> None:
+        self._photo_head = text
+        self._show_sample_head()
+
+    def _show_sample_head(self) -> None:
+        """Over the photo: which photo of the disease · its note; on the 기전 tab: the disease."""
+        if self.mode_key() == "explain":
+            d = self.current_disease() or ""
+            self.lbl_sample.setText(f"<b>{d}</b>  — 단계별 그림 · 기전 (아래 단계를 골라 설명)")
+        else:
+            self.lbl_sample.setText(getattr(self, "_photo_head", "샘플"))
 
     def _save_marks(self) -> None:
         if self._sample is not None:

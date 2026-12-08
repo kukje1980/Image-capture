@@ -296,3 +296,43 @@ def test_marks_on_the_sample_are_shown_and_edited(win, monkeypatch):
     QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=at)     # (not editing: a click adds nothing)
     assert len(lib.marks(dlg._sample)) == n
     dlg.close()
+
+
+def test_the_diseases_in_a_row_drop_their_photos_and_the_tabs_show_photo_or_mechanism(tmp_path):
+    """0.13.44: one tile per disease at the top; the mouse on one with more photos drops them down; a photo
+    picked there is shown beside the patient's; over it the tabs 사진 | 기전."""
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    from fundusview import samples as samples_mod
+    from fundusview.ui.sample_compare import SampleCompareDialog
+    qapp = QApplication.instance() or QApplication([])
+    lib = samples_mod.SampleLibrary(tmp_path / "samples")
+    lib.install_builtin(Path(samples_mod.__file__).with_name("sample_photos"))
+    dlg = SampleCompareDialog(lib)
+    dlg.resize(1440, 900)
+    dlg.show()
+    qapp.processEvents()
+    tiles = dlg.bar.tiles()
+    assert [t.name for t in tiles] == lib.diseases()
+    t = next(t for t in tiles if t.name == "당뇨망막병증")
+    assert len(t.paths) == lib.count("당뇨망막병증") > 1
+    dlg.bar._hover(t)
+    drop = dlg.bar.drop
+    assert drop is not None and drop.isVisible()
+    photos = drop.findChildren(QWidget, "dropPhoto")
+    assert len(photos) == len(t.paths)
+    dlg.bar.samplePicked.emit(t.name, str(t.paths[1]))
+    qapp.processEvents()
+    assert dlg.current_disease() == "당뇨망막병증" and dlg._sample == t.paths[1]
+    assert dlg.mode_key() == "compare" and dlg.bar.tiles()[lib.diseases().index("당뇨망막병증")].current
+    dlg.bar.hide_drop()
+    dlg.bar.diseasePicked.emit("나이관련 황반변성")
+    assert dlg.current_disease() == "나이관련 황반변성" and dlg._sample == lib.photos("나이관련 황반변성")[0]
+    dlg.seg_explain.click()                              # 기전: the disease explained, stage by stage
+    assert dlg.mode_key() == "explain" and dlg.explain.disease.name == "나이관련 황반변성"
+    assert not dlg.b_prev.isVisible() and "기전" in dlg.lbl_sample.text()
+    dlg.seg_compare.click()
+    assert dlg.mode_key() == "compare" and dlg.b_prev.isVisible()
+    dlg.close()
