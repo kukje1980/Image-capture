@@ -227,6 +227,10 @@ class Settings:
     clinic_name: str = ""           # 병원 이름 · 전화 · 주소 · 로고: at the top of what is printed for patients
     clinic_info: str = ""
     clinic_logo: str = ""
+    # 내보내기 (exportphoto.py): the picture format, the file name and the folder ("": ask each time)
+    export_format: str = "jpg"      # "jpg" | "png" | "bmp" | "gif" | "tif"
+    export_name: str = "{id}_{date}_{eye}"
+    export_dir: str = ""
     check_updates: bool = True      # 새 버전 알림: look at the download page at start (updates.py)
     # EMR 연동 (emrlink.py · ui/emr.py): the patient the hospital's EMR hands over. Start arguments and
     # fundusviewer:// need no setting; these are the ways that listen

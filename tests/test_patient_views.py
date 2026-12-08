@@ -225,7 +225,8 @@ def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
                 if x.menu() is not None:
                     yield from every(x.menu())
         labels = list(every(w._build_photo_menu(row["id"])))
-        assert "변화 지도…" in labels and "환자용 한 장 요약…" in labels
+        assert "Report…" in labels and "변화 지도…" not in labels     # (0.13.41: 변화 지도 in the 분석 menu only)
+        assert any(a.text().startswith("변화 지도") for a in w.menu_analysis.actions())
 
         # 시야 시뮬레이션: needs a pin
         dlg, why = w._build_sight()

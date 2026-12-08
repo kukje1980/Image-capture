@@ -208,6 +208,8 @@ QFrame#ovPane { background: #0c0c0d; border: 1px solid @CARD@; border-radius: 10
 QPushButton#ovHead { background: transparent; color: @TEXT2@; border: 0; border-radius: 0; padding: 5px 10px;
     text-align: left; font-size: 12px; font-weight: 600; }
 QPushButton#ovHead:hover { color: @ACCENT_HI@; background: transparent; }
+QToolButton#ovTool { background: rgba(28, 28, 30, 200); border: 1px solid @FILL2@; border-radius: 9px; }
+QToolButton#ovTool:hover { background: @FILL3@; border-color: @ACCENT_HI@; }
 QPushButton#ovOpen3d { background: #0c0c0d; color: @ACCENT_HI@; border: 1px dashed @FILL2@; font-size: 13px; }
 QPushButton#ovOpen3d:hover { background: @BG@; color: #ffffff; }
 

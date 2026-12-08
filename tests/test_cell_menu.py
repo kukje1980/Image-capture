@@ -91,9 +91,9 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         for iid in (cur, away):
             menu = w._build_photo_menu(iid)
             shown.append([x.text() for x in every(menu)])
-            next(x for x in every(menu) if x.text() == "녹내장 분석…").trigger()
-            assert shown[-1].count("녹내장 분석…") == 1 and not any("(" in t and "사진과" in t for t in shown[-1])
-        assert "스테레오 보기…" in shown[-1] and "스테레오 보기…" not in shown[-2]     # (that needs two)
+            next(x for x in every(menu) if x.text() == "Glaucoma…").trigger()        # (0.13.41: its name there)
+            assert shown[-1].count("Glaucoma…") == 1 and not any("(" in t and "사진과" in t for t in shown[-1])
+        assert not any("스테레오" in t for t in shown[-1] + shown[-2])     # (0.13.41: in the 분석 menu only)
         assert opened == [{"first_id": cur}, {"first_id": away}]
         dlg, why = w._build_glaucoma(first_id=away)       # the window itself: built from that one photo
         assert dlg is not None and why == ""

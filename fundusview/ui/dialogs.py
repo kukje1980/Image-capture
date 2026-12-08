@@ -422,6 +422,26 @@ class SettingsDialog(QDialog):
         logo_row.addWidget(self.clinic_logo, 1)
         logo_row.addWidget(b_logo)
         f2.addRow("로고", logo_row)
+        # 내보내기 (사진 오른쪽 클릭 → 내보내기): the format, the file name and the folder
+        from .. import exportphoto
+        self.export_format = _combo([(k, f[0]) for k, f in exportphoto.FORMATS.items()],
+                                    exportphoto.fmt_key(settings.export_format))
+        f2.addRow("내보내기 — 사진 형식", self.export_format)
+        self.export_name = QLineEdit(settings.export_name)
+        self.export_name.setPlaceholderText(exportphoto.DEFAULT_NAME)
+        self.export_name.setToolTip("쓸 수 있는 말: {id} 환자 ID · {name} 이름 · {date} 촬영일 · {time} 촬영 시각 · "
+                                    "{eye} OD / OS · {kind} 종류 · {n} 사진 번호\n"
+                                    "예: {id}_{name}_{date}_{eye} → 12345_홍길동_20250915_OD.jpg\n"
+                                    "같은 이름이 있으면 _2, _3 …을 붙입니다 (덮어쓰지 않음)")
+        f2.addRow("내보내기 — 파일 이름", self.export_name)
+        ex_row = QHBoxLayout()
+        self.export_dir = QLineEdit(settings.export_dir)
+        self.export_dir.setPlaceholderText("비워 두면 내보낼 때마다 저장할 곳을 묻습니다")
+        b_ex = QPushButton("찾아보기…")
+        b_ex.clicked.connect(lambda: self._pick_export_dir())
+        ex_row.addWidget(self.export_dir, 1)
+        ex_row.addWidget(b_ex)
+        f2.addRow("내보내기 — 폴더", ex_row)
         self.check_updates = QCheckBox("켤 때 새 버전이 있는지 확인 (내려받기 페이지만 봅니다 — 설치는 직접)")
         self.check_updates.setChecked(bool(settings.check_updates))
         f2.addRow("새 버전 알림", self.check_updates)
@@ -971,6 +991,11 @@ class SettingsDialog(QDialog):
         if path:
             self.clinic_logo.setText(path)
 
+    def _pick_export_dir(self) -> None:
+        path = QFileDialog.getExistingDirectory(self, "내보내기 폴더", self.export_dir.text())
+        if path:
+            self.export_dir.setText(path)
+
     def apply(self) -> None:
         s = self.settings
         folders = []
@@ -997,6 +1022,9 @@ class SettingsDialog(QDialog):
         s.open_view = self.open_view.currentData()
         s.multi_view = self.multi_view.isChecked()
         s.check_updates = self.check_updates.isChecked()
+        s.export_format = self.export_format.currentData()
+        s.export_name = self.export_name.text().strip()
+        s.export_dir = self.export_dir.text().strip()
         s.clinic_name = self.clinic_name.text().strip()
         s.clinic_info = self.clinic_info.text().strip()
         s.clinic_logo = self.clinic_logo.text().strip()

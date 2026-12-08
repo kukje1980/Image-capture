@@ -1,0 +1,125 @@
+"""0.13.41: the photo list's right-click menu — one short list (삭제 · 수정 · 내보내기 · DICOM 전송 · 전체 선택
+해제 · Montage · Glaucoma · 환자 설명 · Report), 내보내기 (exportphoto.py), 미리 보기 kept while the menu is
+open, and 다시 분석 as a picture button on Detail."""
+import os
+
+import numpy as np
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def test_export_names_and_formats(tmp_path):
+    from PIL import Image
+
+    from fundusview import exportphoto as ex
+
+    row = {"id": 7, "exam_date": "2025-09-15", "exam_time": "04:11:09", "laterality": "OD", "modality": "color"}
+    vals = ex.values(row, {"patient_id": "P/1", "name": "홍길동"})
+    assert ex.file_stem("{id}_{name}_{date}_{time}_{eye}", vals) == "P1_홍길동_20250915_041109_OD"
+    assert ex.file_stem("", vals) == "P1_20250915_OD"                       # (the default pattern)
+    # a word without a value goes with its separator; nothing left: the photo's number
+    assert ex.file_stem("{id}_{date}_{eye}", ex.values({"id": 3, "exam_date": "2025-01-02"}, None)) == "20250102"
+    assert ex.file_stem("{id}_{eye}", ex.values({"id": 3}, None)) == "photo_3"
+    rgb = (np.random.default_rng(1).random((40, 60, 3)) * 255).astype(np.uint8)
+    for key in ex.FORMATS:
+        path = ex.save(rgb, ex.free_path(tmp_path, "a", ex.ending(key)), key)
+        with Image.open(path) as im:
+            assert im.size == (60, 40) and im.format == ex.FORMATS[key][1]
+    assert ex.free_path(tmp_path, "a", ".jpg").name == "a_2.jpg"            # (never written over)
+    assert ex.fmt_key("webp") == "jpg"
+    with Image.open(ex.save(rgb, tmp_path / "b.png")) as im:                # the format by the ending
+        assert im.format == "PNG"
+
+
+def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, monkeypatch):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QApplication, QFileDialog
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_on_startup=False, auto_detect=False)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        w.show()
+        import_and_wait(app, w, [demo_dir])
+        w._select_patient_ref(db.find_patient("20260115001")["id"])
+        w.show_simple()
+        app.processEvents()
+        a, b = w._picks
+
+        def labels(iid):
+            menu = w._build_photo_menu(iid)
+            assert all(x.menu() is None for x in menu.actions())           # no sub-menus
+            return [x.text() for x in menu.actions() if not x.isSeparator()], menu
+
+        # Simple's newest OD | OS are not "picked": nothing to clear
+        texts, menu = labels(a)
+        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "전체 선택 해제", "Montage (2장)…",
+                         "Glaucoma…", "환자 설명", "Report…"]
+        assert not next(x for x in menu.actions() if x.text() == "전체 선택 해제").isEnabled()
+        # two pinned by hand: 내보내기 · DICOM 전송 take both, 전체 선택 해제 lets both go
+        w._picks, w._default_picks = [b, a], []
+        w._mark_picks()
+        texts, menu = labels(a)
+        assert texts[2:5] == ["내보내기 — 고른 사진 2장…", "DICOM 전송 — 고른 사진 2장 (PACS)…", "전체 선택 해제"]
+        next(x for x in menu.actions() if x.text() == "전체 선택 해제").trigger()
+        assert not w._own_picks()
+
+        # 내보내기: into the folder of the settings, in its format, under its name — never written over
+        out = tmp_path / "out"
+        out.mkdir()
+        s.export_dir, s.export_format, s.export_name = str(out), "png", "{id}_{date}_{eye}"
+        row = db.get_image(a)
+        first = w.export_photos([a])
+        again = w.export_photos([a])
+        assert [p.parent for p in first + again] == [out, out] and first[0].suffix == ".png"
+        assert first[0].stem == f"20260115001_{row['exam_date'].replace('-', '')}_{row['laterality']}"
+        assert again[0].stem == first[0].stem + "_2" and "내보냈습니다" in w.lbl_status.text()
+        both = w.export_photos([a, b])
+        assert len(both) == 2 and len(list(out.iterdir())) == 4
+        # no folder in the settings (or one that is gone): the window asks — the file for one photo …
+        s.export_dir, asked = str(tmp_path / "gone"), []
+        monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                            lambda *x, **k: asked.append(x[2]) or (str(tmp_path / "picked.bmp"), ""))
+        monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *x, **k: asked.append("dir") or str(out))
+        one = w.export_photos([a])
+        assert one == [tmp_path / "picked.bmp"] and one[0].exists() and asked[0].endswith(first[0].stem + ".png")
+        # … the folder for several; cancelled: nothing
+        assert len(w.export_photos([a, b])) == 2 and asked[-1] == "dir"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *x, **k: ("", ""))
+        assert w.export_photos([a]) == []
+
+        # 미리 보기: the photos grown under the mouse stay grown while the menu is open
+        vp = w.thumbs.viewport()
+        w._hover_list(QPoint(40, 10))
+        w._peek_grow.finish()
+        assert w._dock_at is not None and w._dock_ends[1] == 1.0
+        from PySide6.QtCore import QEvent
+        w._photo_menu_up = True
+        w.eventFilter(vp, QEvent(QEvent.Type.Leave))
+        assert w._dock_ends[1] == 1.0                                      # (as it was: not shrinking)
+        w._photo_menu_up = False
+        w.eventFilter(vp, QEvent(QEvent.Type.Leave))
+        assert w._dock_ends[1] == 0.0                                      # the mouse really left: back
+
+        # 다시 분석: a picture button on Detail's big photo, top right
+        w.open_large(a)
+        app.processEvents()
+        btn = w.b_reanalyse
+        assert btn.isVisible() and btn.parent() is w.ov_big and not btn.icon().isNull()
+        assert btn.x() + btn.width() <= w.ov_big.width() and btn.x() > w.ov_big.width() // 2 and btn.y() < 80
+        done = []
+        monkeypatch.setattr(w, "_reanalyse", lambda iid: done.append(iid))
+        btn.click()
+        assert done == [a] and "다시 분석" in w.lbl_status.text()
+    finally:
+        w.close()
+        w.deleteLater()
+        app.processEvents()
