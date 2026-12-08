@@ -4957,7 +4957,10 @@ class MainWindow(QMainWindow):
             self._small.move_to_end(key)
             return self._small[key]
         full = self._cache.get(row["id"])
-        if full is not None:
+        larger = min((k for k in self._small if k[0] == row["id"] and k[1] >= side), key=lambda k: k[1], default=None)
+        if larger is not None:                # (0.13.43: from the reduced copy there is — the layout changed
+            small = imaging.downscale(self._small[larger], side)    # to smaller cells: not from the whole photo again)
+        elif full is not None:
             small = imaging.downscale(full, side)
         else:
             path = self._image_path(row)

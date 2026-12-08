@@ -372,7 +372,6 @@ class DiseaseExplainPanel(QWidget):
         if stacked:
             for w in (self.b_save, self.b_copy, self.status):
                 w.hide()
-            self.stages.setMaximumHeight(112)        # (room for the words under it)
         self.set_disease(None)
 
     # -- what is shown ------------------------------------------------------------------------------
