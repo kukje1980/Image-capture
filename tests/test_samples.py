@@ -343,7 +343,7 @@ def test_the_diseases_in_a_row_drop_their_photos_and_the_tabs_show_photo_or_mech
     assert not dlg.b_prev.isVisible() and "기전" in dlg.lbl_sample.text() and dlg.explain.both
     assert dlg.stage_pick.isVisible() and dlg.stage_pick.count() == len(dlg.explain.disease.stages)
     dlg.stage_pick.setCurrentIndex(1)
-    assert dlg.explain.stage == 1 and dlg.word_cols[0].text().count(dlg.explain.disease.stages[1].name)
+    assert dlg.explain.stage == 1 and dlg.word_cols[0].words.count(dlg.explain.disease.stages[1].name)
     dlg.seg_compare.click()
     assert dlg.mode_key() == "compare" and dlg.b_prev.isVisible()
     dlg.close()

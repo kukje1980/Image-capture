@@ -17,11 +17,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu,
                                QListView, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSplitter,
-                               QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                               QStackedWidget, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
 from .. import diseases as D
 from .. import imaging
@@ -36,6 +36,37 @@ from .widgets import Segmented, segment
 THUMB = QSize(132, 100)
 PATH_ROLE = Qt.ItemDataRole.UserRole
 NAME_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
+class _HoverTitle(QLabel):
+    """A title of the disease's words (증상 · 치료 …): the words show under it while the mouse is on it."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("wordTitle")
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.setCursor(Qt.CursorShape.WhatsThisCursor)
+        self.setContentsMargins(10, 4, 10, 4)
+        self.setStyleSheet(f"QLabel#wordTitle {{ background: {theme.CARD}; border-radius: 8px; color: {theme.TEAL};"
+                           " font-weight: 700; font-size: 13px; }"
+                           f"QLabel#wordTitle:hover {{ background: {theme.FILL}; }}")
+        self.words = ""
+
+    def set_words(self, title: str, words: str) -> None:
+        self.setText(f"{title} ▾")
+        self.words = words
+
+    def tip(self) -> str:
+        return f"<div style='width:420px'>{self.words}</div>"
+
+    def enterEvent(self, e) -> None:
+        if self.words:
+            QToolTip.showText(self.mapToGlobal(QPoint(0, self.height() + 4)), self.tip(), self)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e) -> None:
+        QToolTip.hideText()
+        super().leaveEvent(e)
 
 
 class SampleCompareDialog(QDialog):
@@ -244,7 +275,7 @@ class SampleCompareDialog(QDialog):
         # the disease in words (what it is · 증상 · 치료 · this stage) under the patient's photo, the disease's
         # sample photos under the sample, the picture's stages under the picture
         self.lbl_words = QLabel()
-        self.lbl_words.setWordWrap(True)
+        self.lbl_words.setWordWrap(False)
         self.lbl_words.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_words.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.lbl_words.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse |
@@ -252,27 +283,19 @@ class SampleCompareDialog(QDialog):
         self._words_more = False                      # 0.13.44: 지금 단계 · 증상 first; 자세히 ▾ shows the rest
         self.lbl_words.linkActivated.connect(self._toggle_words)
         # 0.13.44: the words side by side across the width — 지금 단계 · 증상 · 어떤 병인가요 · 치료 · 관리
-        self.word_cols = []
-        for _ in range(4):
-            lb = QLabel()
-            lb.setWordWrap(True)
-            lb.setTextFormat(Qt.TextFormat.RichText)
-            lb.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-            lb.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            lb.setObjectName("wordCol")
-            lb.setContentsMargins(8, 4, 8, 4)
-            lb.setStyleSheet(f"QLabel#wordCol {{ background: {theme.CARD}; border-radius: 8px; }}")
-            self.word_cols.append(lb)
+        # 0.13.44: only the titles in sight; the mouse on one shows its words under it
+        self.word_cols = [_HoverTitle() for _ in range(4)]
         words_box = QWidget()
         wv = QVBoxLayout(words_box)
         wv.setContentsMargins(0, 0, 0, 0)
         wv.setSpacing(4)
-        wv.addWidget(self.lbl_words)
-        cols = QGridLayout()                          # 지금 단계 · 증상 / 어떤 병인가요 · 치료
+        cols = QHBoxLayout()                          # the name, then 지금 단계 · 증상 · 어떤 병인가요 · 치료 · 관리
         cols.setSpacing(6)
-        for i, lb in enumerate(self.word_cols):
-            cols.addWidget(lb, i // 2, i % 2)
-        wv.addLayout(cols, 1)
+        cols.addWidget(self.lbl_words)
+        for lb in self.word_cols:
+            cols.addWidget(lb)
+        cols.addStretch(1)
+        wv.addLayout(cols)
         self.words = QScrollArea()
         self.words.setObjectName("sampleWords")
         self.words.setWidget(words_box)
@@ -297,7 +320,7 @@ class SampleCompareDialog(QDialog):
         self.lbl_marks.setFixedWidth(270)
         # 0.13.44: the disease in words over its photo (right, at the top — under the tabs), not under the photos;
         # the names of the numbered marks show when the mouse is on a number (no list under the photos)
-        self.words.setFixedHeight(178)
+        self.words.setFixedHeight(40)
         self.sample_v.insertWidget(1, self.words)
         self.lbl_marks.hide()
         band = QHBoxLayout()
@@ -392,14 +415,14 @@ class SampleCompareDialog(QDialog):
                 lb.hide()
             return
         head = f"<span style='color:{theme.TEAL}; font-weight:700; font-size:13px'>"
-        body = "<div style='font-size:12px; line-height:125%'>"
+        body = "<div style='font-size:13px; line-height:130%'>"
         k = ex.stage
         st = d.stages[k] if len(d.stages) > 1 and 0 <= k < len(d.stages) else None
         cols = [(f"지금 단계 — {st.name}" if st else "", st.text if st else ""),
                 ("증상", d.symptoms), ("어떤 병인가요", d.about), ("치료 · 관리", d.care)]
         for lb, (title, text) in zip(self.word_cols, cols):
             lb.setVisible(bool(text))
-            lb.setText(f"{body}{head}{title}</span><br>{text}</div>")
+            lb.set_words(title, f"{body}{head}{title}</span><br>{text}</div>")
         self.lbl_words.setText(f"<b style='font-size:16px'>{d.name}</b>&nbsp; "
                                f"<span style='color:{theme.TEXT3}; font-size:13px'>{d.english}</span>")
 
