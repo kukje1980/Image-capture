@@ -73,6 +73,7 @@ class MarkItem(QGraphicsItem):
 class SampleMarks(QObject):
     """The marks of the sample shown in ``view``."""
     changed = Signal()                     # the user added, moved, renamed or removed a mark
+    shown = Signal()                       # the marks on the photo were drawn again (legend_rows changed)
 
     def __init__(self, view: ImageView, ask=None):
         """``ask(title, text) -> str | None``: asks a mark's words (a dialog, unless given)."""
@@ -94,6 +95,7 @@ class SampleMarks(QObject):
         self.legend.setStyleSheet("QLabel#markLegend { background: rgba(14,14,16,205); color: #f2f2f4; "
                                   "border-radius: 6px; padding: 4px 8px; font-size: 12px; }")
         self.legend.hide()
+        self.overlay = True                 # False: the owner lists legend_rows() itself (signal shown)
         view.installEventFilter(self)
         view.viewport().installEventFilter(self)
 
@@ -139,8 +141,18 @@ class SampleMarks(QObject):
             rows.append("<span style='color:#9a9aa2'>병변 편집 — 사진을 누르면 추가 · 끌면 이동 · 더블클릭: 이름 · "
                         "오른쪽 클릭: 삭제</span>")
         self.legend.setText("<br>".join(rows))
-        self.legend.setVisible(show and bool(rows))
+        self.legend.setVisible(show and bool(rows) and self.overlay)
         self._place_legend()
+        self.shown.emit()
+
+    def legend_rows(self) -> list[tuple[str, str]]:
+        """(number, name) of the marks now shown on the photo, and a hint while editing."""
+        if not ((self._on or self.editing) and self.view.has_image()):
+            return []
+        rows = [(str(i + 1), m["label"] or "(이름 없음)") for i, m in enumerate(self._marks)]
+        if self.editing:
+            rows.append(("편집", "사진을 누르면 추가 · 끌면 이동 · 더블클릭: 이름 · 오른쪽 클릭: 삭제"))
+        return rows
 
     def _place_legend(self) -> None:
         if not self.legend.isVisible() and not self.legend.text():

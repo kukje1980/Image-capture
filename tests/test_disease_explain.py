@@ -248,7 +248,7 @@ def test_the_sample_window_explains_the_chosen_disease(win, monkeypatch):
     assert dlg.mode_key() == "compare"
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
     dlg.select_disease("망막색소변성")
-    dlg.b_remove.click()
+    dlg.b_remove.trigger()
     assert w.samples.count("망막색소변성") == 0
     w.restore_builtin_samples()
     assert w.samples.count("망막색소변성") == 1 and "1장" in w.lbl_status.text()

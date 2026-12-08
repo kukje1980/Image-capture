@@ -141,7 +141,7 @@ def test_the_compare_window_sets_a_sample_beside_the_patients_photo(win, monkeyp
 
     # the photo on screen as a sample: as shown, black outside its circle, nothing of the patient
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("환자 사진에서", True)))
-    dlg.b_take.click()
+    dlg.b_take.trigger()
     assert dlg.strip.count() == 4
     saved = dlg._sample
     assert saved.name == "당뇨망막병증_004.jpg" and w.samples.note(saved) == "환자 사진에서"
@@ -155,7 +155,7 @@ def test_the_compare_window_sets_a_sample_beside_the_patients_photo(win, monkeyp
 
     # removing a sample, and a disease with its photos (asked first)
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
-    dlg.b_remove.click()
+    dlg.b_remove.trigger()
     assert dlg.strip.count() == 3 and w.samples.count("당뇨망막병증") == 3
     dlg.b_del_disease.trigger()
     assert "당뇨망막병증" not in w.samples.diseases() and dlg.current_disease() != "당뇨망막병증"
@@ -255,11 +255,12 @@ def test_marks_on_the_sample_are_shown_and_edited(win, monkeypatch):
     mk, lib, v = dlg.marks, dlg.lib, dlg.v_sample
     saved = lib.marks(dlg._sample)
     assert len(saved) >= 3 and mk.marks() == saved
-    assert len(mk._items) == len(saved) and mk.legend.isVisible() and saved[0]["label"] in mk.legend.text()
+    assert len(mk._items) == len(saved) and not mk.legend.isVisible()     # nothing over the photo: the names
+    assert dlg.lbl_marks.isVisibleTo(dlg) and saved[0]["label"] in dlg.lbl_marks.text()   # are under it
     pm = v._pix.pixmap()
     assert mk._items[0].pos() == QPointF(saved[0]["x"] * pm.width(), saved[0]["y"] * pm.height())
     dlg.c_marks.setChecked(False)                       # 병변 표시 off: the photo alone
-    assert not mk._items and not mk.legend.isVisible()
+    assert not mk._items and not dlg.lbl_marks.isVisibleTo(dlg)
     dlg.c_marks.setChecked(True)
     dlg.strip.setCurrentRow(1)                          # another sample: its own marks
     app.processEvents()

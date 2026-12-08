@@ -108,7 +108,9 @@ class SampleCompareDialog(QDialog):
         self.v_sample.setToolTip("질환 샘플 — 휠: 배율 · 드래그: 이동 · 사진 파일을 끌어다 놓으면 이 질환에 추가")
         # 0.13.44: 병변 표시 — numbered marks on the sample (ui/sample_marks.py), kept with the sample
         self.marks = SampleMarks(self.v_sample)
+        self.marks.overlay = False                    # the names are listed under the photos, not over the sample
         self.marks.changed.connect(self._save_marks)
+        self.marks.shown.connect(self._fill_marks)
         photos = QSplitter(Qt.Orientation.Horizontal)
         photos.setChildrenCollapsible(False)
         photos.addWidget(pane(self.lbl_patient, self.v_patient))
@@ -159,41 +161,48 @@ class SampleCompareDialog(QDialog):
         self.note = QLineEdit()
         self.note.setPlaceholderText("이 샘플의 설명 (예: 증식성 — 시신경 유두 신생혈관)")
         self.note.editingFinished.connect(self._save_note)
-        self.b_add = QPushButton("사진 추가…")
+        # 0.13.44: adding · removing samples and editing the marks are seldom used while seeing a patient —
+        # they are in one menu (샘플 관리 ▾), not buttons along the bottom
+        self.b_manage = QToolButton()
+        self.b_manage.setText("샘플 관리")
+        self.b_manage.setToolTip("사진 추가 · 보고 있는 사진을 샘플로 · 샘플 삭제 · 병변 편집")
+        self.b_manage.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        sm = QMenu(self.b_manage)
+        sm.setToolTipsVisible(True)
+        self.b_add = sm.addAction("사진 추가…")
         self.b_add.setToolTip("사진 파일을 이 질환의 샘플로 (창에 끌어다 놓아도 됩니다)")
-        self.b_add.clicked.connect(self._add_files)
-        self.b_take = QPushButton("보고 있는 사진을 샘플로")
+        self.b_add.triggered.connect(self._add_files)
+        self.b_take = sm.addAction("보고 있는 사진을 샘플로")
         self.b_take.setToolTip("주 화면의 사진(보이는 대로)을 이 질환의 샘플로 — 환자 이름·ID·날짜는 남지 않습니다")
-        self.b_take.clicked.connect(self._take)
+        self.b_take.triggered.connect(self._take)
         self.b_take.setEnabled(take_current is not None)
-        self.b_remove = QPushButton("샘플 삭제")
-        self.b_remove.clicked.connect(self._remove_sample)
+        self.b_remove = sm.addAction("이 샘플 삭제…")
+        self.b_remove.triggered.connect(self._remove_sample)
+        sm.addSeparator()
+        self.b_manage.setMenu(sm)
         self.c_sync = QCheckBox("함께 확대 · 이동")
         self.c_sync.setChecked(True)
         self.c_sync.setToolTip("켜면 한쪽 사진을 확대하거나 옮길 때 다른 쪽도 같은 곳을 같은 크기로 보여 줍니다")
         brow = QHBoxLayout()
         brow.addWidget(QLabel("설명"))
         brow.addWidget(self.note, 1)
-        brow.addWidget(self.b_add)
-        brow.addWidget(self.b_take)
-        brow.addWidget(self.b_remove)
         brow.addWidget(self.c_sync)
         self.c_marks = QCheckBox("병변 표시")
         self.c_marks.setChecked(True)
         self.c_marks.setToolTip("샘플 사진 위에 병변 번호(① ② …)와 그 이름을 보여 줍니다")
         self.c_marks.toggled.connect(self.marks.set_on)
-        self.b_marks = QPushButton("병변 편집")
+        self.b_marks = sm.addAction("병변 편집")
         self.b_marks.setCheckable(True)
         self.b_marks.setToolTip("켜고 샘플 사진을 누르면 병변 표시 추가 · 끌면 이동 · 더블클릭: 이름 · 오른쪽 클릭: 삭제\n"
                                 "(기본 샘플의 표시는 초안입니다 — 확인하고 고쳐 쓰세요)")
         self.b_marks.toggled.connect(self.marks.set_editing)
         brow.addWidget(self.c_marks)
-        brow.addWidget(self.b_marks)
         self.c_explain = QCheckBox("질환 설명 함께")
         self.c_explain.setChecked(True)
         self.c_explain.setToolTip("켜면 사진 옆에 그 질환의 설명 그림(단계별 · 기전), 사진 아래에 설명 글(어떤 병인지 · 증상 · 치료)이 함께 나옵니다")
         self.c_explain.toggled.connect(self._show_side_explain)
         brow.addWidget(self.c_explain)
+        brow.addWidget(self.b_manage)
 
         # the disease in words (what it is · 증상 · 치료 · this stage) under the patient's photo, the disease's
         # sample photos under the sample, the picture's stages under the picture
@@ -201,7 +210,10 @@ class SampleCompareDialog(QDialog):
         self.lbl_words.setWordWrap(True)
         self.lbl_words.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_words.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.lbl_words.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_words.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse |
+                                               Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self._words_more = False                      # 0.13.44: 지금 단계 · 증상 first; 자세히 ▾ shows the rest
+        self.lbl_words.linkActivated.connect(self._toggle_words)
         self.words = QScrollArea()
         self.words.setObjectName("sampleWords")
         self.words.setWidget(self.lbl_words)
@@ -226,13 +238,23 @@ class SampleCompareDialog(QDialog):
         gb.addLayout(pick)
         self.strip_box = self.stage_box
         self.stage_box.setFixedWidth(330)
-        self.side_explain.setFixedWidth(500)
+        self.side_explain.setFixedWidth(420)
+        # 0.13.44: the names of the numbered marks, in the band (so nothing covers the sample photo)
+        self.lbl_marks = QLabel()
+        self.lbl_marks.setObjectName("sampleMarkNames")
+        self.lbl_marks.setWordWrap(True)
+        self.lbl_marks.setTextFormat(Qt.TextFormat.RichText)
+        self.lbl_marks.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.lbl_marks.setContentsMargins(8, 4, 8, 4)
+        self.lbl_marks.setStyleSheet(f"QLabel#sampleMarkNames {{ background: {theme.CARD}; border-radius: 8px; }}")
+        self.lbl_marks.setFixedWidth(270)
         band_h = self.strip.height() + 40
-        for w in (self.words, self.side_explain, self.stage_box):
+        for w in (self.words, self.lbl_marks, self.side_explain, self.stage_box):
             w.setFixedHeight(band_h)
         band = QHBoxLayout()
         band.setSpacing(8)
         band.addWidget(self.words, 1)
+        band.addWidget(self.lbl_marks)
         band.addWidget(self.side_explain)
         band.addWidget(self.stage_box)
         self.side_explain.stageChanged.connect(self._stage_changed)
@@ -326,11 +348,29 @@ class SampleCompareDialog(QDialog):
         stage = ""
         if on and self.side_explain.kind == "stage" and len(d.stages) > 1 and 0 <= k < len(d.stages):
             stage = f"{head}{d.stages[k].name}</span>&nbsp; {d.stages[k].text}<br>"
+        link = f"color:{theme.TEAL}; text-decoration:none"
+        if self._words_more:
+            rest = (f"{head}어떤 병인가요</span>&nbsp; {d.about}<br>{head}치료 · 관리</span>&nbsp; {d.care}<br>"
+                    f"<a href='less' style='{link}'>간단히 ▴</a>")
+        else:
+            rest = f"<a href='more' style='{link}'>자세히 (어떤 병인지 · 치료) ▾</a>"
         self.lbl_words.setText(
-            f"<div style='font-size:13px; line-height:122%'><b style='font-size:15px'>{d.name}</b> "
+            f"<div style='font-size:13px; line-height:125%'><b style='font-size:15px'>{d.name}</b> "
             f"<span style='color:{theme.TEXT3}'>{d.english}</span><br>{stage}"
-            f"{head}어떤 병인가요</span>&nbsp; {d.about}<br>{head}증상</span>&nbsp; {d.symptoms}<br>"
-            f"{head}치료 · 관리</span>&nbsp; {d.care}</div>")
+            f"{head}증상</span>&nbsp; {d.symptoms}<br>{rest}</div>")
+
+    def _toggle_words(self, href: str) -> None:
+        self._words_more = href == "more"
+        self._fill_words()
+
+    def _fill_marks(self) -> None:
+        """The names of the numbered marks on the sample, beside the words."""
+        rows = self.marks.legend_rows()
+        self.lbl_marks.setVisible(bool(rows))
+        badge = "background:#ffd60a; color:#1c1c1e; font-weight:700"
+        self.lbl_marks.setText(
+            f"<div style='font-size:13px; line-height:130%'><b>사진의 병변</b><br>" +
+            "<br>".join(f"<span style='{badge}'>&nbsp;{n}&nbsp;</span>&nbsp; {t}" for n, t in rows) + "</div>")
 
     def _stage_changed(self, _k: int) -> None:
         self._fill_words()
