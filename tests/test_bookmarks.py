@@ -425,14 +425,18 @@ def test_the_left_button_on_a_photo_not_zoomed_yet_shows_the_loupe(win):
     view, vp = cell.view, cell.view.viewport()
     at = QPoint(vp.width() // 2, vp.height() // 2)
     assert view.click_loupe and view._fit and not view._loupe.isVisible()
+    hand, none = Qt.CursorShape.OpenHandCursor, Qt.CursorShape.BlankCursor
+    assert vp.cursor().shape() == hand
     QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=at)
     assert view._loupe.isVisible() and w.current["id"] == ids["os3"]       # (the click selects the cell, too)
     assert abs(view._loupe.geometry().center().x() - at.x()) <= 1
+    assert vp.cursor().shape() == none                 # no hand in the middle of the loupe
     QTest.mouseMove(vp, at + QPoint(40, 10))                               # it follows the mouse
-    assert abs(view._loupe.geometry().center().x() - at.x() - 40) <= 1
+    assert abs(view._loupe.geometry().center().x() - at.x() - 40) <= 1 and vp.cursor().shape() == none
     QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=at + QPoint(40, 10))
     assert view._fit and view._drag is None            # let go: gone (보기 → 큰 사진에 마우스를 올리면 돋보기
     assert not view.hover_loupe and not view._loupe.isVisible()     # is off at first: only while held)
+    assert vp.cursor().shape() == hand                 # … and the hand back
     QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=at)
     assert view._loupe.isVisible()
     QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=at)
@@ -442,6 +446,7 @@ def test_the_left_button_on_a_photo_not_zoomed_yet_shows_the_loupe(win):
     assert not view._fit
     QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=at)
     assert not view._loupe.isVisible() and view._drag["kind"] == "pan"
+    assert vp.cursor().shape() == Qt.CursorShape.ClosedHandCursor       # (moving the photo: the hand)
     QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=at)
     view.fit()
     # Detail's big photo the same; other views (Detail's 황반 · 시신경 유두 panes …) as before
@@ -471,10 +476,12 @@ def test_the_mouse_over_a_photo_not_zoomed_yet_shows_the_loupe_without_a_button(
     assert not w.ov_macula.hover_loupe
     QTest.mouseMove(vp, at)
     assert view._loupe.isVisible() and abs(view._loupe.geometry().center().x() - at.x()) <= 1
+    assert vp.cursor().shape() == Qt.CursorShape.BlankCursor              # no hand in the loupe's middle
     QTest.mouseMove(vp, at + QPoint(40, 10))                               # it follows the mouse
     assert abs(view._loupe.geometry().center().x() - at.x() - 40) <= 1
     QTest.mouseMove(vp, QPoint(1, at.y()) if view.mapToScene(QPoint(1, at.y())).x() < 0 else QPoint(at.x(), 1))
     assert not view._loupe.isVisible()                                     # beside the photo: none
+    assert vp.cursor().shape() == Qt.CursorShape.OpenHandCursor           # … and the hand there
     QTest.mouseMove(vp, at)
     # the button held is the loupe as before, and it stays when the button is let go
     QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=at)

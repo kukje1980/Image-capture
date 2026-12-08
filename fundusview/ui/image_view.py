@@ -281,7 +281,7 @@ class ImageView(QGraphicsView):
         lab = self._fade_lab
         self._fade.stop()
         lab.hide()
-        self._loupe.hide()                             # not part of the fading picture
+        self._hide_loupe()                             # not part of the fading picture
         lab.setPixmap(self.viewport().grab())
         lab.setGeometry(self.viewport().rect())
         lab.graphicsEffect().setOpacity(1.0)
@@ -317,7 +317,7 @@ class ImageView(QGraphicsView):
             self._disc.setVisible(False)
             self._fovea.setVisible(False)
             self._update_navigator()
-            self._loupe.hide()
+            self._hide_loupe()
             return
         self._pix.setPixmap(to_pixmap(rgb))
         self.scene().setSceneRect(QRectF(self._pix.pixmap().rect()))
@@ -571,7 +571,7 @@ class ImageView(QGraphicsView):
         if e.type() == QEvent.Type.Leave and hasattr(self, "_loupe"):
             self._mouse_in = False
             if self._drag is None:
-                self._loupe.hide()                     # back when the mouse comes in again
+                self._hide_loupe()                     # back when the mouse comes in again
         return super().viewportEvent(e)
 
     def rotate90(self, clockwise: bool = True) -> None:
@@ -640,7 +640,21 @@ class ImageView(QGraphicsView):
 
     def _restore_cursor(self) -> None:
         cursors = {"zoom": Qt.CursorShape.OpenHandCursor, "text": Qt.CursorShape.IBeamCursor}
-        self.viewport().setCursor(cursors.get(self.tool, Qt.CursorShape.CrossCursor))
+        self._set_cursor(cursors.get(self.tool, Qt.CursorShape.CrossCursor))
+
+    def _set_cursor(self, shape: Qt.CursorShape) -> None:
+        """The mouse pointer over the photo — none while the loupe is on screen: the loupe is under the
+        mouse and its cross marks the spot (the hand in its middle hid what it magnified)."""
+        self.viewport().setCursor(Qt.CursorShape.BlankCursor if not self._loupe.isHidden() else shape)
+
+    def _hide_loupe(self) -> None:
+        if self._loupe.isHidden():
+            return
+        self._loupe.hide()
+        if self._drag is not None and self._drag.get("kind") == "pan":
+            self._set_cursor(Qt.CursorShape.ClosedHandCursor)
+        else:
+            self._restore_cursor()
 
     def _pen(self, color: QColor = YELLOW) -> QPen:
         pen = QPen(color, max(2.0, self._side / 700))
@@ -814,13 +828,13 @@ class ImageView(QGraphicsView):
         if self._loupe_on:
             self._show_loupe(self._mouse_at)
         else:
-            self._loupe.hide()
+            self._hide_loupe()
 
     def set_hover_loupe(self, on: bool) -> None:
         """The loupe under the mouse while it is over the whole photo (not zoomed), no button held."""
         self.hover_loupe = bool(on)
         if not on and not self._loupe_on and self._drag is None:
-            self._loupe.hide()
+            self._hide_loupe()
         self._refresh_loupe()
 
     def _hover_loupe_now(self) -> bool:
@@ -839,7 +853,7 @@ class ImageView(QGraphicsView):
                 and (self._loupe_on or self._hover_loupe_now())):
             self._show_loupe(self._mouse_at)
         else:
-            self._loupe.hide()
+            self._hide_loupe()
 
     def _show_loupe(self, vpos: QPoint) -> None:
         size, mag = self.loupe_size, self.loupe_mag
@@ -876,6 +890,7 @@ class ImageView(QGraphicsView):
         self._loupe.move(vpos.x() - size // 2, vpos.y() - size // 2)
         self._loupe.show()
         self._loupe.raise_()                           # over a photo still fading out
+        self.viewport().setCursor(Qt.CursorShape.BlankCursor)   # (the hand no longer in its middle)
 
 
     # =====================================================================
@@ -907,7 +922,7 @@ class ImageView(QGraphicsView):
             return
         if btn == Qt.MouseButton.MiddleButton:
             self._drag = {"kind": "pan", "last": pos}
-            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            self._set_cursor(Qt.CursorShape.ClosedHandCursor)
             return
         if btn != Qt.MouseButton.LeftButton or not self.has_image():
             return super().mousePressEvent(e)
@@ -921,7 +936,7 @@ class ImageView(QGraphicsView):
             self._show_loupe(pos)
         elif t == "zoom":                             # 확대/축소 · 이동: a drag moves the photo (the wheel zooms)
             self._drag = {"kind": "pan", "last": pos}
-            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            self._set_cursor(Qt.CursorShape.ClosedHandCursor)
         elif t in ("length", "arrow", "cd_length"):
             color = CYAN if (t == "cd_length" and not self._cd.get("cup")) else YELLOW
             line = QGraphicsLineItem(QLineF(sp, sp))
@@ -988,7 +1003,7 @@ class ImageView(QGraphicsView):
         if kind == "menu" and not d["moved"]:
             self._context_menu(e.globalPosition().toPoint(), sp)
         elif kind == "loupe":
-            self._loupe.hide()
+            self._hide_loupe()
             self._refresh_loupe()                     # (``hover_loupe``: it stays under the mouse)
         elif kind == "line":
             self._line_done(d["a"], sp, d["item"], d["color"])
