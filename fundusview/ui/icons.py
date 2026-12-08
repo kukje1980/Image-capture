@@ -48,7 +48,7 @@ TILES = {
 TILE_OF = {
     "log": "blue", "search": "blue", "prev": "slate", "next": "slate",
     "simple": "indigo", "detail": "teal", "fit": "sky", "actual": "sky", "tools": "orange",
-    "eye3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green",
+    "eye3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green", "compare": "teal",
     "print": "slate", "settings": "gray", "exit": "red", "explain": "purple", "explain_pins": "pink", "explain_wide": "amber",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
     "zoom": "blue",

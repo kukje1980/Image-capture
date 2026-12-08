@@ -154,7 +154,7 @@ def test_default_16_photos_pick_multi_and_back(app, window):
     assert w.lbl_grid_picks.isVisible() and w.lbl_grid_picks.text().startswith("3장 선택")
     w.tb_cmd.widgetForAction(w.acts["view:multi"]).click()
     app.processEvents()
-    assert w._tab() == "multi" and w.multi.count == 4 and w.lbl_picks.text() == "3장 고정"
+    assert w._tab() == "multi" and w.multi.count == 3 and w.lbl_picks.text() == "3장 고정"
     assert w.acts["view:multi"].isChecked() and not w.acts["view:simple"].isChecked()
     shown = [cell.image_id for cell in w.multi.cells if cell.isVisible() and cell.image_id is not None]
     assert shown == [a, c, b]

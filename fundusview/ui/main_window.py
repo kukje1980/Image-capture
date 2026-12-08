@@ -3420,19 +3420,26 @@ class MainWindow(QMainWindow):
         """The photos picked on Simple or Multi (몽타주 is made of these)."""
         return list(self._picks)
 
-    def _toggle_pick(self, image_id: int) -> bool:
+    def _toggle_pick(self, image_id: int, add_to_shown: bool = False) -> bool:
         """``image_id`` joins the picked (pinned) photos, or leaves them. Simple's newest OD | OS are
         only what is shown while nothing is pinned: the first photo pinned stands alone, and with
-        the last one let go the newest OD | OS are back."""
+        the last one let go the newest OD | OS are back. ``add_to_shown`` (a click on the photo list,
+        0.13.43): another photo clicked while the newest OD | OS are shown joins them — three photos,
+        the two pinned with it (one of the two clicked: that one alone, as before)."""
         simple = self._tab() != "grid"
         if simple and self._picks and self._picks == self._default_picks:
-            self._default_picks = []                   # (0.13.43: the two shown stay — the click adds to them)
+            if add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
+                self._default_picks = []               # (0.13.43: the two shown stay — the click adds to them)
+            else:
+                self._picks, self._default_picks = [], []
         if image_id in self._picks:
             self._picks.remove(image_id)
             if not self._picks:
                 self._multi_auto = True                # all clicked away: the newest OD | OS again
                 if simple:
                     self._restore_pair()
+            elif simple and add_to_shown and self._picks == self._newest_pair(self._default_exam):
+                self._default_picks = list(self._picks)   # what was added let go: the two are only shown again
         elif len(self._picks) >= MAX_PICKS:
             self.lbl_status.setText(f"한 번에 {MAX_PICKS}장까지 고를 수 있습니다")
             self._refill_multis()
@@ -3472,7 +3479,7 @@ class MainWindow(QMainWindow):
             self._select_from_multi(image_id)
             return
         before = list(self._picks)
-        if not self._toggle_pick(image_id):
+        if not self._toggle_pick(image_id, add_to_shown=True):
             return                                     # (as many as fit are picked already)
         if image_id in self._picks:
             target = image_id

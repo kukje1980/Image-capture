@@ -239,7 +239,12 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     # stays grown while the mouse is on it (the Dock)
     at = _hover(app, w, rf3)
     _press_at(app, w, at)
-    assert w.picks() == [rf3] and _cells(w) == ([rf3], rf3) and w._peek == rf3 and dock.isVisible()
+    # (0.13.43: the newest OD | OS that were shown stay — the photo clicked joins them, all three pinned)
+    assert w.picks() == [od3, os3, rf3] and _cells(w) == ([od3, os3, rf3], rf3) and w._peek == rf3 and dock.isVisible()
+    assert _item(w, rf3).data(PICK_ROLE) == 3 and w.lbl_picks.text() == "3장 고정" and w.multi.count == 3
+    w._toggle_pick(od3)                                    # (the two let go: the one photo pinned alone)
+    w._toggle_pick(os3)
+    assert w.picks() == [rf3] and _cells(w) == ([rf3], rf3)
     assert _item(w, rf3).data(PICK_ROLE) == 1 and w.lbl_picks.text() == "1장 고정"
     # more photos pinned: as many above as are pinned — looking at a photo never changes them
     at = _hover(app, w, os3)
@@ -247,11 +252,11 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     _press_at(app, w, at)
     assert w.picks() == [rf3, os3] and _cells(w) == ([rf3, os3], os3)
     _hover(app, w, None)
-    w.set_book("2025-12-01")                               # … from another bookmark as well (2 × 2)
+    w.set_book("2025-12-01")                               # … from another bookmark as well (three in a row)
     at = _hover(app, w, od2)
     assert _cells(w) == ([rf3, os3], os3)
     _press_at(app, w, at)
-    assert w.picks() == [rf3, os3, od2] and _cells(w) == ([rf3, os3, od2], od2) and w.multi.count == 4
+    assert w.picks() == [rf3, os3, od2] and _cells(w) == ([rf3, os3, od2], od2) and w.multi.count == 3
     # a pinned photo under the mouse: a click lets it go
     _hover(app, w, os2)
     at = _hover(app, w, od2)
@@ -291,7 +296,7 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     _move(app, w, t.cell_rect(t.row(_item(w, rf3))).center())
     assert w._peek is None and not dock.isVisible() and t.dock_row() is None
     _click(app, w, rf3)
-    assert w.picks() == [rf3]
+    assert w.picks() == [od3, os3, rf3]
     w.act_peek.setChecked(True)
     assert w.settings.hover_preview
 
