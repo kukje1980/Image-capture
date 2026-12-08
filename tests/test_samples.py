@@ -198,3 +198,100 @@ def test_a_name_too_long_for_a_folder_is_refused_and_never_stays_in_the_list(tmp
     # an index written before this check: the name is listed, and counted as empty (no OSError)
     lib._load()["diseases"].append("y" * 500)
     assert lib.count("y" * 500) == 0
+
+
+# -- 병변 표시 (0.13.44) ---------------------------------------------------------------------------------
+def test_marks_are_kept_with_a_sample_and_the_programs_samples_bring_their_own(tmp_path):
+    lib = SampleLibrary(tmp_path / "lib")
+    p = lib.add_file("당뇨망막병증", _photo(tmp_path / "a.jpg"))
+    assert lib.marks(p) == []
+    lib.set_marks(p, [{"x": 0.25, "y": 1.7, "label": "  면화반   — 흰 반점 "}, {"x": "bad", "y": 0}, {"y": 0.1}])
+    assert lib.marks(p) == [{"x": 0.25, "y": 1.0, "label": "면화반 — 흰 반점"}]   # (cleaned: inside the photo)
+    assert SampleLibrary(tmp_path / "lib").marks(p) == lib.marks(p)               # kept
+    new = lib.rename_disease("당뇨망막병증", "DR")
+    q = lib.photos(new)[0]
+    assert lib.marks(q) and lib.marks(q)[0]["label"] == "면화반 — 흰 반점"
+    lib.remove_photo(q)
+    assert "marks" in lib._load() and not lib._load()["marks"]
+
+    # every one of the program's samples has marks (drafts), inside the photo and with words
+    items = SampleLibrary.builtin_list()
+    assert len(items) >= 31
+    for it in items:
+        assert 1 <= len(it["marks"]) <= 12, it["file"]
+        assert all(0 <= m["x"] <= 1 and 0 <= m["y"] <= 1 and m["label"].strip() for m in it["marks"]), it["file"]
+    lib2 = SampleLibrary(tmp_path / "lib2")
+    lib2.install_builtin()
+    first = lib2.photos("당뇨망막병증")[0]
+    assert len(lib2.marks(first)) >= 3
+
+    # a library that had the samples before they had marks gets them once; marks taken off stay off
+    lib2._load()["marks"].clear()
+    lib2._save()
+    lib3 = SampleLibrary(tmp_path / "lib2")
+    assert lib3.marks(first) == [] and lib3.install_builtin() == 0
+    assert len(lib3.marks(first)) >= 3
+    lib3.set_marks(first, [])
+    lib4 = SampleLibrary(tmp_path / "lib2")
+    lib4.install_builtin()
+    assert lib4.marks(first) == []
+
+
+def test_marks_on_the_sample_are_shown_and_edited(win, monkeypatch):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    from pathlib import Path
+
+    import fundusview.samples as samples_mod
+
+    app, w = win[0], win[1]
+    w.samples.install_builtin(Path(samples_mod.__file__).with_name("sample_photos"))   # (the program's own)
+    dlg = w.open_samples()
+    dlg.resize(1440, 880)
+    dlg.c_sync.setChecked(False)
+    dlg.select_disease("당뇨망막병증")
+    app.processEvents()
+    mk, lib, v = dlg.marks, dlg.lib, dlg.v_sample
+    saved = lib.marks(dlg._sample)
+    assert len(saved) >= 3 and mk.marks() == saved
+    assert len(mk._items) == len(saved) and mk.legend.isVisible() and saved[0]["label"] in mk.legend.text()
+    pm = v._pix.pixmap()
+    assert mk._items[0].pos() == QPointF(saved[0]["x"] * pm.width(), saved[0]["y"] * pm.height())
+    dlg.c_marks.setChecked(False)                       # 병변 표시 off: the photo alone
+    assert not mk._items and not mk.legend.isVisible()
+    dlg.c_marks.setChecked(True)
+    dlg.strip.setCurrentRow(1)                          # another sample: its own marks
+    app.processEvents()
+    assert mk.marks() == lib.marks(dlg._sample) != saved
+
+    # 병변 편집: a click adds (its words asked), a drag moves, a double click renames, and all is kept
+    said = iter(["새 병변", "고친 이름"])
+    mk._ask = lambda title, text: next(said)
+    dlg.b_marks.setChecked(True)
+    assert mk.editing
+    n = len(mk.marks())
+    vp = v.viewport()
+    at = v.mapFromScene(QPointF(pm.width() * 0.5, pm.height() * 0.08))
+    v.set_rgb(v._rgb)                                    # (fit, so that the place is in the viewport)
+    mk.set_marks(lib.marks(dlg._sample))
+    pm = v._pix.pixmap()
+    at = v.mapFromScene(QPointF(pm.width() * 0.5, pm.height() * 0.08))
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=at)
+    got = lib.marks(dlg._sample)
+    assert len(got) == n + 1 and got[-1]["label"] == "새 병변" and abs(got[-1]["x"] - 0.5) < 0.03
+    to = v.mapFromScene(QPointF(pm.width() * 0.3, pm.height() * 0.08))
+    QTest.mousePress(vp, Qt.MouseButton.LeftButton, pos=at)
+    QTest.mouseMove(vp, at + QPoint(8, 0))
+    QTest.mouseMove(vp, to)
+    QTest.mouseRelease(vp, Qt.MouseButton.LeftButton, pos=to)
+    got = lib.marks(dlg._sample)
+    assert len(got) == n + 1 and abs(got[-1]["x"] - 0.3) < 0.03
+    QTest.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=to)
+    assert lib.marks(dlg._sample)[-1]["label"] == "고친 이름"
+    mk.remove(n)
+    assert len(lib.marks(dlg._sample)) == n
+    dlg.b_marks.setChecked(False)
+    QTest.mouseClick(vp, Qt.MouseButton.LeftButton, pos=at)     # (not editing: a click adds nothing)
+    assert len(lib.marks(dlg._sample)) == n
+    dlg.close()

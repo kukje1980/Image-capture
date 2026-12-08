@@ -29,6 +29,7 @@ from ..samples import PHOTO_EXTS, SampleLibrary
 from . import theme
 from .disease_view import DiseaseExplainPanel
 from .image_view import ImageView, to_qimage
+from .sample_marks import SampleMarks
 from .widgets import Segmented, segment
 
 THUMB = QSize(132, 100)
@@ -104,6 +105,9 @@ class SampleCompareDialog(QDialog):
             v.verticalScrollBar().valueChanged.connect(lambda _=None, v=v: self._follow(v))
         self.v_patient.setToolTip("환자 사진 (주 화면에 보이는 대로) — 휠: 배율 · 드래그: 이동")
         self.v_sample.setToolTip("질환 샘플 — 휠: 배율 · 드래그: 이동 · 사진 파일을 끌어다 놓으면 이 질환에 추가")
+        # 0.13.44: 병변 표시 — numbered marks on the sample (ui/sample_marks.py), kept with the sample
+        self.marks = SampleMarks(self.v_sample)
+        self.marks.changed.connect(self._save_marks)
         photos = QSplitter(Qt.Orientation.Horizontal)
         photos.setChildrenCollapsible(False)
         photos.addWidget(pane(self.lbl_patient, self.v_patient))
@@ -164,6 +168,17 @@ class SampleCompareDialog(QDialog):
         brow.addWidget(self.b_take)
         brow.addWidget(self.b_remove)
         brow.addWidget(self.c_sync)
+        self.c_marks = QCheckBox("병변 표시")
+        self.c_marks.setChecked(True)
+        self.c_marks.setToolTip("샘플 사진 위에 병변 번호(① ② …)와 그 이름을 보여 줍니다")
+        self.c_marks.toggled.connect(self.marks.set_on)
+        self.b_marks = QPushButton("병변 편집")
+        self.b_marks.setCheckable(True)
+        self.b_marks.setToolTip("켜고 샘플 사진을 누르면 병변 표시 추가 · 끌면 이동 · 더블클릭: 이름 · 오른쪽 클릭: 삭제\n"
+                                "(기본 샘플의 표시는 초안입니다 — 확인하고 고쳐 쓰세요)")
+        self.b_marks.toggled.connect(self.marks.set_editing)
+        brow.addWidget(self.c_marks)
+        brow.addWidget(self.b_marks)
         self.c_explain = QCheckBox("질환 설명 함께")
         self.c_explain.setChecked(True)
         self.c_explain.setToolTip("켜면 사진 옆에 그 질환의 설명 그림(단계별 · 기전), 사진 아래에 설명 글(어떤 병인지 · 증상 · 치료)이 함께 나옵니다")
@@ -426,6 +441,8 @@ class SampleCompareDialog(QDialog):
         self._sample = path
         self.b_remove.setEnabled(path is not None)
         self.note.setEnabled(path is not None)
+        self.b_marks.setEnabled(path is not None)
+        self.marks.set_marks([])
         self.b_prev.setEnabled(path is not None and paths.index(path) > 0)
         self.b_next.setEnabled(path is not None and paths.index(path) < len(paths) - 1)
         if path is None:
@@ -441,6 +458,7 @@ class SampleCompareDialog(QDialog):
             self.lbl_sample.setText(f"<b>{disease}</b> — 사진을 열 수 없습니다: {e}")
             return
         self.v_sample.set_rgb(rgb)
+        self.marks.set_marks(self.lib.marks(path))
         note = self.lib.note(path)
         self.note.setText(note)
         k = paths.index(path) + 1
@@ -449,6 +467,10 @@ class SampleCompareDialog(QDialog):
                                 (f"<br><span style='color:{theme.TEXT3}; font-size:11px'>출처: {credit}</span>"
                                  if credit else ""))
         QTimer.singleShot(0, self, lambda: self._follow(self.v_patient))
+
+    def _save_marks(self) -> None:
+        if self._sample is not None:
+            self.lib.set_marks(self._sample, self.marks.marks())
 
     def _step(self, d: int) -> None:
         k = self.strip.currentRow() + d
