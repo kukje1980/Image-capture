@@ -816,9 +816,7 @@ class MainWindow(QMainWindow):
         for w, tip in ((self.f_date, "검사일"), (self.f_eye, "눈"), (self.f_mod, "촬영 종류")):
             w.setToolTip(tip)
             w.hide()
-        # Multi: how many photos are picked, and letting them go
-        self.lbl_picks = QLabel("")
-        self.lbl_picks.setObjectName("picksCount")
+        # Simple: letting the photos pinned go (how many: their numbers in the photo list)
         self.btn_clear_picks = QToolButton()
         self.btn_clear_picks.setText("선택 해제")
         self.btn_clear_picks.setAutoRaise(True)
@@ -948,7 +946,7 @@ class MainWindow(QMainWindow):
         self.tabs.tabBar().tabBarClicked.connect(
             lambda i: i != self.tabs.currentIndex() and self._tab_fade.snap())
         self.tabs.currentChanged.connect(self._on_tab)
-        # the row right of the menus: on Simple, its 화면 분할 and the picks (the views themselves are on
+        # the row right of the menus: on Simple, its 화면 분할 and [선택 해제] (the views themselves are on
         # the command toolbar)
         self.view_bar = QWidget()
         self.view_bar.setObjectName("viewBar")
@@ -960,7 +958,6 @@ class MainWindow(QMainWindow):
         mbar.setContentsMargins(0, 0, 0, 0)
         mbar.setSpacing(4)
         mbar.addWidget(self.multi.take_topbar())
-        mbar.addWidget(self.lbl_picks)
         mbar.addWidget(self.btn_clear_picks)
         self.multi_bar.hide()                # shown on Simple (_sync_views)
         vbar.addWidget(self.multi_bar)
@@ -3637,7 +3634,6 @@ class MainWindow(QMainWindow):
     def _sync_picks_ui(self) -> None:
         n = len(self._picks)
         pinned = n if self._own_picks() else 0         # (Simple's newest OD | OS are not pinned)
-        self.lbl_picks.setText(f"{pinned}장 고정" if pinned else "")
         self.btn_clear_picks.setVisible(pinned > 0)
         self.acts["montage"].setEnabled(n >= 2)
         if hasattr(self, "lbl_grid_picks"):    # (built after the first call)
@@ -4705,8 +4701,6 @@ class MainWindow(QMainWindow):
             self._show_view(key[5:], toggle=True)
         elif key == "montage":
             self.open_montage()
-        elif key == "explain":
-            self.open_explain_mode()
         elif key == "samples":
             self.open_samples()
         elif key == "wide_compare":
@@ -5900,7 +5894,7 @@ class MainWindow(QMainWindow):
 
     def _sync_views(self) -> None:
         """The views of the command toolbar: the one on screen is lit — Simple or Multi on the 다중 보기
-        page (whichever opened it), none on 16장 보기 (Multi off); 화면 분할 and the picks are in the
+        page (whichever opened it), none on 16장 보기 (Multi off); 화면 분할 and [선택 해제] are in the
         menu bar's row on that page."""
         key = self._tab()
         split = key == "multi"

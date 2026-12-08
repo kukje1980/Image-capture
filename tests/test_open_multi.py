@@ -84,6 +84,11 @@ def _press(w, key):
     w.tb_cmd.widgetForAction(w.acts[key]).click()
 
 
+def _pinned(w):
+    """How many photos are pinned on Simple (numbered in the photo list; Simple's newest OD | OS are not)."""
+    return len(w.picks()) if w._own_picks() else 0
+
+
 def _lit(w):
     return [k for k in ("view:simple", "view:multi", "view:all", "view3d") if w.acts[k].isChecked()]
 
@@ -109,7 +114,7 @@ def test_a_patient_opens_on_simple_with_its_newest_od_and_os(win):
     assert "OD" in left.label.text() and "OS" in right.label.text() and "Simple — 최신 OD | OS" in w.multi.mode_text
     assert all(c.view.has_image() for c in (left, right)) and not w.multi.empty.isVisible()
     # 화면 분할 is in the menu bar's row on Simple; the two are shown, not pinned (nothing to let go)
-    assert w.multi_bar.isVisible() and w.lbl_picks.text() == "" and not w.btn_clear_picks.isVisible()
+    assert w.multi_bar.isVisible() and _pinned(w) == 0 and not w.btn_clear_picks.isVisible()
     # the strip lists the newest exam's photos of a known eye (미상 is under 눈 → 미상); the two shown
     # are framed there, without a number
     assert w._book == "2026-03-02" and w.thumbs.count() == 3
@@ -233,12 +238,12 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     # the first one stood alone) …
     _click(app, w, rf3)
     assert w.picks() == [od3, os3, rf3] and w.multi.count == 3 and _cells(w) == ([od3, os3, rf3], rf3)
-    assert _item(w, rf3).data(PICK_ROLE) == 3 and _item(w, od3).data(PICK_ROLE) == 1 and w.lbl_picks.text() == "3장 고정"
+    assert _item(w, rf3).data(PICK_ROLE) == 3 and _item(w, od3).data(PICK_ROLE) == 1 and _pinned(w) == 3
     w._toggle_pick(od3)                                    # the two let go: the one photo alone
     w._toggle_pick(os3)
     assert w.picks() == [rf3] and w.multi.count == 1 and _cells(w) == ([rf3], rf3)
     assert _item(w, rf3).data(PICK_ROLE) == 1 and _item(w, od3).data(PICK_ROLE) == 0
-    assert "고정한 사진 1장" in w.multi.mode_text and w.lbl_picks.text() == "1장 고정" and w.btn_clear_picks.isVisible()
+    assert "고정한 사진 1장" in w.multi.mode_text and _pinned(w) == 1 and w.btn_clear_picks.isVisible()
     # … the next ones join it, numbered and selected; the layout grows with them (1 → 2 → 3)
     _click(app, w, os3)
     assert w.picks() == [rf3, os3] and w.multi.count == 2 and _cells(w) == ([rf3, os3], os3)
@@ -247,7 +252,7 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     _click(app, w, od2)
     assert w.picks() == [rf3, os3, od2] and w.multi.count == 3 and _cells(w) == ([rf3, os3, od2], od2)
     assert _item(w, od2).data(PICK_ROLE) == 3 and "고정한 사진 3장" in w.multi.mode_text
-    assert w.lbl_picks.text() == "3장 고정" and _lit(w) == ["view:simple"]
+    assert _pinned(w) == 3 and _lit(w) == ["view:simple"]
     # a click on a pinned one lets it go (the selected cell stays)
     w.set_book("2026-03-02")
     _click(app, w, os3)
@@ -281,11 +286,11 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [od3, os3]
     _click(app, w, od3)
     assert w._tab() == "multi" and w.picks() == [rf3, od3] and _cells(w) == ([rf3, od3], od3)
-    assert w.lbl_picks.text() == "2장 고정"
+    assert _pinned(w) == 2
     # … and [Simple] starts again from the newest OD | OS, whatever was pinned
     _press(w, "view:simple")
     assert w._tab() == "multi" and w.picks() == [od3, os3] and _cells(w)[0] == [od3, os3]
-    assert "Simple — 최신 OD | OS" in w.multi.mode_text and w.lbl_picks.text() == ""
+    assert "Simple — 최신 OD | OS" in w.multi.mode_text and _pinned(w) == 0
     # the last pinned one let go: the newest OD | OS again
     _click(app, w, rf3)
     assert w.picks() == [od3, os3, rf3] and w._own_picks()
@@ -330,7 +335,7 @@ def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
     # nothing pinned: the newest OD | OS, no [선택 해제], no numbers in the list
     assert w._tab() == "multi" and w.picks() == [od3, os3] and _lit(w) == ["view:simple"]
     assert w.multi.count == 2 and _cells(w) == ([od3, os3], od3) and w.multi_bar.isVisible()
-    assert not w.btn_clear_picks.isVisible() and w.lbl_picks.text() == ""
+    assert not w.btn_clear_picks.isVisible() and _pinned(w) == 0
     assert all(w.thumbs.item(i).data(PICK_ROLE) <= 0 for i in range(w.thumbs.count()))
 
     # a click picks the photo: only the picked ones are shown, the clicked one selected; the layout
@@ -340,7 +345,7 @@ def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
         assert w.multi.count == count and _cells(w) == ([od3, os3, od2, os2, od1][:k + 1], iid)
         assert _item(w, iid).data(PICK_ROLE) == k + 1
     assert w.current["id"] == od1 and "고정한 사진 5장" in w.multi.mode_text
-    assert w.lbl_picks.text() == "5장 고정" and w.btn_clear_picks.isVisible() and montage.isEnabled()
+    assert _pinned(w) == 5 and w.btn_clear_picks.isVisible() and montage.isEnabled()
     # its processing is that photo's own: the cells of the others stay as they were
     before = {c.image_id: c.view._rgb.copy() for c in w.multi.cells if c.isVisible() and c.image_id}
     w._on_action("chan:redfree")

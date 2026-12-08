@@ -169,6 +169,11 @@ def test_the_photo_fills_its_cell_with_the_date_on_it(app, tmp_path):
     t.close()
 
 
+def _pinned(w):
+    """How many photos are pinned on Simple (numbered in the photo list; Simple's newest OD | OS are not)."""
+    return len(w.picks()) if w._own_picks() else 0
+
+
 def _click(w, item, double=False):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
@@ -307,7 +312,7 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
         _click(w, w.thumbs.item(0))
         assert w.picks() == [ids[2], ids[0]] and w.multi.count == 2 and w.current["id"] == ids[0]
         assert w.thumbs.item(2).data(PICK_ROLE) == 1 and w.thumbs.item(0).data(PICK_ROLE) == 2
-        assert w.lbl_picks.text() == "2장 고정" and w.btn_clear_picks.isVisible()
+        assert _pinned(w) == 2 and w.btn_clear_picks.isVisible()
         _click(w, w.thumbs.item(2))
         assert w.picks() == [ids[0]] and w.thumbs.item(0).data(PICK_ROLE) == 1 and w.multi.count == 1
         _click(w, w.thumbs.item(1))
@@ -368,7 +373,7 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
         # clearing the picks: nothing pinned — the newest OD | OS again
         w.btn_clear_picks.click()
         app.processEvents()
-        assert w.picks() == pair and "최신 OD | OS" in w.multi.mode_text and w.lbl_picks.text() == ""
+        assert w.picks() == pair and "최신 OD | OS" in w.multi.mode_text and _pinned(w) == 0
         assert not w.btn_clear_picks.isVisible() and not w.multi.empty.isVisible()
         assert [c.image_id for c in w.multi.cells if c.isVisible() and c.image_id] == pair
 

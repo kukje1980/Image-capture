@@ -63,6 +63,11 @@ def window(app, tmp_path, many_dir, import_and_wait):
         app.processEvents()
 
 
+def _pinned(w):
+    """How many photos are pinned on Simple (numbered in the photo list; Simple's newest OD | OS are not)."""
+    return len(w.picks()) if w._own_picks() else 0
+
+
 def _open(app, w):
     pid = w.db.find_patient(PID)["id"]
     w._pick_patient(pid)
@@ -154,7 +159,7 @@ def test_default_16_photos_pick_multi_and_back(app, window):
     assert w.lbl_grid_picks.isVisible() and w.lbl_grid_picks.text().startswith("3장 선택")
     w.tb_cmd.widgetForAction(w.acts["view:multi"]).click()
     app.processEvents()
-    assert w._tab() == "multi" and w.multi.count == 3 and w.lbl_picks.text() == "3장 고정"
+    assert w._tab() == "multi" and w.multi.count == 3 and _pinned(w) == 3
     assert w.acts["view:multi"].isChecked() and not w.acts["view:simple"].isChecked()
     shown = [cell.image_id for cell in w.multi.cells if cell.isVisible() and cell.image_id is not None]
     assert shown == [a, c, b]
