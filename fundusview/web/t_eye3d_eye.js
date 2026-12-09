@@ -57,7 +57,7 @@ function makeEye(box, on) {
 
   const E = {
     DIST0: MD.dist0, FOV0: MD.fov0, SPIN_WAIT: 3.0,
-    HOME: {yaw: 38, pitch: 18, dist: MD.dist0, target: [0, 0, 0]},
+    HOME: {yaw: 0, pitch: 0, dist: MD.dist0, target: [0, 0, 0]},   // 처음 보기 = 정면 (0.13.46)
     // photo + mapping
     tex: null, texSize: [0, 0], photoSize: [1, 1], center: [0.5, 0.5], radius: [0.5, 0.5], texel: [0.001, 0.001],
     fov: 45, fovType: "external", projection: "perspective", viewpoint: K.DEFAULT_VIEWPOINT, radialC: K.DEFAULT_RADIAL_C, roll: 0,
@@ -69,7 +69,7 @@ function makeEye(box, on) {
     slitAxis: "v", scanSign: -1,
     reliefOn: false, reliefAmount: 0.45 * 0.08, hmap: null, hmapTex: null, hmapVer: 0,   // 망막 높낮이
     relief: 0, glass: 0.8, dark: 0, autoRotate: 0, outFov: 38, wheelMode: "zoom",
-    yaw: 38, pitch: 18, dist: MD.dist0, target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: MD.fov0, inZ: JOURNEY_Z,
+    yaw: 0, pitch: 0, dist: MD.dist0, target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: MD.fov0, inZ: JOURNEY_Z,
     drag: null, dragKind: "", touched: now(), viewEnds: null, entering: false, enterEnd: null,
     walk: false, walkYaw: 0, walkPitch: 0, rlight: [0, 0.6, 0.8],
     // the 3D tab's 안구 열기 (main_window: _cut_values, the segment and the 깊이 slider)
@@ -327,7 +327,7 @@ function makeEye(box, on) {
     finishEnter();
     if (animate && motion.on) { glideTo(home(), [0, 0, E.FOV0], 0.45, {outFov: 38}); return; }
     stopMotion();
-    Object.assign(E, {yaw: 38, pitch: 18, dist: homeDist(), target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: E.FOV0, outFov: 38});
+    Object.assign(E, {yaw: 0, pitch: 0, dist: homeDist(), target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: E.FOV0, outFov: 38});
     viewChanged();
   }
   const frontPose = () => ({yaw: 0, pitch: 0, dist: homeDist(), target: [0, 0, 0]});
@@ -1177,6 +1177,7 @@ function makeEye(box, on) {
   const vel = new Velocity();
   const pointers = new Map();
   let press = null, pinch = null, click = false, rclick = false;
+  let wheelHeld = false;   // the wheel turned with a button held: the cut's depth, no drag after it (0.13.46)
   const interacted = () => {
     if (show.timerOn) show.stop();
     if (vt.active()) vt.finish();
@@ -1202,7 +1203,7 @@ function makeEye(box, on) {
       pinch = {d: Math.hypot(a[0] - b[0], a[1] - b[1]), c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
       E.drag = null; click = rclick = false; return;
     }
-    E.drag = press = [x, y];
+    E.drag = press = [x, y]; wheelHeld = false;
     vel.reset(); vel.add(x, y);
     click = e.button === 0 && !e.shiftKey && !busy;
     rclick = e.button === 2 && !busy;      // (a pin's menu, unless dragged)
@@ -1222,7 +1223,7 @@ function makeEye(box, on) {
       E.dragKind = "pan"; dragMove("pan", c[0] - pinch.c[0], c[1] - pinch.c[1]);
       pinch = {d, c}; return;
     }
-    if (!E.drag) return;
+    if (!E.drag || wheelHeld) return;   // (held for the wheel's depth: the eye stays put)
     if (click || rclick) {   // still a click while it has not moved: the eye stays put
       if (Math.hypot(x - press[0], y - press[1]) <= CLICK_SLOP) return;
       click = rclick = false; E.drag = press;
@@ -1245,7 +1246,8 @@ function makeEye(box, on) {
       redraw(); return;
     }
     click = rclick = false;
-    if (was && (E.dragKind === "rotate" || E.dragKind === "pan")) fling.start(...vel.get());
+    if (was && !wheelHeld && (E.dragKind === "rotate" || E.dragKind === "pan")) fling.start(...vel.get());
+    wheelHeld = false;
     redraw();
   };
   listen(canvas, "pointerup", up);
@@ -1267,6 +1269,10 @@ function makeEye(box, on) {
     const steps = clamp(-px / 100, -6, 6), ctrl = e.ctrlKey, pos = offset(e);
     if (e.ctrlKey && Math.abs(e.deltaY) < 50 && !Number.isInteger(e.deltaY)) {   // a trackpad's pinch (Ctrl + fine wheel)
       zoomPos = pos; zoomGlide.add(clamp(-e.deltaY / 12, -6, 6)); return;
+    }
+    // a button held down and the wheel turned: the depth of the cut (0.13.46) — no click, no drag after it
+    if (E.drag && pointers.size === 1 && E.mode === "outside" && !journey.from) {
+      zoomGlide.stop(); click = rclick = false; wheelHeld = true; vel.reset(); fire("depthWheel", steps); return;
     }
     if (E.walk && E.wheelMode !== "walk" && opened() && !onTheWay()) setWalk(false);   // (opened: no way in to walk)
     if (E.wheelMode === "walk" && !E.walk && !ctrl && E.scan == null) setWalk(true);    // 들어가기: the wheel picks the way in

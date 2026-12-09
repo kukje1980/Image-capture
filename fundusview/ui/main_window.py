@@ -1708,12 +1708,13 @@ class MainWindow(QMainWindow):
         """The eye's tool tip and the 조작 card: the wheel over the eye zooms (0.13.17: always — the depth
         of the cut is the 깊이 막대's, walking in is ▶ 들어가기 · 전안부 선택)."""
         self.eye3d.wheel_mode, self.eye3d.pick_walk = "zoom", False
-        self.eye3d.setToolTip("드래그: 회전 · 휠: 커서 쪽으로 확대 · 배율 막대 · 자르는 깊이: 깊이 막대 · 오른쪽 드래그 · "
+        self.eye3d.setToolTip("드래그: 회전 · 휠: 커서 쪽으로 확대 · 배율 막대 · 자르는 깊이: 누른 채 휠 · 깊이 막대 · 오른쪽 드래그 · "
                               "+/− · 가운데/Shift+드래그: 이동 · 0: 처음 보기 · 더블클릭: Simple로")
         self.keys3d.setText("<b>드래그</b> 회전 (놓으면 관성으로 더 돕니다) · <b>휠</b> 커서 쪽으로 확대 · <b>배율 막대</b> · "
-                            "<b>깊이 막대</b> 자르는 깊이 · <b>오른쪽 드래그</b> 확대<br>"
+                            "<b>누른 채 휠</b> · <b>깊이 막대</b> 자르는 깊이 · <b>오른쪽 드래그</b> 확대<br>"
                             "<b>Shift+드래그</b> 또는 <b>가운데 버튼</b> 이동 · <b>더블클릭</b> Simple로 · <b>0</b> 처음 보기 · "
                             "<b>←↑→↓ + −</b><br><b>트랙패드</b> 두 손가락 벌리기·오므리기 확대"
+                            "<br><b>안구 안</b>(내부 · 들어가며 보기): <b>오른쪽 버튼을 누른 동안</b> 돋보기 (누른 채 휠: 배율)"
                             "<br><b>전안부 선택</b>(들어가며 보기)을 누른 동안: <b>휠</b> 각막부터 망막까지 들어가기·나오기 · "
                             "<b>왼쪽 드래그</b> 둘러보기 · <b>왼쪽 클릭</b> 그곳을 가운데로 · <b>Esc</b> 해제")
 

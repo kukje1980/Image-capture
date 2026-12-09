@@ -71,8 +71,9 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QSurfaceFormat
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QSurfaceFormat, QTransform
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from PySide6.QtWidgets import QLabel
 
 from .. import placement
 from .. import projection as proj
@@ -1213,7 +1214,7 @@ class EyeView(QOpenGLWidget):
         self.relief_amount = 0.036     # … the height of +1 (eye radii)
         self.dark = 0.0                # 0 … 1: the picture fades to black (the simple model's way in)
         self.auto_rotate = 0.0         # 자동 회전, degrees / s (0 = off)
-        self.yaw, self.pitch, self.dist = 38.0, 18.0, self.DIST0
+        self.yaw, self.pitch, self.dist = self.HOME["yaw"], self.HOME["pitch"], self.DIST0
         self.target = np.zeros(3)      # orbit pivot (outside): moves toward what is zoomed into
         self.in_yaw, self.in_pitch, self.in_fov, self.in_z = 0.0, 0.0, self.FOV0, 0.35
         self.out_fov = 38.0            # outside field of view (들어가며 보기 widens it on the way in)
@@ -1230,6 +1231,15 @@ class EyeView(QOpenGLWidget):
         self._walk_glide = motion.Chase(self._walk_part, half_life=0.06)
         self._gaze_tween = motion.Tween(lambda k: None, 0.0)
         self._click = False            # the press may still be a click (not moved, nothing was stopped by it)
+        self._wheel_held = False       # the wheel turned with a button held: the cut's depth (0.13.46)
+        # 돋보기 (0.13.46): inside the eye, the right button held — the photo itself, magnified, under the mouse
+        # (the same 배율 · 크기 as the photos' loupe: image_view.LOUPE)
+        self._loupe = QLabel(self)
+        self._loupe.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._loupe.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._loupe.setStyleSheet("background: transparent; border: none;")
+        self._loupe.hide()
+        self._loupe_src = None         # (id of the photo, its QImage) — made once a photo, at the first loupe
         self._grabbing = False
         self._drag: QPointF | None = None
         self._drag_kind = ""
@@ -1493,7 +1503,8 @@ class EyeView(QOpenGLWidget):
         self.journeyChanged.emit(self.journey_j)
         self._view_changed()
 
-    HOME = {"yaw": 38.0, "pitch": 18.0, "dist": DIST0, "target": (0.0, 0.0, 0.0)}
+    # 처음 보기 (0 · 더블클릭 · the start): the eye from the front, as 정면 (0.13.46 — was 38° · 18° from the side)
+    HOME = {"yaw": 0.0, "pitch": 0.0, "dist": DIST0, "target": (0.0, 0.0, 0.0)}
 
     def reset_view(self, animate: bool = False) -> None:
         self.journey_leave()
@@ -1503,7 +1514,7 @@ class EyeView(QOpenGLWidget):
             return
         self.stop_motion()
         self.out_fov = 38.0
-        self.yaw, self.pitch, self.dist = 38.0, 18.0, self.DIST0
+        self.yaw, self.pitch, self.dist = self.HOME["yaw"], self.HOME["pitch"], self.DIST0
         self.target = np.zeros(3)
         self.in_yaw, self.in_pitch, self.in_fov = 0.0, 0.0, self.FOV0
         self._view_changed()
@@ -3239,12 +3250,18 @@ class EyeView(QOpenGLWidget):
         self._touched = time.perf_counter()
         self.interacted.emit()
         self._drag = self._press = e.position()
+        self._wheel_held = False              # (the wheel turned while held: the depth, no drag after it)
         self._vel.reset()
         self._vel.add(self._drag.x(), self._drag.y())
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._click =e.button() == Qt.MouseButton.LeftButton and not shift and not busy
         self._rclick = e.button() == Qt.MouseButton.RightButton and not busy    # (a pin's menu, unless dragged)
-        if e.button() == Qt.MouseButton.RightButton:
+        if (e.button() == Qt.MouseButton.RightButton and self.loupe_here()
+                and self.pin_at(e.position()) is None):
+            self._drag_kind = "loupe"                     # 돋보기: inside the eye, while the right button is held
+            self._rclick = False
+            self.show_loupe(e.position())
+        elif e.button() == Qt.MouseButton.RightButton:
             self._drag_kind = "zoom"
         elif e.button() == Qt.MouseButton.MiddleButton or shift:
             self._drag_kind = "pan"
@@ -3252,6 +3269,9 @@ class EyeView(QOpenGLWidget):
             self._drag_kind = "rotate"
 
     def mouseReleaseEvent(self, e):
+        if self._drag_kind == "loupe":
+            self._loupe.hide()
+            self._drag_kind = "rotate"
         was, self._drag = self._drag, None
         self._touched = time.perf_counter()
         click, self._click = self._click and was is not None, False
@@ -3260,7 +3280,7 @@ class EyeView(QOpenGLWidget):
             self._clicked(e.position())
         elif rclick:
             self._right_clicked(e.position())
-        elif was is not None and self._drag_kind in ("rotate", "pan"):
+        elif was is not None and self._drag_kind in ("rotate", "pan") and not self._wheel_held:
             self._fling.start(*self._vel.get())           # let go while moving: it turns on and settles
         if not self.moving():
             self._sharp.start(0)
@@ -3269,6 +3289,11 @@ class EyeView(QOpenGLWidget):
         if self._drag is None:
             if self._pin_mode:                            # (병변 핀: the mouse is followed)
                 self._set_pin_hover(self.pin_at(e.position()))
+            return
+        if self._wheel_held:
+            return                                        # (held for the wheel's depth: the eye stays put)
+        if self._drag_kind == "loupe":
+            self.show_loupe(e.position())                 # 돋보기: it follows the mouse, the view stays put
             return
         if self._click or self._rclick:
             moved = e.position() - self._press
@@ -3296,6 +3321,21 @@ class EyeView(QOpenGLWidget):
         steps = e.angleDelta().y() / 120.0
         ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         self.cut_changed()                                # (opened: no way in to walk — the wheel zooms)
+        # 0.13.46: a button held down and the wheel turned — the depth of the cut, whatever the wheel does
+        # otherwise; the press is then no click and no drag (the eye stays put, nothing is picked)
+        held = self._drag is not None and e.buttons() != Qt.MouseButton.NoButton
+        if held and self._drag_kind == "loupe":           # 돋보기 held: the wheel sets its 배율
+            from . import image_view as iv
+            iv.LOUPE["mag"] = max(1.5, min(10.0, iv.LOUPE["mag"] * (1.15 ** steps)))
+            self.show_loupe(e.position())
+            return
+        if held and self.mode == "outside" and not self.journey_on():
+            self._zoom_glide.stop()
+            self._click = self._rclick = False
+            self._wheel_held = True
+            self._vel.reset()
+            self.depthWheel.emit(steps)
+            return
         if self.wheel_mode == "walk" and not self.walk and not ctrl and self.scan is None:
             self.set_walk(True)                           # 들어가기: the wheel itself picks the way in
         if self.walk and not (ctrl and not self.on_the_way()):   # (Ctrl+wheel at the start of the way: zoom)
@@ -3329,6 +3369,72 @@ class EyeView(QOpenGLWidget):
             self.pinch(e.value(), e.position())
             return True
         return super().event(e)
+
+    def loupe_here(self) -> bool:
+        """돋보기 (0.13.46): inside the eye (내부 · on the way in) with a photo on the retina."""
+        return (self.mode == "inside" or self.on_the_way()) and self._relief_rgb is not None
+
+    def _loupe_image(self) -> QImage | None:
+        rgb = self._relief_rgb
+        if rgb is None:
+            return None
+        if self._loupe_src is None or self._loupe_src[0] is not rgb:
+            a = np.ascontiguousarray(rgb[..., :3])
+            img = QImage(a.data, a.shape[1], a.shape[0], a.strides[0], QImage.Format.Format_RGB888).copy()
+            self._loupe_src = (rgb, img)
+        return self._loupe_src[1]
+
+    def show_loupe(self, pos: QPointF) -> bool:
+        """The loupe at ``pos``: the photo's own pixels around the one seen there, turned and mirrored as
+        the view shows them (the view's local mapping, from two neighbouring points), magnified by
+        image_view.LOUPE's 배율. Hidden where no photo is seen (the sclera, outside the photo's field)."""
+        from . import image_view as iv
+        img = self._loupe_image()
+        d = 3.0
+        p0 = self.photo_pixel_at(pos) if img is not None else None
+        px = self.photo_pixel_at(pos + QPointF(d, 0)) if p0 is not None else None
+        py = self.photo_pixel_at(pos + QPointF(0, d)) if px is not None else None
+        if py is None:
+            self._loupe.hide()
+            return False
+        # photo = p0 + J · (screen offset); the loupe draws the photo with the inverse, times 배율
+        j = np.array([[px[0] - p0[0], py[0] - p0[0]], [px[1] - p0[1], py[1] - p0[1]]]) / d
+        det = float(np.linalg.det(j))
+        if not math.isfinite(det) or abs(det) < 1e-9:
+            self._loupe.hide()
+            return False
+        size, mag = int(iv.LOUPE["size"]), float(iv.LOUPE["mag"])
+        inv = np.linalg.inv(j) * mag
+        c = size / 2.0
+        out = QPixmap(size, size)
+        out.fill(Qt.GlobalColor.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        path = QPainterPath()
+        path.addEllipse(1, 1, size - 2, size - 2)
+        p.setClipPath(path)
+        p.fillRect(0, 0, size, size, QColor("#111316"))
+        # loupe = c + inv · (photo − p0):  x' = m11·x + m21·y + dx,  y' = m12·x + m22·y + dy
+        m11, m21, m12, m22 = inv[0, 0], inv[0, 1], inv[1, 0], inv[1, 1]
+        dx = c - (m11 * p0[0] + m21 * p0[1])
+        dy = c - (m12 * p0[0] + m22 * p0[1])
+        p.setTransform(QTransform(m11, m12, m21, m22, dx, dy))
+        p.drawImage(0, 0, img)
+        p.resetTransform()
+        p.setClipping(False)
+        p.setPen(QPen(QColor(255, 255, 255, 200), 2))
+        p.drawEllipse(1, 1, size - 2, size - 2)
+        p.setPen(QPen(QColor(255, 255, 255, 120), 1))
+        p.drawLine(QPointF(c - 8, c), QPointF(c + 8, c))
+        p.drawLine(QPointF(c, c - 8), QPointF(c, c + 8))
+        p.end()
+        self._loupe.setPixmap(out)
+        self._loupe.resize(size, size)
+        self._loupe.move(int(pos.x()) - size // 2, int(pos.y()) - size // 2)
+        self._loupe.show()
+        self._loupe.raise_()
+        return True
 
     def _right_clicked(self, pos: QPointF) -> None:
         """A right click (no drag): on a pin, that pin's menu (메모 · 지우기)."""

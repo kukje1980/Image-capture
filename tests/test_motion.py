@@ -241,7 +241,8 @@ def test_3d_flick_wheel_and_view_glides(app, live, monkeypatch):
     live(0.2)
     assert e.moving()
     live(0.6)
-    assert (e.yaw, e.pitch, e.dist) == (pytest.approx(38.0), pytest.approx(18.0), pytest.approx(e.DIST0))
+    yaw = e.yaw % 360.0                                                  # 처음 보기 = 정면 (0.13.46)
+    assert min(yaw, 360.0 - yaw) < 1e-6 and abs(e.pitch) < 1e-6 and e.dist == pytest.approx(e.DIST0)
 
 
 def test_3d_enters_through_the_pupil_and_back(app, live, monkeypatch):
@@ -540,3 +541,91 @@ def test_smooth_wheel_scrolls_a_list_in_a_glide(app, live):
         assert bar.value() == 0 and not sw._chase.running()
     finally:
         lw.close()
+
+
+def test_a_button_held_and_the_wheel_turned_sets_the_depth_not_the_zoom(app):
+    """0.13.46: over the 3D eye, the wheel turned with a mouse button held down cuts deeper / closes —
+    the eye neither zooms, turns after it nor takes the release for a click."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent, QWheelEvent
+
+    from fundusview.ui.eye3d import EyeView
+
+    e = EyeView()
+    e.resize(400, 300)
+    got = []
+    e.depthWheel.connect(got.append)
+    clicks = []
+    e._clicked = lambda pos: clicks.append(pos)
+    p = QPointF(200, 150)
+    L, NoMod = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+
+    def wheel(buttons, notches):
+        app.sendEvent(e, QWheelEvent(p, e.mapToGlobal(p), QPoint(), QPoint(0, 120 * notches), buttons, NoMod,
+                                     Qt.ScrollPhase.NoScrollPhase, False))
+
+    yaw, mag = e.yaw, e.magnification
+    app.sendEvent(e, QMouseEvent(QMouseEvent.Type.MouseButtonPress, p, e.mapToGlobal(p), L, L, NoMod))
+    wheel(L, 2)
+    wheel(L, -1)
+    app.sendEvent(e, QMouseEvent(QMouseEvent.Type.MouseMove, p + QPointF(30, 0), e.mapToGlobal(p), L, L, NoMod))
+    app.sendEvent(e, QMouseEvent(QMouseEvent.Type.MouseButtonRelease, p, e.mapToGlobal(p), L,
+                                 Qt.MouseButton.NoButton, NoMod))
+    assert got == [2.0, -1.0] and not clicks
+    assert e.yaw == pytest.approx(yaw) and e.magnification == pytest.approx(mag) and not e._fling.running()
+    # no button held: the wheel zooms as before
+    wheel(Qt.MouseButton.NoButton, 1)
+    assert got == [2.0, -1.0] and (e._zoom_glide.running() or e.magnification > mag)
+    e.stop_motion()
+    # 처음 보기: the eye from the front (정면)
+    e.reset_view()
+    assert (e.yaw, e.pitch) == (0.0, 0.0)
+
+
+def test_inside_the_eye_the_right_button_held_shows_the_photo_magnified(app):
+    """0.13.46: 내부 보기 — the right button held: a loupe of the photo's own pixels under the mouse
+    (it follows the mouse, the wheel sets its 배율); let go: it goes. Outside the eye: no loupe."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent, QWheelEvent
+
+    from fundusview.ui import image_view as iv
+    from fundusview.ui.eye3d import EyeView
+
+    h = w = 800
+    yy, xx = np.mgrid[0:h, 0:w]
+    rgb = np.zeros((h, w, 3), np.uint8)
+    rgb[..., 0] = (xx * 255 // w).astype(np.uint8)          # red across, green down: where the loupe looks
+    rgb[..., 1] = (yy * 255 // h).astype(np.uint8)
+    circle = (w / 2, h / 2, w / 2 - 4)
+    e = EyeView()
+    e.resize(400, 300)
+    e.set_image(rgb, None, circle)
+    e.set_landmarks("OD", None, None, circle)
+    R, NoMod = Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier
+    c = QPointF(200, 150)
+
+    def mouse(kind, pos, buttons):
+        app.sendEvent(e, QMouseEvent(kind, pos, e.mapToGlobal(pos), R if kind != QMouseEvent.Type.MouseMove
+                                     else Qt.MouseButton.NoButton, buttons, NoMod))
+
+    assert not e.loupe_here()                                # (outside: the right button zooms as before)
+    e.set_mode("inside")
+    assert e.loupe_here()
+    px = e.photo_pixel_at(c)
+    assert px is not None
+    mouse(QMouseEvent.Type.MouseButtonPress, c, R)
+    assert e._loupe.isVisible() or not e._loupe.isHidden()
+    img = e._loupe.pixmap().toImage()
+    mid = img.pixelColor(img.width() // 2 + 3, img.height() // 2 + 3)
+    want = rgb[int(round(px[1])), int(round(px[0]))]
+    assert abs(mid.red() - int(want[0])) <= 12 and abs(mid.green() - int(want[1])) <= 12
+    at = e._loupe.pos()
+    mouse(QMouseEvent.Type.MouseMove, c + QPointF(20, 10), R)
+    assert e._loupe.pos() == at + QPoint(20, 10)
+    mag = iv.LOUPE["mag"]
+    app.sendEvent(e, QWheelEvent(c, e.mapToGlobal(c), QPoint(), QPoint(0, 120), R, NoMod,
+                                 Qt.ScrollPhase.NoScrollPhase, False))
+    assert iv.LOUPE["mag"] > mag
+    iv.LOUPE["mag"] = mag
+    mouse(QMouseEvent.Type.MouseButtonRelease, c, Qt.MouseButton.NoButton)
+    assert e._loupe.isHidden()
