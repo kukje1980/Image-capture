@@ -760,7 +760,7 @@ class MainWindow(QMainWindow):
         m.addAction("마우스·단축키", self._show_help)
         m.addAction("진단 파일 만들기…", lambda: self.make_diagnostics())
         m.addAction("프로그램 정보", lambda: QMessageBox.about(
-            self, APP_TITLE, f"<b>{APP_TITLE}</b><br>버전 {__version__}<br><br>"
+            self, APP_TITLE, f"<b>{APP_TITLE}</b><br><b>버전 {__version__}</b><br><br>"
             "SYSEYE RetiCam 3100 Plus 등 안저 카메라 사진을 자동으로 가져와 보는 뷰어입니다."))
 
     def _build(self) -> None:
@@ -1151,6 +1151,13 @@ class MainWindow(QMainWindow):
         self.btn_update.clicked.connect(lambda: self.show_update())
         self.btn_update.hide()
         sb.addPermanentWidget(self.btn_update)
+        # 0.13.45: the version always in sight, at the right end of the status bar (also in the title and
+        # 도움말 → 프로그램 정보) — on the phone to support, "which version?" is answered at a glance
+        self.lbl_version = QLabel(f"v{__version__}", self)
+        self.lbl_version.setObjectName("appVersion")
+        self.lbl_version.setStyleSheet(f"QLabel#appVersion {{ color:{theme.TEXT2}; padding:0 6px; }}")
+        self.lbl_version.setToolTip(f"{APP_TITLE} 버전 {__version__}")
+        sb.addPermanentWidget(self.lbl_version)
         self.check_findings: list = []
         self._check_files: list = []
         self.newer_version = ""

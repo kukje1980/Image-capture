@@ -96,6 +96,9 @@ jobs:
           if (-not (Test-Path "$to\FundusViewer.exe")) { throw "FundusViewer.exe was not installed" }
           if (-not (Test-Path "$to\_internal")) { throw "the program's libraries were not installed" }
           Get-Item FundusViewer-Setup.exe | Format-List Name, Length
+          # the same installer under a name with its version (0.13.44): FundusViewer-Setup-0.13.44.exe —
+          # FundusViewer-Setup.exe stays too, the fixed address the program's 새 버전 → 내려받기 opens
+          Copy-Item FundusViewer-Setup.exe "FundusViewer-Setup-$ver.exe"
       # The zip is still made: the programs up to 0.13.39 open its address from 새 버전 → 내려받기
       # (updates.py), and must not get a build that is no longer replaced, or nothing at all.
       - name: Zip for the release (the address older versions open)
@@ -106,6 +109,7 @@ jobs:
           name: release-windows
           path: |
             FundusViewer-Setup.exe
+            FundusViewer-Setup-*.exe
             FundusViewer-windows.zip
 
   # The Mac build (build_mac.sh · macos_bundle.py, Apple Silicon on macos-15) is no longer made or
@@ -138,7 +142,11 @@ jobs:
           merge-multiple: true
           path: out
       - name: Release notes
-        run: cp docs/release_notes.md "$RUNNER_TEMP/notes.md"
+        run: |
+          cp docs/release_notes.md "$RUNNER_TEMP/notes.md"
+          # the version in the release's title (0.13.45): 안저 사진 뷰어 0.13.45 (Windows 최신 빌드)
+          ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' fundusview/__init__.py)
+          echo "TITLE=안저 사진 뷰어 $ver (Windows 최신 빌드)" >> "$GITHUB_ENV"
       # The release keeps its tag and its address: the tag is moved to this build and the files are
       # replaced in place. Deleting the release and its tag and creating both again at once once left
       # the new release a draft without its tag (0.12.5) — the download links answered 404 while the
@@ -148,7 +156,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: fundus-viewer-latest
-          TITLE: 안저 사진 뷰어 (Windows 최신 빌드)
         run: |
           ls -l out
           # 1. the tag at this build (moved; deleted and pushed again only where moving is refused)
@@ -164,8 +171,14 @@ jobs:
               echo "deleting draft release $id"
               gh api -X DELETE "repos/$GH_REPO/releases/$id"
             done
-          # 3. the release: its files replaced in place, or a new one on the tag
+          # 3. the release: its files replaced in place, or a new one on the tag — the installers of
+          # earlier versions (FundusViewer-Setup-<version>.exe) go, so the page has one of each
           if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release view "$TAG" --json assets --jq '.assets[].name' |
+              grep -E '^FundusViewer-Setup-.+\.exe$' |
+              while read -r old; do
+                [ -e "out/$old" ] || { echo "removing $old"; gh release delete-asset "$TAG" "$old" -y; }
+              done
             gh release upload "$TAG" out/* --clobber
             gh release edit "$TAG" --draft=false --prerelease --title "$TITLE" \
               --notes-file "$RUNNER_TEMP/notes.md"
