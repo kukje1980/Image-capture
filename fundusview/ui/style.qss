@@ -190,6 +190,10 @@ QToolButton#stripFold::menu-button { width: 16px; }
 /* 마우스를 올리면 보이기: the rows lowered, come up over the bottom of the photos */
 QWidget#rowsPopup { background: @BG@; }
 QWidget#gridBar QToolButton:disabled { color: @TEXT4@; background: transparent; }
+/* 화면 전체 (no title bar): 최소화 · 창으로 · 닫기 at the right end of the menu bar's row */
+QWidget#winButtons QToolButton { color: @TEXT2@; font-size: 14px; padding: 2px 12px; border-radius: 6px; }
+QWidget#winButtons QToolButton:hover { color: @TEXT@; background: @FILL@; }
+QWidget#winButtons QToolButton#win_close:hover { color: #ffffff; background: #e8382d; }
 QWidget#leftPane { background: @BG@; border-right: 1px solid @CARD@; }
 
 /* 3D: a slim bar of the main actions over the eye, the settings in cards beside it */
