@@ -240,6 +240,9 @@ class ImageView(QGraphicsView):
         self._mouse_in = False           # the mouse is over the view (``hover_loupe``)
         self.dblclick_leaves = False     # 확대/축소 · 이동: a double click is only reported (Detail: back where one was)
         self.step_keys = False           # ← / → ask for the photo before / after (``stepped``) instead of scrolling
+        # the right-click menu's 시신경유두 · 황반 (``discPicked`` · ``foveaPicked``): only where the owner stores
+        # them — the main window's photos. Elsewhere (설명 모드, 샘플 비교, 몽타주 결과 …) they did nothing.
+        self.mark_menu = False
         self._loupe_on = False
         self._mouse_at = QPoint()        # last mouse position in the viewport (the loupe follows it)
         self.show_navigator = True
@@ -1173,14 +1176,15 @@ class ImageView(QGraphicsView):
         if not menu.isEmpty():
             menu.addSeparator()
         from .icons import icon as line_icon
-        act = QAction(line_icon("nerve"), "시신경유두", menu)
-        act.setToolTip("클릭한 곳을 시신경 유두로 지정합니다 (3D 시신경 위치)")
-        act.triggered.connect(lambda: self.discPicked.emit(sp.x(), sp.y()))
-        menu.addAction(act)
-        act = QAction(line_icon("fovea"), "황반", menu)
-        act.setToolTip("클릭한 곳을 황반(중심와)으로 지정합니다 (3D에서 안구 뒤쪽 한가운데)")
-        act.triggered.connect(lambda: self.foveaPicked.emit(sp.x(), sp.y()))
-        menu.addAction(act)
+        if self.mark_menu:
+            act = QAction(line_icon("nerve"), "시신경유두", menu)
+            act.setToolTip("클릭한 곳을 시신경 유두로 지정합니다 (3D 시신경 위치)")
+            act.triggered.connect(lambda: self.discPicked.emit(sp.x(), sp.y()))
+            menu.addAction(act)
+            act = QAction(line_icon("fovea"), "황반", menu)
+            act.setToolTip("클릭한 곳을 황반(중심와)으로 지정합니다 (3D에서 안구 뒤쪽 한가운데)")
+            act.triggered.connect(lambda: self.foveaPicked.emit(sp.x(), sp.y()))
+            menu.addAction(act)
         # (0.13.43: 화면에 맞춤 · 100% · 측정 지우기 · 미니맵 went — the toolbar · 측정 menu have them, the 미니맵 is
         #  always there when zoomed in)
         sub = menu.addMenu(line_icon("search"), "돋보기")

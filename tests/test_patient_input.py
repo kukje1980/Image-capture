@@ -35,9 +35,18 @@ def test_input_patient_from_the_toolbar_menu_and_patient_list(tmp_path, demo_dir
     app = QApplication.instance() or QApplication([])
     db = Database(tmp_path / "lib" / "fundus.db")
     w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_folders=[], watch_on_startup=False,
-                            auto_detect=False), db)   # (no folder found at start-up writing over the status line)
+                            auto_detect=False), db)
     try:
         w.show()
+        # start-up (200 ms, then the folder search in a thread) adds the Inbox even with no folder found and
+        # writes "자동으로 감시 폴더 추가" into the status line when it is through: on a slow runner (Windows CI)
+        # that came after the patient was put in and replaced the text looked at below — wait for it first
+        import time
+        end = time.time() + 20
+        while not w.started and time.time() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        assert w.started
         app.processEvents()
         # the icon (the first of the command toolbar), the menu line and the key are one action
         a = w.acts["input"]
