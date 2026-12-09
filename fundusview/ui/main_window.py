@@ -905,6 +905,7 @@ class MainWindow(QMainWindow):
         self.view2d.toggle_captions(True)
         self.nav2d = EdgeNav(self.view2d)       # Detail: ◀ ▶ at the sides of the photo · ← / →
         self.nav2d.stepped.connect(self._step)
+        self.view2d.mark_menu = True            # its menu's 시신경유두 · 황반: stored for the photo shown
         self.view2d.discPicked.connect(self._on_disc_picked)
         self.view2d.foveaPicked.connect(self._on_fovea_picked)
         self.view2d.pinPlaced.connect(self._add_pin)             # 병변 핀 (pins.py)
@@ -928,6 +929,7 @@ class MainWindow(QMainWindow):
         self.multi.layoutChanged.connect(self._on_multi_layout)
         self.multi.stepped.connect(self._step_cell)
         self.multi.menuRequested.connect(self._cell_menu)
+        self.multi.marked.connect(self._on_cell_marked)     # a cell's 시신경유두 · 황반 (right-click menu)
         self.multi.set_hover_loupe(bool(self.settings.hover_loupe))
         self.tabs.addTab(self.multi, "다중 보기")
         self.tabs.addTab(self.grid, "16장 보기")
@@ -5823,16 +5825,40 @@ class MainWindow(QMainWindow):
         row = photos.set_disc(self.db, image_id, x, y, self._load)
         if self.current is not None and self.current["id"] == image_id:
             self.current = row
-            self.view2d.set_overlays(*self._marks_of(row))
-            self._push_mapping()
+            self._marks_changed()
 
     def _on_fovea_picked(self, x: float, y: float) -> None:
         if self.current is None:
             return
         self.current = photos.set_fovea(self.db, self.current["id"], x, y)
+        self._marks_changed()
+        self.lbl_status.setText("황반 위치를 저장했습니다 (3D에서 안구 뒤쪽 한가운데에 맞춤)")
+
+    def _marks_changed(self) -> None:
+        """The disc or the macula of the photo shown was marked: the marks on the big photo, the 3D eye —
+        and Detail's two enlarged panes (황반 · 시신경 유두) on the new places. (They stayed on the old ones:
+        with 원·시신경 표시 off, as at first, nothing on screen showed that the mark was taken.)"""
         self.view2d.set_overlays(*self._marks_of(self.current))
         self._push_mapping()
-        self.lbl_status.setText("황반 위치를 저장했습니다 (3D에서 안구 뒤쪽 한가운데에 맞춤)")
+        self._fill_overview()
+
+    def _on_cell_marked(self, image_id: int, what: str, fx: float, fy: float) -> None:
+        """시신경유두 · 황반 in the right-click menu of a photo of Simple · Multi. The cell shows the photo
+        reduced, so the place comes as fractions of it — in the photo's own pixels here. (These two lines of
+        the menu were not connected: on Simple's large photos the right click marked nothing.)"""
+        row = self.db.get_image(image_id)
+        rgb = self._load(row) if row is not None else None
+        if rgb is None:
+            return
+        if self.current is None or self.current["id"] != image_id:
+            self._select_from_multi(image_id)        # (the right click selected it already: the same photo)
+            if self.current is None or self.current["id"] != image_id:
+                return
+        h, w = rgb.shape[:2]
+        if what == "disc":
+            self._on_disc_picked(fx * w, fy * h)
+        elif what == "fovea":
+            self._on_fovea_picked(fx * w, fy * h)
 
     # -- the first view: 16장 보기 (the VK-2 way), or Simple (설정 → 일반 → 환자를 열면) ----------------
     def _relabel_reticam_copies(self) -> int:
@@ -5980,10 +6006,14 @@ class MainWindow(QMainWindow):
             v.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)     # move by dragging
             v.setToolTip(f"{what} 확대 — 휠: 배율 · 드래그: 이동 · "
                          f"더블클릭: 큰 사진을 {what} 쪽으로 확대\n"
-                         "잘못 찾았으면 큰 사진에서 오른쪽 클릭 → 황반 / 시신경 유두로 지정")
+                         "잘못 찾았으면 여기나 큰 사진에서 오른쪽 클릭 → 황반 / 시신경유두로 지정")
             v.zoomChanged.connect(lambda _: self._ov_sync_roi())
             v.horizontalScrollBar().valueChanged.connect(lambda _: self._ov_sync_roi())
             v.verticalScrollBar().valueChanged.connect(lambda _: self._ov_sync_roi())
+            # (the big photo's own pixels: the right click → 시신경유두 · 황반 marks it as the big photo does)
+            v.mark_menu = True
+            v.discPicked.connect(self._on_disc_picked)
+            v.foveaPicked.connect(self._on_fovea_picked)
         self.ov_3d = QWidget()                           # (the 3D eye stays in its own tab)
         self._ov_3d_lay = QVBoxLayout(self.ov_3d)
         self._ov_3d_lay.setContentsMargins(0, 0, 0, 0)

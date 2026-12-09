@@ -9,7 +9,8 @@ consecutive photos of the current patient starting at the shown one (down-scaled
 Click a cell to select it: the info panel, the other views and the image-processing toolbar
 follow, and the processing applies to that photo only. Double-click opens it large (Detail).
 Each cell can be zoomed (wheel) and panned (drag) on its own. A right click selects the cell and
-opens its menu, with the main window's entries (3D · Montage · Glaucoma …) first (``menuRequested``).
+opens its menu, with the main window's entries (3D · Montage · Glaucoma …) first (``menuRequested``),
+then 시신경유두 · 황반: the place clicked becomes that photo's disc / macula (``marked``).
 """
 from __future__ import annotations
 
@@ -77,6 +78,9 @@ class MultiView(QWidget):
     layoutChanged = Signal(int)
     stepped = Signal(int, int)          # (the photo of a cell, -1 / +1): ◀ ▶ at its sides · ← / →
     menuRequested = Signal(int, object)  # (the photo of a cell, its right-click QMenu to put entries in)
+    # the menu's 시신경유두 · 황반 on a cell: (its photo, "disc" / "fovea", x, y as fractions of the photo —
+    # the cell shows it reduced, so not in the photo's own pixels)
+    marked = Signal(int, str, float, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -143,6 +147,9 @@ class MultiView(QWidget):
             cell.view.activated.connect(lambda c=cell: c.image_id is not None and self.opened.emit(c.image_id))
             cell.nav.stepped.connect(lambda d, c=cell: c.image_id is not None and self.stepped.emit(c.image_id, d))
             cell.view.menuOpening.connect(lambda m, c=cell: self._menu(c, m))
+            cell.view.mark_menu = True
+            cell.view.discPicked.connect(lambda x, y, c=cell: self._mark(c, "disc", x, y))
+            cell.view.foveaPicked.connect(lambda x, y, c=cell: self._mark(c, "fovea", x, y))
             self.cells.append(cell)
         for cell in self.cells:
             self.grid.removeWidget(cell)
@@ -222,6 +229,14 @@ class MultiView(QWidget):
         if not cell.selected:
             self._select(cell)
         self.menuRequested.emit(cell.image_id, menu)
+
+    def _mark(self, cell: _Cell, what: str, x: float, y: float) -> None:
+        """시신경유두 · 황반 picked in a cell's menu: where, as fractions of the photo (``marked``)."""
+        rgb = cell.view._rgb
+        if cell.image_id is None or rgb is None:
+            return
+        h, w = rgb.shape[:2]
+        self.marked.emit(cell.image_id, what, x / max(w, 1), y / max(h, 1))
 
     def _select(self, cell: _Cell) -> None:
         if cell.image_id is None:
