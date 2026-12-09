@@ -136,8 +136,10 @@ def test_double_click_turns_on_a_loupe_that_follows_the_mouse(view):
     _drag(view, Qt.MouseButton.LeftButton, (400, 300), (340, 300))   # zoomed in: the drag moves the photo
     view.stop_motion()
     assert view.horizontalScrollBar().value() == h0 + 60 and view.loupe_on and at((340, 300))
+    assert vp.cursor().shape() == Qt.CursorShape.BlankCursor         # no hand in the loupe's middle, moved or not
     QTest.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QPoint(340, 300))
     assert not view.loupe_on and not lab.isVisible()                 # double click again: off
+    assert vp.cursor().shape() == Qt.CursorShape.OpenHandCursor
     QTest.mouseDClick(vp, Qt.MouseButton.LeftButton, pos=QPoint(200, 200))
     assert view.loupe_on
     QTest.keyClick(view, Qt.Key.Key_Escape)
