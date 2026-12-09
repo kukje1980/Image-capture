@@ -633,6 +633,7 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         w._on_action("pano3d")
         assert _wait(app, lambda: w._show.playing, timeout=5.0)
         assert w.scan_photo.isVisible()                                        # (the photo on the right)
+        assert w.acts["pano3d"].isChecked() and not w.acts["view3d"].isChecked()   # (0.13.50: its button lit)
         show, eye = w._show, w.eye3d
         assert show.direction == "right" and not show.turn_after and show.first().stage == "hsection"
         mid = show.frame(sum(show.T_SCAN) / 2)
@@ -658,6 +659,10 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         assert not s.pano3d_side and not w.scan_photo.isVisible()
         assert [a.isChecked() for a in w.menus["pano3d"].actions()] == [False, True]
         show.stop()
+        w._on_action("view3d")                                                 # [3D] from it: the plain eye
+        assert w._tab() == "3d" and w.acts["view3d"].isChecked() and not w.acts["pano3d"].isChecked()
+        w._go("all")
+        assert not w.acts["pano3d"].isChecked() and not w.acts["view3d"].isChecked()
     finally:
         w.close()
         db.close()

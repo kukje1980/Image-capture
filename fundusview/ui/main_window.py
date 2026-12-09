@@ -4901,7 +4901,12 @@ class MainWindow(QMainWindow):
             else:
                 self.patient_list.hide()
         elif key == "view3d":                    # 3D, and again: back to the view before it
-            if self._tab() in ("3d", "3d2"):     # back to the photos (Simple as it was · Multi · Detail)
+            if self._pano_on():                  # from 파노라마 3D: the plain 3D eye (the show stops)
+                self._pano3d = False
+                if self._show.playing:
+                    self._show.stop()
+                self._sync_views()
+            elif self._tab() in ("3d", "3d2"):   # back to the photos (Simple as it was · Multi · Detail)
                 if self._last_view == "multi":
                     self.open_picks()
                 else:
@@ -6023,6 +6028,8 @@ class MainWindow(QMainWindow):
             self._show.stop()
         if self._tab() != "3d":
             self._go("3d")
+        self._pano3d = True
+        self._sync_views()
         QTimer.singleShot(300, self._play_intro3d)
 
     def _sync_pano3d_menu(self) -> None:
@@ -6242,15 +6249,23 @@ class MainWindow(QMainWindow):
         key = self._tab()
         split = key == "multi"
         on = {"view:simple": split and self._split_via != MULTI, "view:multi": split and self._split_via == MULTI,
-              "view:all": key == "all", "view3d": key in ("3d", "3d2")}
+              "view:all": key == "all", "view3d": key in ("3d", "3d2") and not self._pano_on(),
+              "pano3d": self._pano_on()}             # (0.13.50: 파노라마 3D lit while it is what the 3D page shows)
         for k, lit in on.items():
             self.acts[k].setChecked(lit)
         self.multi_bar.setVisible(key == "multi")
         self._sync_picks_ui()
         self._sync_navs()
 
+    def _pano_on(self) -> bool:
+        """The 3D page was opened by 파노라마 3D (its button is lit, not [3D]'s) — until the page is left
+        or [3D] is pressed."""
+        return bool(getattr(self, "_pano3d", False)) and self._tab() == "3d"
+
     def _on_tab(self, i: int) -> None:
         key = self._tab()
+        if key != "3d":
+            self._pano3d = False
         if key == "all" and self._shown_view not in ("", "all"):
             self._detail_from = self._shown_view          # where a double click on Detail goes back to
         if key != self._shown_view:
