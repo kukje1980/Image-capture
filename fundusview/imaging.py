@@ -846,6 +846,19 @@ def downscale(rgb: np.ndarray, max_side: int) -> np.ndarray:
     h, w = rgb.shape[:2]
     if max(h, w) <= max_side:
         return rgb
+    if cv2 is not None and rgb.dtype == np.uint8 and max(h, w) >= 2 * max_side:
+        # averaged down in C, straight from the array (Pillow copied the photo first: 0.15 s of a
+        # 33-megapixel one, 0.02 s this way) — to the size Pillow's thumbnail gives
+        aspect = w / h
+        if aspect <= 1.0:                      # (a square bound: the long side is max_side)
+            tw = max(1, min(math.floor(max_side * aspect), math.ceil(max_side * aspect),
+                            key=lambda n: abs(aspect - n / max_side)))
+            th = max_side
+        else:
+            tw = max_side
+            th = max(1, min(math.floor(max_side / aspect), math.ceil(max_side / aspect),
+                            key=lambda n: 0 if n == 0 else abs(aspect - max_side / n)))
+        return cv2.resize(np.ascontiguousarray(rgb), (tw, th), interpolation=cv2.INTER_AREA)
     img = Image.fromarray(rgb)
     img.thumbnail((max_side, max_side), Image.Resampling.BILINEAR)
     return np.asarray(img)

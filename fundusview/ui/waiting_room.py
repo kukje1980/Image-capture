@@ -65,7 +65,7 @@ def slides() -> list[Slide]:
     pts = FC.outline(cam, FC.aim(cam))
     if pts is not None:
         out.append(Slide("일반 안저사진과 비교",
-                         f"노란 원 안이 일반 안저카메라(45°)가 한 번에 담는 범위입니다. 그 바깥의 주변부에서 생기는 "
+                         "노란 원 안이 일반 안저카메라(45°)가 한 번에 담는 범위입니다. 그 바깥의 주변부에서 생기는 "
                          "망막박리 · 망막열공 · 당뇨망막병증의 변화도 한 장에서 함께 봅니다.", FC.picture(rgb, pts),
                          note="그림은 설명용 가상 사진입니다."))
     for name in SHOWN:
