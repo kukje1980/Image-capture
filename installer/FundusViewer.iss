@@ -19,6 +19,11 @@ AppName=FundusViewer
 AppVersion={#AppVersion}
 AppVerName=FundusViewer {#AppVersion}
 AppPublisher=FundusViewer
+; the version in the Setup file's own properties too (0.13.45): right click -> Properties -> Details
+VersionInfoVersion={#AppVersion}
+VersionInfoProductVersion={#AppVersion}
+VersionInfoDescription=FundusViewer {#AppVersion} Setup
+VersionInfoProductName=FundusViewer
 DefaultDirName={localappdata}\Programs\FundusViewer
 DefaultGroupName=FundusViewer
 DisableProgramGroupPage=yes

@@ -782,3 +782,26 @@ def test_the_photo_being_adjusted_is_framed_in_blue(win):
     assert [other.image_id] == [w.current["id"]] == framed()
     _click(app, w, od3)                                    # (od3 pinned: alone)
     assert [c.image_id for c in w.multi.cells if c.isVisible() and c.image_id] == [od3]
+
+
+def test_the_version_is_in_sight_in_the_status_bar_and_the_title(win):
+    """0.13.45: the program's version at the right end of the status bar, and in the window's title."""
+    from fundusview import __version__
+
+    win = win[1]
+    assert win.lbl_version.text() == f"v{__version__}"
+    assert win.lbl_version.isVisibleTo(win)
+    assert win.statusBar().isAncestorOf(win.lbl_version)
+    assert f"v{__version__}" in win.windowTitle()
+
+
+def test_the_exe_and_the_installer_carry_the_version_in_their_properties():
+    """0.13.45: FundusViewer.exe gets a version resource (fundus_viewer.spec), the Setup file its
+    VersionInfo (installer/FundusViewer.iss) — 속성 → 자세히 shows them."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    spec = (root / "fundus_viewer.spec").read_text(encoding="utf-8")
+    assert "version=str(version_file)" in spec and "ProductVersion" in spec
+    iss = (root / "installer" / "FundusViewer.iss").read_text(encoding="utf-8")
+    assert "VersionInfoVersion={#AppVersion}" in iss

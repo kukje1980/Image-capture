@@ -21,6 +21,26 @@ build_dir.mkdir(exist_ok=True)
 icon = build_dir / "FundusViewer.ico"
 write_ico(icon)
 
+# the version in FundusViewer.exe's own properties (0.13.45): 오른쪽 클릭 → 속성 → 자세히 → 파일 버전 · 제품 버전
+_nums = (tuple(int(n) for n in __version__.split(".")) + (0, 0, 0, 0))[:4]
+version_file = build_dir / "version_info.txt"
+version_file.write_text(f"""VSVersionInfo(
+  ffi=FixedFileInfo(filevers={_nums}, prodvers={_nums}, mask=0x3f, flags=0x0, OS=0x40004,
+                    fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[
+    StringFileInfo([StringTable('041204B0', [
+      StringStruct('CompanyName', 'FundusViewer'),
+      StringStruct('FileDescription', 'Fundus Viewer {__version__}'),
+      StringStruct('FileVersion', '{__version__}'),
+      StringStruct('InternalName', 'FundusViewer'),
+      StringStruct('OriginalFilename', 'FundusViewer.exe'),
+      StringStruct('ProductName', 'FundusViewer'),
+      StringStruct('ProductVersion', '{__version__}')])]),
+    VarFileInfo([VarStruct('Translation', [0x0412, 1200])])
+  ]
+)
+""", encoding="utf-8")
+
 hidden = (
     collect_submodules("OpenGL.platform")
     + collect_submodules("OpenGL.arrays")
@@ -48,7 +68,7 @@ exe = EXE(
     name="FundusViewer",
     console=False,
     icon=str(icon),
-    version=None,
+    version=str(version_file),
     argv_emulation=False,
     target_arch=None,
 )

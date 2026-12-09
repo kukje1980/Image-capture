@@ -142,7 +142,11 @@ jobs:
           merge-multiple: true
           path: out
       - name: Release notes
-        run: cp docs/release_notes.md "$RUNNER_TEMP/notes.md"
+        run: |
+          cp docs/release_notes.md "$RUNNER_TEMP/notes.md"
+          # the version in the release's title (0.13.45): 안저 사진 뷰어 0.13.45 (Windows 최신 빌드)
+          ver=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' fundusview/__init__.py)
+          echo "TITLE=안저 사진 뷰어 $ver (Windows 최신 빌드)" >> "$GITHUB_ENV"
       # The release keeps its tag and its address: the tag is moved to this build and the files are
       # replaced in place. Deleting the release and its tag and creating both again at once once left
       # the new release a draft without its tag (0.12.5) — the download links answered 404 while the
@@ -152,7 +156,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: fundus-viewer-latest
-          TITLE: 안저 사진 뷰어 (Windows 최신 빌드)
         run: |
           ls -l out
           # 1. the tag at this build (moved; deleted and pushed again only where moving is refused)
