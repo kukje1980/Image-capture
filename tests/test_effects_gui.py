@@ -97,26 +97,46 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         w._view_buttons["front"].click()
         w._tween._finish()
         assert w.c_view3d.currentData() == "front" and eye.half == 0.0
-        # the settings beside the eye are put away until [설정] (or 설정 → 3D 보기 설정…) opens them
-        assert not w.inspector.isVisible() and s.panel3d is False
-        w.b_inspector.click()
-        assert w.inspector.isVisible() and s.panel3d is True
-        w.b_inspector.click()
-        assert not w.inspector.isVisible() and s.panel3d is False
+        # 0.13.46: nothing beside the eye — 설정 → 3D 보기 설정… opens 안구 모형 under its picture
+        assert not w.inspector.isVisible() and not w.b_inspector.isVisible()
         w._open_3d_settings()
-        assert w.inspector.isVisible() and w.b_inspector.isChecked()
+        assert w.pop_model3d.isVisible() and w.pop_model3d.isAncestorOf(w.c_intro3d) and not w.inspector.isVisible()
+        w.pop_model3d.hide()
         # (0.13.37) the bar is pictures, each named first in its tip (자동 회전 on it, out of 설정 → 효과);
         # 간단히 | 자세히 in 설정 → 안구 모형; nothing in 설정 cut off on the right
         from PySide6.QtWidgets import QAbstractButton, QWidget
         bar, body = w.findChild(QWidget, "bar3d"), w.inspector.widget()
         shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
-        assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "병변 핀", "슬릿 스캔", "크게 보기", "설정"}
+        assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시", "화각 표시",
+                                                       "병변 핀", "슬릿 스캔", "크게 보기", "안구 모형", "사진"}
+        # 0.13.46: 설정 holds 안구 모형 · 사진 (황반 · 유두 지정) · 시점 only; 표시 · 사진 맞춤 · 슬릿 스캔 come up
+        # under their pictures; 화각 표시 is on from the start
+        for gone in (w.c_device3d, w.c_autofind3d, w.c_surface3d, w.b_journey, w.s_journey, w.seg_view, w.s_glass,
+                     w.c_xray3d, w.c_side3d, w.c_fov3d):
+            assert not gone.isVisibleTo(body)
+        assert not w.photo3d.isVisibleTo(body) and w.b_fov3d.isChecked() and w.c_fov3d.isChecked()
+        texts = [b.text() for b in body.findChildren(QAbstractButton) if b.isVisibleTo(body)]
+        assert not texts                                   # (시점 · 조작 gone too)
+        w.b_photo3d.click()
+        assert w.pop_photo3d.isVisible() and w.pop_photo3d.isAncestorOf(w.photo3d)
+        w.pop_photo3d.hide()
+        w.b_show3d.click()
+        assert w.pop_show3d.isVisible() and w.pop_show3d.isAncestorOf(w.c_grid)
+        w.pop_show3d.hide()
+        w.b_fit3d.click()
+        assert w.pop_fit3d.isVisible() and w.pop_fit3d.isAncestorOf(w.sp_fov)
+        w.pop_fit3d.hide()
+        w.b_scan.click()                                   # 슬릿 스캔: its settings first (▶ starts it)
+        assert w.pop_scan3d.isVisible() and w.pop_scan3d.isAncestorOf(w.b_scan2) and not w._show.playing
+        w.pop_scan3d.hide()
+        w.b_fov3d.click()
+        assert not w.c_fov3d.isChecked() and w.eye3d.fov_ring == 0.0
+        w.b_fov3d.click()
+        assert w.c_fov3d.isChecked()
         for b in shown:
-            assert not b.text() and not b.icon().isNull() and b.toolTip().startswith(f"<b>{b.accessibleName()}</b>")
+            assert not b.text() and not b.icon().isNull() and b.toolTip() == b.accessibleName()
         assert bar.isAncestorOf(w.c_spin3d) and not body.isAncestorOf(w.c_spin3d)
-        assert body.isAncestorOf(w.seg_detail) and not bar.isAncestorOf(w.seg_detail)
-        app.processEvents()
-        assert w.inspector.viewport().width() >= body.minimumSizeHint().width()
+        assert w.pop_model3d.isAncestorOf(w.seg_detail)
         w._scan_buttons("■ 멈춤")                       # 슬릿 스캔 running: the bar's picture is 멈춤
         assert w.b_scan.accessibleName() == "멈춤" and w.b_scan2.text() == "■ 멈춤"
         w._scan_buttons("▶ 슬릿 스캔")
@@ -166,6 +186,7 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         assert "자동으로 찾음" in w.lbl_found3d.text() and w.c_autofind3d.isChecked()
         assert w.c_device3d.currentData() == "reticam" and w.c_eye3d.currentData() in ("OD", "OS", "auto")
         disc0 = (row["disc_x"], row["disc_y"])
+        w.b_photo3d.click()                                   # (사진: under its picture)
         w.b_mark_disc.click()                                 # 유두 지정: a click on the photo marks it
         assert w.photo3d.picking == "disc" and w.lbl_mark3d.isVisible()
         p = w.photo3d.to_widget(disc0[0] + 30.0, disc0[1])
@@ -223,7 +244,7 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         # 슬릿 스캔: the way of the slit, remembered
         assert w._show.direction == "down" and w._slit_buttons["down"].isChecked()
         w._slit_buttons["right"].click()
-        assert w._show.direction == "right" and s.slit_dir3d == "right" and "망막 위로" in w.lbl_slit.text()
+        assert w._show.direction == "right" and s.slit_dir3d == "right" and "가로 단면" in w.lbl_slit.text()
         w._slit_buttons["all"].click()
         assert w._show.passes() == ("down", "up", "right", "left")
         w._slit_buttons["down"].click()
@@ -579,3 +600,59 @@ def test_multi_and_16_are_an_option_off_at_first(app, tmp_path, demo_dir, import
         finally:
             w.close()
             db.close()
+
+
+def test_3d_opens_with_the_left_right_slit_scan_and_goes_in(app, tmp_path, demo_dir, import_and_wait):
+    """0.13.46: [3D] — from outside, 가로 단면 with the 좌우 field of view, the slit left to right, then in
+    through the cornea (내부). The slit's way chosen before is kept; a touch stops it; it can be turned off."""
+    from PySide6.QtCore import Qt
+
+    from fundusview.config import Settings, WatchFolder
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_folders=[WatchFolder(path=str(demo_dir))], watch_on_startup=False)
+    assert s.intro3d
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        w.resize(1400, 900)
+        w.show()
+        import_and_wait(app, w, [demo_dir / "RetiCam"])
+        w._select_patient_ref(db.find_patient("PID20260310-0A1B2C3D")["id"])
+        app.processEvents()
+        w.thumbs.setCurrentRow(0)
+        w._on_slit_dir("down")
+        w._go("all")                                                           # (Detail: one photo)
+        w._on_action("view3d")
+        assert _wait(app, lambda: w._show.playing, timeout=5.0)
+        show, eye = w._show, w.eye3d
+        assert show.direction == "right" and not show.turn_after and show.first().stage == "hsection"
+        mid = show.frame(sum(show.T_SCAN) / 2)
+        assert mid.phase == "scan" and mid.half == 1.0 and mid.fov_alpha == 1.0
+        # all scanned: the section closes, the eye turns to the front, then in
+        show._timer.stop()
+        show._apply(show.frame(show.total))
+        show.playing = False
+        show.finished.emit()
+        assert show.direction == "down" and show.turn_after                    # as the viewer had it
+        assert w._tween.active()
+        w._tween._finish()
+        assert eye.journey_on() and eye.section_axis == "v" and eye.half == 0.0
+        eye.journey_end()
+        # a touch while it plays: it stops, nothing goes in
+        w._play_intro3d()
+        assert show.playing
+        eye.interacted.emit()
+        assert not show.playing and show.direction == "down" and show.turn_after
+        # off (the option): [3D] just opens the eye
+        w._go("all")
+        w.c_intro3d.setChecked(False)
+        assert not s.intro3d
+        w._on_action("view3d")
+        _wait(app, lambda: False, timeout=0.6)
+        assert not show.playing
+    finally:
+        w.close()
+        db.close()

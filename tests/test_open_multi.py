@@ -100,6 +100,23 @@ def _cells(w):
     return [c.image_id for c in cells], (sel[0] if sel else None)
 
 
+@pytest.mark.blank_simple
+def test_a_patient_opens_on_an_empty_simple_until_photos_are_clicked(win):
+    """0.13.46: nothing picked, nothing selected — an empty page; a click puts that photo up, [Simple]
+    the newest OD | OS."""
+    from fundusview.ui.thumbs import PICK_ROLE
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    assert w._tab() == "multi" and w.picks() == [] and w.thumbs.currentRow() == -1
+    assert not any(c.isVisible() for c in w.multi.cells) and w.BLANK_SIMPLE in w.lbl_status.text()
+    assert all(_item(w, i).data(PICK_ROLE) == 0 for i in (ids["od3"], ids["os3"], ids["rf3"]))
+    _click(app, w, ids["os3"])
+    assert w.picks() == [ids["os3"]] and w.current["id"] == ids["os3"]
+    w.show_simple()
+    assert w.picks() == [ids["od3"], ids["os3"]]
+
+
 def test_a_patient_opens_on_simple_with_its_newest_od_and_os(win):
     from fundusview.ui.thumbs import PICK_ROLE, SHOWN
 

@@ -18,10 +18,13 @@ the field — down, up, right or left: behind it the photo is "scanned"
    (망막 투시) — the photo is on the retina, seen from inside and outside;
 5. the eye keeps turning slowly until the user takes over.
 
-Right and left play on the eye opened at the front, seen from the front: the
-slit sweeps over the retina as over the flat photo. 상하좌우 (``"all"``) plays
-the four in turn; between down/up and right/left the section closes while the
-front opens.
+Right and left (0.13.46) play the same way on 가로 단면: the eye cut along the
+photo's horizontal meridian and seen from above, with the 좌우 field of view
+from the eye centre, the slit crossing the photo and the retina left to right
+(or back). 상하좌우 (``"all"``) plays the four in turn; between down/up and
+right/left the section closes and opens again across. With ``turn_after``
+False the show ends on the section when all is scanned (the 3D intro goes
+on into the eye from there).
 
 The timeline is a pure function of time (``frame``), so it is tested without
 OpenGL.
@@ -202,14 +205,21 @@ class Slit:
     """One way of the slit over the photo, and where it is shown."""
     axis: str                    # "v": along the photo's vertical axis, "h": its horizontal one
     sign: float                  # "v": -1 down, +1 up; "h": +1 to the right, -1 to the left
-    stage: str                   # "section": 세로 단면 from the side; "front": the eye opened at the front
+    stage: str                   # "section": 세로 단면 from the side; "hsection": 가로 단면 from above;
+                                 # "front": the eye opened at the front (no way plays there since 0.13.46)
     name: str
 
 
 SLIT = {"down": Slit("v", -1.0, "section", "위에서 아래로"),
         "up": Slit("v", 1.0, "section", "아래에서 위로"),
-        "right": Slit("h", 1.0, "front", "왼쪽에서 오른쪽으로"),
-        "left": Slit("h", -1.0, "front", "오른쪽에서 왼쪽으로")}
+        "right": Slit("h", 1.0, "hsection", "왼쪽에서 오른쪽으로"),
+        "left": Slit("h", -1.0, "hsection", "오른쪽에서 왼쪽으로")}
+SECTIONS = ("section", "hsection")
+
+
+def section_axis(stage: str) -> str:
+    """The eye's ``section_axis`` for a stage (the front: the vertical one, as before)."""
+    return "h" if stage == "hsection" else "v"
 SLIT_ALL = ("down", "up", "right", "left")
 FRONT_CUT = 0.25                 # the front opening for the right / left passes
 
@@ -269,12 +279,13 @@ class SlitScanShow(QObject):
         self.show_fov = False           # 화각 표시: the field stays marked after the show
         self.xray_after = False         # 망막 투시 as the viewer had it (restored when stopped early)
         self.playing = False            # the timeline runs (False while only spinning)
+        self.turn_after = True          # after the passes: turn to the showcase and spin (False: end there)
         self._name = ""
         eye.interacted.connect(self._on_user)
 
     @property
     def total(self) -> float:
-        return self.T_TURN[1]
+        return self.T_TURN[1] if self.turn_after else self.T_DONE
 
     def passes(self) -> tuple:
         return SLIT_ALL if self.direction == "all" else (self.direction,)
@@ -295,6 +306,7 @@ class SlitScanShow(QObject):
         passes = self.passes()
         first = SLIT[passes[0]]
         eye.slit_axis, eye.scan_sign = first.axis, first.sign
+        eye.section_axis = section_axis(first.stage)
         # the timeline: to the first stage, the field of view, the passes, the turn to the showcase
         segs, dur, t = [], (self.SCAN_ALL if len(passes) > 1 else self.SCAN), self.T_FOV[1]
         for i, key in enumerate(passes):
@@ -311,9 +323,16 @@ class SlitScanShow(QObject):
         self.T_DONE = t + self.DONE
         self.T_TURN = (self.T_DONE, self.T_DONE + self.TURN)
         front = dict(eye.HOME, yaw=0.0, pitch=0.0, dist=eye._fit(eye.DIST0, 1.15))
-        self._at = {"section": (eye.section_pose(), 1.0, 1.0), "front": (front, 0.0, FRONT_CUT)}
-        self._end = ((eye.showcase_pose(), self.END_HALF, 1.0, 1.0) if self._last.stage == "section"
-                     else (dict(eye.HOME), 0.0, FRONT_CUT, 0.0))
+        self._at = {"section": (eye.section_pose("v"), 1.0, 1.0), "hsection": (eye.section_pose("h"), 1.0, 1.0),
+                    "front": (front, 0.0, FRONT_CUT)}
+        last = self._last
+        if not self.turn_after:               # ends on the last section, all scanned
+            pose, half, cut = self._at[last.stage]
+            self._end = (pose, half, cut, 0.0)
+        elif last.stage in SECTIONS:
+            self._end = (eye.showcase_pose(section_axis(last.stage)), self.END_HALF, 1.0, 1.0)
+        else:
+            self._end = (dict(eye.HOME), 0.0, FRONT_CUT, 0.0)
         self._t0 = time.monotonic()
         self.playing = True
         self._apply(self.frame(0.0))
@@ -377,9 +396,13 @@ class SlitScanShow(QObject):
             (pa, ha, ca), (pb, hb, cb) = self._at[prev.stage], self._at[cur.stage]
             if kind == "gap":
                 return Frame(pb, hb, 0.0, 1.0, 1.0 - ramp(t, t0, t0 + 0.3), 0.0, 1.0, 1.0, 0.0, "gap", cb, prev)
-            # switch: the section closes as the camera turns to the front and the front opens (or back)
+            # switch: the section closes as the camera turns to the front and the front opens (or back);
+            # 세로 → 가로 단면: closes, the camera turns from the side to above, opens across
             mid = 0.5 * (t0 + t1)
-            half = 1.0 - ramp(t, t0, t0 + 1.2) if ha > hb else ramp(t, t1 - 1.2, t1)
+            if ha > 0.5 and hb > 0.5:
+                half = 1.0 - ramp(t, t0, t0 + 1.0) if t < mid else ramp(t, t1 - 1.0, t1)
+            else:
+                half = 1.0 - ramp(t, t0, t0 + 1.2) if ha > hb else ramp(t, t1 - 1.2, t1)
             cut = lerp(ca, cb, ramp(t, t0 + 1.0, t1)) if ca > cb else lerp(ca, cb, ramp(t, t0, t1 - 1.0))
             sweep = 1.0 if t < mid else ramp(t, t1 - 0.9, t1)
             alpha = 1.0 - ramp(t, t0, t0 + 0.6) if t < mid else ramp(t, t1 - 0.9, t1 - 0.3)
@@ -413,6 +436,7 @@ class SlitScanShow(QObject):
         eye.scan, eye.scan_dim, eye.scan_beam = f.scan, f.scan_dim, f.scan_beam
         eye.fov_sweep, eye.fov_alpha, eye.fov_ring = f.fov_sweep, f.fov_alpha, f.fov_ring
         eye.slit_axis, eye.scan_sign = f.slit.axis, f.slit.sign
+        eye.section_axis = section_axis(f.slit.stage)
         p = f.pose
         eye.yaw, eye.pitch, eye.dist = p["yaw"], p["pitch"], p["dist"]
         eye.target = np.asarray(p["target"], np.float64)
@@ -420,7 +444,7 @@ class SlitScanShow(QObject):
         if self.photo is not None:
             self.photo.set_scan(f.scan, f.scan_dim, eye.scan_dir(f.slit.axis, f.slit.sign))
         if self.playing:
-            where = " · 세로 단면" if f.slit.stage == "section" else " · 앞에서 본 망막"
+            where = {"section": " · 세로 단면", "hsection": " · 가로 단면"}.get(f.slit.stage, " · 앞에서 본 망막")
             self._say(f"슬릿 — {f.slit.name}{where}" if f.phase in ("fov", "scan", "gap", "switch") else "")
 
     def _tick(self) -> None:
@@ -429,6 +453,8 @@ class SlitScanShow(QObject):
         if self.playing and t >= self.total:
             self.playing = False
             self._say("")
+            if not self.turn_after:           # ends on the section: nothing goes on turning
+                self._timer.stop()
             self.finished.emit()
 
 

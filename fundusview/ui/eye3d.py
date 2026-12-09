@@ -1197,6 +1197,8 @@ class EyeView(QOpenGLWidget):
         self.xray = 0.0                # 0 … 1: the outer coats turn see-through (retina seen from outside)
         self.scan: float | None = None # slit position: 0 … 1 of its way over the photo
         self.slit_axis = "v"           # … along the photo's vertical ("v") or horizontal ("h") axis
+        self.section_axis = "v"        # 단면: along the vertical meridian (세로, seen from the side) or the
+                                       # horizontal one (가로, seen from above — 0.13.46: 좌우 슬릿 스캔)
         self.scan_sign = -1.0          # … from its top / right end (-1 / +1 on "v": down / up; "h": left / right)
         self.scan_dim = 1.0            # darkness of the not yet scanned part (0 … 1)
         self.scan_beam = 1.0           # opacity of the slit beam in the section view
@@ -1998,9 +2000,10 @@ class EyeView(QOpenGLWidget):
         self._view_changed()
 
     # -- 세로 단면 · 망막 투시 · 슬릿 스캔 ------------------------------------------
-    def meridian(self, axis: str = "v") -> np.ndarray:
+    def meridian(self, axis: str | None = None) -> np.ndarray:
         """Direction of the photo's vertical meridian (image up; ``axis`` "h": its horizontal one, image
-        right) on the eye, turned by the roll."""
+        right) on the eye, turned by the roll. Without ``axis``: the section's (``section_axis``)."""
+        axis = self.section_axis if axis is None else axis
         a = (0.0 if axis == "h" else math.pi / 2) - math.radians(self.roll_deg)
         return np.array([math.cos(a), math.sin(a), 0.0])
 
@@ -2011,13 +2014,17 @@ class EyeView(QOpenGLWidget):
         a = 0.0 if axis == "h" else math.pi / 2
         return (sign * math.cos(a), -sign * math.sin(a))
 
-    def half_plane(self) -> tuple[np.ndarray, float]:
+    def half_plane(self, axis: str | None = None) -> tuple[np.ndarray, float]:
         """Section plane of 세로 단면: unit normal ``k`` into the kept half and offset ``off``;
         points with ``p·k < -off`` are cut away. The plane holds the optical axis and the
-        vertical meridian, and the half with the optic disc stays."""
-        m = self.meridian()
+        vertical meridian, and the half with the optic disc stays. 가로 단면 (``axis`` "h"): the plane
+        holds the horizontal meridian and the lower half stays (seen from above)."""
+        axis = self.section_axis if axis is None else axis
+        m = self.meridian(axis)
         k = np.cross(m, (0.0, 0.0, 1.0))
-        if self.disc_dir is not None and abs(float(self.disc_dir @ k)) > 1e-6:
+        if axis == "h":
+            k = k if float(k[1]) < 0.0 else -k
+        elif self.disc_dir is not None and abs(float(self.disc_dir @ k)) > 1e-6:
             k = k if float(self.disc_dir @ k) > 0 else -k
         elif self.laterality == "OS":
             k = -k
@@ -2047,16 +2054,20 @@ class EyeView(QOpenGLWidget):
                 "pitch": math.degrees(math.asin(max(-1.0, min(1.0, d[1])))), "dist": dist,
                 "target": tuple(float(x) for x in target)}
 
-    def section_pose(self) -> dict:
+    def section_pose(self, axis: str | None = None) -> dict:
         """Side view onto the section face: the posterior pole on one side, the cornea on the other
-        (OD: cornea to the right), image up = up — so the slit runs down the photo and the eye alike."""
-        k, _ = self.half_plane()
+        (OD: cornea to the right), image up = up — so the slit runs down the photo and the eye alike.
+        가로 단면: from above, the cornea at the bottom, image right = right (the slit runs across alike)."""
+        axis = self.section_axis if axis is None else axis
+        k, _ = self.half_plane(axis)
+        if axis == "h":
+            return self._pose_from(-k + np.array([0.0, 0.0, 0.05]), self._fit(3.6, 1.3), (0.0, 0.0, 0.12))
         return self._pose_from(-k, self._fit(3.6, 1.3), (0.0, 0.0, 0.12))
 
-    def showcase_pose(self) -> dict:
+    def showcase_pose(self, axis: str | None = None) -> dict:
         """Oblique view from the front, below and the cut side: the retina with the macula and the disc
         inside the opened eye, the iris and cornea beside it (the end of the 슬릿 스캔 presentation)."""
-        k, _ = self.half_plane()
+        k, _ = self.half_plane(axis)
         return self._pose_from(-0.70 * k + np.array([0.0, -0.25, 0.65]), self._fit(3.8, 1.2))
 
     def _meridian_rows(self, n: int = 721) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -2072,12 +2083,13 @@ class EyeView(QOpenGLWidget):
                         for k in range(257)])
         rho = np.interp(np.minimum(theta, tmax), np.linspace(0.0, tmax, 257), lut)
         ph = np.arctan2(q[:, 1], q[:, 0]) + math.radians(self.roll_deg)
-        row = rho * np.sin(ph)
+        up, right = rho * np.sin(ph), rho * np.cos(ph)
+        row = right if self.section_axis == "h" else up     # (가로 단면: the photo's column, −1 left … +1 right)
         inside = theta <= tmax
         if self.field_from_cover and self._rgba is not None:     # only where the montage has a photo
             h, w = self._rgba.shape[:2]
-            x = np.clip(np.rint((self._center[0] + rho * np.cos(ph) * self._radius[0]) * w), 0, w - 1).astype(int)
-            y = np.clip(np.rint((self._center[1] - row * self._radius[1]) * h), 0, h - 1).astype(int)
+            x = np.clip(np.rint((self._center[0] + right * self._radius[0]) * w), 0, w - 1).astype(int)
+            y = np.clip(np.rint((self._center[1] - up * self._radius[1]) * h), 0, h - 1).astype(int)
             inside &= self._rgba[y, x, 3] > 127
         return t, row, inside
 
@@ -3118,7 +3130,7 @@ class EyeView(QOpenGLWidget):
                 else:
                     big.addText(0.0, 0.0, font, f"{math.degrees(2.0 * self.theta_max):.0f}°")
                 sub = QPainterPath()
-                sub.addText(0.0, 0.0, small, "안구 중심각")
+                sub.addText(0.0, 0.0, small, "좌우 · 안구 중심각" if self.section_axis == "h" else "안구 중심각")
                 bb, sb = big.boundingRect(), sub.boundingRect()
                 gap = small.pixelSize() * 0.45
                 top = anchor.y() - (bb.height() + gap + sb.height()) / 2
