@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
         write_demo_folder(demo_dir, montage=True, history=True)
         win.hold_follow()             # the patient list stays in front while the demo comes in
         win.service.import_paths([str(demo_dir)])
-    win.show()
+    win.show_at_start()               # 화면 전체 (설정 → 일반 → 켤 때 창; F11: 창 ↔ 화면 전체)
     win.emr.listen_instance()         # later starts with a patient hand it to this window
     win.emr.apply()                   # 로컬 주소 · 환자 파일 폴더 · 화면 읽기, as 설정 → EMR 연동 says
     if handed:

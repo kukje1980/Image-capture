@@ -53,6 +53,9 @@ OPEN_VIEWS = (("odos", "Simple — 최신 OD | OS 두 장을 나란히, 아래 �
               ("grid", "16장 보기 — 사진 16장을 한 화면에 (VK-2 방식), 골라서 [Multi]로 고른 사진만 보기"))
 OPEN_BOOKS = (("latest", "최신 검사 — 가장 최근 검사일(오늘 찍었으면 오늘)의 사진 먼저"),
               ("all", "전체 — 모든 검사일의 사진을 한꺼번에"))
+START_WINDOWS = (("full", "화면 전체 — 제목 표시줄 · 작업 표시줄까지 가림 (F11: 창 ↔ 화면 전체)"),
+                 ("max", "최대화 — 화면을 채우고 작업 표시줄은 보임"),
+                 ("normal", "창 — 1600 × 960"))
 DISC3D_METHODS = (("hybrid", "하이브리드 — 경계는 혈관 꺾임, 혈관이 없는 쪽과 바닥 모양은 밝기"),
                   ("vessels", "혈관 꺾임 — 혈관이 꺾이는 곳 = 컵 경계 (색은 쓰지 않음)"),
                   ("pallor", "밝기 — 창백한 곳 = 깊은 곳"))
@@ -94,8 +97,9 @@ PROCBAR_KEYS = tuple(spec[0] for spec in PROCBAR if spec is not None)
 BOOLS = ("watch_on_startup", "auto_detect", "multi_view", "thumb_date", "thumb_kind",
          "check_updates", "mwl_own_station", "dicom_jpeg")
 TEXTS = ("clinic_name", "clinic_info")
-CHOICES = {"opengl": OPENGL, "open_view": OPEN_VIEWS, "open_book": OPEN_BOOKS, "disc3d_method": DISC3D_METHODS,
-           "disc3d_stereo_method": DISC3D_STEREO_METHODS, "date_order": DATE_ORDER_LABELS, "dicom_sop": DICOM_SOPS}
+CHOICES = {"opengl": OPENGL, "start_window": START_WINDOWS, "open_view": OPEN_VIEWS, "open_book": OPEN_BOOKS,
+           "disc3d_method": DISC3D_METHODS, "disc3d_stereo_method": DISC3D_STEREO_METHODS,
+           "date_order": DATE_ORDER_LABELS, "dicom_sop": DICOM_SOPS}
 DICOM_FIELDS = ("dicom_ae", "pacs_host", "pacs_port", "pacs_ae", "mwl_host", "mwl_port", "mwl_ae", "mwl_modality",
                 "mwl_own_station", "dicom_charset", "dicom_sop", "dicom_jpeg", "dicom_institution")
 ON_SERVER = "서버 컴퓨터의 뷰어 프로그램에서 바꿀 수 있습니다"

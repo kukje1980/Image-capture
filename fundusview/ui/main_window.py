@@ -156,6 +156,28 @@ def gl_available() -> bool:
         return False
 
 
+BORDER_IN_FULL_SCREEN = "_q_has_border_in_fullscreen"   # read by Qt's Windows plugin as its window is made
+
+
+def border_in_full_screen(window: QWidget, platform: str = "") -> bool:
+    """Windows: ``window`` keeps a border of one pixel when it is on the whole screen — Qt's
+    QWindowsWindow::setHasBorderInFullScreen, which Python cannot call. A window drawn with OpenGL (the
+    3D eye) that covers the whole screen without a border is taken by Windows for a game's own screen,
+    and the menus, tooltips and the program's other windows (환자 목록, 설정 …) flicker or stay behind it.
+    Qt reads the property only when it makes the native window, so before the window is first shown its
+    native window is made here, given the property and let go: show() makes it again, with the border
+    (the QWindow — and the property — stay). True when that was done."""
+    if (platform or QApplication.platformName()) != "windows" or window.isVisible():
+        return False
+    window.winId()
+    handle = window.windowHandle()
+    if handle is None or handle.property(BORDER_IN_FULL_SCREEN):
+        return False
+    handle.setProperty(BORDER_IN_FULL_SCREEN, True)
+    handle.destroy()
+    return True
+
+
 class _FullScreen3D(QWidget):
     """Top-level window that holds the 3D eye (and the photo) on the whole screen."""
     closed = Signal()
@@ -423,6 +445,7 @@ class MainWindow(QMainWindow):
         self._small: OrderedDict[tuple, np.ndarray] = OrderedDict()   # reduced photos of the multi cells (id, side)
         self._list_shown = False             # the 환자 목록 window came up with the main window
         self.started = False                 # _startup and its folder search are through (_on_detected)
+        self._full_from = "max"              # 화면 전체 left (F11): back to a maximised window, or a "normal" one
         self.setWindowTitle(f"{APP_TITLE}  v{__version__}")
         self.resize(1600, 960)
         self.setAcceptDrops(True)
@@ -565,6 +588,13 @@ class MainWindow(QMainWindow):
             self.view_acts[key] = a
         m.addAction("대기실 화면 (홍보 슬라이드)…", lambda: self.open_waiting_room()).setToolTip(
             "대기실 TV에 장비 소개 · 일반 사진과 비교 · 질환 그림 · 검진 권고를 차례로 (가상 사진만 — 환자 사진 · 이름은 나오지 않음)")
+        # 화면 전체 (0.13.47): the program opens on it (설정 → 일반 → 켤 때 창); F11 goes to a window and back
+        self.act_full_screen = m.addAction("화면 전체")
+        self.act_full_screen.setCheckable(True)
+        self.act_full_screen.setShortcut(QKeySequence("F11"))
+        self.act_full_screen.setToolTip("창 제목과 작업 표시줄 없이 화면 전체에 (F11) — 다시 누르면 창으로. "
+                                        "켤 때의 모양: 설정 → 일반 → 켤 때 창")
+        self.act_full_screen.triggered.connect(lambda on: self.set_full_screen(on))
         m.addSeparator()
         # 사진 목록 ▸ · 툴바 ▸ (0.13.36): their five settings each under one line; 화면 맞춤 · 배율 · 후극부 …
         # are on the command toolbar's [화면 맞춤 ▾] (and the wheel · + − 0 1 · the photo's right click)
@@ -965,6 +995,28 @@ class MainWindow(QMainWindow):
         vbar.addWidget(self.multi_bar)
         vbar.addStretch(1)
         self._top_lay.addWidget(self.view_bar, 1)     # in the menu bar's row
+        # 화면 전체 has no title bar: its 최소화 · 창으로 · 닫기 at the right end of the menu bar's row (0.13.47)
+        self.win_btns = QWidget()
+        self.win_btns.setObjectName("winButtons")
+        wb = QHBoxLayout(self.win_btns)
+        wb.setContentsMargins(6, 0, 0, 0)
+        wb.setSpacing(2)
+        self.win_btn = {}
+        for key, text, tip, fn in (
+                ("min", "—", "최소화 — 작업 표시줄로 내립니다 (다시 누르면 화면 전체로)", self.showMinimized),
+                ("window", "❐", "창으로 (F11 — 다시 누르면 화면 전체)", lambda: self.set_full_screen(False)),
+                ("close", "✕", "프로그램 종료", lambda: self._on_action("exit"))):
+            b = QToolButton(self.win_btns)
+            b.setObjectName(f"win_{key}")
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setAutoRaise(True)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda _=False, fn=fn: fn())
+            wb.addWidget(b)
+            self.win_btn[key] = b
+        self.win_btns.hide()                      # (shown on the whole screen: _sync_full_screen)
+        self._top_lay.addWidget(self.win_btns)
         cl.addWidget(self.tabs, 1)
         # 16장 보기: the grid is the photo list, so the strip's place shows the grid's pages instead
         self.grid_bar = QWidget()
@@ -1921,7 +1973,9 @@ class MainWindow(QMainWindow):
             "Ctrl+Z: 처리 · 병변 핀 되돌리기 · Delete: 마지막 측정 (병변 핀: 마지막 핀) 지우기 · Ctrl+C: 화면 복사<br>"
             "R: Red-free · A: 자동대비 · S: 선명 · N: 네거티브 · O: 원본 (Ctrl+Z로 되살림) — 글자를 쓰는 칸에서는 "
             "글자가 그대로 써집니다<br>"
-            "Ctrl+F: 환자 검색 · Ctrl+P: 인쇄 · Ctrl+T: 아래 사진 목록 내리기 / 올리기 (▾: 마우스를 올리면 보이기)<br><br>"
+            "Ctrl+F: 환자 검색 · Ctrl+P: 인쇄 · Ctrl+T: 아래 사진 목록 내리기 / 올리기 (▾: 마우스를 올리면 보이기)<br>"
+            "F11: 화면 전체 ↔ 창 (프로그램은 화면 전체로 켜집니다 — 메뉴 줄 오른쪽 끝의 — 최소화 · ❐ 창으로 · ✕ 종료, "
+            "설정 → 일반 → 켤 때 창)<br><br>"
             "<b>환자 목록 (따로 뜨는 창, 처음에 나옴)</b><br>"
             "검색 조건: 환자 ID · 이름 · 생년월일 · 검사일(전체 · 오늘 · 최근 7일 · 기간) · 열 제목을 누르면 정렬<br>"
             "환자를 한 번 누르면 아래에 검사 목록, 오른쪽에 환자 정보 · 두 번 누르거나 Enter: 사진 보기 "
@@ -2593,8 +2647,9 @@ class MainWindow(QMainWindow):
         self._sync_views()
 
     def _raise_main(self) -> None:
-        if self.isMinimized():
-            self.showNormal()
+        if self.isMinimized():                   # up as it was before: on the whole screen, maximised or a window
+            self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+            self.show()
         self.raise_()
         self.activateWindow()
 
@@ -2642,6 +2697,48 @@ class MainWindow(QMainWindow):
         if not self._list_shown:                 # the program opens with the patient list in front
             self._list_shown = True
             QTimer.singleShot(0, lambda: None if self._closing else self.show_patient_list())
+
+    # -- 화면 전체 (0.13.47) ----------------------------------------------------------------
+    def show_at_start(self) -> None:
+        """The window as 설정 → 일반 → 켤 때 창 says: 화면 전체 (처음 설정) — no title bar, the taskbar covered —,
+        최대화 or a window of 1600 × 960."""
+        border_in_full_screen(self)              # (Windows: before the first show — F11 later has it too)
+        how = self.settings.start_window
+        if how == "full":
+            self._full_from = "max"              # F11 from there: a maximised window, not a small one
+            self.showFullScreen()
+        elif how == "max":
+            self.showMaximized()
+        else:
+            self.show()
+        self._sync_full_screen()
+
+    def set_full_screen(self, on: bool) -> None:
+        """화면 전체 (F11 · 보기 → 화면 전체 · ❐ at the end of the menu bar): the window on the whole screen without
+        its title bar and the taskbar — and back to the window it was before (maximised when it opened on the
+        whole screen)."""
+        if bool(on) != self.isFullScreen():
+            if on:
+                self._full_from = "max" if self.isMaximized() else "normal"
+                self.showFullScreen()
+            elif self._full_from == "max":
+                self.showMaximized()
+            else:
+                self.showNormal()
+        self._sync_full_screen()
+
+    def _sync_full_screen(self) -> None:
+        """보기 → 화면 전체 checked, and the window's own 최소화 · 창으로 · 닫기 in the menu bar's row, while the
+        window is on the whole screen (also when Windows or the window manager put it there or took it away)."""
+        full = self.isFullScreen()
+        if self.act_full_screen.isChecked() != full:
+            self.act_full_screen.setChecked(full)
+        self.win_btns.setVisible(full and self._line_in_menubar)
+
+    def changeEvent(self, e) -> None:
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.WindowStateChange and hasattr(self, "act_full_screen"):
+            self._sync_full_screen()
 
     # =====================================================================
     # DICOM: 워크리스트 · PACS 전송 (dicomnet.py, 설정 → DICOM)

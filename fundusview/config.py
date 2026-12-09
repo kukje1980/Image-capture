@@ -135,6 +135,9 @@ class Settings:
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
     intro3d: bool = True            # 3D opened: 좌우 슬릿 스캔 on 가로 단면, then in through the cornea (0.13.46)
     autofind3d: bool = True         # 3D 사진: the macula and disc found automatically are used (off: only marked ones)
+    # 설정 → 일반 → 켤 때 창 (0.13.47): "full" — 화면 전체 (no title bar, the taskbar covered; F11: 창 ↔ 화면 전체),
+    # "max" — 최대화 (the taskbar stays) or "normal" — a window of 1600 × 960
+    start_window: str = "full"
     # the look this settings file was last used with: a newer one may adopt new defaults once
     ui_version: int = 0
     # Extra user-defined filename regexes tried before the profile patterns.

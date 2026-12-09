@@ -739,3 +739,48 @@ def test_past_the_frame_of_a_cut_off_image_circle_is_no_photo(eye):
         v.set_image(saved[0], saved[1], saved[2])
         v.set_disc("OD", None, saved[2])
         v.set_mode("outside")
+
+
+def test_main_window_on_the_whole_screen_keeps_a_border_on_windows(tmp_path):
+    """Windows (CI: the windows platform, Qt's software OpenGL): the main window opens on the whole screen
+    (0.13.47) with a border of one pixel (WS_BORDER) — without one, Windows takes an OpenGL window over the
+    whole screen for a game's own screen, and menus and the program's other windows stay behind it. It keeps
+    the border, and the whole screen, after it was minimised and brought up again."""
+    import ctypes
+
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    if QApplication.platformName() != "windows":
+        pytest.skip("the border is the Windows platform's")
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.main_window import BORDER_IN_FULL_SCREEN, MainWindow
+
+    w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False,
+                            multi_view=False), Database(tmp_path / "lib" / "fundus.db"))
+    w.setMinimumSize(320, 240)               # (a runner's screen can be smaller than the window's toolbars)
+    # (Qt's windows are WS_POPUP with or without a title bar: the title bar is WS_CAPTION = WS_BORDER | WS_DLGFRAME)
+    WS_BORDER, WS_CAPTION, WS_MAXIMIZE = 0x00800000, 0x00C00000, 0x01000000
+
+    def style() -> int:
+        return ctypes.windll.user32.GetWindowLongW(int(w.winId()), -16) & 0xFFFFFFFF     # GWL_STYLE
+
+    try:
+        w.show_at_start()
+        _settle(app, 1.0)
+        assert w.windowHandle().property(BORDER_IN_FULL_SCREEN) is True
+        assert w.isFullScreen() and style() & WS_CAPTION == WS_BORDER, hex(style())   # a border, no title bar
+        w.showMinimized()
+        _settle(app, 0.5)
+        w._raise_main()
+        _settle(app, 0.5)
+        assert w.isFullScreen() and style() & WS_CAPTION == WS_BORDER, hex(style())
+        w.set_full_screen(False)                 # F11: a maximised window with its title bar
+        _settle(app, 0.5)
+        assert w.isMaximized() and not w.isFullScreen(), hex(style())
+        assert style() & WS_CAPTION == WS_CAPTION and style() & WS_MAXIMIZE, hex(style())   # its title bar again
+    finally:
+        w.close()
+        w.db.close()
+        _settle(app, 0.2)

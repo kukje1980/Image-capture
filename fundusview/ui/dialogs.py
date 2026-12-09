@@ -41,6 +41,12 @@ OPEN_BOOKS = (("latest", "최신 검사 — 가장 최근 검사일(오늘 찍�
               ("all", "전체 — 모든 검사일의 사진을 한꺼번에"))
 
 
+# 설정 → 일반 → 켤 때 창 (Settings.start_window, 0.13.47): how the program's window comes up
+START_WINDOWS = (("full", "화면 전체 — 제목 표시줄 · 작업 표시줄까지 가림 (F11: 창 ↔ 화면 전체)"),
+                 ("max", "최대화 — 화면을 채우고 작업 표시줄은 보임"),
+                 ("normal", "창 — 1600 × 960"))
+
+
 
 
 # 설정 → 일반 → 유두 모양 한 장 추정 (Settings.disc3d_method): 녹내장 분석 → 디스크 C/D · 3D opens on this one
@@ -370,6 +376,12 @@ class SettingsDialog(QDialog):
         self.opengl = _combo([("auto", "자동"), ("desktop", "그래픽카드 OpenGL"),
                               ("software", "소프트웨어 렌더링 (호환 모드)")], settings.opengl)
         f2.addRow("3D 렌더링 (재시작 필요)", self.opengl)
+        self.start_window = _combo(START_WINDOWS, settings.start_window)
+        self.start_window.setToolTip("프로그램을 켤 때 창의 모양 — 다음에 켤 때부터 적용됩니다\n"
+                                     "화면 전체 (처음 설정): 창 제목과 작업 표시줄 없이 화면 전체를 씁니다. 메뉴 줄 오른쪽 끝의\n"
+                                     "— (최소화) · ❐ (창으로) · ✕ (종료) 단추, 또는 F11 / 보기 → 화면 전체로 창과 오갑니다.\n"
+                                     "최대화: 화면을 채우되 작업 표시줄과 창 제목은 그대로 보입니다.")
+        f2.addRow("켤 때 창", self.start_window)
         # (anything but Simple — an older "overview" — is 16장 보기, as the main window reads it)
         self.open_view = _combo(OPEN_VIEWS, "odos" if settings.open_view == "odos" else "grid")
         self.open_view.setToolTip("환자 목록에서 환자를 열 때 처음 나오는 화면\n"
@@ -1019,6 +1031,7 @@ class SettingsDialog(QDialog):
         s.stable_seconds = self.stable.value()
         s.rescan_seconds = self.rescan.value()
         s.opengl = self.opengl.currentData()
+        s.start_window = self.start_window.currentData()
         s.open_view = self.open_view.currentData()
         s.multi_view = self.multi_view.isChecked()
         s.check_updates = self.check_updates.isChecked()
