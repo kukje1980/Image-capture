@@ -345,7 +345,17 @@ class _Handler(BaseHTTPRequestHandler):
         if not f.is_file():
             self._json({"error": "not found"}, 404)
             return
-        self._send(200, f.read_bytes(), WEB_TYPES[f.suffix], {"Cache-Control": "no-cache"})
+        # the browser asks every time (no-cache: an updated program shows at once) — and is told "the one
+        # you have" unless the file changed, instead of being sent the page's 1.6 MB again at every load
+        st = f.stat()
+        tag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        if self.headers.get("If-None-Match") == tag:
+            self.send_response(304)
+            self.send_header("ETag", tag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        self._send(200, f.read_bytes(), WEB_TYPES[f.suffix], {"Cache-Control": "no-cache", "ETag": tag})
 
     def _rev(self, query: dict) -> dict:
         """Has anything changed? With ``after=<photo id>`` (새 영상 자동 표시 of the web page) also the

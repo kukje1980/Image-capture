@@ -603,7 +603,7 @@ def test_multi_and_16_are_an_option_off_at_first(app, tmp_path, demo_dir, import
 
 
 def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_and_wait):
-    """0.13.48: [파노라마 3D] — from outside, 가로 단면 with the 좌우 field of view, the slit left to right, then
+    """0.13.49: [파노라마 3D] — from outside, 가로 단면 with the 좌우 field of view, the slit left to right, then
     in through the cornea (내부); ▾ the photo beside the eye or the eye alone. [3D] just opens the eye. The
     slit's way chosen before is kept; a touch stops it."""
     from PySide6.QtCore import Qt

@@ -72,7 +72,7 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
         assert texts[0] == "삭제 — 고른 사진 2장…"
         assert texts[2:5] == ["내보내기 — 고른 사진 2장…", "DICOM 전송 — 고른 사진 2장 (PACS)…", "전체 선택 해제"]
         assert {r["id"] for r in w._dicom_rows("ids", ids=w._menu_targets(a))} == {a, b}
-        # (0.13.48) one picked in the list beside one of Simple's newest OD | OS: only the one picked
+        # (0.13.49) one picked in the list beside one of Simple's newest OD | OS: only the one picked
         w._picks, w._default_picks = [a, b], [a]
         assert w._menu_targets(b) == [b] and w._menu_targets(a) == [a]
         assert labels(b)[0][0] == "삭제…" and [r["id"] for r in w._dicom_rows("picked")] == [b]
@@ -134,7 +134,7 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
 
 
 def test_delete_takes_only_the_photos_picked_in_the_list(tmp_path, demo_dir, import_and_wait, monkeypatch):
-    """0.13.48: 삭제 — the photos picked in the photo list (one question for all), not the others shown."""
+    """0.13.49: 삭제 — the photos picked in the photo list (one question for all), not the others shown."""
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from fundusview.config import Settings

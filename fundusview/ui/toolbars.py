@@ -159,7 +159,7 @@ MENUS = {
             ("region:posterior", "후극부 (황반·시신경)"), ("region:superior", "위쪽 주변부"),
             ("region:inferior", "아래쪽 주변부"), ("region:nasal", "코쪽 주변부"),
             ("region:temporal", "귀쪽 주변부")),
-    # 파노라마 3D (0.13.48): the photo beside the eye, or the eye alone (the one chosen is ticked)
+    # 파노라마 3D (0.13.49): the photo beside the eye, or the eye alone (the one chosen is ticked)
     "pano3d": (("pano3d_side", "안저 사진 나란히 (오른쪽에 사진)"), ("pano3d_alone", "안구만 (사진 없이)")),
     "import": (("import_files", "파일 가져오기…"), ("import_dir", "폴더 가져오기…"),
                ("scan", "감시 폴더 지금 검사")),

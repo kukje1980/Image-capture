@@ -412,7 +412,7 @@ class MainWindow(QMainWindow):
                                              # OD | OS when [Simple] is pressed), numbered on Multi (16장 보기)
         self._field_fx = None                # 광각 비교 on the photo: (FieldOverlay, image id)
         self._default_picks: list[int] = []  # the newest OD | OS Simple was given last (see show_simple)
-        self._carried: list[int] = []        # that OD | OS kept beside a photo clicked in the list (0.13.48)
+        self._carried: list[int] = []        # that OD | OS kept beside a photo clicked in the list (0.13.49)
         self._default_exam: str | None = None   # … of this exam (None: the newest)
         self._book: str = LATEST             # 날짜 책갈피: the exam date whose photos the list shows
         self._books: list[str] = []          # … the dates there are, newest first (then 날짜 없음)
@@ -2159,6 +2159,8 @@ class MainWindow(QMainWindow):
             self._cache.clear()
             self._small.clear()
             self._proc_cache.clear()
+            self._prepared_cache.clear()          # (a photo's number may be another photo's now)
+            self._pin_undo.clear()
             # Rebuild the current row, placement and close-ups from the server's metadata;
             # an old queued preload must not put previous pixels back after invalidation.
             self._set_patient(self._patient_ref)
@@ -2445,7 +2447,7 @@ class MainWindow(QMainWindow):
         if self._grid_mode():
             self.lbl_status.setText(self.MULTI_HINT)
 
-    OPEN_BLANK = False      # 0.13.48: a patient opens on Simple with its newest OD | OS again (True: an empty page)
+    OPEN_BLANK = False      # 0.13.49: a patient opens on Simple with its newest OD | OS again (True: an empty page)
     BLANK_SIMPLE = "아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다"
 
     def _blank_simple(self) -> bool:
@@ -2778,7 +2780,7 @@ class MainWindow(QMainWindow):
         if which == "one":
             row = self.db.get_image(image_id) if image_id is not None else None
             return [row] if row is not None else []
-        if which in ("picked", "ids"):         # (0.13.48: picked in the photo list — not Simple's OD | OS)
+        if which in ("picked", "ids"):         # (0.13.49: picked in the photo list — not Simple's OD | OS)
             rows = [self.db.get_image(i) for i in (ids if which == "ids" else self._hand_picked_ids()) or []]
             rows = [r for r in rows if r is not None]
             if rows:
@@ -3631,7 +3633,7 @@ class MainWindow(QMainWindow):
         simple = self._tab() != "grid"
         if simple and self._picks and self._picks == self._default_picks:
             if add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
-                self._carried = list(self._default_picks)   # (not clicked: 삭제 · 내보내기 leave them, 0.13.48)
+                self._carried = list(self._default_picks)   # (not clicked: 삭제 · 내보내기 leave them, 0.13.49)
                 self._default_picks = []               # (0.13.43: the two shown stay — the click adds to them)
             else:
                 self._picks, self._default_picks = [], []
@@ -4092,7 +4094,7 @@ class MainWindow(QMainWindow):
         multi = self._multi_picks()
         pinned = multi if self._own_picks() else []
         cur = self.current["id"] if self.current else None
-        # 0.13.48: 삭제 · 내보내기 · DICOM 전송 — the photos picked in the photo list (numbered there) when
+        # 0.13.49: 삭제 · 내보내기 · DICOM 전송 — the photos picked in the photo list (numbered there) when
         # this is one of them, only those (not Simple's newest OD | OS beside them); else this one alone
         targets = self._menu_targets(iid)
         n = f" — 고른 사진 {len(targets)}장" if len(targets) >= 2 else ""
@@ -4908,7 +4910,7 @@ class MainWindow(QMainWindow):
                 self._open_3d_from_picks()       # Simple's two: both; more picked: which of them?
             else:
                 self._go_3d()
-        elif key == "pano3d":                    # 파노라마 3D (0.13.48): the scan and the way in, on the photo selected
+        elif key == "pano3d":                    # 파노라마 3D (0.13.49): the scan and the way in, on the photo selected
             self.open_pano3d()
         elif key in ("pano3d_side", "pano3d_alone"):
             self.open_pano3d(side=key == "pano3d_side")
@@ -5954,7 +5956,7 @@ class MainWindow(QMainWindow):
         return [i for i in self._picked_ids() if i not in self._default_picks and i not in self._carried]
 
     def _menu_targets(self, image_id: int) -> list[int]:
-        """What a photo's 삭제 · 내보내기 · DICOM 전송 act on (0.13.48): the photos picked in the photo list
+        """What a photo's 삭제 · 내보내기 · DICOM 전송 act on (0.13.49): the photos picked in the photo list
         when this is one of them, else this photo alone."""
         hand = self._hand_picked_ids()
         return hand if image_id in hand else [image_id]
@@ -6007,7 +6009,7 @@ class MainWindow(QMainWindow):
         self._go("3d")
 
     def open_pano3d(self, side: bool | None = None) -> None:
-        """파노라마 3D (0.13.48): the selected photo alone on the 3D page — from outside, cut across (가로 단면)
+        """파노라마 3D (0.13.49): the selected photo alone on the 3D page — from outside, cut across (가로 단면)
         with its 좌우 field of view, the slit left to right, then in through the cornea. ``side``: the
         fundus photo beside the eye on the right (the setting, ▾ 안저 사진 나란히) or the eye alone."""
         if side is not None and bool(side) != bool(self.settings.pano3d_side):
@@ -6437,10 +6439,11 @@ class MainWindow(QMainWindow):
             return
         row = self.current
         rgb = self.view2d._rgb if row is not None else None     # what the big view shows now
+        shared = self.view2d.pixmap() if rgb is not None else None   # one pixmap for the three views
         self._ov_busy = True                                    # set_rgb fits the view: not a pan
         try:
             for v in (self.ov_macula, self.ov_zoom):
-                v.set_rgb(rgb)
+                v.set_rgb(rgb, pixmap=shared)
         finally:
             self._ov_busy = False
         if rgb is None:
@@ -7426,12 +7429,26 @@ class MainWindow(QMainWindow):
         b.move(max(0, self.ov_big.width() - b.width() - 12), 46)     # (under the eye written there: OD (R))
         b.raise_()
 
+    def _forget_photo(self, image_id: int) -> None:
+        """Everything kept of a photo that is gone. The next photo imported may get its number (the
+        database gives the newest row's number out again): with the removed photo's filtered or
+        sharpened picture still kept under that number, Red-free on the new photo showed the old one."""
+        self._preloader.invalidate()               # (a read of it under way must not bring it back)
+        self._cache.pop(image_id, None)
+        for cache, of in ((self._small, lambda k: k[0]), (self._proc_cache, lambda k: k[0]),
+                          (self._prepared_cache, lambda k: k[0][1])):
+            for key in [k for k in cache if of(k) == image_id]:
+                del cache[key]
+        self._fovea_tried.discard(image_id)
+        self._pin_undo.pop(image_id, None)
+        self._per_photo.pop(image_id, None)
+
     def _remove_image(self, image_id: int) -> None:
         self._remove_images([image_id])
 
     def _remove_images(self, image_ids: list[int]) -> None:
         """삭제: these photos out of the viewer's database (the files stay) — the photos picked in the
-        photo list, or the one the menu was opened on (0.13.48)."""
+        photo list, or the one the menu was opened on (0.13.49)."""
         ids = [i for i in dict.fromkeys(image_ids) if self.db.get_image(i) is not None]
         if not ids:
             return
@@ -7444,13 +7461,12 @@ class MainWindow(QMainWindow):
         gone = set(ids)
         for image_id in ids:
             self.db.delete_image(image_id)
-            self._cache.pop(image_id, None)
-            for key in [k for k in self._small if k[0] == image_id]:
-                del self._small[key]
+            self._forget_photo(image_id)
         if self.compare is not None and self.compare["id"] in gone:
             self.compare = None
         self._picks = [i for i in self._picks if i not in gone]
         self._default_picks = [i for i in self._default_picks if i not in gone]
+        self._carried = [i for i in self._carried if i not in gone]
         self.refresh_patients()
         self._fill_thumbs()
         self.lbl_status.setText(f"{len(ids)}장을 목록에서 뺐습니다 (원본 파일은 그대로)")

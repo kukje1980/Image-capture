@@ -101,7 +101,7 @@ def _cells(w):
 
 
 def test_an_empty_simple_on_open_when_set(win, monkeypatch):
-    """``OPEN_BLANK`` (0.13.46 — off again since 0.13.48): nothing picked, nothing selected — an empty page;
+    """``OPEN_BLANK`` (0.13.46 — off again since 0.13.49): nothing picked, nothing selected — an empty page;
     a click puts that photo up, [Simple] the newest OD | OS."""
     from fundusview.ui.main_window import MainWindow
     from fundusview.ui.thumbs import PICK_ROLE
