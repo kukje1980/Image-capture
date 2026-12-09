@@ -760,7 +760,8 @@ def test_main_window_on_the_whole_screen_keeps_a_border_on_windows(tmp_path):
     w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False,
                             multi_view=False), Database(tmp_path / "lib" / "fundus.db"))
     w.setMinimumSize(320, 240)               # (a runner's screen can be smaller than the window's toolbars)
-    WS_BORDER, WS_POPUP = 0x00800000, 0x80000000
+    # (Qt's windows are WS_POPUP with or without a title bar: the title bar is WS_CAPTION = WS_BORDER | WS_DLGFRAME)
+    WS_BORDER, WS_CAPTION, WS_MAXIMIZE = 0x00800000, 0x00C00000, 0x01000000
 
     def style() -> int:
         return ctypes.windll.user32.GetWindowLongW(int(w.winId()), -16) & 0xFFFFFFFF     # GWL_STYLE
@@ -769,16 +770,16 @@ def test_main_window_on_the_whole_screen_keeps_a_border_on_windows(tmp_path):
         w.show_at_start()
         _settle(app, 1.0)
         assert w.windowHandle().property(BORDER_IN_FULL_SCREEN) is True
-        assert w.isFullScreen() and style() & WS_POPUP, hex(style())
-        assert style() & WS_BORDER, hex(style())
+        assert w.isFullScreen() and style() & WS_CAPTION == WS_BORDER, hex(style())   # a border, no title bar
         w.showMinimized()
         _settle(app, 0.5)
         w._raise_main()
         _settle(app, 0.5)
-        assert w.isFullScreen() and style() & WS_BORDER, hex(style())
+        assert w.isFullScreen() and style() & WS_CAPTION == WS_BORDER, hex(style())
         w.set_full_screen(False)                 # F11: a maximised window with its title bar
         _settle(app, 0.5)
-        assert w.isMaximized() and not w.isFullScreen() and not style() & WS_POPUP, hex(style())
+        assert w.isMaximized() and not w.isFullScreen(), hex(style())
+        assert style() & WS_CAPTION == WS_CAPTION and style() & WS_MAXIMIZE, hex(style())   # its title bar again
     finally:
         w.close()
         w.db.close()
