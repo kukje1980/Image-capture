@@ -63,6 +63,9 @@ COMMANDS = (
                               "적청 · 깊이 지도 — 보험 청구용 한 장도 그 안에", "discpair", "—"),
     ("view3d", "3D", "광각 사진을 3D 안구 모형으로 보기 (Ctrl+3) — 다시 누르면 보던 화면으로\n"
                      "Simple에 사진이 두 장이면 두 장 모두 3D로 나란히", "eye3d", "—"),
+    ("pano3d", "파노라마 3D", "파노라마 3D — 선택한 사진 한 장을 바깥에서 가로 단면으로 보며 좌우 화각을 표시하고 좌우로 슬릿 스캔한 "
+                           "다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춤)\n▾ 안저 사진 나란히(오른쪽에 사진) · 안구만",
+     "pano3d", "—"),
     ("montage", "Montage", "몽타주 — Simple · Multi에서 고른 사진(2장 이상, 같은 눈)을 자동·수동으로 맞춰 한 장으로 "
                            "합칩니다\n반투명 겹치기 · 기준점 맞추기 · 3D 안구에서 보기", "montage", "—"),
     ("glaucoma", "Glaucoma", "녹내장 분석 — 보고 있는 사진의 디스크 C/D · 3D (선 맞추기 · 입체로 돌려 보기) · 그린 필터,\n"
@@ -75,7 +78,7 @@ COMMANDS = (
 )
 # the command toolbar, top to bottom (환자 검색 · 정보 수정 · 가져오기 · 저장 are in the menus; 디스크 2장 is
 # under Glaucoma ▾; 진료실 설명 모드 has no button here: 환자 설명 메뉴 · F5)
-CMDBAR = ("input", "list", "prev", "next", "view:simple", "view:multi", "view:all", "fit", "tools", "view3d", "montage",
+CMDBAR = ("input", "list", "prev", "next", "view:simple", "view:multi", "view:all", "fit", "tools", "view3d", "pano3d", "montage",
           "glaucoma", "print", "settings", "exit")
 # the views among them: lit while on screen
 VIEW_COMMANDS = ("view:simple", "view:multi", "view:all", "view3d")
@@ -156,6 +159,8 @@ MENUS = {
             ("region:posterior", "후극부 (황반·시신경)"), ("region:superior", "위쪽 주변부"),
             ("region:inferior", "아래쪽 주변부"), ("region:nasal", "코쪽 주변부"),
             ("region:temporal", "귀쪽 주변부")),
+    # 파노라마 3D (0.13.48): the photo beside the eye, or the eye alone (the one chosen is ticked)
+    "pano3d": (("pano3d_side", "안저 사진 나란히 (오른쪽에 사진)"), ("pano3d_alone", "안구만 (사진 없이)")),
     "import": (("import_files", "파일 가져오기…"), ("import_dir", "폴더 가져오기…"),
                ("scan", "감시 폴더 지금 검사")),
     "save": (("save_file", "파일로 저장…"), ("save_record", "환자 기록에 새 사진으로 저장"),

@@ -48,7 +48,7 @@ TILES = {
 TILE_OF = {
     "log": "blue", "search": "blue", "prev": "slate", "next": "slate",
     "simple": "indigo", "detail": "teal", "fit": "sky", "actual": "sky", "tools": "orange",
-    "eye3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green", "compare": "teal",
+    "eye3d": "pink", "pano3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green", "compare": "teal",
     "print": "slate", "settings": "gray", "exit": "red", "explain": "purple", "explain_pins": "pink", "explain_wide": "amber",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
     "zoom": "blue",
@@ -88,7 +88,7 @@ GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
                      "folder", "import", "patient_add"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
-    **dict.fromkeys(("eye3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
+    **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
@@ -545,6 +545,18 @@ def _draw(name: str, g: _Glyph) -> None:
         p.drawArc(QRectF(20, 7, 24, 50), 90 * 16, 180 * 16)
         g.fill(g.hi(A_BLUE))
         p.drawEllipse(QPointF(43, 27), 8, 8)
+    elif name == "pano3d":    # 파노라마 3D: the eyeball cut across, the retina at the back, its wide field fanned out, the slit
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 60), alpha=200)))
+        p.drawChord(QRectF(7, 7, 50, 50), 0, 180 * 16)                   # the back half: the retina
+        g.stroke()
+        p.drawEllipse(QPointF(32, 32), 25, 25)
+        g.stroke(g.hi(A_BLUE, ink), 4)
+        p.drawLine(QPointF(32, 40), QPointF(13, 17))                     # 좌우 화각: the fan from the centre
+        p.drawLine(QPointF(32, 40), QPointF(51, 17))
+        p.drawArc(QRectF(22, 30, 20, 20), 50 * 16, 80 * 16)
+        g.fill(g.hi(A_YELLOW, ink))
+        p.drawRoundedRect(QRectF(39.5, 9, 6, 24), 3, 3)                   # the slit
     elif name == "spin":      # 3D 자동 회전: the eyeball, and an arrow going round it
         g.stroke(w=3.5)
         p.drawEllipse(QPointF(32, 32), 10.5, 10.5)

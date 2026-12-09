@@ -133,7 +133,8 @@ class Settings:
                                     # off: the photo lies smooth on the retina, as taken)
     surface_height3d: int = 45      # … 높이 0 … 100
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
-    intro3d: bool = True            # 3D opened: 좌우 슬릿 스캔 on 가로 단면, then in through the cornea (0.13.46)
+    pano3d_side: bool = True  # 파노라마 3D (0.13.48): the fundus photo beside the eye (False: the eye alone)
+    intro3d: bool = True            # (0.13.46's 3D 소개 — since 0.13.48 its own button, 파노라마 3D: no longer read)
     autofind3d: bool = True         # 3D 사진: the macula and disc found automatically are used (off: only marked ones)
     # 설정 → 일반 → 켤 때 창 (0.13.47): "full" — 화면 전체 (no title bar, the taskbar covered; F11: 창 ↔ 화면 전체),
     # "max" — 최대화 (the taskbar stays) or "normal" — a window of 1600 × 960
