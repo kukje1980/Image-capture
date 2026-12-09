@@ -133,6 +133,7 @@ class Settings:
                                     # off: the photo lies smooth on the retina, as taken)
     surface_height3d: int = 45      # … 높이 0 … 100
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
+    intro3d: bool = True            # 3D opened: 좌우 슬릿 스캔 on 가로 단면, then in through the cornea (0.13.46)
     autofind3d: bool = True         # 3D 사진: the macula and disc found automatically are used (off: only marked ones)
     # the look this settings file was last used with: a newer one may adopt new defaults once
     ui_version: int = 0

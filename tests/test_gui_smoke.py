@@ -116,7 +116,7 @@ def test_main_window_imports_and_lists(tmp_path, demo_dir, import_and_wait, monk
         w._set_3d_detail("simple")
         assert w.eye3d.detail == "simple" and Settings.load().view3d_detail == "simple"
         assert w._detail_buttons["simple"].isChecked()          # 안구 모형 shows the look, and sets it
-        assert w.inspector.widget().isAncestorOf(w.seg_detail)
+        assert w.pop_model3d.isAncestorOf(w.seg_detail)     # (0.13.46: 안구 모형 under its picture)
         w._detail_buttons["detailed"].click()
         assert w.eye3d.detail == "detailed" and Settings.load().view3d_detail == "detailed"
         w._detail_buttons["simple"].click()

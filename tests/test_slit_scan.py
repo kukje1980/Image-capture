@@ -130,9 +130,11 @@ def test_stop_leaves_a_clean_section_view(app):
 
 
 def test_slit_in_four_directions(app):
-    """Down and up on 세로 단면 from the side; right and left on the eye opened at the front; 상하좌우 all
-    four in turn, the section closing while the front opens between them."""
-    from fundusview.ui.slit_scan import FRONT_CUT, SlitScanShow
+    """Down and up on 세로 단면 from the side; right and left (0.13.46) on 가로 단면 from above, with the
+    좌우 field of view; 상하좌우 all four in turn, the section closing and opening again across."""
+    import numpy as np
+
+    from fundusview.ui.slit_scan import SlitScanShow
 
     v = _eye(app)
     show = SlitScanShow(v)
@@ -140,19 +142,25 @@ def test_slit_in_four_directions(app):
     show.start()
     show._timer.stop()
     mid = show.frame(sum(show.T_SCAN) / 2)
-    assert mid.phase == "scan" and mid.half == 0.0 and mid.cut == pytest.approx(FRONT_CUT)
-    assert (mid.pose["yaw"], mid.pose["pitch"]) == (0.0, 0.0) and mid.slit.axis == "h"
+    assert mid.phase == "scan" and mid.half == 1.0 and mid.cut == 1.0 and mid.slit.stage == "hsection"
+    assert mid.pose["pitch"] > 80.0 and mid.slit.axis == "h"                 # from above
     show._apply(mid)
-    assert v.scan_dir() == pytest.approx((1.0, 0.0)) and v.slit_axis == "h"
+    assert v.scan_dir() == pytest.approx((1.0, 0.0)) and v.slit_axis == "h" and v.section_axis == "h"
+    k, _ = v.half_plane()
+    assert k[1] < -0.99                                                    # the lower half stays
+    assert np.allclose(v.meridian(), (1.0, 0.0, 0.0), atol=1e-6)            # cut along the photo's left-right
+    th_lo, side_lo = v.scan_theta(0.05)                                     # right: it starts at the left
+    th_hi, side_hi = v.scan_theta(0.95)
+    assert side_lo == -1.0 and side_hi == 1.0 and th_lo > 1.0 and th_hi > 1.0
     end = show.frame(show.total)
-    assert end.half == 0.0 and end.cut == pytest.approx(FRONT_CUT)       # it ends on the opened eye
+    assert end.half == pytest.approx(show.END_HALF)                         # the showcase, as after 세로 단면
     show.direction = "up"
     show.start()
     show._timer.stop()
     f = show.frame(sum(show.T_SCAN) / 2)
     assert f.half == 1.0 and f.cut == 1.0 and f.slit.sign == 1.0
     show._apply(f)
-    assert v.scan_dir() == pytest.approx((0.0, -1.0))
+    assert v.scan_dir() == pytest.approx((0.0, -1.0)) and v.section_axis == "v"
     th_lo, side_lo = v.scan_theta(0.1)                                    # up: it starts at the bottom
     assert side_lo == -1.0
     show.direction = "all"
@@ -161,10 +169,20 @@ def test_slit_in_four_directions(app):
     kinds = [g[0] for g in show._segs]
     assert kinds == ["scan", "gap", "scan", "switch", "scan", "gap", "scan"]
     sw = next(g for g in show._segs if g[0] == "switch")
-    closing = show.frame(sw[1] + 0.9)
-    assert 0.0 < closing.half < 1.0 and closing.scan is None
+    closing = show.frame(sw[1] + 0.6)
+    assert 0.0 < closing.half < 1.0 and closing.scan is None and closing.slit.axis == "v"
+    shut = show.frame(0.5 * (sw[1] + sw[2]) + 0.01)
+    assert shut.half == pytest.approx(0.0, abs=1e-3) and shut.slit.axis == "h"   # turned across while shut
     opened = show.frame(sw[2] - 0.01)
-    assert opened.half == pytest.approx(0.0, abs=1e-3) and opened.cut == pytest.approx(FRONT_CUT, abs=0.01)
+    assert opened.half == pytest.approx(1.0, abs=0.01) and opened.pose["pitch"] > 80.0
+    show.stop()
+    # turn_after off (the 3D intro): it ends on the section, all scanned, nothing turning
+    show.direction, show.turn_after = "right", False
+    show.start()
+    show._timer.stop()
+    assert show.total == pytest.approx(show.T_DONE)
+    last = show.frame(show.total)
+    assert last.half == 1.0 and last.pose["pitch"] > 80.0
     show.stop()
 
 
