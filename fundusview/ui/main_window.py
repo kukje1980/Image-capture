@@ -412,6 +412,7 @@ class MainWindow(QMainWindow):
                                              # OD | OS when [Simple] is pressed), numbered on Multi (16장 보기)
         self._field_fx = None                # 광각 비교 on the photo: (FieldOverlay, image id)
         self._default_picks: list[int] = []  # the newest OD | OS Simple was given last (see show_simple)
+        self._carried: list[int] = []        # that OD | OS kept beside a photo clicked in the list (0.13.49)
         self._default_exam: str | None = None   # … of this exam (None: the newest)
         self._book: str = LATEST             # 날짜 책갈피: the exam date whose photos the list shows
         self._books: list[str] = []          # … the dates there are, newest first (then 날짜 없음)
@@ -504,6 +505,7 @@ class MainWindow(QMainWindow):
                 else:
                     m.addAction(self._act(*item))
             self.menus[key] = m
+        self._sync_pano3d_menu()             # (파노라마 3D ▾: the way chosen ticked)
         # 병변 핀 ▾: 골라 지우기 (filled when it opens) before 모두 지우기; the entries are enabled by what
         # the photo on screen has (_sync_pin_actions). The 영상 처리 menu and the 3D ▾ show the same.
         pm = self.menus["tool:pin"]
@@ -1721,11 +1723,6 @@ class MainWindow(QMainWindow):
         # 장비 · 눈 · 자동으로 찾기, 망막 입체, 들어가며 보기, 안구 열기 and 사진 나란히 went from the screen
         # (kept, unseen, at what they are); the small photo comes up only to point at the macula / disc
         self.photo3d.hide()
-        self.c_intro3d = Switch("3D를 열면 소개 보기")
-        self.c_intro3d.setToolTip("3D를 누르면 바깥에서 가로 단면으로 좌우 화각을 보여 주고 좌우로 슬릿 스캔한 다음 "
-                                  "각막을 지나 안구 안(내부)으로 들어갑니다 — 안구를 누르거나 돌리면 멈춥니다")
-        self.c_intro3d.setChecked(bool(self.settings.intro3d))
-        self.c_intro3d.toggled.connect(lambda on: (setattr(self.settings, "intro3d", bool(on)), self.settings.save()))
 
         self._unseen3d = QWidget(body)        # (the controls no longer on the screen: their state stays)
         self._unseen3d.hide()
@@ -1744,7 +1741,7 @@ class MainWindow(QMainWindow):
                                        setting_row("화각 기준", self.c_fovtype), setting_row("투영", self.c_proj),
                                        setting_row("회전", self.sp_roll), self.b_fit_fov, b_save_map)
         self.b_scan2.clicked.connect(self.pop_scan3d.hide)
-        self.pop_model3d = self._popup3d(self.b_model3d, "안구 모형", self.seg_detail, self.c_intro3d)
+        self.pop_model3d = self._popup3d(self.b_model3d, "안구 모형", self.seg_detail)
         self.pop_photo3d = self._popup3d(self.b_photo3d, "사진", self.lbl_photo3d, fix_row, self.photo3d,
                                          self.lbl_mark3d)
         bl.addStretch(1)
@@ -2450,7 +2447,7 @@ class MainWindow(QMainWindow):
         if self._grid_mode():
             self.lbl_status.setText(self.MULTI_HINT)
 
-    OPEN_BLANK = True       # 0.13.46: a patient opens on Simple with nothing picked (False: its newest OD | OS)
+    OPEN_BLANK = False      # 0.13.49: a patient opens on Simple with its newest OD | OS again (True: an empty page)
     BLANK_SIMPLE = "아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다"
 
     def _blank_simple(self) -> bool:
@@ -2508,6 +2505,7 @@ class MainWindow(QMainWindow):
         picks = [] if self._grid_mode() or (blank and self.OPEN_BLANK) else self._newest_pair(exam)
         self._picks, self._pick_pre, self._multi_auto = picks, None, True
         self._default_picks, self._default_exam = list(picks), exam
+        self._carried = []
         self._mark_picks()
         self._fit_multi_count()
         self._sync_views()
@@ -2522,7 +2520,7 @@ class MainWindow(QMainWindow):
         if not picks and self.current is not None:
             picks = [self.current["id"]]
         self._picks, self._pick_pre, self._multi_auto = picks, None, True
-        self._default_picks = list(picks)
+        self._default_picks, self._carried = list(picks), []
         self._split_via = SIMPLE
         self._mark_picks()
         if self._picks and (self.current is None or self.current["id"] not in self._picks):
@@ -2776,14 +2774,14 @@ class MainWindow(QMainWindow):
     DICOM_SCOPES = (("current", "보고 있는 사진"), ("picked", "고른 사진"), ("exam", "이 검사일의 사진"),
                     ("patient", "이 환자의 사진 모두"))
 
-    def _dicom_rows(self, which: str, image_id: int | None = None) -> list:
+    def _dicom_rows(self, which: str, image_id: int | None = None, ids: list[int] | None = None) -> list:
         """The photos a DICOM 전송 command means: "one" (``image_id``), "current", "picked" (the
         numbered ones; none: the one on screen), "exam" (the day of the photo on screen), "patient"."""
         if which == "one":
             row = self.db.get_image(image_id) if image_id is not None else None
             return [row] if row is not None else []
-        if which == "picked":
-            rows = [self.db.get_image(i) for i in self._picked_ids()]
+        if which in ("picked", "ids"):         # (0.13.49: picked in the photo list — not Simple's OD | OS)
+            rows = [self.db.get_image(i) for i in (ids if which == "ids" else self._hand_picked_ids()) or []]
             rows = [r for r in rows if r is not None]
             if rows:
                 return rows
@@ -2796,16 +2794,17 @@ class MainWindow(QMainWindow):
             rows = [r for r in rows if r["exam_date"] == day]
         return rows
 
-    def dicom_send(self, which: str = "current", image_id: int | None = None, *, run: bool = True):
+    def dicom_send(self, which: str = "current", image_id: int | None = None, *, ids: list[int] | None = None,
+                   run: bool = True):
         """파일 → DICOM (PACS) · a photo's right-click menu: the send window for those photos."""
         scopes = None
         if which == "ask":                 # 파일 → DICOM (PACS) → PACS로 전송…: 보낼 범위 in the window
             scopes = [(label, self._dicom_rows(key)) for key, label in self.DICOM_SCOPES]
-            if len(self._picked_ids()) < 2:
+            if len(self._hand_picked_ids()) < 2:
                 scopes = [sc for sc, (key, _) in zip(scopes, self.DICOM_SCOPES) if key != "picked"]
             scopes = [sc for sc in scopes if sc[1]]
             which = "current"
-        rows = self._dicom_rows(which, image_id)
+        rows = self._dicom_rows(which, image_id, ids)
         if not rows and scopes:
             rows = scopes[0][1]
         if not rows:
@@ -3634,9 +3633,12 @@ class MainWindow(QMainWindow):
         simple = self._tab() != "grid"
         if simple and self._picks and self._picks == self._default_picks:
             if add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
+                self._carried = list(self._default_picks)   # (not clicked: 삭제 · 내보내기 leave them, 0.13.49)
                 self._default_picks = []               # (0.13.43: the two shown stay — the click adds to them)
             else:
                 self._picks, self._default_picks = [], []
+        if image_id in self._carried:
+            self._carried.remove(image_id)
         if image_id in self._picks:
             self._picks.remove(image_id)
             if not self._picks:
@@ -3645,6 +3647,7 @@ class MainWindow(QMainWindow):
                     self._restore_pair()
             elif simple and add_to_shown and self._picks == self._newest_pair(self._default_exam):
                 self._default_picks = list(self._picks)   # what was added let go: the two are only shown again
+                self._carried = []
         elif len(self._picks) >= MAX_PICKS:
             self.lbl_status.setText(f"한 번에 {MAX_PICKS}장까지 고를 수 있습니다")
             self._refill_multis()
@@ -3661,10 +3664,10 @@ class MainWindow(QMainWindow):
         return True
 
     def _restore_pair(self) -> None:
-        """Nothing pinned (0.13.46): Simple empty — nothing chosen, nothing shown ([Simple] puts the newest
-        OD | OS up again)."""
+        """Nothing pinned: the newest OD | OS again (``OPEN_BLANK``: Simple empty — nothing chosen, nothing
+        shown; [Simple] puts the newest OD | OS up again)."""
         pair = [] if self.OPEN_BLANK else self._newest_pair(self._default_exam)
-        self._picks, self._default_picks = pair, list(pair)
+        self._picks, self._default_picks, self._carried = pair, list(pair), []
         if self._tab() == "multi" and (pair or self.OPEN_BLANK):
             self._split_via = SIMPLE
 
@@ -4091,17 +4094,19 @@ class MainWindow(QMainWindow):
         multi = self._multi_picks()
         pinned = multi if self._own_picks() else []
         cur = self.current["id"] if self.current else None
-        several = len(pinned) >= 2 and iid in pinned
-        menu.addAction(line_icon("annot_clear"), "삭제…", lambda: self._remove_image(iid)).setToolTip(
-            "이 사진을 목록에서 뺍니다 (원본 파일은 지우지 않습니다)")
+        # 0.13.49: 삭제 · 내보내기 · DICOM 전송 — the photos picked in the photo list (numbered there) when
+        # this is one of them, only those (not Simple's newest OD | OS beside them); else this one alone
+        targets = self._menu_targets(iid)
+        n = f" — 고른 사진 {len(targets)}장" if len(targets) >= 2 else ""
+        menu.addAction(line_icon("annot_clear"), f"삭제{n}…", lambda: self._remove_images(targets)).setToolTip(
+            "목록에서 뺍니다 (원본 파일은 지우지 않습니다)")
         menu.addAction(line_icon("edit"), "수정…", lambda: (self._show_image(iid), self._edit_image())).setToolTip(
             "사진 정보 수정 · 환자 지정")
-        menu.addAction(line_icon("save"), f"내보내기 — 고른 사진 {len(pinned)}장…" if several else "내보내기…",
-                       lambda: self.export_photos(list(pinned) if several else [iid])).setToolTip(
+        menu.addAction(line_icon("save"), f"내보내기{n}…", lambda: self.export_photos(list(targets))).setToolTip(
             "사진 파일로 저장 — 형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기")
-        if several:
-            menu.addAction(line_icon("import"), f"DICOM 전송 — 고른 사진 {len(pinned)}장 (PACS)…",
-                           lambda: self.dicom_send("picked"))
+        if len(targets) >= 2:
+            menu.addAction(line_icon("import"), f"DICOM 전송{n} (PACS)…",
+                           lambda: self.dicom_send("ids", ids=list(targets)))
         else:
             menu.addAction(line_icon("import"), "DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
         menu.addSeparator()
@@ -4905,6 +4910,10 @@ class MainWindow(QMainWindow):
                 self._open_3d_from_picks()       # Simple's two: both; more picked: which of them?
             else:
                 self._go_3d()
+        elif key == "pano3d":                    # 파노라마 3D (0.13.49): the scan and the way in, on the photo selected
+            self.open_pano3d()
+        elif key in ("pano3d_side", "pano3d_alone"):
+            self.open_pano3d(side=key == "pano3d_side")
         elif key.startswith("view:"):            # Simple · Multi (16장) · Detail
             self._show_view(key[5:], toggle=True)
         elif key == "montage":
@@ -5477,10 +5486,13 @@ class MainWindow(QMainWindow):
         and the view goes in through the cornea to look at the retina from inside (내부). A touch stops it."""
         if self._tab() != "3d" or self.current is None or self._show.playing or not self.eye3d.isVisible():
             return
-        self._intro = {"direction": self._show.direction}
+        side = bool(self.settings.pano3d_side)
+        self._intro = {"direction": self._show.direction, "side": side}
         self._show.direction, self._show.turn_after = "right", False
         self._toggle_scan()
-        self.lbl_status.setText("3D 소개 — 좌우 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)")
+        if not side and self.c_side3d.isChecked():
+            self.c_side3d.setChecked(False)  # 안구만: the eye on the whole page
+        self.lbl_status.setText("파노라마 3D — 좌우 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)")
 
     def _end_intro3d(self) -> bool:
         """The intro's way of the slit and its end are put back as they were; True when it was playing."""
@@ -5936,6 +5948,19 @@ class MainWindow(QMainWindow):
         self.lbl_status.setText("부드러운 움직임을 켰습니다" if on else
                                 "부드러운 움직임을 껐습니다 — 확대·회전·전환이 바로 바뀝니다")
 
+    def _hand_picked_ids(self) -> list[int]:
+        """The photos picked by hand in the photo list (its numbers) — not Simple's newest OD | OS that
+        stay beside them."""
+        if self._grid_mode():
+            return self._picked_ids()
+        return [i for i in self._picked_ids() if i not in self._default_picks and i not in self._carried]
+
+    def _menu_targets(self, image_id: int) -> list[int]:
+        """What a photo's 삭제 · 내보내기 · DICOM 전송 act on (0.13.49): the photos picked in the photo list
+        when this is one of them, else this photo alone."""
+        hand = self._hand_picked_ids()
+        return hand if image_id in hand else [image_id]
+
     def _picked_ids(self) -> list[int]:
         """The photos picked (Simple's · Multi's numbers) that are still there."""
         return [i for i in self._picks if self.db.get_image(i) is not None]
@@ -5980,11 +6005,33 @@ class MainWindow(QMainWindow):
         self._go_3d()
 
     def _go_3d(self) -> None:
-        """[3D] to the one photo: the 3D page — with 3D 소개 on (the first setting), the 좌우 슬릿 스캔 on
-        가로 단면 and then in through the cornea (0.13.46)."""
+        """[3D] to the one photo: the 3D page, as it is (the 좌우 슬릿 스캔 and the way in: 파노라마 3D)."""
         self._go("3d")
-        if self.settings.intro3d and self.current is not None:
-            QTimer.singleShot(300, self._play_intro3d)
+
+    def open_pano3d(self, side: bool | None = None) -> None:
+        """파노라마 3D (0.13.49): the selected photo alone on the 3D page — from outside, cut across (가로 단면)
+        with its 좌우 field of view, the slit left to right, then in through the cornea. ``side``: the
+        fundus photo beside the eye on the right (the setting, ▾ 안저 사진 나란히) or the eye alone."""
+        if side is not None and bool(side) != bool(self.settings.pano3d_side):
+            self.settings.pano3d_side = bool(side)
+            self.settings.save()
+        self._sync_pano3d_menu()
+        if self.current is None:
+            self.lbl_status.setText("파노라마 3D — 사진을 먼저 고르세요")
+            return
+        if self._show.playing:
+            self._show.stop()
+        if self._tab() != "3d":
+            self._go("3d")
+        QTimer.singleShot(300, self._play_intro3d)
+
+    def _sync_pano3d_menu(self) -> None:
+        """파노라마 3D ▾: the way chosen ticked."""
+        side = bool(self.settings.pano3d_side)
+        menu = getattr(self, "menus", {}).get("pano3d")
+        for a, on in zip(menu.actions() if menu is not None else (), (side, not side)):
+            a.setCheckable(True)
+            a.setChecked(on)
 
     def _open_pair3d(self, ids: list[int] | None = None) -> bool:
         """여러 장 3D: each of the photos ``ids`` (default: Simple's two) on its own 3D eye — side by
@@ -7397,16 +7444,32 @@ class MainWindow(QMainWindow):
         self._per_photo.pop(image_id, None)
 
     def _remove_image(self, image_id: int) -> None:
+        self._remove_images([image_id])
+
+    def _remove_images(self, image_ids: list[int]) -> None:
+        """삭제: these photos out of the viewer's database (the files stay) — the photos picked in the
+        photo list, or the one the menu was opened on (0.13.49)."""
+        ids = [i for i in dict.fromkeys(image_ids) if self.db.get_image(i) is not None]
+        if not ids:
+            return
+        what = "이 영상을" if len(ids) == 1 else f"고른 영상 {len(ids)}장을"
         ok = QMessageBox.question(self, "목록에서 제거",
-                                  "이 영상을 뷰어 데이터베이스에서 제거할까요?\n"
+                                  f"{what} 뷰어 데이터베이스에서 제거할까요?\n"
                                   "(원본 파일과 라이브러리 사본은 지우지 않습니다)")
-        if ok == QMessageBox.StandardButton.Yes:
+        if ok != QMessageBox.StandardButton.Yes:
+            return
+        gone = set(ids)
+        for image_id in ids:
             self.db.delete_image(image_id)
             self._forget_photo(image_id)
-            if self.compare is not None and self.compare["id"] == image_id:
-                self.compare = None
-            self.refresh_patients()
-            self._fill_thumbs()
+        if self.compare is not None and self.compare["id"] in gone:
+            self.compare = None
+        self._picks = [i for i in self._picks if i not in gone]
+        self._default_picks = [i for i in self._default_picks if i not in gone]
+        self._carried = [i for i in self._carried if i not in gone]
+        self.refresh_patients()
+        self._fill_thumbs()
+        self.lbl_status.setText(f"{len(ids)}장을 목록에서 뺐습니다 (원본 파일은 그대로)")
 
     # -- 자가 점검 · 가져오기 실패 · 새 버전 (selfcheck.py, updates.py) ----------------------------------
     def run_check(self, wait: bool = False) -> None:

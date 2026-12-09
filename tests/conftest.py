@@ -32,23 +32,6 @@ def _multi_view_on(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _simple_opens_on_the_newest_pair(request, monkeypatch):
-    """Since 0.13.46 a patient opens on Simple with nothing picked (an empty page). The tests of the
-    views beyond were written with its newest OD | OS up: here they open that way; a test of the empty
-    page is marked ``blank_simple``."""
-    if request.node.get_closest_marker("blank_simple") is None:
-        try:
-            from fundusview.ui.main_window import MainWindow
-        except ImportError:
-            return
-        monkeypatch.setattr(MainWindow, "OPEN_BLANK", False)
-
-
-def pytest_configure(config):
-    config.addinivalue_line("markers", "blank_simple: a patient opens on an empty Simple (0.13.46)")
-
-
-@pytest.fixture(autouse=True)
 def _reading_as_at_first():
     """설정 → 파일명 · 정보 파일 (날짜 순서 · 정보 파일 키 이름) holds for the whole program once an import
     or the window set it: back to the first settings after each test, so none reads with another's."""

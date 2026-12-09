@@ -100,7 +100,7 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         # 0.13.46: nothing beside the eye — 설정 → 3D 보기 설정… opens 안구 모형 under its picture
         assert not w.inspector.isVisible() and not w.b_inspector.isVisible()
         w._open_3d_settings()
-        assert w.pop_model3d.isVisible() and w.pop_model3d.isAncestorOf(w.c_intro3d) and not w.inspector.isVisible()
+        assert w.pop_model3d.isVisible() and w.pop_model3d.isAncestorOf(w.seg_detail) and not w.inspector.isVisible()
         w.pop_model3d.hide()
         # (0.13.37) the bar is pictures, each named first in its tip (자동 회전 on it, out of 설정 → 효과);
         # 간단히 | 자세히 in 설정 → 안구 모형; nothing in 설정 cut off on the right
@@ -602,9 +602,10 @@ def test_multi_and_16_are_an_option_off_at_first(app, tmp_path, demo_dir, import
             db.close()
 
 
-def test_3d_opens_with_the_left_right_slit_scan_and_goes_in(app, tmp_path, demo_dir, import_and_wait):
-    """0.13.46: [3D] — from outside, 가로 단면 with the 좌우 field of view, the slit left to right, then in
-    through the cornea (내부). The slit's way chosen before is kept; a touch stops it; it can be turned off."""
+def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_and_wait):
+    """0.13.49: [파노라마 3D] — from outside, 가로 단면 with the 좌우 field of view, the slit left to right, then
+    in through the cornea (내부); ▾ the photo beside the eye or the eye alone. [3D] just opens the eye. The
+    slit's way chosen before is kept; a touch stops it."""
     from PySide6.QtCore import Qt
 
     from fundusview.config import Settings, WatchFolder
@@ -613,7 +614,7 @@ def test_3d_opens_with_the_left_right_slit_scan_and_goes_in(app, tmp_path, demo_
 
     s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
                  watch_folders=[WatchFolder(path=str(demo_dir))], watch_on_startup=False)
-    assert s.intro3d
+    assert s.pano3d_side
     db = Database(tmp_path / "lib" / "fundus.db")
     w = MainWindow(s, db)
     try:
@@ -625,8 +626,13 @@ def test_3d_opens_with_the_left_right_slit_scan_and_goes_in(app, tmp_path, demo_
         w.thumbs.setCurrentRow(0)
         w._on_slit_dir("down")
         w._go("all")                                                           # (Detail: one photo)
-        w._on_action("view3d")
+        w._on_action("view3d")                                                 # [3D]: the eye, nothing plays
+        _wait(app, lambda: False, timeout=0.6)
+        assert w._tab() == "3d" and not w._show.playing
+        w._go("all")
+        w._on_action("pano3d")
         assert _wait(app, lambda: w._show.playing, timeout=5.0)
+        assert w.scan_photo.isVisible()                                        # (the photo on the right)
         show, eye = w._show, w.eye3d
         assert show.direction == "right" and not show.turn_after and show.first().stage == "hsection"
         mid = show.frame(sum(show.T_SCAN) / 2)
@@ -646,13 +652,12 @@ def test_3d_opens_with_the_left_right_slit_scan_and_goes_in(app, tmp_path, demo_
         assert show.playing
         eye.interacted.emit()
         assert not show.playing and show.direction == "down" and show.turn_after
-        # off (the option): [3D] just opens the eye
-        w._go("all")
-        w.c_intro3d.setChecked(False)
-        assert not s.intro3d
-        w._on_action("view3d")
-        _wait(app, lambda: False, timeout=0.6)
-        assert not show.playing
+        # ▾ 안구만: the same, without the photo beside the eye (kept for the next time, ticked in the menu)
+        w._on_action("pano3d_alone")
+        assert _wait(app, lambda: show.playing, timeout=5.0)
+        assert not s.pano3d_side and not w.scan_photo.isVisible()
+        assert [a.isChecked() for a in w.menus["pano3d"].actions()] == [False, True]
+        show.stop()
     finally:
         w.close()
         db.close()

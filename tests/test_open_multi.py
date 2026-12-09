@@ -100,13 +100,14 @@ def _cells(w):
     return [c.image_id for c in cells], (sel[0] if sel else None)
 
 
-@pytest.mark.blank_simple
-def test_a_patient_opens_on_an_empty_simple_until_photos_are_clicked(win):
-    """0.13.46: nothing picked, nothing selected — an empty page; a click puts that photo up, [Simple]
-    the newest OD | OS."""
+def test_an_empty_simple_on_open_when_set(win, monkeypatch):
+    """``OPEN_BLANK`` (0.13.46 — off again since 0.13.49): nothing picked, nothing selected — an empty page;
+    a click puts that photo up, [Simple] the newest OD | OS."""
+    from fundusview.ui.main_window import MainWindow
     from fundusview.ui.thumbs import PICK_ROLE
 
     app, w, db, refs, ids = win
+    monkeypatch.setattr(MainWindow, "OPEN_BLANK", True)
     _open(app, w, refs["kim"])
     assert w._tab() == "multi" and w.picks() == [] and w.thumbs.currentRow() == -1
     assert not any(c.isVisible() for c in w.multi.cells) and w.BLANK_SIMPLE in w.lbl_status.text()
