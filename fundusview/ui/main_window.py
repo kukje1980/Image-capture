@@ -931,6 +931,9 @@ class MainWindow(QMainWindow):
         self.btn_stars.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_stars.setToolTip("즐겨찾기(★)로 표시한 사진만 보기 — 표시: 사진 오른쪽 클릭 → ★ 즐겨찾기")
         self.btn_stars.toggled.connect(self.set_stars_only)
+        # (never what the bookmarks' row is as high as: with it deciding, the row — and with it the photos
+        # above — settled a few pixels later on Windows, after Detail's frames had been laid out)
+        self.btn_stars.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Ignored)
         # 내리기 · 올리기: left of the bookmarks (before 전체) — it stays when the photo rows are down;
         # ▾: 마우스를 올리면 보이기 (the rows lowered come up while the mouse is on the bookmarks' row)
         self._strip_folded = bool(getattr(self.settings, "thumbs_folded", False))
