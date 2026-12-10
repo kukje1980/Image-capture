@@ -347,7 +347,7 @@ def test_menus_are_grouped_by_what_they_are_for(tmp_path):
         # 환자: the photo's 정보 수정 named as on the photo's right click, beside the patient's
         patient = texts(bars["환자"])
         assert patient[:3] == ["환자 입력", "EMR 화면에서 환자 읽기", "EMR 연동 설정…"]      # (0.13.38)
-        assert patient[-3:-1] == ["사진 정보 수정 · 환자 지정…", "환자 정보 수정…"]
+        assert patient[-4:-2] == ["사진 정보 수정 · 환자 지정…", "환자 정보 수정…"]
         # one key each (0.13.36)
         assert {k: w.acts[k].shortcut().toString() for k in ("chan:redfree", "auto", "op:sharpen", "negative",
                                                             "original")} == {

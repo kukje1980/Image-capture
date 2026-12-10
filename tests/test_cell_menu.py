@@ -41,10 +41,11 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         acts = {a.text(): a for a in menu.actions() if a.text()}
         texts = list(acts)
         # 0.13.43: the lines of the photo list's menu, each with its small picture — then the large photo's own
-        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "전체 선택 해제", "Montage (2장)…",
+        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
+                         "전체 선택 해제", "Montage (2장)…",
                          "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…", "시신경유두", "황반", "돋보기"]
         assert all(not a.icon().isNull() for a in acts.values())
-        assert texts[:11] == [a.text() for a in w._build_photo_menu(other.image_id).actions() if a.text()]
+        assert texts[:13] == [a.text() for a in w._build_photo_menu(other.image_id).actions() if a.text()]
         # 돋보기 ▸ 배율 · 크기: one setting for every photo, kept in the settings when the window closes
         from fundusview.ui import image_view as IV
         loupe = {a.text(): a for a in acts["돋보기"].menu().actions() if a.text() and not a.isSeparator()}

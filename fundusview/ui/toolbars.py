@@ -81,7 +81,7 @@ COMMANDS = (
 CMDBAR = ("input", "list", "prev", "next", "view:simple", "view:multi", "view:all", "fit", "tools", "view3d", "pano3d", "montage",
           "glaucoma", "print", "settings", "exit")
 # the views among them: lit while on screen
-VIEW_COMMANDS = ("view:simple", "view:multi", "view:all", "view3d")
+VIEW_COMMANDS = ("view:simple", "view:multi", "view:all", "view3d", "pano3d")
 
 # VK-2 order first, then this viewer's extras. icon "fundus:<effect>" = photo thumbnail.
 PROCESSING = (

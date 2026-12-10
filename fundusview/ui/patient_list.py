@@ -90,6 +90,7 @@ class PatientListWindow(QDialog):
     examChecked = Signal(str)               # the exam date now selected
     editRequested = Signal()                # 정보 수정
     deleteRequested = Signal()              # 환자 삭제
+    mergeRequested = Signal()               # 환자 합치기 (0.13.51)
     importRequested = Signal()              # 사진 가져오기
     inputRequested = Signal()               # 환자 입력 (a patient typed in by hand)
     worklistRequested = Signal()            # 워크리스트 (the day's orders of the worklist server)
@@ -313,8 +314,12 @@ class PatientListWindow(QDialog):
         self.btn_edit.clicked.connect(self.editRequested.emit)
         self.btn_delete = QPushButton("환자 삭제")
         self.btn_delete.setObjectName("plain")
-        self.btn_delete.setToolTip("이 환자를 목록에서 지웁니다 — 사진은 지워지지 않고 ★ 미분류로 옮겨집니다")
+        self.btn_delete.setToolTip("이 환자를 목록에서 지웁니다 — 사진은 ★ 미분류로 남길지, 함께 지울지(휴지통) 고릅니다")
         self.btn_delete.clicked.connect(self.deleteRequested.emit)
+        self.btn_merge = QPushButton("환자 합치기")
+        self.btn_merge.setObjectName("plain")
+        self.btn_merge.setToolTip("같은 사람이 두 번 등록되었을 때 — 이 환자와 다른 환자를 하나로 합칩니다")
+        self.btn_merge.clicked.connect(self.mergeRequested.emit)
         self.btn_import = QPushButton("사진 가져오기")
         self.btn_import.setToolTip("사진 파일을 골라 가져옵니다 — 사진에서 읽은 환자 정보를 먼저 보여 주고,\n"
                                    "환자 정보가 없는 사진은 그 자리에서 환자를 지정할 수 있습니다\n"
@@ -331,7 +336,7 @@ class PatientListWindow(QDialog):
         self.btn_close = QPushButton("닫기")
         self.btn_close.setToolTip("환자 목록 창을 닫습니다 — 다시 열기: 환자 목록 (Ctrl+0)")
         self.btn_close.clicked.connect(self.hide)
-        for b in (self.btn_edit, self.btn_delete, self.btn_import, self.btn_3d, self.btn_open, self.btn_close):
+        for b in (self.btn_edit, self.btn_merge, self.btn_delete, self.btn_import, self.btn_3d, self.btn_open, self.btn_close):
             row.addWidget(b)
         root.addLayout(row)
         for b in self.findChildren(QPushButton):     # Enter belongs to the table (open), not to a button
@@ -611,7 +616,8 @@ class PatientListWindow(QDialog):
         if ref != UNASSIGNED:
             menu.addSeparator()
             menu.addAction("환자 정보 수정…", self.editRequested.emit)
-            menu.addAction("환자 삭제 (사진은 미분류로)…", self.deleteRequested.emit)
+            menu.addAction("환자 합치기…", self.mergeRequested.emit)
+            menu.addAction("환자 삭제…", self.deleteRequested.emit)
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _request(self, where: str) -> None:
@@ -662,6 +668,7 @@ class PatientListWindow(QDialog):
         have = ref is not None
         self.btn_edit.setVisible(patient is not None)
         self.btn_delete.setVisible(patient is not None)
+        self.btn_merge.setVisible(patient is not None)
         self._images = self.db.images_for_patient(None if ref == UNASSIGNED else ref) if have else []
         groups = review.exams(self._images)
         self._exam_dates = [d for d, _ in groups]

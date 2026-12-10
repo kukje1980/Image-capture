@@ -61,7 +61,8 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
 
         # Simple's newest OD | OS are not "picked": nothing to clear
         texts, menu = labels(a)
-        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "전체 선택 해제", "Montage (2장)…",
+        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
+                         "전체 선택 해제", "Montage (2장)…",
                          "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…"]      # (0.13.43: 3D)
         assert all(not x.icon().isNull() for x in menu.actions() if not x.isSeparator())   # … and small pictures
         assert not next(x for x in menu.actions() if x.text() == "전체 선택 해제").isEnabled()
@@ -70,7 +71,8 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
         w._mark_picks()
         texts, menu = labels(a)
         assert texts[0] == "삭제 — 고른 사진 2장…"
-        assert texts[2:5] == ["내보내기 — 고른 사진 2장…", "DICOM 전송 — 고른 사진 2장 (PACS)…", "전체 선택 해제"]
+        assert texts[2:7] == ["내보내기 — 고른 사진 2장…", "DICOM 전송 — 고른 사진 2장 (PACS)…",
+                              "다른 환자로 옮기기 — 고른 사진 2장…", "★ 즐겨찾기 — 고른 사진 2장", "전체 선택 해제"]
         assert {r["id"] for r in w._dicom_rows("ids", ids=w._menu_targets(a))} == {a, b}
         # (0.13.49) one picked in the list beside one of Simple's newest OD | OS: only the one picked
         w._picks, w._default_picks = [a, b], [a]
@@ -158,7 +160,7 @@ def test_delete_takes_only_the_photos_picked_in_the_list(tmp_path, demo_dir, imp
                             staticmethod(lambda *x, **k: asked.append(x[2]) or QMessageBox.StandardButton.Yes))
         w._picks, w._default_picks = [a, b], [a]                  # b picked in the list, a Simple's own
         next(x for x in w._build_photo_menu(b).actions() if x.text().startswith("삭제")).trigger()
-        assert db.get_image(b) is None and db.get_image(a) is not None and "이 영상을" in asked[-1]
-        assert b not in w._picks and "1장을 목록에서 뺐습니다" in w.lbl_status.text()
+        assert db.get_image(b) is None and db.get_image(a) is not None and "이 사진을" in asked[-1]
+        assert b not in w._picks and "1장을 지웠습니다" in w.lbl_status.text()
     finally:
         w.close()

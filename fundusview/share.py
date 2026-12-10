@@ -50,9 +50,10 @@ MODE_OFF, MODE_SERVER, MODE_CLIENT = "off", "server", "client"
 # Database methods another computer may call, and which of them change something.
 READS = ("get_patient", "find_patient", "list_patients", "count_patients", "get_image", "image_by_sha",
          "images_for_patient", "count_unassigned", "unassigned_summary", "recent_logs", "patients_named",
-         "patients_examined", "order_for")
+         "patients_examined", "order_for", "list_trash", "count_trash", "list_activity")
 WRITES = ("upsert_patient", "update_patient", "delete_patient", "merge_patients", "update_image",
-          "delete_image", "log", "save_order")
+          "delete_image", "log", "save_order", "trash_images", "trash_patient", "restore_trash", "purge_trash",
+          "move_images", "add_activity")
 # Where the files are is the server's own business: another computer never sets a path.
 PATH_COLUMNS = ("file_path", "display_path", "thumb_path", "original_path", "sha256")
 FILE_KINDS = {"file": "file_path", "display": "display_path", "thumb": "thumb_path"}
@@ -1090,6 +1091,35 @@ class RemoteDatabase:
 
     def delete_image(self, image_id: int) -> None:
         self._call("delete_image", image_id)
+
+    # 지운 사진 · 옮기기 · 작업 기록 (0.13.51)
+    def trash_images(self, image_ids, reason: str = "") -> int:
+        return self._call("trash_images", list(image_ids), reason, _default=0) or 0
+
+    def trash_patient(self, ref: int, reason: str = "환자 삭제") -> int:
+        return self._call("trash_patient", ref, reason, _default=0) or 0
+
+    def list_trash(self):
+        return self._call("list_trash", _default=[]) or []
+
+    def count_trash(self) -> int:
+        return self._call("count_trash", _default=0) or 0
+
+    def restore_trash(self, trash_ids) -> dict:
+        return dict(self._call("restore_trash", list(trash_ids), _default=None) or {"restored": [], "skipped": 0})
+
+    def purge_trash(self, trash_ids=None) -> int:
+        return self._call("purge_trash", None if trash_ids is None else list(trash_ids), _default=0) or 0
+
+    def move_images(self, image_ids, ref) -> int:
+        return self._call("move_images", list(image_ids), ref, _default=0) or 0
+
+    def add_activity(self, action: str, patient_id: str = "", patient_name: str = "", n: int = 0,
+                     detail: str = "", host: str = "") -> None:
+        self._call("add_activity", action, patient_id, patient_name, n, detail, host or socket.gethostname())
+
+    def list_activity(self, limit: int = 1000, search: str = ""):
+        return self._call("list_activity", limit, search, _default=[]) or []
 
     def save_order(self, order: dict) -> None:
         self._call("save_order", order)

@@ -38,6 +38,7 @@ PICK_ROLE = Qt.ItemDataRole.UserRole + 3    # shown above: its pick number on Mu
 DATE_ROLE = Qt.ItemDataRole.UserRole + 4    # the exam date, as written on the photo
 KIND_ROLE = Qt.ItemDataRole.UserRole + 5    # the kind of photo (컬러 · 몽타주 …)
 SECOND_ROLE = Qt.ItemDataRole.UserRole + 6  # True: the second picked photo (②)
+STAR_ROLE = Qt.ItemDataRole.UserRole + 7    # True: ★ 즐겨찾기 (0.13.51)
 
 SHOWN = -1                                  # PICK_ROLE of a photo of Simple: framed, no number
 PICK_COLOR = "#facc15"
@@ -211,7 +212,9 @@ class ThumbDelegate(QStyledItemDelegate):
             x = self._chip(painter, text, x, photo.bottom() + 1 - inset, bottom=True, bg=QColor(bg),
                            fg=QColor(fg)).right() + 2
         if self.show_kind and kind:
-            self._chip(painter, kind, x, photo.bottom() + 1 - inset, bottom=True)
+            x = self._chip(painter, kind, x, photo.bottom() + 1 - inset, bottom=True).right() + 2
+        if index.data(STAR_ROLE):            # ★ 즐겨찾기 (0.13.51): bottom left, after the eye and the kind
+            self._chip(painter, "★", x, photo.bottom() + 1 - inset, bottom=True, fg=QColor("#ffd60a"))
         f.setPixelSize(12)
         painter.setFont(f)
         d = painter.fontMetrics().height() + 3
@@ -242,6 +245,8 @@ class ThumbStrip(QListWidget):
     stepped = Signal(int)                    # ← (-1) / → (+1): the photo before / after (the window steps)
     rowsChanged = Signal()                   # the rows were laid out again (``EyeRail`` names them)
     dockChanged = Signal()                   # 미리 보기: the grown row changed (``DockOverlay`` paints it)
+    removeKey = Signal()                     # Delete on the list: the photos picked go (0.13.51)
+    selectAllKey = Signal()                  # Ctrl+A on the list: every photo of this 날짜 책갈피
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -285,6 +290,12 @@ class ThumbStrip(QListWidget):
     def keyPressEvent(self, e) -> None:
         if e.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right) and not e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
             self.stepped.emit(-1 if e.key() == Qt.Key.Key_Left else 1)
+            return
+        if e.key() == Qt.Key.Key_Delete and not e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
+            self.removeKey.emit()
+            return
+        if e.key() == Qt.Key.Key_A and e.modifiers() == Qt.KeyboardModifier.ControlModifier:
+            self.selectAllKey.emit()
             return
         super().keyPressEvent(e)
 
