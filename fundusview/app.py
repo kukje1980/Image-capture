@@ -26,6 +26,29 @@ def _apply_opengl_mode(mode: str) -> None:
     QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
 
+def relaunch_command() -> list[str]:
+    """How this program was started: the program file of the packaged program, or Python with the same
+    script or ``-m fundusview`` and the same options."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, *sys.argv[1:]]
+    orig = list(getattr(sys, "orig_argv", None) or [])
+    if len(orig) > 1:
+        return [sys.executable, *orig[1:]]
+    return [sys.executable, *sys.argv]
+
+
+def relaunch() -> None:
+    """Start this program again, on its own (this one is ending)."""
+    import subprocess
+
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")   # a packaged program's own new start
+    kwargs = {"creationflags": 0x00000008 | 0x00000200} if sys.platform == "win32" else {"start_new_session": True}
+    try:                                       # (DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        subprocess.Popen(relaunch_command(), env=env, close_fds=True, cwd=os.getcwd(), **kwargs)
+    except OSError as exc:
+        print(f"{APP_TITLE}: 다시 시작하지 못했습니다 — {exc}", file=sys.stderr)
+
+
 def _connect(settings):
     """The library of the server this computer is connected to (설정 → 공유). When the server does
     not answer the user chooses: try again, open this computer's own library for now (``None``),
@@ -35,11 +58,21 @@ def _connect(settings):
     from .share import RemoteDatabase, ShareError
 
     while True:
-        remote = RemoteDatabase(settings.server_url, settings.share_key, timeout=6)
+        remote = RemoteDatabase(settings.server_url, settings.share_key, timeout=6,
+                                server_id=settings.server_id, prefetch=True)
         try:
-            remote.ping()
+            try:
+                remote.ping()
+            except ShareError as exc:
+                # not there: the router may have given the server another address — found by its number
+                if exc.unauthorized or not remote.relocate():
+                    raise
+                remote.ping()
             remote.timeout = 20
             remote.close()
+            if (settings.server_url, settings.server_id) != (remote.url, remote.server_id):
+                settings.server_url, settings.server_id = remote.url, remote.server_id
+                settings.save()
             return remote
         except ShareError as exc:
             box = QMessageBox(QMessageBox.Icon.Warning, APP_TITLE,
@@ -201,7 +234,9 @@ def main(argv: list[str] | None = None) -> int:
         from PySide6.QtCore import QTimer
         QTimer.singleShot(0, lambda: win.receive_patient(handed, "args"))
     code = app.exec()
-    db.close()
+    getattr(db, "shutdown", db.close)()
+    if getattr(win, "restart_requested", False):    # 설정 → 공유: connected to another server (or none)
+        relaunch()
     return code
 
 

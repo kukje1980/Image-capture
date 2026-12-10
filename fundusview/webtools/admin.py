@@ -125,7 +125,7 @@ def _share_info(req) -> dict:
                 "저장되고, 사진 자동 가져오기는 서버 컴퓨터가 합니다.")
     else:
         text = ("사진과 데이터베이스는 서버 컴퓨터에만 저장됩니다. 다른 컴퓨터는\n"
-                f" · 뷰어: 설정 → 공유 → '서버에 연결', 서버 주소 {addr}\n"
+                f" · 뷰어: 설정 → 공유 → '서버에 연결' → [서버 찾기] (또는 서버 주소 {addr})\n"
                 f" · 웹 브라우저: 주소창에 http://{addr}\n"
                 "로 접속합니다. 서버 컴퓨터의 뷰어가 켜져 있는 동안 접속할 수 있습니다. 병원 안 네트워크에서만 쓰세요.")
     return {"mode": s.share_mode, "port": int(port), "server_url": s.server_url, "address": addr,

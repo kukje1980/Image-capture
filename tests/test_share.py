@@ -204,6 +204,38 @@ def test_password_and_files_are_guarded(shared):
     wrong.close()
 
 
+def test_answers_do_not_wait_on_a_kept_connection(shared):
+    """A small question on the viewer's kept-open connection (and a browser's) is answered at once:
+    the second write of an answer used to wait for the delayed "received" of the other computer
+    (Nagle) — 40 ms on Linux, up to 200 ms on Windows, every request."""
+    import http.client
+    import statistics
+    import time
+
+    db, server, remote, _, _ = shared
+    image = db.images_for_patient(db.list_patients()[0]["id"])[0]["id"]
+    times = []
+    for i in range(16):
+        t0 = time.perf_counter()
+        remote.count_patients() if i % 2 else remote.request("GET", f"/api/file/{image}/thumb")
+        times.append(time.perf_counter() - t0)
+    assert statistics.median(times[2:]) < 0.02, times
+    con = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)   # a browser: the cookie
+    con.request("POST", "/api/login", body=json.dumps({"key": "비밀 1234"}).encode(),
+                headers={"Content-Type": "application/json"})
+    reply = con.getresponse()
+    reply.read()
+    cookie = reply.getheader("Set-Cookie").split(";")[0]
+    times = []
+    for path in ["/api/rev", "/api/patients", f"/api/file/{image}/thumb"] * 4:
+        t0 = time.perf_counter()
+        con.request("GET", path, headers={"Cookie": cookie})
+        assert con.getresponse().read()
+        times.append(time.perf_counter() - t0)
+    con.close()
+    assert statistics.median(times[3:]) < 0.02, times
+
+
 def test_server_away(tmp_path):
     errors = []
     remote = share.RemoteDatabase("127.0.0.1:9", "x", tmp_path / "cache", on_error=errors.append, timeout=1)
@@ -334,3 +366,216 @@ def test_trash_move_star_and_activity_from_another_computer(shared):
     n = len(db.images_for_patient(p["id"]))
     assert remote.trash_patient(p["id"]) == n and db.get_patient(p["id"]) is None
     assert remote.purge_trash(None) == n
+
+
+# -- 서버 찾기 (0.13.37) ---------------------------------------------------------------------------
+def _beaconed(tmp_path, demo_dir, key="비밀 1234"):
+    settings = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.0, share_key=key)
+    db = Database(settings.library / "fundus.db")
+    importer = Importer(db, settings)
+    for f in sorted(p for p in demo_dir.rglob("*") if p.is_file())[:2]:
+        importer.import_file(f, wait=False)
+    server = share.ShareServer(db, settings, importer, port=0, discovery=0)
+    server.start()
+    return settings, db, importer, server
+
+
+def test_servers_are_found_on_the_network(tmp_path, demo_dir):
+    import socket
+
+    settings, db, _, server = _beaconed(tmp_path, demo_dir)
+    dport = server.discovery_port
+    try:
+        assert dport and settings.share_id and server.id == settings.share_id
+        junk = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)       # anything else is ignored
+        for data in (b"hello", b"[1]", b'{"app": "other", "q": "find"}', bytes(range(256))):
+            junk.sendto(data, ("127.0.0.1", server.discovery_port))
+        junk.close()
+        found = share.discover(port=server.discovery_port, targets=["127.0.0.1"])
+        assert [(f.id, f.port, f.host) for f in found] == [(server.id, server.port, "127.0.0.1")]
+        assert found[0].name == server.name and found[0].version and found[0].address.endswith(f":{server.port}")
+        assert share.discover(0.3, "00000000", port=server.discovery_port, targets=["127.0.0.1"]) == []
+        assert share.discover(0.3, server.id, port=server.discovery_port, targets=["127.0.0.1"])[0].id == server.id
+        # the answer never holds the password
+        q = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        q.settimeout(3)
+        q.sendto(json.dumps({"app": share.APP_NAME, "q": "find"}).encode(), ("127.0.0.1", server.discovery_port))
+        answer = q.recvfrom(2048)[0].decode()
+        q.close()
+        assert settings.share_key not in answer and share.token_for(settings.share_key) not in answer
+        # ping tells the number and the name too
+        remote = share.RemoteDatabase(f"127.0.0.1:{server.port}", settings.share_key, tmp_path / "c")
+        remote.ping()
+        assert (remote.server_id, remote.name) == (server.id, server.name)
+        remote.close()
+    finally:
+        server.stop()
+        db.close()
+    assert server.beacon is None and share.discover(0.3, port=dport, targets=["127.0.0.1"]) == []   # stopped
+
+
+def test_viewer_follows_its_server_to_a_new_address(tmp_path, demo_dir):
+    settings, db, _, server = _beaconed(tmp_path, demo_dir)
+    moved = []
+    try:
+        # its address was 127.0.0.1:<a closed port>: the router gave the server another one
+        remote = share.RemoteDatabase("127.0.0.1:9", settings.share_key, tmp_path / "cache", timeout=2,
+                                      server_id=server.id, on_moved=moved.append,
+                                      discovery_port=server.discovery_port)
+        assert remote.count_patients() is None or not remote.online
+        assert remote.relocate()
+        assert remote.port == server.port and moved == [remote.url] and remote.online
+        assert remote.count_patients() == db.count_patients() > 0
+        assert not remote.relocate()                       # where it is: nothing to follow
+        remote.close()
+        # a viewer that never learned the number follows the only server that takes its password …
+        lost = share.RemoteDatabase("127.0.0.1:9", settings.share_key, tmp_path / "c2", timeout=2,
+                                    discovery_port=server.discovery_port)
+        assert lost.relocate() and lost.port == server.port and lost.server_id == server.id
+        lost.close()
+        # … never one with another password, nor another server's number
+        wrong = share.RemoteDatabase("127.0.0.1:9", "다른 암호", tmp_path / "c3", timeout=2,
+                                     discovery_port=server.discovery_port)
+        assert not wrong.relocate() and wrong.port == 9
+        other = share.RemoteDatabase("127.0.0.1:9", settings.share_key, tmp_path / "c4", timeout=2,
+                                     server_id="0BADF00D", discovery_port=server.discovery_port)
+        assert not other.relocate() and other.port == 9
+    finally:
+        server.stop()
+        db.close()
+
+
+def test_connect_at_start_follows_the_server(tmp_path, demo_dir, monkeypatch):
+    pytest.importorskip("PySide6")
+    from fundusview import app
+
+    settings, db, _, server = _beaconed(tmp_path, demo_dir)
+    monkeypatch.setattr(share, "DISCOVERY_PORT", server.discovery_port)
+    saved = []
+    client = Settings(share_mode="client", server_url="http://127.0.0.1:9", share_key=settings.share_key,
+                      server_id=server.id)
+    monkeypatch.setattr(Settings, "save", lambda self, path=None: saved.append(self.server_url))
+    try:
+        remote = app._connect(client)
+        assert isinstance(remote, share.RemoteDatabase) and remote.port == server.port and remote.prefetch
+        assert client.server_url == remote.url and remote.url.endswith(f":{server.port}")   # (by the network
+        assert saved == [client.server_url] and client.server_id == server.id             # or by loopback)
+        assert remote.cache.name == f"server_{server.id}"          # the cache stays with the server
+        remote.shutdown()
+    finally:
+        server.stop()
+        db.close()
+
+
+def test_new_captures_are_fetched_before_they_are_opened(tmp_path, demo_dir):
+    import time
+
+    settings, db, importer, server = _beaconed(tmp_path, demo_dir)
+    remote = share.RemoteDatabase(f"127.0.0.1:{server.port}", settings.share_key, tmp_path / "cache",
+                                  prefetch=True)
+    try:
+        remote.ping()
+        remote.changed()                                   # the first look: nothing is fetched
+        assert not (tmp_path / "cache").exists()
+        new = sorted(p for p in demo_dir.rglob("*") if p.is_file())[2]
+        iid = importer.import_file(new, wait=False).image_id
+        assert remote.changed()
+        row = db.get_image(iid)
+        want = [tmp_path / "cache" / "thumb", tmp_path / "cache" / ("display" if row["display_path"] else "files")]
+        end = time.time() + 15
+        while time.time() < end and not all(d.is_dir() and any(d.rglob("*.*")) for d in want):
+            time.sleep(0.05)
+        assert all(d.is_dir() and any(d.rglob("*.*")) for d in want)
+        server.stop()                                      # open it later, the server away: it is here
+        far = remote.get_image(iid)
+        assert far is None or open(far["thumb_path"], "rb").read(2)
+        thumbs = list((tmp_path / "cache" / "thumb").iterdir())
+        assert thumbs and thumbs[0].read_bytes() == open(row["thumb_path"], "rb").read()
+    finally:
+        remote.shutdown()
+        server.stop()
+        db.close()
+
+
+def test_relaunch_command(monkeypatch):
+    import sys
+
+    from fundusview import app
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "argv", ["C:/안저 뷰어/FundusViewer.exe", "--home", "D:/x"])
+    assert app.relaunch_command() == [sys.executable, "--home", "D:/x"]
+    monkeypatch.delattr(sys, "frozen")
+    monkeypatch.setattr(sys, "orig_argv", ["python3", "-m", "fundusview", "--demo"], raising=False)
+    assert app.relaunch_command() == [sys.executable, "-m", "fundusview", "--demo"]
+
+
+def test_settings_find_a_server(tmp_path, monkeypatch):
+    import os
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.ui.dialogs import SettingsDialog
+
+    QApplication.instance() or QApplication([])
+    s = Settings(share_mode="client", server_url="http://192.168.0.10:8765", server_id="OLD00000",
+                 library_dir=str(tmp_path / "lib"))
+    dlg = SettingsDialog(s)
+    assert not dlg.share_find.isHidden()
+    monkeypatch.setattr(share, "discover", lambda *a, **k: [])
+    dlg.share_find.click()
+    assert "찾지 못했습니다" in dlg.share_info.text()
+    one = share.Found("7F3A0C21", "JINRYO-SERVER", "192.168.0.23", 8765, "0.13.37")
+    monkeypatch.setattr(share, "discover", lambda *a, **k: [one])
+    dlg.share_key.setText("")
+    dlg.share_find.click()
+    assert dlg.server_url.text() == "192.168.0.23:8765" and "JINRYO-SERVER" in dlg.share_info.text()
+    dlg.apply()
+    assert (s.server_url, s.server_id) == ("http://192.168.0.23:8765", "7F3A0C21")
+    dlg.server_url.setText("192.168.0.99")                   # typed by hand: the number is learned later
+    dlg.apply()
+    assert (s.server_url, s.server_id) == ("http://192.168.0.99:8765", "")
+    two = [one, share.Found("11111111", "OTHER", "192.168.0.40", 8765)]
+    monkeypatch.setattr(share, "discover", lambda *a, **k: two)
+    dlg.share_find.click()
+    assert "2대" in dlg.share_info.text() and len(dlg._server_menu.actions()) == 2
+    dlg._server_menu.actions()[1].trigger()
+    assert dlg.server_url.text() == "192.168.0.40:8765"
+    dlg._server_menu.close()
+    dlg.close()
+
+
+def test_changing_the_server_starts_the_program_again(tmp_path, monkeypatch):
+    """설정 → 공유 → 서버에 연결 in the window: asked once, and the window closes for app.main to
+    start the program again (the library is chosen at the start)."""
+    import os
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from fundusview import webtools
+    from fundusview.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    s = Settings(library_dir=str(tmp_path / "lib"), auto_detect=False, watch_on_startup=False, rescan_seconds=0)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    win = MainWindow(s, db)
+    asked = []
+    try:
+        win.show()
+        for answer in (QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes):
+            monkeypatch.setattr(QMessageBox, "question",
+                                staticmethod(lambda *a, _r=answer, **k: asked.append(a[2]) or _r))
+            old = webtools.settings_snapshot(s)
+            s.share_mode, s.server_url = "client", f"http://192.168.0.{len(asked) + 10}:8765"
+            win._settings_applied(old)
+            for _ in range(20):
+                app.processEvents()
+            if answer == QMessageBox.StandardButton.No:
+                assert win.isVisible() and not getattr(win, "restart_requested", False)
+        assert len(asked) == 2 and "다시 시작" in asked[0]
+        assert win.restart_requested and not win.isVisible()
+    finally:
+        win.close()
+        db.close()
