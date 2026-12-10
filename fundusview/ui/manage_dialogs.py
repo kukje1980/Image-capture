@@ -70,6 +70,9 @@ class TrashDialog(QDialog):
 
     def fill(self) -> None:
         self.rows = list(self.db.list_trash())
+        self.table.clearSelection()          # (the rows are other photos now: nothing stays picked —
+        self.table.setCurrentItem(None)      #  with the old current row kept, picking it again unpicked it)
+        self.table.setRowCount(0)
         self.table.setRowCount(len(self.rows))
         for i, r in enumerate(self.rows):
             who = " ".join(t for t in (r["patient_id"], r["patient_name"]) if t) or "미분류"
