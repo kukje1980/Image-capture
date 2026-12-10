@@ -72,6 +72,7 @@ from .. import edits, emrlink, errlog, exportphoto, share
 from . import emr
 from ..watcher import ImportService
 from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDialog, source_label
+from .manage_dialogs import ActivityDialog, PatientPickDialog, TrashDialog
 from .dicom_dialogs import DicomSendDialog, WorklistDialog
 from .disc_pair import DiscPairDialog
 from .glaucoma_dialog import GlaucomaDialog, Photo
@@ -94,7 +95,7 @@ from .patient_list import SEX_LABEL, UNASSIGNED, PatientListWindow, age_on
 from .photo_grid import GridPhoto, PhotoGrid
 from .landmarks_view import LandmarkPhoto
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
-from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SECOND_COLOR, SECOND_ROLE, SHOWN, EyeRail,
+from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SECOND_COLOR, SECOND_ROLE, SHOWN, STAR_ROLE, EyeRail,
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
 from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, PROCBAR, PROCESSING,
                        FitToolBar, GammaPopup, SliderPopup, icon_for)
@@ -558,6 +559,10 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_follow)
         m.addAction(self.act_log)
         m.addAction("가져오기 실패 목록…", lambda: self.open_failed())
+        m.addAction("지운 사진 (휴지통)…", lambda: self.open_trash()).setToolTip(
+            "지운 사진을 보고 복원하거나 완전히 지웁니다")
+        m.addAction("작업 기록…", lambda: self.open_activity()).setToolTip(
+            "삭제 · 복원 · 옮기기 · 합치기 · 내보내기 · DICOM 전송 — 언제 무엇을 했는지")
         self.act_dbadmin = m.addAction("데이터베이스 관리 (백업 · 점검)…", self.open_dbadmin)
         self.act_dbadmin.setEnabled(not self.remote)       # (공유: the server's database is the server's)
         m.addSeparator()
@@ -603,6 +608,11 @@ class MainWindow(QMainWindow):
         view = m
         m = view.addMenu("사진 목록")
         m.setToolTipsVisible(True)
+        self.act_stars_only = m.addAction("★ 표시한 사진만 보기")
+        self.act_stars_only.setCheckable(True)
+        self.act_stars_only.setToolTip("즐겨찾기(★)로 표시한 사진만 사진 목록에 — 표시: 사진 오른쪽 클릭 → ★ 즐겨찾기")
+        self.act_stars_only.toggled.connect(self.set_stars_only)
+        m.addSeparator()
         # 내리기 · 올리기: the photos of the list go down out of sight (the bookmarks and ▲ stay), and up again
         self.act_thumbs_fold = m.addAction("사진 목록 내리기 (날짜 책갈피만)")
         self.act_thumbs_fold.setCheckable(True)
@@ -774,7 +784,10 @@ class MainWindow(QMainWindow):
         m.addAction(A["search"])
         m.addAction(A["edit"])
         m.addAction("환자 정보 수정…", self._edit_patient)
-        m.addAction("환자 삭제 (영상은 미분류로)…", self._delete_patient)
+        m.addAction("환자 합치기…", lambda: self.merge_patient()).setToolTip(
+            "같은 사람이 두 번 등록되었을 때 — 지금 환자와 고른 환자를 하나로 합칩니다")
+        m.addAction("환자 삭제…", self._delete_patient).setToolTip(
+            "사진은 미분류로 남길지, 사진도 함께 지울지(휴지통) 고릅니다")
 
         m = mb.addMenu("설정(&S)")
         m.addAction(A["settings"])
@@ -869,9 +882,12 @@ class MainWindow(QMainWindow):
                                     "Simple에서 더블클릭: 크게 보기 (Detail) · Detail — 다른 사진을 클릭: Simple에서 함께 보기 (여러 장 고르기), "
                                     "더블클릭: 그 사진을 크게 · 3D — 클릭: 그 사진도 3D로 (다시 클릭하면 빼기), 더블클릭: Simple로\n"
                                     "휠: 이전 / 다음 날짜 책갈피 (Shift+휠: 옆으로 넘기기) · ← →: 이전 / 다음 사진\n"
+                                    "Shift+클릭: 사이의 사진 모두 고르기 · Ctrl+A: 이 날짜 모두 고르기 · Delete: 고른 사진 삭제 (휴지통)\n"
                                     "같은 눈의 사진 두 장을 클릭해 고른 뒤 [Glaucoma]: 스테레오 보기 · 경과 비교 · "
                                     "오른쪽 클릭: 환자 지정·다시 분석"))
         self.thumbs.stepped.connect(self._step)
+        self.thumbs.removeKey.connect(self._delete_key)            # Delete: 고른 사진 삭제 (0.13.51)
+        self.thumbs.selectAllKey.connect(self.pick_all_listed)     # Ctrl+A: 이 날짜의 사진 모두 고르기
         self.eye_rail = EyeRail(self.thumbs)                 # OD · OS, once per row, at its left
         self.thumbs.viewport().installEventFilter(self)
         self.thumbs.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -898,6 +914,19 @@ class MainWindow(QMainWindow):
             f"QTabBar#bookBar::tab:selected {{ background:{theme.ACCENT}; color:#ffffff; font-weight:600; "
             f"border-color:{theme.ACCENT}; }}")
         self.book_bar.currentChanged.connect(self._on_book_tab)
+        self.book_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.book_bar.customContextMenuRequested.connect(self._book_menu)
+        self._stars_only = False             # ★만: the photo list shows the starred photos only
+        self._pick_anchor: int | None = None  # the photo clicked last (Shift+클릭 picks from it to the next)
+        self._last_trash: list[int] = []     # 지운 사진 of the last 삭제 (되돌리기 on the status bar)
+        self.btn_stars = QToolButton()
+        self.btn_stars.setObjectName("stripFold")
+        self.btn_stars.setAutoRaise(True)
+        self.btn_stars.setCheckable(True)
+        self.btn_stars.setText("★만")
+        self.btn_stars.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_stars.setToolTip("즐겨찾기(★)로 표시한 사진만 보기 — 표시: 사진 오른쪽 클릭 → ★ 즐겨찾기")
+        self.btn_stars.toggled.connect(self.set_stars_only)
         # 내리기 · 올리기: left of the bookmarks (before 전체) — it stays when the photo rows are down;
         # ▾: 마우스를 올리면 보이기 (the rows lowered come up while the mouse is on the bookmarks' row)
         self._strip_folded = bool(getattr(self.settings, "thumbs_folded", False))
@@ -1068,6 +1097,7 @@ class MainWindow(QMainWindow):
         tabs_row.addWidget(self.btn_fold)
         tabs_row.addWidget(self.book_bar)
         tabs_row.addStretch(1)
+        tabs_row.addWidget(self.btn_stars)
         books.addLayout(tabs_row)
         books.addLayout(strip)
         cl.addWidget(self.strip_w)
@@ -1084,6 +1114,7 @@ class MainWindow(QMainWindow):
         self.patient_list.examChecked.connect(self._on_exam_checked)
         self.patient_list.editRequested.connect(self._edit_patient)
         self.patient_list.deleteRequested.connect(self._delete_patient)
+        self.patient_list.mergeRequested.connect(lambda: self.merge_patient())
         self.patient_list.importRequested.connect(self._import_files)
         self.patient_list.worklistRequested.connect(lambda: self.open_worklist())
         self.patient_list.inputRequested.connect(self.input_patient)
@@ -1198,6 +1229,18 @@ class MainWindow(QMainWindow):
         self.btn_check.clicked.connect(lambda: self.show_check())
         self.btn_check.hide()
         sb.addPermanentWidget(self.btn_check)
+        self.btn_undo_trash = QToolButton(self)      # 삭제 뒤 잠깐: 되돌리기 (0.13.51)
+        self.btn_undo_trash.setAutoRaise(True)
+        self.btn_undo_trash.setText("↩ 삭제 되돌리기")
+        self.btn_undo_trash.setStyleSheet(f"QToolButton {{ color:{theme.ACCENT}; font-weight:600; }}")
+        self.btn_undo_trash.setToolTip("방금 지운 사진을 되돌립니다 — 나중에는 파일 → 지운 사진 (휴지통)")
+        self.btn_undo_trash.clicked.connect(lambda: self.undo_trash())
+        self.btn_undo_trash.hide()
+        sb.addPermanentWidget(self.btn_undo_trash)
+        self._undo_trash_timer = QTimer(self)
+        self._undo_trash_timer.setSingleShot(True)
+        self._undo_trash_timer.setInterval(15000)
+        self._undo_trash_timer.timeout.connect(self.btn_undo_trash.hide)
         self.btn_update = QToolButton(self)
         self.btn_update.setObjectName("updateAlert")
         self.btn_update.setAutoRaise(True)
@@ -1968,6 +2011,8 @@ class MainWindow(QMainWindow):
             "← / → 또는 PageUp / PageDown: 이전 / 다음 사진 · Ctrl+1: Simple · Ctrl+2: Multi (16장) · Ctrl+3: 3D · "
             "Ctrl+5: Detail · Ctrl+0: 환자 목록 · Ctrl+L: 워크리스트<br>"
             "Ctrl+Z: 처리 · 병변 핀 되돌리기 · Delete: 마지막 측정 (병변 핀: 마지막 핀) 지우기 · Ctrl+C: 화면 복사<br>"
+            "사진 목록 — Shift+클릭: 사이의 사진 모두 고르기 · Ctrl+A: 이 날짜 모두 고르기 · Delete: 고른 사진 삭제 (휴지통) · "
+            "날짜 책갈피 오른쪽 클릭: 그 날짜 전체를 내보내기 · 전송 · 옮기기 · 삭제<br>"
             "R: Red-free · A: 자동대비 · S: 선명 · N: 네거티브 · O: 원본 (Ctrl+Z로 되살림) — 글자를 쓰는 칸에서는 "
             "글자가 그대로 써집니다<br>"
             "Ctrl+F: 환자 검색 · Ctrl+P: 인쇄 · Ctrl+T: 아래 사진 목록 내리기 / 올리기 (▾: 마우스를 올리면 보이기)<br>"
@@ -2814,6 +2859,9 @@ class MainWindow(QMainWindow):
         if run:
             dlg.exec()
             sent = sum(1 for r in dlg.results.values() if r.ok)
+            bad = len(dlg.results) - sent
+            if dlg.results:
+                self._log_activity("DICOM 전송", rows[0], sent, f"실패 {bad}장" if bad else "")
             if sent:
                 self.lbl_status.setText(f"DICOM 전송: {sent}장을 PACS로 보냈습니다")
         return dlg
@@ -3063,16 +3111,46 @@ class MainWindow(QMainWindow):
             self.refresh_patients()
             self._select_patient_ref(target)
 
+    def _ask_delete_patient(self, p, n: int) -> str | None:
+        """환자 삭제: "keep" (사진은 미분류로) · "trash" (사진도 함께 지우기 — 휴지통) · None (취소)."""
+        box = QMessageBox(self._dialog_parent())
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("환자 삭제")
+        box.setText(f"{p['patient_id']} {p['name'] or ''} 환자를 삭제합니다 — 사진 {n}장은 어떻게 할까요?")
+        box.setInformativeText("· 사진은 미분류로: 환자 등록만 지우고 사진은 ★ 미분류에 남깁니다.\n"
+                               "· 사진도 함께 지우기: 사진을 지운 사진(휴지통)으로 보냅니다 — 파일 → 지운 사진에서 "
+                               "복원하면 환자도 함께 돌아옵니다.\n(어느 쪽이든 원본 파일은 지우지 않습니다)")
+        keep = box.addButton("사진은 미분류로", QMessageBox.ButtonRole.AcceptRole)
+        trash = box.addButton("사진도 함께 지우기 (휴지통)", QMessageBox.ButtonRole.DestructiveRole)
+        box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        hit = box.clickedButton()
+        return "keep" if hit is keep else "trash" if hit is trash else None
+
     def _delete_patient(self) -> None:
+        if self._patient_ref in (None, UNASSIGNED):
+            return
         p = self.db.get_patient(self._patient_ref)
         if p is None:
             return
-        ok = QMessageBox.question(self._dialog_parent(), "환자 삭제",
-                                  f"{p['patient_id']} {p['name'] or ''} 환자를 삭제할까요?\n"
-                                  "영상은 지워지지 않고 '미분류'로 옮겨집니다.")
-        if ok == QMessageBox.StandardButton.Yes:
+        ids = [r["id"] for r in self.db.images_for_patient(p["id"])]
+        how = self._ask_delete_patient(p, len(ids))
+        if how is None:
+            return
+        if how == "trash":
+            before = {t["id"] for t in self.db.list_trash()}
+            self.db.trash_patient(p["id"])
+            for image_id in ids:
+                self._forget_photo(image_id)
+            self._offer_undo_trash(before)
+            self._log_activity("환자 삭제 (사진도 휴지통으로)", p, len(ids))
+            text = f"환자를 삭제했습니다 — 사진 {len(ids)}장은 지운 사진(휴지통)에 있습니다"
+        else:
             self.db.delete_patient(p["id"])
-            self.refresh_patients()
+            self._log_activity("환자 삭제 (사진은 미분류로)", p, len(ids))
+            text = f"환자를 삭제했습니다 — 사진 {len(ids)}장은 ★ 미분류에 있습니다"
+        self.refresh_patients()
+        self.lbl_status.setText(text)
 
     # =====================================================================
     # thumbnails
@@ -3120,7 +3198,8 @@ class MainWindow(QMainWindow):
         listed = [r for r in images
                   if r["id"] == select_id         # (the photo to show stays, whatever the filters)
                   or not (not dated(r) or (eye in ("OD", "OS") and r["laterality"] != eye)
-                          or (eye == UNKNOWN_EYE and known(r)) or (hide_unknown and not known(r)))]
+                          or (eye == UNKNOWN_EYE and known(r)) or (hide_unknown and not known(r))
+                          or (self._stars_only and not self._starred(r)))]
         self._listed = [(r["id"], r["laterality"] or "", r["exam_date"] or NO_DATE) for r in listed]
         # 날짜 책갈피: the exam dates there are, newest first (날짜 없음 last)
         self._books = sorted({day for _i, _e, day in self._listed}, reverse=True)
@@ -3154,6 +3233,7 @@ class MainWindow(QMainWindow):
             it.setData(DATE_ROLE, r["exam_date"] or "")
             it.setData(KIND_ROLE, mod_label)
             it.setData(EYE_ROLE, r["laterality"] or "")
+            it.setData(STAR_ROLE, self._starred(r))
             it.setToolTip(f"{r['exam_date'] or ''} {r['exam_time'] or ''}\n{r['device'] or ''}\n"
                           f"{Path(r['original_path'] or r['file_path']).name}")
             self.thumbs.addItem(it)
@@ -3986,6 +4066,17 @@ class MainWindow(QMainWindow):
             if e.type() == QEvent.Type.MouseButtonPress and item is not None:
                 self._pick_second(item.data(Qt.ItemDataRole.UserRole))
             return True
+        # Shift+click (0.13.51): every photo from the one clicked last to this one is picked
+        if (e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+                         QEvent.Type.MouseButtonDblClick)
+                and obj is self.thumbs.viewport()
+                and e.button() == Qt.MouseButton.LeftButton
+                and e.modifiers() & Qt.KeyboardModifier.ShiftModifier):
+            item = self.thumbs.itemAt(e.position().toPoint())
+            if e.type() == QEvent.Type.MouseButtonPress and item is not None:
+                self.thumbs.setFocus(Qt.FocusReason.MouseFocusReason)
+                self.pick_range(item.data(Qt.ItemDataRole.UserRole))
+            return True
         # plain click = the photo above (Simple: in its eye's place · Multi: it joins / leaves, numbered ·
         # Detail · 3D: shown there), double click = that photo large (Detail)
         if (e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
@@ -3998,6 +4089,8 @@ class MainWindow(QMainWindow):
                 return super().eventFilter(obj, e)
             iid = item.data(Qt.ItemDataRole.UserRole)
             if e.type() == QEvent.Type.MouseButtonPress:
+                self.thumbs.setFocus(Qt.FocusReason.MouseFocusReason)   # (Delete · Ctrl+A are the list's now)
+                self._pick_anchor = iid
                 self._press_photo(iid)
             elif e.type() == QEvent.Type.MouseButtonDblClick:
                 self._open_photo(iid)
@@ -4099,7 +4192,7 @@ class MainWindow(QMainWindow):
         targets = self._menu_targets(iid)
         n = f" — 고른 사진 {len(targets)}장" if len(targets) >= 2 else ""
         menu.addAction(line_icon("annot_clear"), f"삭제{n}…", lambda: self._remove_images(targets)).setToolTip(
-            "목록에서 뺍니다 (원본 파일은 지우지 않습니다)")
+            "지운 사진(휴지통)으로 보냅니다 — 파일 → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete")
         menu.addAction(line_icon("edit"), "수정…", lambda: (self._show_image(iid), self._edit_image())).setToolTip(
             "사진 정보 수정 · 환자 지정")
         menu.addAction(line_icon("save"), f"내보내기{n}…", lambda: self.export_photos(list(targets))).setToolTip(
@@ -4109,6 +4202,13 @@ class MainWindow(QMainWindow):
                            lambda: self.dicom_send("ids", ids=list(targets)))
         else:
             menu.addAction(line_icon("import"), "DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
+        menu.addAction(line_icon("patient_move"), f"다른 환자로 옮기기{n}…", lambda: self.move_photos(list(targets))).setToolTip(
+            "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다 (여러 장을 한 번에)")
+        rows = [r for r in (self.db.get_image(i) for i in targets) if r is not None]
+        starred = bool(rows) and all(self._starred(r) for r in rows)
+        menu.addAction(line_icon("star"), ("★ 즐겨찾기 해제" if starred else "★ 즐겨찾기") + n,
+                       lambda: self.toggle_star(list(targets))).setToolTip(
+            "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다")
         menu.addSeparator()
         clear = menu.addAction(line_icon("undo"), "전체 선택 해제",
                                lambda: self._clear_grid_picks() if self._tab() == "grid" else self.clear_picks())
@@ -4191,6 +4291,8 @@ class MainWindow(QMainWindow):
                 failed += 1
                 errlog.error("내보내기: %s", type(exc).__name__, exc_info=exc)
         if done:
+            self._log_activity("내보내기", rows[0], len(done), str(done[0].parent)
+                               + (f" · 실패 {failed}장" if failed else ""))
             where = str(done[0]) if len(done) == 1 else f"{done[0].parent} ({len(done)}장)"
             self.lbl_status.setText(f"내보냈습니다: {where}" + (f" — {failed}장은 저장하지 못했습니다" if failed else ""))
         else:
@@ -7462,29 +7564,329 @@ class MainWindow(QMainWindow):
         self._remove_images([image_id])
 
     def _remove_images(self, image_ids: list[int]) -> None:
-        """삭제: these photos out of the viewer's database (the files stay) — the photos picked in the
-        photo list, or the one the menu was opened on (0.13.49)."""
+        """삭제: these photos into 지운 사진 (휴지통, 0.13.51 — the files stay; 파일 → 지운 사진 puts them
+        back) — the photos picked in the photo list, or the one the menu was opened on (0.13.49)."""
         ids = [i for i in dict.fromkeys(image_ids) if self.db.get_image(i) is not None]
         if not ids:
             return
-        what = "이 영상을" if len(ids) == 1 else f"고른 영상 {len(ids)}장을"
-        ok = QMessageBox.question(self, "목록에서 제거",
-                                  f"{what} 뷰어 데이터베이스에서 제거할까요?\n"
+        what = "이 사진을" if len(ids) == 1 else f"고른 사진 {len(ids)}장을"
+        ok = QMessageBox.question(self, "사진 삭제",
+                                  f"{what} 지울까요?\n"
+                                  "지운 사진은 파일 → 지운 사진 (휴지통)에서 복원할 수 있습니다.\n"
                                   "(원본 파일과 라이브러리 사본은 지우지 않습니다)")
         if ok != QMessageBox.StandardButton.Yes:
             return
+        first = self.db.get_image(ids[0])
+        before = {t["id"] for t in self.db.list_trash()}
+        self.db.trash_images(ids, "삭제")
         gone = set(ids)
         for image_id in ids:
-            self.db.delete_image(image_id)
             self._forget_photo(image_id)
         if self.compare is not None and self.compare["id"] in gone:
             self.compare = None
         self._picks = [i for i in self._picks if i not in gone]
         self._default_picks = [i for i in self._default_picks if i not in gone]
         self._carried = [i for i in self._carried if i not in gone]
+        self._log_activity("사진 삭제", first, len(ids))
         self.refresh_patients()
         self._fill_thumbs()
-        self.lbl_status.setText(f"{len(ids)}장을 목록에서 뺐습니다 (원본 파일은 그대로)")
+        self._offer_undo_trash(before)
+        self.lbl_status.setText(f"{len(ids)}장을 지웠습니다 — 오른쪽 아래 [↩ 삭제 되돌리기] 또는 파일 → 지운 사진 (휴지통)에서 복원")
+
+    # -- 사진 관리 (0.13.51): 휴지통 · 되돌리기 · 옮기기 · 합치기 · ★ · 여러 장 고르기 · 작업 기록 -----------
+    @staticmethod
+    def _starred(row) -> bool:
+        try:
+            return bool(row["starred"])
+        except (KeyError, IndexError):          # (공유: a server older than 0.13.51)
+            return False
+
+    def _log_activity(self, action: str, of=None, n: int = 0, detail: str = "") -> None:
+        """One line of 작업 기록. ``of``: a patient's row, a photo's row (its patient), or None (the patient
+        on screen)."""
+        import socket
+        p = None
+        try:
+            if of is not None and "patient_id" in of.keys():
+                p = of
+            elif of is not None:
+                p = self.db.get_patient(of["patient_ref"]) if of["patient_ref"] is not None else None
+            elif self._patient_ref not in (None, UNASSIGNED):
+                p = self.db.get_patient(self._patient_ref)
+            self.db.add_activity(action, p["patient_id"] if p else "", (p["name"] or "") if p else "", n, detail,
+                                 socket.gethostname())
+        except Exception as exc:                # (a record that cannot be written never stops the work)
+            errlog.error("작업 기록: %s", type(exc).__name__, exc_info=exc)
+
+    def _offer_undo_trash(self, before: set) -> None:
+        self._last_trash = [t["id"] for t in self.db.list_trash() if t["id"] not in before]
+        self.btn_undo_trash.setVisible(bool(self._last_trash))
+        if self._last_trash:
+            self._undo_trash_timer.start()
+
+    def undo_trash(self) -> int:
+        """[↩ 삭제 되돌리기]: the photos of the last 삭제 back where they were."""
+        ids, self._last_trash = self._last_trash, []
+        self.btn_undo_trash.hide()
+        if not ids:
+            return 0
+        back = list(self.db.restore_trash(ids).get("restored") or [])
+        if back:
+            self._log_activity("사진 복원", self.db.get_image(back[0]), len(back), "삭제 되돌리기")
+        self._after_restore(back)
+        self.lbl_status.setText(f"{len(back)}장을 되돌렸습니다")
+        return len(back)
+
+    def _after_restore(self, image_ids: list[int]) -> None:
+        self.refresh_patients()
+        if self._patient_ref is not None:
+            self._fill_dates()
+            self._fill_thumbs(keep=True)
+
+    def open_trash(self, run: bool = True):
+        """파일 → 지운 사진 (휴지통)…"""
+        dlg = TrashDialog(self.db, self._dialog_parent(), log=lambda a, pid, name, n, d: self.db.add_activity(
+            a, pid, name, n, d, __import__("socket").gethostname()))
+        if run:
+            dlg.exec()
+            if dlg.restored:
+                self._after_restore(dlg.restored)
+                self.lbl_status.setText(f"{len(dlg.restored)}장을 복원했습니다")
+        return dlg
+
+    def open_activity(self, run: bool = True):
+        """파일 → 작업 기록…"""
+        dlg = ActivityDialog(self.db, self._dialog_parent())
+        if run:
+            dlg.exec()
+        return dlg
+
+    def _who(self, ref) -> str:
+        if ref in (None, UNASSIGNED):
+            return "★ 미분류"
+        p = self.db.get_patient(ref)
+        if p is None:
+            return "?"
+        return " ".join(t for t in (p["patient_id"], p["name"] or "", f"({p['birth_date']})" if p["birth_date"] else "") if t)
+
+    def move_photos(self, image_ids: list[int], ref=None) -> int:
+        """다른 환자로 옮기기: the photos ``image_ids`` to another patient — asked for in a window (found by
+        ID · name, 미분류, or made there), then once more with both patients named. ``ref``
+        (``patients.id`` / UNASSIGNED): there without asking."""
+        rows = [r for r in (self.db.get_image(i) for i in dict.fromkeys(image_ids)) if r is not None]
+        if not rows:
+            self.lbl_status.setText("옮길 사진이 없습니다")
+            return 0
+        here = rows[0]["patient_ref"] if rows[0]["patient_ref"] is not None else UNASSIGNED
+        if ref is None:
+            dlg = PatientPickDialog(self.db, self._dialog_parent(), title="다른 환자로 옮기기",
+                                    text=f"사진 {len(rows)}장을 옮길 환자를 고르세요 (지금: {self._who(here)}).",
+                                    exclude=here, allow_unassigned=True, allow_new=True, ok_text="옮기기")
+            if not dlg.exec() or dlg.ref is None:
+                return 0
+            ref = dlg.ref
+            ok = QMessageBox.question(self._dialog_parent(), "다른 환자로 옮기기",
+                                      f"사진 {len(rows)}장을 옮길까요?\n\n"
+                                      f"지금:  {self._who(here)}\n옮길 곳:  {self._who(ref)}")
+            if ok != QMessageBox.StandardButton.Yes:
+                return 0
+        if ref == here:
+            return 0
+        n = self.db.move_images([r["id"] for r in rows], None if ref == UNASSIGNED else ref)
+        if not n:
+            return 0
+        self._log_activity("사진 옮기기", rows[0] if here != UNASSIGNED else None if ref == UNASSIGNED else
+                           self.db.get_patient(ref), n, f"{self._who(here)} → {self._who(ref)}")
+        gone = {r["id"] for r in rows}
+        self._picks = [i for i in self._picks if i not in gone]
+        self._default_picks = [i for i in self._default_picks if i not in gone]
+        self._carried = [i for i in self._carried if i not in gone]
+        if self.compare is not None and self.compare["id"] in gone:
+            self.compare = None
+        self.refresh_patients()
+        self._fill_dates()
+        self._fill_thumbs()
+        self.lbl_status.setText(f"사진 {n}장을 {self._who(ref)} 환자로 옮겼습니다")
+        return n
+
+    def _ask_merge(self, a, b):
+        """환자 합치기: which of the two stays — its ``patients.id``, or None (취소)."""
+        def line(p) -> str:
+            n = len(self.db.images_for_patient(p["id"]))
+            return f"{self._who(p['id'])} — 사진 {n}장"
+        box = QMessageBox(self._dialog_parent())
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("환자 합치기")
+        box.setText("두 환자를 하나로 합칩니다 — 어느 쪽을 남길까요?")
+        box.setInformativeText(f"①  {line(a)}\n②  {line(b)}\n\n남기지 않는 쪽의 사진은 모두 남는 환자에게 옮겨지고, "
+                               "그 환자 등록은 없어집니다. 합친 뒤에는 되돌릴 수 없습니다.")
+        first = box.addButton("① 남기기", QMessageBox.ButtonRole.AcceptRole)
+        second = box.addButton("② 남기기", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        hit = box.clickedButton()
+        return a["id"] if hit is first else b["id"] if hit is second else None
+
+    def merge_patient(self, other=None, keep=None) -> int | None:
+        """환자 → 환자 합치기…: the patient on screen and another become one (같은 사람이 두 번 등록된 때).
+        ``other`` · ``keep`` (``patients.id``): without asking. Returns the patient that stayed."""
+        if self._patient_ref in (None, UNASSIGNED):
+            self.lbl_status.setText("환자 합치기 — 합칠 환자를 먼저 여세요")
+            return None
+        a = self.db.get_patient(self._patient_ref)
+        if a is None:
+            return None
+        if other is None:
+            dlg = PatientPickDialog(self.db, self._dialog_parent(), title="환자 합치기",
+                                    text=f"{self._who(a['id'])} 환자와 합칠 환자를 고르세요.",
+                                    exclude=a["id"], ok_text="다음")
+            if not dlg.exec() or dlg.ref is None:
+                return None
+            other = dlg.ref
+        b = self.db.get_patient(other)
+        if b is None or b["id"] == a["id"]:
+            return None
+        if keep is None:
+            keep = self._ask_merge(a, b)
+            if keep is None:
+                return None
+        gone = b if keep == a["id"] else a
+        n = len(self.db.images_for_patient(gone["id"]))
+        detail = f"{self._who(gone['id'])} → {self._who(keep)}"
+        self.db.merge_patients(gone["id"], keep)
+        self._log_activity("환자 합치기", self.db.get_patient(keep), n, detail)
+        self.refresh_patients()
+        self._select_patient_ref(keep)
+        self._fill_dates()
+        self._fill_thumbs()
+        self.lbl_status.setText(f"환자를 합쳤습니다 — {detail} (사진 {n}장)")
+        return keep
+
+    def toggle_star(self, image_ids: list[int], on: bool | None = None) -> None:
+        """★ 즐겨찾기: on these photos, or off when all of them have it (``on``: as said)."""
+        rows = [r for r in (self.db.get_image(i) for i in dict.fromkeys(image_ids)) if r is not None]
+        if not rows:
+            return
+        if on is None:
+            on = not all(self._starred(r) for r in rows)
+        ids = {r["id"] for r in rows}
+        for image_id in ids:
+            self.db.update_image(image_id, starred=1 if on else 0)
+        if self.current is not None and self.current["id"] in ids:
+            self.current = self.db.get_image(self.current["id"]) or self.current
+        if self._stars_only:
+            self._fill_thumbs(keep=True)
+        else:
+            for i in range(self.thumbs.count()):
+                it = self.thumbs.item(i)
+                if it.data(Qt.ItemDataRole.UserRole) in ids:
+                    it.setData(STAR_ROLE, bool(on))
+            self.thumbs.viewport().update()
+        self.lbl_status.setText(f"★ 즐겨찾기 {len(ids)}장 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다" if on
+                                else f"★ 즐겨찾기를 {len(ids)}장에서 뺐습니다")
+
+    def set_stars_only(self, on: bool) -> None:
+        """[★만] · 보기 → 사진 목록 → ★ 표시한 사진만 보기."""
+        on = bool(on)
+        if on == self._stars_only:
+            return
+        self._stars_only = on
+        for w in (self.btn_stars, self.act_stars_only):
+            was = w.blockSignals(True)
+            w.setChecked(on)
+            w.blockSignals(was)
+        self._fill_thumbs(keep=True)
+        if on and not self._listed:
+            self.lbl_status.setText("★ 표시한 사진이 없습니다 — 사진 오른쪽 클릭 → ★ 즐겨찾기로 표시하세요")
+        else:
+            self.lbl_status.setText("★ 표시한 사진만 봅니다" if on else "모든 사진을 봅니다")
+
+    def _listed_ids(self, book: str | None = None) -> list[int]:
+        """The photos of a 날짜 책갈피 (default: the one shown) in the list's order."""
+        book = self._book if book is None else book
+        return [i for i, _e, day in self._listed if book == ALL_DATES or day == book]
+
+    def pick_many(self, image_ids: list[int]) -> int:
+        """These photos join the photos picked by hand (up to MAX_PICKS) and come up together —
+        Ctrl+A · Shift+클릭 · 날짜 책갈피 → 이 날짜 모두 고르기. Returns how many are picked now."""
+        picks = list(self._hand_picked_ids())
+        asked = [i for i in dict.fromkeys(image_ids) if self.db.get_image(i) is not None]
+        left_out = 0
+        for i in asked:
+            if i in picks:
+                continue
+            if len(picks) >= MAX_PICKS:
+                left_out += 1
+                continue
+            picks.append(i)
+        if not picks:
+            return 0
+        self._picks, self._default_picks, self._carried = picks, [], []
+        self._multi_auto, self._pick_pre = True, None
+        self._mark_picks()
+        if self._tab() == "grid":
+            self._fit_multi_count()
+        else:
+            self._split_via = SIMPLE
+            self.open_picks()
+        text = f"{len(picks)}장 골랐습니다 — 오른쪽 클릭: 삭제 · 내보내기 · DICOM 전송 · 다른 환자로 옮기기 · Delete: 삭제"
+        if left_out:
+            text = (f"한 번에 {MAX_PICKS}장까지 고를 수 있어 {left_out}장은 빠졌습니다 — 그 날짜 전체는 날짜 책갈피를 "
+                    "오른쪽 클릭해 한꺼번에 내보내기 · 전송 · 옮기기 · 삭제할 수 있습니다")
+        self.lbl_status.setText(text)
+        return len(picks)
+
+    def pick_all_listed(self) -> int:
+        """Ctrl+A on the photo list: every photo of the 날짜 책갈피 shown."""
+        return self.pick_many(self._listed_ids())
+
+    def pick_range(self, image_id: int) -> int:
+        """Shift+클릭: the photos from the one clicked last to this one, in the list's order."""
+        order = [self.thumbs.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.thumbs.count())]
+        if image_id not in order:
+            return 0
+        anchor = self._pick_anchor if self._pick_anchor in order else image_id
+        a, b = sorted((order.index(anchor), order.index(image_id)))
+        return self.pick_many(order[a:b + 1])
+
+    def _delete_key(self) -> None:
+        """Delete on the photo list: the photos picked there, after asking (a measurement · a pin is
+        Delete on the large photo, as before)."""
+        ids = self._hand_picked_ids()
+        if not ids:
+            self.lbl_status.setText("Delete — 지울 사진을 사진 목록에서 먼저 고르세요 (측정 · 핀 지우기는 큰 사진을 누른 뒤 Delete)")
+            return
+        self._remove_images(ids)
+
+    def _build_book_menu(self, book: str) -> QMenu:
+        """Right click on a 날짜 책갈피: every photo of that exam at once — 고르기 · 내보내기 · DICOM 전송 ·
+        옮기기 · ★ · 삭제 (more than can be picked, too)."""
+        ids = self._listed_ids(book)
+        n, name = len(ids), self._book_name(book)
+        menu = QMenu(self)
+        menu.setToolTipsVisible(True)
+        head = menu.addAction(f"{name} — 사진 {n}장")
+        head.setEnabled(False)
+        menu.addSeparator()
+        act = menu.addAction(line_icon("multi4"), "이 날짜 모두 고르기" if book != ALL_DATES else "모두 고르기",
+                             lambda: (self.set_book(book), self.pick_many(ids)))
+        act.setToolTip(f"화면에 함께 띄웁니다 (한 번에 {MAX_PICKS}장까지) — 사진 목록에서 Ctrl+A")
+        menu.addSeparator()
+        menu.addAction(line_icon("save"), f"내보내기 — {n}장…", lambda: self.export_photos(list(ids)))
+        menu.addAction(line_icon("import"), f"DICOM 전송 — {n}장 (PACS)…", lambda: self.dicom_send("ids", ids=list(ids)))
+        menu.addAction(line_icon("patient_move"), f"다른 환자로 옮기기 — {n}장…", lambda: self.move_photos(list(ids)))
+        menu.addAction(line_icon("star"), f"★ 즐겨찾기 — {n}장", lambda: self.toggle_star(list(ids), True))
+        menu.addSeparator()
+        menu.addAction(line_icon("annot_clear"), f"삭제 — {n}장…", lambda: self._remove_images(list(ids)))
+        for a in menu.actions()[2:]:
+            a.setEnabled(n > 0)
+        return menu
+
+    def _book_menu(self, pos) -> None:
+        k = self.book_bar.tabAt(pos)
+        book = self.book_bar.tabData(k) if k >= 0 else None
+        if book is not None:
+            self._build_book_menu(book).exec(self.book_bar.mapToGlobal(pos))
 
     # -- 자가 점검 · 가져오기 실패 · 새 버전 (selfcheck.py, updates.py) ----------------------------------
     def run_check(self, wait: bool = False) -> None:

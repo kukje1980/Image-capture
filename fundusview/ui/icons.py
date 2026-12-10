@@ -59,7 +59,7 @@ TILE_OF = {
     "sharpen": "sky", "gamma": "amber", "enhance": "amber", "contrast": "slate", "bright": "orange",
     "negative": "slate", "auto": "slate", "original": "orange",
     "copy": "sky", "save": "blue", "record": "green", "edit": "orange", "folder": "sky", "import": "green",
-    "watch_on": "green", "watch_off": "red", "patient_add": "green",
+    "watch_on": "green", "watch_off": "red", "patient_add": "green", "patient_move": "sky", "star": "amber",
 }
 
 # -- the looks (보기 → 아이콘 모양) -------------------------------------------------------------
@@ -86,7 +86,7 @@ A_PINK = "#ff5c8a"         # 병변 핀 (as the arrows on the photo and the eye)
 # what kind of command a glyph is (the rest: "image") …
 GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
-                     "folder", "import", "patient_add"), "nav"),
+                     "folder", "import", "patient_add", "patient_move", "star"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
     **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
@@ -453,6 +453,22 @@ def _draw(name: str, g: _Glyph) -> None:
         plus = g.hi(A_GREEN)
         g.line(49, 12, 49, 30, plus, 5)
         g.line(40, 21, 58, 21, plus, 5)
+    elif name == "patient_move":   # a person and an arrow away: photos to another patient (0.13.51)
+        g.stroke()
+        p.drawEllipse(QPointF(22, 20), 10, 10)
+        body = QPainterPath(QPointF(5, 56))
+        body.cubicTo(QPointF(5, 38), QPointF(39, 38), QPointF(39, 56))
+        p.drawPath(body)
+        g.arrow(QPointF(38, 22), QPointF(59, 22), g.hi(A_BLUE), head=9, w=4.5)
+    elif name == "star":      # ★ 즐겨찾기 (0.13.51)
+        pts = []
+        for i in range(10):
+            ang = math.radians(-90 + i * 36)
+            rad = 26 if i % 2 == 0 else 11
+            pts.append(QPointF(32 + rad * math.cos(ang), 33 + rad * math.sin(ang)))
+        p.setPen(g.pen(g.hi(A_YELLOW), w=3.5))
+        p.setBrush(QBrush(g.hi(A_YELLOW, _with_alpha(ink, 70))))
+        p.drawPolygon(QPolygonF(pts))
     elif name == "edit":      # a pencil
         p.translate(32, 32)
         p.rotate(45)

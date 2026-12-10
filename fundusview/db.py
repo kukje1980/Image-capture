@@ -82,18 +82,44 @@ CREATE TABLE IF NOT EXISTS import_log (
     path     TEXT,
     message  TEXT
 );
+CREATE TABLE IF NOT EXISTS trash (       -- 지운 사진 (0.13.51): a photo taken out of the list, to be put back
+    id            INTEGER PRIMARY KEY,
+    image_id      INTEGER,               -- the number it had (it gets it back when it is still free)
+    patient_id    TEXT,                  -- the patient it was of ('' = 미분류) — made again if gone since
+    patient_name  TEXT,
+    patient_birth TEXT,
+    patient_sex   TEXT,
+    exam_date     TEXT,
+    laterality    TEXT,
+    modality      TEXT,
+    thumb_path    TEXT,
+    row_json      TEXT NOT NULL,         -- the whole row of ``images``
+    reason        TEXT,
+    deleted_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS activity (    -- 작업 기록 (0.13.51): what was removed, moved, sent — never edited
+    id            INTEGER PRIMARY KEY,
+    at            TEXT NOT NULL,
+    action        TEXT NOT NULL,
+    patient_id    TEXT,
+    patient_name  TEXT,
+    n             INTEGER,
+    detail        TEXT,
+    host          TEXT
+);
 """
 
 IMAGE_COLUMNS = (
     "patient_ref", "exam_date", "exam_time", "laterality", "modality", "device",
     "profile", "fov_deg", "fov_type", "projection", "file_path", "display_path", "thumb_path",
     "original_path", "sha256", "content_sha256", "width", "height", "circle_cx", "circle_cy",
-    "circle_r", "disc_x", "disc_y", "fovea_x", "fovea_y", "meta_json", "note",
+    "circle_r", "disc_x", "disc_y", "fovea_x", "fovea_y", "meta_json", "note", "starred",
 )
 
 # columns added after the first release: (table, column, type) — libraries made before get them on opening
 ADDED_COLUMNS = (("images", "fovea_x", "REAL"), ("images", "fovea_y", "REAL"),
-                 ("images", "content_sha256", "TEXT"))
+                 ("images", "content_sha256", "TEXT"),
+                 ("images", "starred", "INTEGER"))       # ★ 즐겨찾기 (0.13.51)
 
 
 def _now() -> str:
@@ -348,6 +374,113 @@ class Database:
 
     def delete_image(self, image_id: int) -> None:
         self._exec("DELETE FROM images WHERE id = ?", (image_id,))
+
+    # -- 지운 사진 (휴지통, 0.13.51) -------------------------------------------------------------
+    def trash_images(self, image_ids, reason: str = "") -> int:
+        """Photos out of the list into 지운 사진 (the files stay): the whole row is kept, so
+        :meth:`restore_trash` puts it back as it was — its marks, pins and notes with it."""
+        n = 0
+        with self.batch():
+            for image_id in image_ids:
+                row = self.get_image(image_id)
+                if row is None:
+                    continue
+                p = self.get_patient(row["patient_ref"]) if row["patient_ref"] is not None else None
+                self._exec(
+                    "INSERT INTO trash (image_id, patient_id, patient_name, patient_birth, patient_sex, exam_date,"
+                    " laterality, modality, thumb_path, row_json, reason, deleted_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (row["id"], p["patient_id"] if p else "", p["name"] if p else None,
+                     p["birth_date"] if p else None, p["sex"] if p else None, row["exam_date"],
+                     row["laterality"], row["modality"], row["thumb_path"],
+                     json.dumps({k: row[k] for k in row.keys()}, ensure_ascii=False), reason, _now()))
+                self._exec("DELETE FROM images WHERE id = ?", (image_id,))
+                n += 1
+        return n
+
+    def trash_patient(self, ref: int, reason: str = "환자 삭제") -> int:
+        """환자 삭제 — 사진도 함께: the patient's photos into 지운 사진, then the patient. Returns the photos."""
+        with self.batch():
+            n = self.trash_images([r["id"] for r in self.images_for_patient(ref)], reason)
+            self.delete_patient(ref)
+        return n
+
+    def list_trash(self) -> list[sqlite3.Row]:
+        """지운 사진, the newest first (without the kept rows)."""
+        return self._all("SELECT id, image_id, patient_id, patient_name, exam_date, laterality, modality,"
+                         " thumb_path, reason, deleted_at FROM trash ORDER BY id DESC")
+
+    def count_trash(self) -> int:
+        return self._one("SELECT COUNT(*) FROM trash")[0]
+
+    def restore_trash(self, trash_ids) -> dict:
+        """지운 사진 → 복원: back to their patient (made again when it was deleted since) with the number
+        they had (when free). A photo imported again meanwhile is there already: its kept row only
+        goes. Returns ``{"restored": [image ids], "skipped": n}``."""
+        restored, skipped = [], 0
+        with self.batch():
+            have = {r["name"] for r in self._con.execute("PRAGMA table_info(images)")}
+            for tid in trash_ids:
+                t = self._one("SELECT * FROM trash WHERE id = ?", (tid,))
+                if t is None:
+                    continue
+                row = json.loads(t["row_json"])
+                ref = None
+                if t["patient_id"]:
+                    p = self.find_patient(t["patient_id"])
+                    ref = p["id"] if p is not None else self._exec(
+                        "INSERT INTO patients (patient_id, name, birth_date, sex, created_at, updated_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?)", (t["patient_id"], t["patient_name"], t["patient_birth"],
+                                                         t["patient_sex"], _now(), _now())).lastrowid
+                row["patient_ref"] = ref
+                if self._one("SELECT id FROM images WHERE sha256 = ?", (row.get("sha256"),)) is not None:
+                    skipped += 1                    # (imported again since)
+                else:
+                    if self.get_image(row.get("id")) is not None:
+                        row.pop("id", None)         # (its number went to a newer photo)
+                    cols = [c for c in row if c in have]
+                    restored.append(self._exec(
+                        f"INSERT INTO images ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                        tuple(row[c] for c in cols)).lastrowid)
+                self._exec("DELETE FROM trash WHERE id = ?", (tid,))
+        return {"restored": restored, "skipped": skipped}
+
+    def purge_trash(self, trash_ids=None) -> int:
+        """완전히 지우기 (``None``: 휴지통 비우기) — the kept rows go; the files are never touched."""
+        if trash_ids is None:
+            return self._exec("DELETE FROM trash").rowcount
+        n = 0
+        with self.batch():
+            for tid in trash_ids:
+                n += self._exec("DELETE FROM trash WHERE id = ?", (tid,)).rowcount
+        return n
+
+    def move_images(self, image_ids, ref: int | None) -> int:
+        """다른 환자로 옮기기: these photos to the patient ``ref`` (``None``: 미분류)."""
+        if ref is not None and self.get_patient(ref) is None:
+            return 0
+        n = 0
+        with self.batch():
+            for image_id in image_ids:
+                n += self._exec("UPDATE images SET patient_ref = ? WHERE id = ?", (ref, image_id)).rowcount
+        return n
+
+    # -- 작업 기록 (0.13.51) ---------------------------------------------------------------------
+    def add_activity(self, action: str, patient_id: str = "", patient_name: str = "", n: int = 0,
+                     detail: str = "", host: str = "") -> None:
+        self._exec("INSERT INTO activity (at, action, patient_id, patient_name, n, detail, host)"
+                   " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (_now(), action, patient_id or "", patient_name or "", int(n or 0), detail or "", host or ""))
+
+    def list_activity(self, limit: int = 1000, search: str = "") -> list[sqlite3.Row]:
+        """작업 기록, the newest first — ``search``: in the action, the patient or the detail."""
+        if search:
+            esc = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{esc}%"
+            return self._all("SELECT * FROM activity WHERE action LIKE ? ESCAPE '\\' OR patient_id LIKE ? ESCAPE '\\'"
+                             " OR patient_name LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\'"
+                             " ORDER BY id DESC LIMIT ?", (like, like, like, like, int(limit)))
+        return self._all("SELECT * FROM activity ORDER BY id DESC LIMIT ?", (int(limit),))
 
     # -- seen-file index (so restarts / rescans skip finished files) ------
     def seen_image(self, path: str, size: int, mtime: float) -> int | None:

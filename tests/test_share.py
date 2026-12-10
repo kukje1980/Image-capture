@@ -314,3 +314,23 @@ def test_worklist_order_is_kept_on_the_server(shared):
     row = remote.order_for("W1", "2026-11-21")
     assert json.loads(row["data_json"]) == order and json.loads(db.order_for("W1", "2026-11-21")["data_json"]) == order
     assert remote.order_for("W1", "2026-11-22") is None and not errors
+
+
+def test_trash_move_star_and_activity_from_another_computer(shared):
+    """0.13.51: 지운 사진 · 옮기기 · ★ · 작업 기록 are the server's — another computer does them there."""
+    db, server, remote, _changes, _errors = shared
+    p = remote.list_patients()[0]
+    ids = [r["id"] for r in remote.images_for_patient(p["id"])]
+    assert remote.trash_images(ids[:1], "삭제") == 1 and db.get_image(ids[0]) is None
+    t = remote.list_trash()
+    assert remote.count_trash() == 1 and t[0]["image_id"] == ids[0] and t[0]["patient_id"] == p["patient_id"]
+    assert remote.restore_trash([t[0]["id"]])["restored"] == [ids[0]] and db.get_image(ids[0]) is not None
+    remote.update_image(ids[0], starred=1)
+    assert remote.get_image(ids[0])["starred"] == 1
+    assert remote.move_images(ids[:1], None) == 1 and db.get_image(ids[0])["patient_ref"] is None
+    remote.add_activity("사진 옮기기", p["patient_id"], p["name"] or "", 1, "→ 미분류")
+    row = remote.list_activity()[0]
+    assert row["action"] == "사진 옮기기" and row["host"] and db.list_activity()[0]["n"] == 1
+    n = len(db.images_for_patient(p["id"]))
+    assert remote.trash_patient(p["id"]) == n and db.get_patient(p["id"]) is None
+    assert remote.purge_trash(None) == n
