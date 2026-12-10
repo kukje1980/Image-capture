@@ -498,7 +498,15 @@ class SettingsDialog(QDialog):
         f5.addRow("포트 (서버)", self.share_port)
         self.server_url = QLineEdit(settings.server_url)
         self.server_url.setPlaceholderText(f"서버 컴퓨터의 주소 — 예: 192.168.0.10:{share.DEFAULT_PORT}")
-        f5.addRow("서버 주소 (연결)", self.server_url)
+        self.share_find = QPushButton("서버 찾기")
+        self.share_find.setToolTip("같은 네트워크(같은 공유기)에서 서버로 켜진 안저 뷰어를 찾습니다 — 고르면 주소가 채워집니다")
+        self.share_find.clicked.connect(self._find_servers)
+        # the server's number known for an address (a server found, a connection tried): kept with it
+        self._id_for = (share.normalize_url(settings.server_url), settings.server_id)
+        url_row = QHBoxLayout()
+        url_row.addWidget(self.server_url, 1)
+        url_row.addWidget(self.share_find)
+        f5.addRow("서버 주소 (연결)", url_row)
         self.share_key = QLineEdit(settings.share_key)
         self.share_key.setPlaceholderText("서버: 비워 두면 자동으로 만듭니다 · 연결: 서버의 접속 암호")
         f5.addRow("접속 암호", self.share_key)
@@ -800,6 +808,7 @@ class SettingsDialog(QDialog):
         mode = self.share_mode.currentData()
         self.share_port.setEnabled(mode == share.MODE_SERVER)
         self.server_url.setEnabled(mode == share.MODE_CLIENT)
+        self.share_find.setVisible(mode == share.MODE_CLIENT)
         self.share_key.setEnabled(mode != share.MODE_OFF)
         self.share_test.setVisible(mode == share.MODE_CLIENT)
         if mode == share.MODE_SERVER:
@@ -807,12 +816,14 @@ class SettingsDialog(QDialog):
             text = (f"사진과 데이터베이스는 이 컴퓨터에만 저장됩니다. 다른 컴퓨터는\n"
                     f" · 뷰어: 설정 → 공유 → '서버에 연결', 서버 주소 <b>{addr}</b>\n"
                     f" · 웹 브라우저: 주소창에 <b>http://{addr}</b> (보기 · 메모 · 환자 정보)\n"
-                    "로 접속합니다. 이 컴퓨터의 뷰어가 켜져 있는 동안 접속할 수 있습니다.\n"
+                    "로 접속합니다 — 다른 컴퓨터의 [서버 찾기]에는 이 컴퓨터가 나옵니다.\n"
+                    "이 컴퓨터의 뷰어가 켜져 있는 동안 접속할 수 있습니다.\n"
                     "처음 켤 때 Windows 방화벽이 물으면 '액세스 허용'을 누르세요. 병원 안 네트워크에서만 쓰세요.")
         elif mode == share.MODE_CLIENT:
-            text = ("이 컴퓨터는 서버 컴퓨터의 환자와 사진을 보여 줍니다. 편집한 내용(환자 정보 · 메모 · 몽타주 …)은\n"
-                    "서버에 저장되고, 사진 자동 가져오기는 서버 컴퓨터가 합니다. 이 컴퓨터의 감시 폴더 · 라이브러리\n"
-                    "설정은 쓰이지 않습니다. 바꾼 뒤 프로그램을 다시 시작하면 적용됩니다.")
+            text = ("[서버 찾기]로 같은 네트워크의 서버를 고르고 접속 암호를 넣으세요. 서버 주소가 나중에 바뀌어도\n"
+                    "저절로 다시 찾아 연결합니다. 편집한 내용(환자 정보 · 메모 · 몽타주 …)은 서버에 저장되고,\n"
+                    "사진 자동 가져오기는 서버 컴퓨터가 합니다 — 이 컴퓨터의 감시 폴더 · 라이브러리 설정은 쓰이지\n"
+                    "않습니다. [확인]을 누르면 프로그램을 다시 시작해 적용합니다.")
         else:
             text = "환자와 사진을 이 컴퓨터에서만 봅니다."
         self.share_info.setText(text.replace("\n", "<br>"))
@@ -826,7 +837,11 @@ class SettingsDialog(QDialog):
         remote = share.RemoteDatabase(url, self.share_key.text().strip(), timeout=5)
         try:
             info = remote.ping()
-            self.share_info.setText(f"<span style='color:#34d399'>연결되었습니다</span> — {url} (버전 {info.get('version', '?')})")
+            if remote.server_id:
+                self._id_for = (url, remote.server_id)
+            name = f"「{remote.name}」 " if remote.name else ""
+            self.share_info.setText(f"<span style='color:#34d399'>연결되었습니다</span> — {name}{url} "
+                                    f"(버전 {info.get('version', '?')})")
         except share.ShareError as exc:
             self.share_info.setText(f"<span style='color:#ff6961'>연결하지 못했습니다</span> — {exc}")
         finally:
@@ -924,6 +939,46 @@ class SettingsDialog(QDialog):
             head = "<span style='color:#ff6961'>환자를 찾지 못했습니다</span>"
         shown = escape(" ⏎ ".join(ln for ln in text.splitlines() if ln.strip())[:400])
         self.emr_out.setText(f"{head}<br><span style='color:#8e8e93'>읽은 글자: {shown}</span>")
+
+    def _find_servers(self) -> None:
+        """서버 찾기: the servers on this network — one is filled in, several are offered to choose from."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QApplication, QMenu
+
+        from .. import share
+        self.share_info.setText("같은 네트워크에서 서버를 찾는 중…")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            QApplication.processEvents()
+            found = share.discover()
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not found:
+            self.share_info.setText(
+                "<span style='color:#ff6961'>서버를 찾지 못했습니다</span> — 서버 컴퓨터에서 안저 뷰어가 "
+                "<b>서버</b>로 켜져 있는지 확인하세요.<br>다른 네트워크 대역(다른 공유기)에 있으면 찾을 수 없으니 "
+                "주소를 직접 입력하세요.")
+            return
+        if len(found) == 1:
+            self._pick_server(found[0])
+            return
+        menu = QMenu(self)
+        for f in found:
+            act = menu.addAction(f"{f.name} — {f.address}" + (f"  (버전 {f.version})" if f.version else ""))
+            act.triggered.connect(lambda _=False, f=f: self._pick_server(f))
+        self.share_info.setText(f"서버 {len(found)}대를 찾았습니다 — 연결할 서버를 고르세요.")
+        menu.popup(self.share_find.mapToGlobal(QPoint(0, self.share_find.height())))
+        self._server_menu = menu
+
+    def _pick_server(self, f) -> None:
+        from .. import share
+        self.server_url.setText(f.address)
+        self._id_for = (share.normalize_url(f.address), f.id)
+        if self.share_key.text().strip():
+            self._test_share()
+            return
+        self.share_info.setText(f"<b>{f.name}</b> ({f.address}) 를 찾았습니다 — 서버의 접속 암호를 넣고 "
+                                "[연결 시험]을 눌러 보세요.")
 
     def dicom_settings(self) -> Settings:
         """The DICOM tab as settings of its own (연결 시험 tries what is typed, before 확인)."""
@@ -1056,6 +1111,7 @@ class SettingsDialog(QDialog):
         s.share_mode = self.share_mode.currentData()
         s.share_port = self.share_port.value()
         s.server_url = share.normalize_url(self.server_url.text())
+        s.server_id = self._id_for[1] if s.server_url == self._id_for[0] else ""   # (learned when it connects)
         s.share_key = self.share_key.text().strip()
         if s.share_mode == share.MODE_SERVER and not s.share_key:
             s.share_key = share.new_key()
