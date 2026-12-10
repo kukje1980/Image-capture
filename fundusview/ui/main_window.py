@@ -1122,6 +1122,12 @@ class MainWindow(QMainWindow):
         self.patient_list.editRequested.connect(self._edit_patient)
         self.patient_list.deleteRequested.connect(self._delete_patient)
         self.patient_list.mergeRequested.connect(lambda: self.merge_patient())
+        try:                                    # the order of the last time (환자 ID순 · 최근 방문순 · …)
+            col, asc = (int(x) for x in str(self.settings.patient_sort).split(":"))
+            self.patient_list.set_sort(col, bool(asc))
+        except (TypeError, ValueError):
+            pass
+        self.patient_list.sortChanged.connect(self._keep_patient_sort)
         self.patient_list.importRequested.connect(self._import_files)
         self.patient_list.worklistRequested.connect(lambda: self.open_worklist())
         self.patient_list.inputRequested.connect(self.input_patient)
@@ -2984,6 +2990,10 @@ class MainWindow(QMainWindow):
         """A dialog asked for from the patient list opens over it."""
         pl = self.patient_list
         return pl if pl.isVisible() and pl.isActiveWindow() else self
+
+    def _keep_patient_sort(self, col: int, ascending: bool) -> None:
+        self.settings.patient_sort = f"{col}:{int(ascending)}"
+        self.settings.save()
 
     RECENT = 10
 

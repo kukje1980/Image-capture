@@ -536,3 +536,34 @@ def test_one_patient_list_for_both_windows(win):
     QTest.mouseClick(pl.table.viewport(), Qt.MouseButton.LeftButton,
                      pos=pl.table.visualItemRect(pl.table.item(r, 1)).center())
     assert w._patient_ref == refs["jung"]                              # a click: at once
+
+
+def test_large_search_boxes_and_the_sort_buttons(win):
+    """0.13.52 — the search boxes are large, and 정렬 [환자 ID순 · 최근 방문순 · 이름순] sorts in one click."""
+    from fundusview.ui.main_window import UNASSIGNED
+
+    app, w, db, refs, ids = win
+    pl = w.patient_list
+    for e in (pl.f_id, pl.f_name, pl.f_birth):
+        assert e.objectName() == "bigSearch" and e.minimumHeight() >= 44
+    from fundusview.ui import theme
+    assert "QLineEdit#bigSearch { font-size: 18px" in theme.stylesheet()
+    assert [b.text() for b in pl.sort_seg.buttons] == ["환자 ID순", "최근 방문순", "이름순"]
+    assert pl.sort_name() == "id" and pl.sort_buttons["id"].isChecked()
+    pl.sort_buttons["visit"].click()                               # the latest visit first
+    assert pl.sort_order() == (5, False) and pl.refs() == [UNASSIGNED, refs["park"], refs["kim"], refs["jung"]]
+    assert pl.sort_buttons["visit"].isChecked() and not pl.sort_buttons["id"].isChecked()
+    assert w.settings.patient_sort == "5:0"                        # kept for the next time
+    pl.sort_buttons["name"].click()
+    assert _texts(pl.table, 1)[1:] == ["김영수", "박정희", "정하늘"] and pl.sort_name() == "name"
+    pl.sort_by(6)                                                  # another column: none of the buttons is lit
+    assert pl.sort_name() is None and not any(b.isChecked() for b in pl.sort_buttons.values())
+    pl.table.horizontalHeader().sectionClicked.emit(0)             # the column title lights its button too
+    assert pl.sort_order() == (0, True) and pl.sort_buttons["id"].isChecked() and w.settings.patient_sort == "0:1"
+    # 오늘 검사한 환자, the latest first: 검사일 [오늘] with 최근 방문순
+    pl.today = lambda: date(2026, 3, 9)
+    pl.set_period("today")
+    pl.sort_buttons["visit"].click()
+    assert pl.refs() == [refs["park"]]
+    pl.clear_search()
+    pl.sort_buttons["id"].click()

@@ -57,6 +57,10 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QDateEdit, QComb
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus,
 QComboBox:focus { border: 1px solid @ACCENT@; }
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QComboBox:disabled { color: @TEXT4@; background: #252527; }
+/* the patient list's search boxes (0.13.52): large, read from a distance */
+QLineEdit#bigSearch { font-size: 18px; font-weight: 600; padding: 8px 12px; border: 2px solid @FILL@; border-radius: 10px; }
+QLineEdit#bigSearch:focus { border: 2px solid @ACCENT@; }
+QLabel#searchKey { color: @TEXT2@; font-size: 13px; font-weight: 600; }
 QComboBox { padding-right: 24px; }
 QComboBox::drop-down { subcontrol-origin: padding; subcontrol-position: center right; width: 22px; border: 0; }
 QComboBox::down-arrow { image: url(@IMG_DOWN@); width: 12px; height: 12px; }

@@ -150,6 +150,8 @@ class Settings:
     date_order: str = "auto"
     last_patient: str = ""
     recent_patients: list[str] = field(default_factory=list)   # 최근 본 환자 (patient IDs, the latest first)
+    # 환자 목록의 정렬 (0.13.52): "열 번호:오름차순(1/0)" — "0:1" 환자 ID순 · "5:0" 최근 방문순 · "1:1" 이름순
+    patient_sort: str = "0:1"
     # Photo list under the views: 1 = one line; otherwise by eye — OD row on top, OS row under it
     # (newest first in each; an older 3 means by eye too)
     thumb_rows: int = 2
