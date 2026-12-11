@@ -153,7 +153,7 @@ def test_the_disc_tab_finds_and_measures_as_the_viewer(web_served, desk, which):
         rows = _series(c.db)[:2][::-1]
     ids = [r["id"] for r in rows]
     photos = [desk.photo(r, req.pixels(r)) for r in rows]
-    tab = desk.GD.DiscTab(photos[0], photos[1] if len(photos) > 1 else None)
+    tab = desk.GD.DiscTab(photos[0], photos[1] if len(photos) > 1 else None, view="2d")     # (the web opens on 2D)
     r = c.post(T + "disc", {"op": "start", "ids": ids})
     assert r["source"] == tab.source and r["state"] == tab.state and r["side"] == tab.img.shape[0]
     assert _near(r["disc"], tab.disc["pts"]) and _near(r["cup"], tab.cup["pts"])
@@ -211,6 +211,8 @@ def test_the_disc_tab_finds_and_measures_as_the_viewer(web_served, desk, which):
     tab.set_method("hybrid")
     tab.set_outlines({"pts": np.array(state["disc"])}, {"pts": np.array(state["cup"])})
     tab.state = dict(state["state"])
+    for sw in (tab.sw_lines, tab.sw_contour, tab.sw_bends):        # (the page draws them all: the viewer's icons on)
+        sw.setChecked(True)
     tab.set_mode("3d")
     tab.sw_auto.setChecked(False)
     tab.set_view(-22, 14)

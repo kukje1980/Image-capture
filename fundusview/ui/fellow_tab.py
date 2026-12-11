@@ -54,7 +54,7 @@ class FellowTab(_Tab):
         self._loaded = True
         photo = self._fellow() if callable(self._fellow) else self._fellow
         if photo is not None and self.mine.photo is not None and photo.eye == F.other_eye(self.mine.eye_key):
-            self.other = DiscTab(photo, method=self.method)
+            self.other = DiscTab(photo, method=self.method, view="2d")     # (never shown: nothing to turn)
             self.other.hide()
 
     def refresh(self) -> None:
@@ -67,10 +67,11 @@ class FellowTab(_Tab):
             return
         if self.other.field != self.mine.field:
             self.other.set_field(self.mine.field)        # the same number of disc diameters in both
-        a, b = self.mine.render_2d(), self.other.render_2d()          # (the photos with their lines, 2D or 3D shown)
+        # the photos with their C/D lines (2D or 3D shown, the lines switched on there or not: this tab compares them)
+        a, b = self.mine.render_2d(lines=True), self.other.render_2d(lines=True)
         self.other.letters = False                       # the one turned left ↔ right: no S · N · I · T on it
         try:
-            plain = self.other.render_2d()
+            plain = self.other.render_2d(lines=True)
         finally:
             self.other.letters = True
         if a is None or b is None or plain is None:

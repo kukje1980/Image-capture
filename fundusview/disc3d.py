@@ -831,6 +831,56 @@ def render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0
     return np.where(on, sheet, back)
 
 
+def _height_at(H: np.ndarray, pts: np.ndarray, n: int) -> np.ndarray:
+    """The surface ``H`` (any size) at points of the ``n``-pixel texture (bilinear; 0 off the sheet)."""
+    m = H.shape[0]
+    at = (np.asarray(pts, np.float64) + 0.5) * (m / n) - 0.5
+    mx = at[:, 0].astype(np.float32).reshape(1, -1)
+    my = at[:, 1].astype(np.float32).reshape(1, -1)
+    return cv2.remap(np.ascontiguousarray(H, np.float32), mx, my, cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)[0].astype(np.float64)
+
+
+def _view(n: int, yaw_deg: float, pitch_deg: float, out_px: int | None, zoom: float):
+    R = rotation(yaw_deg, pitch_deg)
+    out_px = out_px or n
+    return R, R[:2, :2], R[:2, 2], out_px, out_px * zoom / n, (out_px - 1) / 2.0, (n - 1) / 2.0
+
+
+def project(pts: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float, n: int = TEX_PX,
+            out_px: int | None = None, zoom: float = 0.86, perspective: float = 0.0) -> np.ndarray:
+    """Where points of the texture ((k, 2), ``n`` px) are seen in the picture :func:`render` draws with the
+    same arguments ((k, 2) pixels of the ``out_px`` picture) — the handles of the lines on the turned disc."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 2)
+    R, A, d, out_px, s, co, ct = _view(n, yaw_deg, pitch_deg, out_px, zoom)
+    h = _height_at(H, pts, n) * depth_px
+    p = (pts - ct) @ A.T + h[:, None] * d[None, :]               # the parallel view (as render solves it)
+    if perspective > 0.0:                                        # … seen by the camera: the near side larger
+        zc = R[2, :2] @ np.linalg.inv(A)
+        p = p / np.maximum(1.0 - (p @ zc) / (perspective * n), 1e-6)[:, None]
+    return co + s * p
+
+
+def unproject(xy: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float, n: int = TEX_PX,
+              out_px: int | None = None, zoom: float = 0.86, perspective: float = 0.0, iters: int = 12) -> np.ndarray:
+    """The point of the texture ((k, 2), ``n`` px) seen at pixels ``xy`` ((k, 2)) of the picture
+    :func:`render` draws with the same arguments — the inverse of :func:`project` on the surface facing the
+    viewer (a handle dragged over the turned disc)."""
+    xy = np.asarray(xy, np.float64).reshape(-1, 2)
+    R, A, d, out_px, s, co, ct = _view(n, yaw_deg, pitch_deg, out_px, zoom)
+    Ainv = np.linalg.inv(A)
+    p = (xy - co) / s
+    if perspective > 0.0:
+        zc = R[2, :2] @ Ainv
+        p = p * ((perspective * n) / np.maximum(perspective * n + p @ zc, 1e-6))[:, None]
+    flat = p @ Ainv.T                                            # where the photo's plane is seen there …
+    e = Ainv @ d
+    u = flat.copy()
+    for _ in range(iters):                                       # … then moved back along e by the height there
+        u = 0.5 * u + 0.5 * (flat - (_height_at(H, u + ct, n) * depth_px)[:, None] * e[None, :])
+    return u + ct
+
+
 def anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float,
              eye_deg: float = 3.0, **kw) -> np.ndarray:
     """The surface for red–cyan glasses: the view of each eye, ``2 · eye_deg`` apart."""

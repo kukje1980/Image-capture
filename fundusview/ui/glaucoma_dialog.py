@@ -24,8 +24,8 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
-    QSizePolicy, QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget,
+    QApplication, QButtonGroup, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+    QScrollArea, QSizePolicy, QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from .. import disc3d, discpair, imaging
@@ -69,7 +69,8 @@ class Photo:
 # -- shared widgets ------------------------------------------------------------------------------
 class _View(QWidget):
     """The image fitted to the widget; reports the mouse in image pixels. ``overlay(painter)``
-    draws on top, in image pixels."""
+    draws on top, in image pixels; ``hud(painter)`` after it, in the widget's own pixels and on the
+    screen only (not in ``render_rgb``: what is saved)."""
     pressed = Signal(float, float)
     moved = Signal(float, float)
     released = Signal()
@@ -80,6 +81,7 @@ class _View(QWidget):
         self._img: QImage | None = None
         self._placeholder = placeholder
         self.overlay = None
+        self.hud = None
         self.setMinimumSize(420, 340)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
@@ -96,6 +98,18 @@ class _View(QWidget):
 
     def scale(self) -> float:
         return self._geom()[0]
+
+    def image_rect(self) -> QRectF:
+        """Where the image lies in the widget."""
+        s, ox, oy = self._geom()
+        if self._img is None:
+            return QRectF()
+        return QRectF(ox, oy, self._img.width() * s, self._img.height() * s)
+
+    def to_widget(self, pts) -> np.ndarray:
+        """Points of the image ((k, 2) pixels) → the widget's pixels."""
+        s, ox, oy = self._geom()
+        return np.asarray(pts, np.float64).reshape(-1, 2) * s + (ox, oy)
 
     def _geom(self) -> tuple[float, float, float]:
         if self._img is None:
@@ -121,6 +135,9 @@ class _View(QWidget):
         p.translate(ox, oy)
         p.scale(s, s)
         self._paint(p)
+        if self.hud is not None:
+            p.resetTransform()
+            self.hud(p)
 
     def render_rgb(self):
         """The image with what is drawn over it, at the image's own size."""
@@ -250,6 +267,36 @@ class _Choice(Segmented):
         return self._keys[self.buttons.index(self.group.checkedButton())]
 
 
+class _ChipChoice(QWidget):
+    """One of a few as picture buttons one above the other (the column beside the picture) — the same
+    ``changed`` · ``set`` · ``key`` · ``buttons`` as ``_Choice``."""
+    changed = Signal(str)
+
+    def __init__(self, items, parent=None):
+        """``items``: ``(key, name, tip, icon)``."""
+        super().__init__(parent)
+        self._keys = [it[0] for it in items]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        self.buttons = []
+        for key, name, tip, icon in items:
+            b = _Chip(icon, name, tip)
+            self.group.addButton(b)
+            lay.addWidget(b)
+            b.clicked.connect(lambda _=False, key=key: self.changed.emit(key))
+            self.buttons.append(b)
+        self.buttons[0].setChecked(True)
+
+    def set(self, key: str) -> None:
+        self.buttons[self._keys.index(key)].setChecked(True)
+
+    def key(self) -> str:
+        return self._keys[self.buttons.index(self.group.checkedButton())]
+
+
 class _Slider(QWidget):
     """A slider with its name and value above it; values come in multiples of ``step``."""
     changed = Signal(float)
@@ -309,6 +356,7 @@ class _Tab(QWidget):
         left.addWidget(self.view, 1)
         left.addWidget(self.hint)
         lay.addLayout(left, 1)
+        self.row = lay
         inner = QWidget()
         self.side = QVBoxLayout(inner)
         self.side.setContentsMargins(0, 0, 6, 0)
@@ -320,6 +368,7 @@ class _Tab(QWidget):
         scroll.setWidget(inner)
         scroll.setFixedWidth(340)
         lay.addWidget(scroll)
+        self.panel = scroll                    # the cards on the right
 
     def has_image(self) -> bool:
         return self.view.has_image()
@@ -626,10 +675,15 @@ DT_SPREAD = 0.10         # the ways of estimating further apart than this (verti
 DT_STATE = {"auto": "자동", "hand": "직접", "none": "못 찾음", "default": "기본 크기"}   # where a line stands
 # (the explanations are in the buttons' tips: nothing is written round the picture)
 DT_VIEWS = (("2d", "2D", "선 맞추기 — 초록 선은 디스크 경계(공막 고리 안쪽), 노란 선은 컵 경계(혈관이 꺾이는 곳).\n"
-                         "점을 끌어 맞추고, 가운데 표시(바깥 고리 = 디스크 · 안쪽 점 = 컵)나 선을 끌면 통째로 옮겨집니다",
-             "view2d"),
-            ("3d", "3D", "돌려 보기 — 같은 사진 · 같은 선을 입체 표면으로. 끌어서 돌립니다.\n"
-                         "색과 밝기는 찍힌 그대로(정면 = 원래 사진), 깊이는 추정한 상대값", "view3d"))
+                         "[C/D 선]을 켜고 점을 끌어 맞추고, 가운데 표시(바깥 고리 = 디스크 · 안쪽 점 = 컵)나 선을 끌면 "
+                         "통째로 옮겨집니다", "view2d"),
+            ("3d", "3D", "돌려 보기 — 같은 사진 · 같은 선을 입체 표면으로. 끌어서 돌립니다 ([C/D 선]을 켜면 점을 끌어 "
+                         "선을 맞춥니다).\n색과 밝기는 찍힌 그대로(정면 = 원래 사진), 깊이는 추정한 상대값", "view3d"))
+DT_LINES_TIP = ("C/D 선 — 초록 선은 디스크 경계, 노란 선은 컵 경계. 켜면 2D · 3D 모두에서 점을 끌어 맞춥니다\n"
+                "(가운데 표시나 선을 끌면 통째로 옮겨집니다) · 왼쪽 위에 수직 C/D")
+DT_STRIP_W = 84          # the column of picture buttons left of the picture
+DT_HANDLE = 5.5          # a point of the lines on the screen (px)
+DT_NERVE_STRANDS = 20    # 시신경 다발: strands at first (설명용 — a few, each one seen)
 # with a second photo of the same eye: the shape from the photo shown, or from the parallax of the two
 DT_SOURCES = (("a", "사진 한 장", "보고 있는 사진 한 장의 밝기 · 혈관으로 모양을 추정"),
               ("stereo", "2장 스테레오", "같은 날 찍은 두 사진의 시차로 깊이 계산"))
@@ -717,16 +771,22 @@ class DiscTab(_Tab):
       the photo with the places where the vessels bend, which is what the cup is judged by.
     * The shape (``disc3d.py``): estimated from the photo (밝기 · 혈관 꺾임 · 하이브리드), or — with a second
       photo of the same eye taken the same day — from the parallax between the two (2장 스테레오). Its lines
-      of equal depth are drawn in both views, and in 3D it is the surface the photo is laid on."""
+      of equal depth are drawn in both views, and in 3D it is the surface the photo is laid on.
+    * (0.13.53) It opens on the 3D view rocking, the photo alone: the lines (C/D 선 · 등고선 · 꺾임 점) are off
+      until switched on in the column of picture buttons left of the picture — 2D · 3D, 흔들기 · 입체 조명,
+      C/D 선 · 등고선 · 꺾임 점, 시신경 다발 — and the cards on the right come out with [설정]. With C/D 선 on,
+      the points are dragged on the turned surface too (``disc3d.project`` · ``unproject``), the C/D in a
+      corner."""
     ROCK_YAW, ROCK_PITCH, ROCK_S = 16.0, 6.0, 4.0        # 자동으로 흔들기: degrees each way, seconds a swing
     LIMIT = 65.0                                         # how far the surface turns (degrees)
 
     def __init__(self, photo: Photo | None, second: Photo | None = None, parent=None, method: str = "hybrid",
-                 stereo_method: str = "parallax_vessels"):
+                 stereo_method: str = "parallax_vessels", view: str = "3d"):
         """``second``: another photo of the same eye (the ② photo) — of the same day a stereo pair, of
         another day a follow-up (each one's C/D side by side). ``method``: how one photo's shape is estimated
         at first (``disc3d.METHODS``; 설정 → 일반), ``stereo_method``: how the stereo depth is drawn at first
-        (``disc3d.STEREO_METHODS``; 설정 → 일반)."""
+        (``disc3d.STEREO_METHODS``; 설정 → 일반). ``view``: 2D or 3D at first (3D — a tab that is never
+        shown, as OD · OS 비교's fellow eye, opens on 2D: nothing to turn)."""
         super().__init__(NEED_ONE, parent)
         self.photo = photo
         self.photos = [photo] if photo is not None else []
@@ -738,8 +798,9 @@ class DiscTab(_Tab):
         self.source = "a"                 # a: the photo shown · stereo: the parallax of the two
         self.eye_key = photo.eye if photo is not None and photo.eye in ("OD", "OS") else None
         self.img = self.disc = self.cup = None
-        self._drag = None                 # 2D: the point or outline held · 3D: where the turning started
+        self._drag = None                 # the point or outline held (a dict) · 3D: where the turning started (a tuple)
         self._saving = False
+        self._force_lines = None          # render_2d: the C/D lines drawn (True) or not, whatever is shown
         self.mode = "2d"
         self.field = "normal"
         self.method = method if method in disc3d.METHODS else "hybrid"
@@ -753,15 +814,55 @@ class DiscTab(_Tab):
         self._fields: dict = {}           # (field, photo) → the direction of the nerve fibres read off it
         self._fibres: tuple = (None, [], None)             # (what they were made for, the strands, the photo with them)
         self.yaw, self.pitch = -22.0, 14.0
+        self._shown = (self.yaw, self.pitch)               # the angles of the 3D picture on screen
         self._phase = 0
         self._t0 = time.monotonic()
         self._timer = QTimer(self)
         self._timer.setInterval(50)
         self._timer.timeout.connect(self._tick)
 
-        # -- 보기 · 눈 · 범위
-        self.views = _Choice(DT_VIEWS)
+        # -- the column of picture buttons left of the picture (0.13.53): 2D · 3D, how the 3D moves and looks,
+        #    what is drawn over the photo (all off at first: the photo alone), the nerve — and 설정, which brings
+        #    out the cards on the right (hidden at first)
+        self.views = _ChipChoice(DT_VIEWS)
         self.views.changed.connect(self.set_mode)
+        self.sw_auto = _Chip("rock", "흔들기", "저절로 좌우로 조금씩 돌립니다 (3D)", checked=True)
+        self.sw_auto.toggled.connect(lambda _on: self._restart())
+        self.sw_light = _Chip("bright", "입체 조명", "돌려 볼 때 보는 쪽 경사면은 조금 밝게, 등진 쪽은 조금 어둡게 — "
+                              "사진의 색은 그대로 (3D)", checked=True)
+        self.sw_lines = _Chip("cd", "C/D 선", DT_LINES_TIP)
+        self.sw_contour = _Chip("contour", "등고선", "추정한 모양에서 같은 깊이를 잇는 선 (10%마다) — 2D에서는 점선이 컵 "
+                                "기준 깊이, 3D에서는 파랑이 들어간 곳 · 주황이 솟은 곳")
+        self.sw_bends = _Chip("bends", "꺾임 점", "혈관이 꺾인 곳 = 컵 경계의 단서 — 하늘색: 혈관마다 가장 바깥 꺾임 "
+                              "(컵 경계), 분홍: 같은 혈관의 안쪽 꺾임")
+        self.sw_nerve = _Chip("nerve", "시신경 다발", "망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습 — 설명용 그림 (3D).\n"
+                              "림이 얇은 방향은 가닥이 줄어듭니다. 섬유 수나 두께를 잰 것이 아닙니다 · 가닥 수는 [설정]에서")
+        self.sw_panel = _Chip("settings", "설정", "오른쪽에 설정과 수치 (C/D · 모양 · 3D · 림) 보이기 / 숨기기")
+        self.sw_light.toggled.connect(lambda _on: self._draw())
+        for sw in (self.sw_lines, self.sw_contour, self.sw_bends):
+            sw.toggled.connect(lambda _on: self._changed())
+        self.sw_panel.toggled.connect(self.show_panel)
+        col = QWidget()
+        lay = QVBoxLayout(col)
+        lay.setContentsMargins(0, 0, 4, 0)
+        lay.setSpacing(4)
+        for group in ((self.views,), (self.sw_auto, self.sw_light), (self.sw_lines, self.sw_contour, self.sw_bends),
+                      (self.sw_nerve,)):
+            for w in group:
+                lay.addWidget(w)
+            lay.addSpacing(10)
+        lay.addStretch(1)
+        lay.addWidget(self.sw_panel)
+        self.strip = QScrollArea()                         # (a low window: it scrolls rather than squeeze)
+        self.strip.setWidgetResizable(True)
+        self.strip.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.strip.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.strip.setWidget(col)
+        self.strip.setFixedWidth(DT_STRIP_W)
+        self.row.insertWidget(0, self.strip)
+        self.hint.setStyleSheet(f"color:{theme.ORANGE}; font-weight:600")   # (the panel hidden: its warning here)
+
+        # -- 보기 (the cards on the right): 눈 · 범위
         self.eyes = _Choice([("", "눈 미상"), ("OD", "OD (우안)"), ("OS", "OS (좌안)")])
         self.eyes.set(self.eye_key or "")
         self.eyes.changed.connect(self.set_eye)
@@ -772,7 +873,7 @@ class DiscTab(_Tab):
         self.fields.setToolTip("화면에 담을 범위 — 유두 지름의 2.5 · 3.5 · 5배 (맞춘 선은 그대로 따라옵니다)")
         self.warn = _note()
         self.warn.setStyleSheet(f"color:{theme.ORANGE}; font-weight:600")
-        self.side.addWidget(card("보기", self.views, self.eyes, self.fields, self.warn, lines=False))
+        self.side.addWidget(card("보기", self.eyes, self.fields, self.warn, lines=False))
 
         # -- C/D: the lines as fitted (the same in 2D and 3D)
         self.lbl_v = QLabel("–")
@@ -805,11 +906,6 @@ class DiscTab(_Tab):
         self.s_depth = _Slider("깊이 과장", 0, 200, 100, 5, lambda v: f"{v:.0f}%")
         self.s_depth.setToolTip("100%: 가장 깊은 곳이 유두 지름의 0.4배 (깊은 컵 정도, 약 0.7 mm) — 올리면 더 깊게 과장합니다")
         self.s_depth.changed.connect(lambda _v: self._draw())
-        self.sw_auto = _Chip("rock", "흔들기", "저절로 좌우로 조금씩 돌립니다", checked=True)
-        self.sw_auto.toggled.connect(lambda _on: self._restart())
-        self.sw_light = _Chip("bright", "입체 조명",
-                              "돌려 볼 때 보는 쪽 경사면은 조금 밝게, 등진 쪽은 조금 어둡게 — 사진의 색은 그대로", checked=True)
-        self.sw_lines = _Chip("cd", "선", "2D에서 맞춘 초록 · 노란 선을 표면 위에", checked=True)
         self.sw_ana = _Chip("anaglyph", "적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
         self.sw_compare = _Chip("compare", "나란히", "")
         self.sw_compare.toggled.connect(lambda _on: self._changed())
@@ -818,26 +914,22 @@ class DiscTab(_Tab):
         self.sw_flick.setVisible(self.same_eye)
         self.sw_flick.toggled.connect(lambda _on: self._restart())
         self.speed = _Slider("깜빡임 속도", 1, 6, 2, 1, lambda v: f"{v:.0f} Hz")
-        for sw in (self.sw_light, self.sw_lines, self.sw_ana):
-            sw.toggled.connect(lambda _on: self._draw())
+        self.sw_ana.toggled.connect(lambda _on: self._draw())
         self.b_front = _button("정면", icon="front", tip="돌리기 전의 사진 그대로")
         self.b_tilt = _button("비스듬히", icon="tilt", tip="비스듬히 기울여서")
         self.b_front.clicked.connect(lambda: self.set_view(0.0, 0.0))
         self.b_tilt.clicked.connect(lambda: self.set_view(-22.0, 14.0))
-        self.card3d = card("3D", self.s_depth,
-                           _chips(self.sw_auto, self.sw_light, self.sw_lines, self.sw_ana, self.sw_compare,
-                                  self.sw_flick),
+        self.card3d = card("3D", self.s_depth, _chips(self.sw_ana, self.sw_compare, self.sw_flick),
                            self.speed, _pair_row(self.b_front, self.b_tilt), lines=False)
         self.side.addWidget(self.card3d)
-        # the nerve behind the disc: a picture to explain with (off until asked for)
-        self.sw_nerve = _Chip("nerve", "시신경 다발 보기", "망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습 — 설명용 그림.\n"
-                              "림이 얇은 방향은 가닥이 줄어듭니다. 섬유 수나 두께를 잰 것이 아닙니다", beside=True)
+        # the nerve behind the disc: a picture to explain with (off until asked for — [시신경 다발] in the column;
+        # its card, with the options, is shown while it is on)
         self.sw_rnfl = _Chip("nerve", "망막 섬유", "망막 위의 신경섬유 가닥", checked=True)
         self.sw_read = _Chip("follow", "결 따르기", "사진에 신경섬유층의 결이 보이는 곳은 가닥이 그 방향을 따릅니다 (초록빛 구간)",
                              checked=True)
         self.sw_xray = _Chip("xray", "비쳐 보기", "망막을 반투명하게 — 뒤쪽 다발이 비쳐 보입니다", checked=True)
         self.sw_pulse = _Chip("pulse", "신호", "가닥을 따라 흐르는 신호", checked=True)
-        self.s_strands = _Slider("가닥 수", 20, disc3d.FIBRE_MAX, 150, 10, lambda v: f"{v:.0f}")
+        self.s_strands = _Slider("가닥 수", DT_NERVE_STRANDS, disc3d.FIBRE_MAX, DT_NERVE_STRANDS, 10, lambda v: f"{v:.0f}")
         self.lbl_nerve = _note()
         self.lbl_nerve.setTextFormat(Qt.TextFormat.RichText)
         self.nerve_rows = QWidget()                        # (shown with the option)
@@ -850,7 +942,7 @@ class DiscTab(_Tab):
         for sw in (self.sw_nerve, self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse):
             sw.toggled.connect(lambda _on: self._restart())
         self.s_strands.changed.connect(lambda _v: self._draw())
-        self.card_nerve = card("시신경 다발", self.sw_nerve, self.nerve_rows, lines=False)
+        self.card_nerve = card("시신경 다발", self.nerve_rows, lines=False)
         self.side.addWidget(self.card_nerve)
 
         # -- the shape: how it is estimated, where the outlines start, the lines of equal depth (2D and 3D)
@@ -859,8 +951,8 @@ class DiscTab(_Tab):
                                   "사진의 밝기 · 혈관 꺾임(또는 두 사진의 시차)으로 추정한 출발점입니다 — 점을 끌어 다듬은 것이 "
                                   "측정값입니다. 컵은 색이 아니라 윤곽(작은 혈관이 꺾이는 곳)으로 정합니다")
         self.b_cup = _button("컵 → 등고선", icon="cup_contour", tip="노란 선만 기준 깊이의 등고선으로 (초록 선은 그대로)")
-        self.b_auto.clicked.connect(lambda: self.auto_fit())
-        self.b_cup.clicked.connect(lambda: self.fit_cup())
+        self.b_auto.clicked.connect(lambda: (self._lines_shown(), self.auto_fit()))
+        self.b_cup.clicked.connect(lambda: (self._lines_shown(), self.fit_cup()))
         self.sources = self.stereo_methods = None
         if self.same_eye:
             self.sources = _Choice(DT_SOURCES)
@@ -875,18 +967,13 @@ class DiscTab(_Tab):
         self.methods.set(self.method)
         self.methods.changed.connect(self.set_method)
         self.values = _Values()                            # each way's vertical C/D, under its button
-        self.sw_flip = _Chip("depth_flip", "깊이 뒤집기", "컵이 솟아 보이면 켭니다 (어느 사진이 왼쪽에서 찍혔는지는 알 수 없습니다)")
+        self.sw_flip = _Chip("depth_flip", "깊이 뒤집기", "컵이 솟아 보이면 켭니다 (어느 사진이 왼쪽에서 찍혔는지는 알 수 없습니다)",
+                             beside=True)
         self.sw_flip.toggled.connect(lambda _on: self._shape_changed(refit=self.source == "stereo"))
         self.s_level = _Slider("컵 기준 깊이", 10, 80, disc3d.CUP_LEVEL * 100, 5, lambda v: f"{v:.0f}%")
         self.s_level.setToolTip("가장 깊은 곳까지의 깊이 중 이 등고선보다 깊은 곳을 컵으로 봅니다 — 올리면 컵이 작아집니다.\n"
-                                "움직이면 노란 선이 그 등고선으로 옮겨집니다")
-        self.s_level.changed.connect(lambda _v: self.fit_cup())
-        self.sw_contour = _Chip("contour", "등고선", "추정한 모양에서 같은 깊이를 잇는 선 (10%마다) — 2D에서는 점선이 컵 "
-                                "기준 깊이, 3D에서는 파랑이 들어간 곳 · 주황이 솟은 곳", checked=True)
-        self.sw_bends = _Chip("bends", "꺾임 점", "혈관이 꺾인 곳 = 컵 경계의 단서 — 하늘색: 혈관마다 가장 바깥 꺾임 "
-                              "(컵 경계), 분홍: 같은 혈관의 안쪽 꺾임", checked=True)
-        self.sw_contour.toggled.connect(lambda _on: self._changed())
-        self.sw_bends.toggled.connect(lambda _on: self._changed())
+                                "움직이면 노란 선이 그 등고선으로 옮겨집니다 (C/D 선이 켜집니다)")
+        self.s_level.changed.connect(lambda _v: (self._lines_shown(), self.fit_cup()))
         self.lbl_state = QLabel()                          # where the two lines stand: 자동 · 직접 · 못 찾음
         self.lbl_state.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_state.setWordWrap(True)
@@ -894,8 +981,7 @@ class DiscTab(_Tab):
         self.status.setStyleSheet(f"color:{theme.ORANGE}")
         rows = [_pair_row(self.b_auto, self.b_cup)]
         rows += [self.sources, self.methods, self.stereo_methods] if self.same_eye else [self.methods]
-        rows += [self.values, self.s_level, _chips(self.sw_contour, self.sw_bends, self.sw_flip), self.lbl_state,
-                 self.status]
+        rows += [self.values, self.s_level, self.sw_flip, self.lbl_state, self.status]
         self.side.addWidget(card("모양 · 자동 맞춤", *rows, lines=False))
 
         self.lbl_rim = QLabel()
@@ -906,9 +992,11 @@ class DiscTab(_Tab):
         self.side.addWidget(card("림 (ISNT · DDLS)", self.lbl_rim))
         self.side.addStretch(1)
         self.view.overlay = self._overlay
+        self.view.hud = self._hud
         self.view.pressed.connect(self._press)
         self.view.moved.connect(self._move)
         self.view.released.connect(self._release)
+        self.panel.setVisible(False)                       # [설정] brings the cards out
         if self.stereo_ok:                # a stereo pair: the parallax — unless the two are no pair after all
             found = self._surface("stereo")
             if found is not None and found[1].get("reliable", True):
@@ -917,7 +1005,7 @@ class DiscTab(_Tab):
             self.sources.set(self.source)
         self._shape_changed(refit=False)
         self.set_field("normal")
-        self.set_mode("2d")
+        self.set_mode(view)
 
     # -- the picture and the outlines ----------------------------------------------------------------
     def _factor(self, field: str | None = None) -> float:
@@ -949,9 +1037,42 @@ class DiscTab(_Tab):
         self.warn.setText("" if self.photo.disc_found else "⚠ 유두를 찾지 못해 예상 위치입니다")
         self.warn.setToolTip("" if self.photo.disc_found else "사진 화면에서 오른쪽 클릭 → 시신경 유두로 지정하세요")
         self.warn.setVisible(not self.photo.disc_found)
+        self._sync_hint()
         if self.mode != "3d":
             self.view.set_rgb(self.img)
         self._changed()
+
+    # -- the cards on the right · what the column switches on ------------------------------------------------
+    def show_panel(self, on: bool) -> None:
+        """설정: the cards on the right (how the shape is estimated, 3D, the nerve's options, the C/D and the
+        rim in numbers) — hidden at first: the picture alone."""
+        on = bool(on)
+        if self.sw_panel.isChecked() != on:
+            self.sw_panel.setChecked(on)                     # (toggled: here again, then on as asked)
+            return
+        self.panel.setVisible(on)
+        self._sync_hint()
+
+    def panel_shown(self) -> bool:
+        return self.sw_panel.isChecked()
+
+    def _sync_hint(self) -> None:
+        """A warning of the cards (the disc not found: its place a guess) under the picture while they are
+        hidden."""
+        warn = self.warn.text() if self.photo is not None and not self.photo.disc_found else ""
+        self.hint.setText("" if self.panel_shown() else warn)
+        self.hint.setToolTip(self.warn.toolTip())
+
+    def _lines_shown(self) -> None:
+        """What moves the C/D lines shows them (자동 맞춤 · 컵 → 등고선 · 처음부터 직접 · 컵 기준 깊이) — the caller
+        draws."""
+        if not self.sw_lines.isChecked():
+            blk = self.sw_lines.blockSignals(True)
+            self.sw_lines.setChecked(True)
+            self.sw_lines.blockSignals(blk)
+
+    def _lines_on(self) -> bool:
+        return self.sw_lines.isChecked() if self._force_lines is None else self._force_lines
 
     def manual_fit(self) -> None:
         """직접 맞추기 — 처음부터: both lines as plain ovals, to be put on the disc and the cup by hand."""
@@ -959,6 +1080,7 @@ class DiscTab(_Tab):
             return
         self.reset_outlines()
         self.state = {"disc": "hand", "cup": "hand"}
+        self._lines_shown()
         self._changed()
 
     def reset_outlines(self) -> None:
@@ -1275,7 +1397,8 @@ class DiscTab(_Tab):
         self.views.set(self.mode)
         three = self.mode == "3d"
         self.card3d.setVisible(three)
-        self.card_nerve.setVisible(three)
+        for sw in (self.sw_auto, self.sw_light, self.sw_nerve):      # (the 3D's own: off in 2D)
+            sw.setEnabled(three)
         self.view.overlay = self._labels if three else self._overlay
         self._drag = None
         self.view.unsetCursor()
@@ -1290,28 +1413,39 @@ class DiscTab(_Tab):
         else:
             self.view.update()
 
-    # -- moving the points (2D) · turning the surface (3D) ------------------------------------------------
+    # -- moving the points (2D · 3D) · turning the surface (3D) --------------------------------------------
     def _press(self, x: float, y: float) -> None:
-        """2D — what lies under the cursor: the nearest point; the mark in an outline's middle (the cup's
-        dot first where it lies inside the disc's ring); else an outline's line (the whole outline).
-        3D — the surface starts to turn."""
+        """What lies under the cursor — with the C/D lines shown: the nearest point; the mark in an outline's
+        middle (the cup's dot first where it lies inside the disc's ring); else an outline's line (the whole
+        outline). In 3D the same on the turned surface (it stops rocking); elsewhere the surface turns."""
         if self.mode == "3d":
-            angles = self._angles()
+            if self.sw_auto.isChecked():                         # rocking: held as it is on the screen
+                self.yaw, self.pitch = self._shown
+            hit = self._hit(x, y, self._on_screen) if self._grabbable3d() else None
             self.sw_auto.setChecked(False)
-            self.yaw, self.pitch = angles
-            self._drag = (x, y, self.yaw, self.pitch)
+            if hit is None:
+                self._drag = (x, y, self.yaw, self.pitch)
+                return
+            self._take(hit, self._off_screen(x, y))
             return
-        if self.disc is None:
+        if self.disc is None or not self.sw_lines.isChecked():
             return
+        hit = self._hit(x, y, lambda pts: np.asarray(pts, np.float64).reshape(-1, 2))
+        if hit is not None:
+            self._take(hit, (x, y))
+
+    def _hit(self, x: float, y: float, where) -> tuple | None:
+        """``(outline, point index or "c")`` under (x, y), or None; ``where`` takes points of the picture to
+        where they are seen (the picture itself in 2D, the turned surface in 3D)."""
         u = 1.0 / self.view.scale()
         best, hit = DT_GRAB * u, None
         for key in ("cup", "disc"):                              # (the disc's are drawn on top)
-            pts = getattr(self, key)["pts"]
+            pts = where(getattr(self, key)["pts"])
             d = np.hypot(pts[:, 0] - x, pts[:, 1] - y)
             i = int(np.argmin(d))
             if d[i] <= best:
                 best, hit = float(d[i]), (key, i)
-        (dx, dy), (cx, cy) = G.centre(self.disc), G.centre(self.cup)
+        (dx, dy), (cx, cy) = where(np.array([G.centre(self.disc), G.centre(self.cup)], np.float64))
         dd, dc = math.hypot(dx - x, dy - y), math.hypot(cx - x, cy - y)
         mid = (("cup", dc) if dc <= DT_CUP_DOT * u else ("disc", dd) if dd <= DT_GRAB * u and dd <= dc
                else ("cup", dc) if dc <= DT_GRAB * u else ("disc", dd) if dd <= DT_GRAB * u else None)
@@ -1320,16 +1454,40 @@ class DiscTab(_Tab):
         if hit is None:
             near = DT_LINE * u
             for key in ("cup", "disc"):
-                c = G.curve(getattr(self, key))
+                c = where(G.curve(getattr(self, key)))
                 d = float(np.hypot(c[:, 0] - x, c[:, 1] - y).min())
                 if d <= near:
                     near, hit = d, (key, "c")
-        if hit is None:
-            return
+        return hit
+
+    def _take(self, hit: tuple, at) -> None:
+        """Hold ``hit`` (``_hit``), taken at ``at`` (the picture's pixels)."""
         e = getattr(self, hit[0])
-        self._drag = {"key": hit[0], "what": hit[1], "at": (x, y), "pts": e["pts"].copy(), "mid": G.centre(e)}
+        self._drag = {"key": hit[0], "what": hit[1], "at": (float(at[0]), float(at[1])), "pts": e["pts"].copy(),
+                      "mid": G.centre(e)}
         self.view.setCursor(Qt.CursorShape.CrossCursor)
         self.view.update()
+
+    def _grabbable3d(self) -> bool:
+        """The lines' points can be taken on the turned surface: 3D, the C/D lines shown, one view of it
+        (not 나란히 · 적청)."""
+        return (self.mode == "3d" and self.sw_lines.isChecked() and self.disc is not None and self.img is not None
+                and not self.comparing() and not self.sw_ana.isChecked() and self.heights() is not None)
+
+    def _on_screen(self, pts) -> np.ndarray:
+        """Points of the picture (2D's pixels) → where the 3D view shows them now (its picture's pixels)."""
+        k, sh = self._to_display()
+        yaw, pitch = self._shown
+        return disc3d.project(np.asarray(pts, np.float64).reshape(-1, 2) * k + sh, self.heights(), self.depth_px(),
+                              yaw, pitch, disc3d.TEX_PX, perspective=disc3d.VIEW_DIST)
+
+    def _off_screen(self, x: float, y: float) -> np.ndarray:
+        """The point of the picture (2D's pixels) the 3D view shows at (x, y) of its picture."""
+        k, sh = self._to_display()
+        yaw, pitch = self._shown
+        t = disc3d.unproject([[x, y]], self.heights(), self.depth_px(), yaw, pitch, disc3d.TEX_PX,
+                             perspective=disc3d.VIEW_DIST)[0]
+        return (t - sh) / k
 
     @staticmethod
     def _in_turn(pts: np.ndarray, i: int, p, mid) -> np.ndarray:
@@ -1352,10 +1510,12 @@ class DiscTab(_Tab):
     def _move(self, x: float, y: float) -> None:
         if not self._drag:
             return
-        if self.mode == "3d":
+        if isinstance(self._drag, tuple):                        # 3D: turning
             x0, y0, yaw, pitch = self._drag
             self.set_view(yaw + (x - x0) * 0.3, pitch - (y - y0) * 0.3)
             return
+        if self.mode == "3d":                                    # a point on the turned surface
+            x, y = self._off_screen(x, y)
         g = self._drag
         side = float(self.img.shape[0])
         dx, dy = x - g["at"][0], y - g["at"][1]
@@ -1373,9 +1533,9 @@ class DiscTab(_Tab):
     def _release(self) -> None:
         if self._drag is None:
             return
-        three = self.mode == "3d"
+        held = isinstance(self._drag, dict)                      # (a point or an outline, not the turning)
         self._drag = None
-        if not three:
+        if held:
             self.view.unsetCursor()
             self._changed()
 
@@ -1384,20 +1544,21 @@ class DiscTab(_Tab):
         """The picture shown: the photo with the outlines (2D), or the surface as turned now (3D)."""
         return self.view.render_rgb() if self.mode == "3d" else self.render_2d()
 
-    def render_2d(self):
-        """The photo with the outlines drawn in, at the picture's own size — whichever view is shown."""
+    def render_2d(self, lines: bool | None = None):
+        """The photo with what is drawn over it, at the picture's own size — whichever view is shown.
+        ``lines``: the C/D lines drawn in (True) or not, whatever [C/D 선] says (None: as shown)."""
         if self.img is None:
             return None
         img = to_qimage(self.img)
         out = QImage(img.width(), img.height(), QImage.Format.Format_RGB888)
         p = QPainter(out)
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
-        self._saving = True                                      # (sizes in the picture's own pixels)
+        self._saving, self._force_lines = True, lines            # (sizes in the picture's own pixels)
         try:
             p.drawImage(0, 0, img)
             self._overlay(p)
         finally:
-            self._saving = False
+            self._saving, self._force_lines = False, None
             p.end()
         return from_qimage(out)
 
@@ -1420,6 +1581,8 @@ class DiscTab(_Tab):
                 for col, w in ((QColor(20, 20, 20), 3.4), (QColor(*(BEND_USED if main else BEND_INNER)), 1.7)):
                     p.setPen(QPen(col, w * u))
                     p.drawEllipse(QPointF(float(x), float(y)), 6.5 * u, 6.5 * u)
+        if not self._lines_on():                                 # (0.13.53: off at first — the photo alone)
+            return
         for key, col in (("cup", CUP_COLOR), ("disc", DISC_COLOR)):
             path = _poly_path(G.curve(getattr(self, key)))
             p.setPen(QPen(QColor(0, 0, 0, 130), 4.2 * u))        # (seen on a pale cup too)
@@ -1489,6 +1652,7 @@ class DiscTab(_Tab):
     def _restart(self) -> None:
         self.speed.setVisible(self._flickering())
         self.nerve_rows.setVisible(self.sw_nerve.isChecked())
+        self.card_nerve.setVisible(self.mode == "3d" and self.sw_nerve.isChecked())
         if (self.mode == "3d" and self.photo is not None and self.isVisible()
                 and (self.sw_auto.isChecked() or self._flickering() or self._pulsing())):
             self._timer.start()
@@ -1597,6 +1761,7 @@ class DiscTab(_Tab):
         if H is None:
             return None
         yaw, pitch = self._angles()
+        self._shown = (yaw, pitch)                       # (the points of the lines are found on it — ``_hud``)
         kw = dict(light=1.0 if self.sw_light.isChecked() else 0.0, contours=self.sw_contour.isChecked(),
                   perspective=disc3d.VIEW_DIST)
         nerve = self.fibres()
@@ -1632,6 +1797,65 @@ class DiscTab(_Tab):
             p.drawText(rect.translated(1.5, 1.5), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
             p.setPen(QColor(theme.ORANGE) if key == self.current_method() else QColor("#ffffff"))
             p.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+
+    def _hud(self, p: QPainter) -> None:
+        """On the screen only (not in what is saved) while the C/D lines are shown: the vertical C/D in the
+        picture's corner and — 3D — the lines' points where the turned surface has them, to be dragged."""
+        if self.disc is None or self.img is None or not self.sw_lines.isChecked() or not self.view.has_image() \
+                or self.comparing():
+            return
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        if self._grabbable3d():
+            self._paint_points3d(p)
+        self._paint_badge(p)
+
+    def _paint_points3d(self, p: QPainter) -> None:
+        g = self._drag if isinstance(self._drag, dict) else {}
+        for key, col in (("cup", CUP_COLOR), ("disc", DISC_COLOR)):
+            for i, (x, y) in enumerate(self.view.to_widget(self._on_screen(getattr(self, key)["pts"]))):
+                at = QPointF(float(x), float(y))
+                if g.get("key") == key and g.get("what") == i:   # the one held: a ring, the photo seen in it
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    for c, w in ((QColor("#111111"), 3.6), (col, 1.8)):
+                        p.setPen(QPen(c, w))
+                        p.drawEllipse(at, DT_HANDLE + 1.0, DT_HANDLE + 1.0)
+                    continue
+                p.setPen(QPen(QColor("#111111"), 1.5))
+                p.setBrush(col)
+                p.drawEllipse(at, DT_HANDLE, DT_HANDLE)
+        mids = self.view.to_widget(self._on_screen(np.array([G.centre(self.disc), G.centre(self.cup)])))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for c, w in ((QColor("#111111"), 4.4), (DISC_COLOR, 2.4)):              # the disc's middle: a ring
+            p.setPen(QPen(c, w))
+            p.drawEllipse(QPointF(*mids[0]), 9.5, 9.5)
+        p.setPen(QPen(QColor("#111111"), 1.5))                                  # … the cup's: a dot
+        p.setBrush(CUP_COLOR)
+        p.drawEllipse(QPointF(*mids[1]), 4.5, 4.5)
+
+    def _paint_badge(self, p: QPainter) -> None:
+        """The vertical C/D in the picture's upper left corner, in the colour of its band."""
+        m = self.metrics()
+        if not m:
+            return
+        v = m["vertical"]
+        color = theme.RED if v >= 0.7 else theme.ORANGE if v >= 0.5 else theme.GREEN
+        f = QFont()
+        f.setPixelSize(20)
+        f.setBold(True)
+        p.setFont(f)
+        text = f"C/D {v:.2f}"
+        r = self.view.image_rect()
+        box = QRectF(r.left() + 10, r.top() + 10, p.fontMetrics().horizontalAdvance(text) + 20, 34)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150))
+        p.drawRoundedRect(box, 8, 8)
+        p.setPen(QColor(color))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+    def badge(self) -> str:
+        """The C/D in the picture's corner ("" while the C/D lines are off)."""
+        m = self.metrics()
+        return f"C/D {m['vertical']:.2f}" if m and self.sw_lines.isChecked() and not self.comparing() else ""
 
     def _draw(self) -> None:
         if self.mode != "3d":
@@ -2057,7 +2281,8 @@ class GlaucomaDialog(QDialog):
                  fellow=None,
                  sheet=None):
         """``series``: the photos of this eye over time (``timeline.Shot`` — 시간별 비교), ``prefer``:
-        those of them the user picked; ``start="timeline"`` · ``"stereo"`` opens on that tab.
+        those of them the user picked; ``start="timeline"`` · ``"stereo"`` · ``"disc"`` opens on that tab (``disc``:
+        디스크 C/D · 3D of ``current`` even with a pair — the photo of Detail).
         ``sheet(parent)``: opens the 청구용 한 장 of the two photos (스테레오 보기 → 보험 청구용). ``method``: how the
         디스크 C/D · 3D tab estimates one photo's shape at first (``disc3d.METHODS``; 설정 → 일반),
         ``stereo_method``: how it draws the stereo depth at first (``disc3d.STEREO_METHODS``; 설정 → 일반)."""
@@ -2100,6 +2325,8 @@ class GlaucomaDialog(QDialog):
             self.tabs.setCurrentWidget(self.timeline)
         elif start == "stereo":
             self.tabs.setCurrentWidget(self.stereo)
+        elif start == "disc":
+            self.tabs.setCurrentWidget(self.disc)
         if sheet is not None and candidates is not None:
             self.stereo.b_sheet.setEnabled(True)
             self.stereo.b_sheet.clicked.connect(lambda: sheet(self))

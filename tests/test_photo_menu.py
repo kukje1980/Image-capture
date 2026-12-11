@@ -61,8 +61,9 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
 
         # Simple's newest OD | OS are not "picked": nothing to clear
         texts, menu = labels(a)
+        # (0.13.53) Glaucoma… first, and no Montage line: an OD | OS cannot make one picture
         assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
-                         "전체 선택 해제", "Montage (2장)…",
+                         "전체 선택 해제",
                          "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…"]      # (0.13.43: 3D)
         assert all(not x.icon().isNull() for x in menu.actions() if not x.isSeparator())   # … and small pictures
         assert not next(x for x in menu.actions() if x.text() == "전체 선택 해제").isEnabled()
@@ -80,6 +81,20 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
         assert labels(b)[0][0] == "삭제…" and [r["id"] for r in w._dicom_rows("picked")] == [b]
         w._picks, w._default_picks = [b, a], []
         next(x for x in menu.actions() if x.text() == "전체 선택 해제").trigger()
+        assert not w._own_picks()
+        # two photos of one eye picked: Montage, after Glaucoma…
+        eye = {i: db.get_image(i)["laterality"] for i in (a, b)}
+        db.update_image(b, laterality=eye[a])
+        w._picks, w._default_picks = [a, b], []
+        w._mark_picks()
+        texts, _menu = labels(a)
+        assert texts[texts.index("Glaucoma…") + 1] == "Montage (2장)…" and w.acts["montage"].isEnabled()
+        assert w._montage_ready() == (True, False) and "섞여" not in w.acts["montage"].toolTip()
+        db.update_image(b, laterality=eye[b])
+        w._mark_picks()
+        assert w._montage_ready() == (False, True) and not w.acts["montage"].isEnabled()
+        assert "Montage (2장)…" not in labels(a)[0] and "섞여" in w.acts["montage"].toolTip()
+        w.clear_picks()
         assert not w._own_picks()
 
         # 내보내기: into the folder of the settings, in its format, under its name — never written over
