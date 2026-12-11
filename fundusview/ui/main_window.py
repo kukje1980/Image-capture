@@ -97,8 +97,8 @@ from .landmarks_view import LandmarkPhoto
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
 from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SECOND_COLOR, SECOND_ROLE, SHOWN, STAR_ROLE, EyeRail,
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
-from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, PROCBAR, PROCESSING,
-                       FitToolBar, GammaPopup, SliderPopup, icon_for)
+from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, KEYS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, PROCBAR,
+                       PROCESSING, FitToolBar, GammaPopup, SliderPopup, icon_for, tip_html, tip_status)
 from .widgets import ElidedLabel, FitScrollWidth, Segmented, Switch, card, segment
 from .widgets import row as setting_row
 
@@ -466,14 +466,16 @@ class MainWindow(QMainWindow):
     def _act(self, key: str, label: str, tip: str = "", icon: str | None = None, vk: str = "",
              checkable: bool = False) -> QAction:
         a = QAction(label, self)
-        tip = keys(tip)
+        tip, short = keys(tip), keys(KEYS.get(key, ""))
         if icon:
             a.setIcon(icon_for(icon))
             a.setIconVisibleInMenu(False)
             self._icon_acts.append((a, icon))     # (drawn again in another look: _set_icon_style)
         # (the VK-2's own name of the button — ``vk`` — is no longer shown: 0.13.17)
-        a.setToolTip(f"<b>{label}</b><br>{tip}" if tip else label)
-        a.setStatusTip(tip)
+        # 0.13.53: name · key · what it does in a line, then the ways to use it as a table (toolbars.tip_html);
+        # the status bar has the one line
+        a.setToolTip(tip_html(label, tip, short) if tip else label)
+        a.setStatusTip(tip_status(label, tip, short) if tip else "")
         a.setCheckable(checkable)
         a.triggered.connect(lambda checked=False, k=key: self._on_action(k, checked if a.isCheckable() else None))
         return a

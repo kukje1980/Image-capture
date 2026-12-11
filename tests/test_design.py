@@ -319,6 +319,38 @@ def test_icon_looks_put_the_glyph_first(app):
         icons.set_style(was)
 
 
+def test_toolbar_tips_are_a_line_and_a_table(app, tmp_path):
+    """0.13.53: a toolbar button's tooltip is its name (with its key), what it does in one line, then one row
+    per way of using it ("하는 것: 되는 것") — not a block of text wrapped round; the status bar has the one line."""
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+    from fundusview.ui.toolbars import COMMANDS, KEYS, PROCESSING, tip_html, tip_lines, tip_status
+
+    specs = list(COMMANDS) + [p for p in PROCESSING if p]
+    for key, label, tip, _icon, _vk in specs:
+        first, rows = tip_lines(tip)
+        assert first and len(first) <= 50, key                   # what it does: one short line
+        assert len(rows) <= 6 and all(len(w) + len(t) <= 50 for w, t in rows), key
+        assert not first.startswith(label + " (") and f"({KEYS.get(key)})" not in first, key   # (the name's)
+    assert tip_lines("A\n휠: 확대\n노트") == ("A", [("휠", "확대"), ("", "노트")])
+    detail = next(c[2] for c in COMMANDS if c[0] == "view:all")
+    tip = tip_html("Detail", detail, "Ctrl+5")
+    assert tip.startswith("<b>Detail</b>") and "Ctrl+5" in tip and tip.count("<tr>") == 5 and "nowrap" in tip
+    assert "<td style" in tip and "큰 사진 더블클릭" in tip and "\n" not in tip
+    assert tip_html("A", "1 < 2") == "<b>A</b><br>1 &lt; 2"
+    assert tip_status("Detail", detail, "Ctrl+5") == "Detail (Ctrl+5) — 사진 한 장을 크게 + 오른쪽에 황반 · 시신경 유두 확대"
+    s = Settings(library_dir=str(tmp_path / "lib"), watch_folders=[], watch_on_startup=False, auto_detect=False)
+    w = MainWindow(s, Database(tmp_path / "lib" / "fundus.db"))
+    try:
+        a = w.acts["view:all"]
+        assert "<table" in a.toolTip() and "다시 누르기" in a.toolTip()
+        assert a.statusTip().startswith("Detail (") and "다시 누르기" not in a.statusTip()
+        assert w.acts["exit"].statusTip() == "종료 — 프로그램 종료" and "<table" not in w.acts["exit"].toolTip()
+    finally:
+        w.close()
+
+
 def test_icon_look_is_chosen_in_the_view_menu(app, tmp_path):
     """0.13.6: 보기 → 아이콘 모양 redraws every toolbar icon at once and is remembered."""
     from fundusview.config import Settings

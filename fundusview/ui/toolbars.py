@@ -21,6 +21,7 @@ Both are rebuilt here with the same order. Every entry is a key handled by
 """
 from __future__ import annotations
 
+import html
 import math
 from functools import lru_cache
 
@@ -32,48 +33,62 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider,
 from .. import imaging
 from . import icons, theme
 from .icons import icon as line_icon
-from .image_view import TOOL_HINTS
 
-# (key, label, tooltip, icon, VK-2 name) — every command; CMDBAR says which are on the command toolbar
+# (key, label, tooltip, icon, VK-2 name) — every command; CMDBAR says which are on the command toolbar.
+# The tooltip (0.13.53): its first line says what the button does, in one line (the status bar shows it);
+# each line after it is one way of using it — "하는 것: 되는 것" — set out as a table in the tooltip
+# (``tip_html``). The keyboard key is in KEYS, beside the name.
 COMMANDS = (
-    ("input", "환자 입력", "환자 정보를 직접 입력 (Ctrl+N) — 환자 ID · 이름 · 생년월일 · 성별을 적어 새 환자를 등록하고 엽니다\n"
-                       "이미 있는 환자 ID를 적으면 그 환자를 엽니다 · 이어서 가져오는 사진을 이 환자로 지정할 수 있습니다",
+    ("input", "환자 입력", "새 환자 등록 (환자 ID · 이름 · 생년월일 · 성별)\n"
+                       "이미 있는 환자 ID: 그 환자를 엽니다\n"
+                       "이어서 가져오는 사진: 이 환자로 지정할 수 있습니다",
      "patient_add", "INPUT DATA"),
-    ("search", "환자 검색", "환자 ID·이름으로 찾기 (Ctrl+F)", "search", "ID# SEARCH"),
-    ("list", "환자 목록", "환자 목록 창 열기/닫기 (Ctrl+0) — 환자를 찾아 두 번 누르면 그 환자의 사진", "log",
-     "OPEN LIST"),
-    ("prev", "이전", "이전 사진 (PageUp · ←) — 사진 왼쪽 끝의 ◀ 와 같음: Simple · Multi에서는 고른 칸에 같은 눈의 이전 사진", "prev", "PREV"),
-    ("next", "다음", "다음 사진 (PageDown · →) — 사진 오른쪽 끝의 ▶ 와 같음: Simple · Multi에서는 고른 칸에 같은 눈의 다음 사진", "next", "NEXT"),
-    ("view:simple", "Simple", "Simple (Ctrl+1) — 누르면 최신 OD | OS 두 장 (OD 왼쪽 · OS 오른쪽)\n"
-                              "사진 목록을 클릭하면 더하고(번호) 다시 클릭하면 뺍니다 — 고른 장수에 맞게 화면이 나뉩니다 "
-                              "(1 · 2 · 4 · 6 · 9 · 16)\n칸을 누르면 그 사진만 보정 · 아래 사진을 더블클릭: 크게 보기 (Detail)",
+    ("search", "환자 검색", "환자 ID · 이름으로 찾기", "search", "ID# SEARCH"),
+    ("list", "환자 목록", "환자 목록 창 열기 / 닫기\n환자를 두 번 누르기: 그 환자의 사진", "log", "OPEN LIST"),
+    ("prev", "이전", "이전 사진 (사진 왼쪽 끝의 ◀ 와 같음)\nSimple · Multi: 고른 칸에 같은 눈의 이전 사진", "prev", "PREV"),
+    ("next", "다음", "다음 사진 (사진 오른쪽 끝의 ▶ 와 같음)\nSimple · Multi: 고른 칸에 같은 눈의 다음 사진", "next", "NEXT"),
+    ("view:simple", "Simple", "최신 OD | OS 두 장 (OD 왼쪽 · OS 오른쪽)\n"
+                              "사진 목록 클릭: 더하기 (번호) · 다시 클릭하면 빼기\n"
+                              "화면 나누기: 고른 장수대로 1 · 2 · 4 · 6 · 9 · 16\n"
+                              "칸 누르기: 그 사진만 보정\n"
+                              "사진 목록 더블클릭: 크게 보기 (Detail)",
      "simple", "—"),
-    ("view:multi", "Multi", "Multi (Ctrl+2) — 16장 보기에서 클릭해 고른 사진(번호)만 한 화면에\n"
-                            "다시 누르면 16장 보기로 돌아갑니다 (고른 번호는 그대로) · "
+    ("view:multi", "Multi", "16장 보기에서 클릭해 고른 사진(번호)만 한 화면에\n"
+                            "다시 누르기: 16장 보기로 (고른 번호는 그대로)\n"
                             "더블클릭: Simple로", "multi16", "MULTI"),
-    ("view:all", "Detail", "Detail (Ctrl+5) — 사진 한 장을 크게, 오른쪽에 황반과 시신경 유두를 확대해서\n"
-                           "다시 누르면 보던 화면으로 · 큰 사진을 더블클릭: Simple로 · 사진 좌우의 ◀ ▶ 또는 ← → 키: 이전 / 다음 사진 · "
-                           "사진 목록의 다른 사진을 클릭하면 Simple에서 함께 (여러 장 고르기) · 더블클릭: 그 사진을 크게", "detail", "—"),
-    ("fit", "화면 맞춤", "화면에 맞춤 — ▾ 로 배율(100~800%)과 확대 위치(후극부·주변부)", "fit", "SCALE"),
-    ("tools", "도구", "영상 처리 툴바 보이기/숨기기", "tools", "TOOLS"),
-    ("edit", "사진 정보 수정 · 환자 지정…", "이 사진의 환자·검사 정보 수정/환자 지정", "edit", "EDIT DATA"),
-    ("import", "가져오기", "사진 파일 가져오기 — ▾ 로 폴더·지금 검사", "import", "CAPTURE"),
-    ("save", "저장", "편집 영상 저장 — ▾ 로 파일·환자 기록·클립보드", "save", "SAVE"),
-    ("discpair", "스테레오 보기", "고른 두 사진(같은 눈 — 사진 목록에서 차례로 클릭)을 스테레오로: 위글 · 평행 · 교차 · "
-                              "적청 · 깊이 지도 — 보험 청구용 한 장도 그 안에", "discpair", "—"),
-    ("view3d", "3D", "광각 사진을 3D 안구 모형으로 보기 (Ctrl+3) — 다시 누르면 보던 화면으로\n"
-                     "Simple에 사진이 두 장이면 두 장 모두 3D로 나란히", "eye3d", "—"),
-    ("pano3d", "파노라마 3D", "파노라마 3D — 선택한 사진 한 장을 바깥에서 가로 단면으로 보며 좌우 화각을 표시하고 좌우로 슬릿 스캔한 "
-                           "다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춤)\n▾ 안저 사진 나란히(오른쪽에 사진) · 안구만",
+    ("view:all", "Detail", "사진 한 장을 크게 + 오른쪽에 황반 · 시신경 유두 확대\n"
+                           "다시 누르기: 보던 화면으로\n"
+                           "큰 사진 더블클릭: Simple로\n"
+                           "◀ ▶ · ← →: 이전 / 다음 사진\n"
+                           "사진 목록 클릭: Simple에서 함께 보기 (여러 장 고르기)\n"
+                           "사진 목록 더블클릭: 그 사진을 크게", "detail", "—"),
+    ("fit", "화면 맞춤", "화면에 맞춤\n▾ 메뉴: 배율 (100 ~ 800%) · 확대 위치 (후극부 · 주변부)", "fit", "SCALE"),
+    ("tools", "도구", "영상 처리 툴바 보이기 / 숨기기", "tools", "TOOLS"),
+    ("edit", "사진 정보 수정 · 환자 지정…", "이 사진의 환자 · 검사 정보 수정 / 환자 지정", "edit", "EDIT DATA"),
+    ("import", "가져오기", "사진 파일 가져오기\n▾ 메뉴: 폴더 가져오기 · 감시 폴더 지금 검사", "import", "CAPTURE"),
+    ("save", "저장", "편집 영상 저장\n▾ 메뉴: 파일 · 환자 기록 · 클립보드", "save", "SAVE"),
+    ("discpair", "스테레오 보기", "고른 두 사진을 스테레오로 (위글 · 평행 · 교차 · 적청 · 깊이 지도)\n"
+                              "고르기: 사진 목록에서 같은 눈 두 장을 차례로 클릭\n"
+                              "보험 청구용 한 장: 이 창에서 만들기", "discpair", "—"),
+    ("view3d", "3D", "광각 사진을 3D 안구 모형으로 보기\n"
+                     "다시 누르기: 보던 화면으로\n"
+                     "Simple에 사진 두 장: 두 장 모두 3D로 나란히", "eye3d", "—"),
+    ("pano3d", "파노라마 3D", "고른 사진 한 장: 가로 단면 → 슬릿 스캔 → 안구 안으로\n"
+                           "가로 단면: 바깥에서 좌우 화각을 표시\n"
+                           "안구를 누르거나 돌리기: 멈춤\n"
+                           "▾ 메뉴: 안저 사진 나란히 (오른쪽에 사진) · 안구만",
      "pano3d", "—"),
-    ("montage", "Montage", "몽타주 — Simple · Multi에서 고른 사진(2장 이상, 같은 눈)을 자동·수동으로 맞춰 한 장으로 "
-                           "합칩니다\n반투명 겹치기 · 기준점 맞추기 · 3D 안구에서 보기", "montage", "—"),
-    ("glaucoma", "Glaucoma", "녹내장 분석 — 보고 있는 사진의 디스크 C/D · 3D (선 맞추기 · 입체로 돌려 보기) · 그린 필터,\n"
-                             "사진 목록에서 같은 눈의 사진 두 장을 클릭해 고르면 (몽타주처럼) 스테레오 보기 · 경과 비교(깜빡임)\n"
-                             "▾ 스테레오 보기: 고른 두 사진을 위글 · 평행 · 교차 · 적청 · 깊이 지도로 (보험 청구용 한 장도 그 안에)\n"
-                             "▾ 시간별 비교: 같은 눈의 유두 사진 여러 장을 시간순으로 나란히 · 겹쳐서", "glaucoma", "—"),
+    ("montage", "Montage", "고른 사진 (같은 눈, 2장 이상)을 한 장으로 합치기\n"
+                           "사진 고르기: Simple · Multi에서\n"
+                           "맞추기: 자동 · 반투명 겹치기 · 기준점 맞추기\n"
+                           "합친 사진: 3D 안구에서 보기", "montage", "—"),
+    ("glaucoma", "Glaucoma", "보고 있는 사진의 녹내장 분석 (디스크 C/D · 3D · 그린 필터)\n"
+                             "같은 눈 사진 두 장을 고르면: 스테레오 보기 · 경과 비교 (깜빡임)\n"
+                             "▾ 스테레오 보기: 위글 · 평행 · 교차 · 적청 · 깊이 지도 · 보험 청구용 한 장\n"
+                             "▾ 시간별 비교: 유두 사진 여러 장을 시간순으로 나란히 · 겹쳐서",
+     "glaucoma", "—"),
     ("print", "인쇄", "화면 영상과 환자 정보를 인쇄", "print", "PRINT"),
-    ("settings", "설정", "감시 폴더·라이브러리·파일 이름 규칙", "settings", "—"),
+    ("settings", "설정", "감시 폴더 · 라이브러리 · 파일 이름 규칙", "settings", "—"),
     ("exit", "종료", "프로그램 종료", "exit", "EXIT"),
 )
 # the command toolbar, top to bottom (환자 검색 · 정보 수정 · 가져오기 · 저장 are in the menus; 디스크 2장 is
@@ -85,39 +100,50 @@ VIEW_COMMANDS = ("view:simple", "view:multi", "view:all", "view3d", "pano3d")
 
 # VK-2 order first, then this viewer's extras. icon "fundus:<effect>" = photo thumbnail.
 PROCESSING = (
-    ("op:sharpen", "선명", "선명하게 (S — 누를 때마다 누적) — ▾ 로 약·강", "fundus:sharpen", "SHARPEN"),
-    ("adj:gamma", "감마", "감마 조정 — 그래프(입력 → 출력 곡선)를 클릭하거나 끌어서 (어두운 부분 밝게)", "fundus:gamma", "GAMMA"),
-    ("op:enhance", "향상", "국소 대비 향상 — 미세 혈관·병변 — ▾ 로 노이즈 감소", "fundus:enhance", "ENHANCE"),
+    ("op:sharpen", "선명", "선명하게 (누를 때마다 누적)\n▾ 메뉴: 약 · 강", "fundus:sharpen", "SHARPEN"),
+    ("adj:gamma", "감마", "감마 조정 (어두운 부분 밝게)\n그래프 (입력 → 출력 곡선): 클릭하거나 끌어서",
+     "fundus:gamma", "GAMMA"),
+    ("op:enhance", "향상", "국소 대비 향상 (미세 혈관 · 병변)\n▾ 메뉴: 노이즈 감소", "fundus:enhance", "ENHANCE"),
     ("adj:contrast", "대비", "대비 조정", "fundus:contrast", "CONTST"),
     ("adj:bright", "밝기", "밝기 조정", "fundus:bright", "BRIGHT"),
-    ("chan:red", "R 필터", "적색 성분만 (다시 누르면 컬러)", "fundus:red", "RED FILTER"),
-    ("chan:green", "G 필터", "녹색 성분만 — 흑백 (다시 누르면 컬러)", "fundus:green", "GREEN FILTER"),
-    ("chan:blue", "B 필터", "청색 성분만 (다시 누르면 컬러)", "fundus:blue", "BLUE FILTER"),
-    ("negative", "네거티브", "반전 영상 (N)", "fundus:negative", "NEGATIVE"),
+    ("chan:red", "R 필터", "적색 성분만\n다시 누르기: 컬러로", "fundus:red", "RED FILTER"),
+    ("chan:green", "G 필터", "녹색 성분만 (흑백)\n다시 누르기: 컬러로", "fundus:green", "GREEN FILTER"),
+    ("chan:blue", "B 필터", "청색 성분만\n다시 누르기: 컬러로", "fundus:blue", "BLUE FILTER"),
+    ("negative", "네거티브", "반전 영상", "fundus:negative", "NEGATIVE"),
     ("flip_v", "상하반전", "위아래 뒤집기", "flip_v", "FLIP VRT"),
     ("flip_h", "좌우반전", "좌우 뒤집기", "flip_h", "FLIP HRZ"),
-    ("tool:zoom", "확대", TOOL_HINTS["zoom"], "zoom", "ZOOM"),
-    ("tool:length", "길이", TOOL_HINTS["length"], "length", "LENGTH"),
-    ("tool:cd_length", "C/D", "C/D 비 — " + TOOL_HINTS["cd_length"] + " (▾ 면적)", "cd", "C/D RATIO"),
-    ("tool:angle", "각도", TOOL_HINTS["angle"], "angle", "ANGLE"),
-    ("tool:pin", "병변 핀", "병변 핀 — " + TOOL_HINTS["pin"] + " (▾ 메모 · 골라 지우기 · 모두 지우기 · 되돌리기) · "
-     "3D 안구에도 같은 핀이 보입니다", "pin", "—"),
+    ("tool:zoom", "확대", "확대 · 이동\n휠: 확대 · 축소 (커서 위치 중심)\n드래그: 이동\n"
+                         "더블클릭: 돋보기 켜기 · 끄기\n0: 화면 맞춤", "zoom", "ZOOM"),
+    ("tool:length", "길이", "드래그해서 길이 측정 (px · 망막 각도 · mm)", "length", "LENGTH"),
+    ("tool:cd_length", "C/D", "C/D 비 (길이)\n①: 시신경 함몰 (cup) 지름을 드래그\n②: 유두 (disc) 지름을 드래그\n"
+                              "▾ 메뉴: 면적으로", "cd", "C/D RATIO"),
+    ("tool:angle", "각도", "각도 측정\n세 점 클릭: 가운데 점이 꼭짓점", "angle", "ANGLE"),
+    ("tool:pin", "병변 핀", "클릭한 곳에 핀 (시계 방향과 유두에서의 거리가 붙습니다)\n"
+                         "핀을 다시 클릭: 지우기\n"
+                         "핀을 오른쪽 클릭: 메모 · 지우기\n"
+                         "Ctrl+Z: 되돌리기\n"
+                         "▾ 메뉴: 메모 · 골라 지우기 · 모두 지우기\n"
+                         "3D 안구: 같은 핀이 보입니다", "pin", "—"),
     # 0.13.43: 샘플 — 질환 샘플과 비교 (the patient's photo | a sample photo of a disease, with its note);
     # 광각 비교 — on the photo itself. (0.13.42 had 병변 표시 here: the 설명 모드 at its first scene.)
-    ("samples", "샘플", "샘플 — 환자 사진과 질환 샘플 사진을 나란히 (Ctrl+D): 왼쪽은 보고 있는 환자 사진, 오른쪽은 고른 질환의 "
-     "실제 샘플 사진과 설명", "compare", "—"),
-    ("wide_compare", "광각 비교", "광각 비교 — 보고 있는 초광각 사진 위에서: 일반 안저카메라(45°)가 찍는 범위만 보였다가 "
-     "이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "explain_wide", "—"),
-    ("undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터 (지운 핀 되살리기)", "undo", "UNDO"),
-    ("original", "원본", "모든 처리·조정·측정 해제 (O) — 보정은 Ctrl+Z로 되살립니다", "fundus:original", "ORIGINAL"),
+    ("samples", "샘플", "환자 사진과 질환 샘플 사진을 나란히\n"
+                       "왼쪽: 보고 있는 환자 사진\n"
+                       "오른쪽: 고른 질환의 실제 샘플 사진과 설명", "compare", "—"),
+    ("wide_compare", "광각 비교", "일반 안저카메라 (45°) 범위 → 이 장비의 범위로 넓혀 보기\n"
+                               "노란 선: 45° 범위\n"
+                               "다시 누르기: 끝\n"
+                               "보고 있는 초광각 사진 위에서 (초광각 사진에서만)", "explain_wide", "—"),
+    ("undo", "실행취소", "마지막 처리 되돌리기\n병변 핀을 그 뒤에 바꿨으면: 핀부터 (지운 핀 되살리기)", "undo", "UNDO"),
+    ("original", "원본", "모든 처리 · 조정 · 측정 해제\nCtrl+Z: 보정 되살리기", "fundus:original", "ORIGINAL"),
     None,
-    ("chan:redfree", "Red-free", "레드프리 (R) — 녹색 + RNFL 강화 0.9: 신경섬유층·혈관·출혈 "
-                                 "(녹내장 분석 → 그린 필터 탭의 레드프리와 같음 · 다시 누르면 컬러)", "fundus:redfree", "—"),
-    ("auto", "자동대비", "밝기 범위 자동 맞춤 (A)", "fundus:auto", "—"),
-    ("histogram", "히스토그램", "히스토그램·레벨 조정", "histogram", "—"),
-    ("rot_cw", "회전", "오른쪽으로 90° — ▾ 로 왼쪽 · 상하반전 · 좌우반전", "rot_cw", "—"),
-    ("tool:text", "글자", TOOL_HINTS["text"] + " (▾ 화살표)", "text", "—"),
-    ("annot_undo", "지우기", "마지막 측정·글자 지우기 (Delete) — ▾ 로 모두", "annot_clear", "—"),
+    ("chan:redfree", "Red-free", "레드프리: 녹색 + RNFL 강화 0.9 (신경섬유층 · 혈관 · 출혈)\n"
+                                 "다시 누르기: 컬러로\n"
+                                 "녹내장 분석 → 그린 필터 탭의 레드프리와 같음", "fundus:redfree", "—"),
+    ("auto", "자동대비", "밝기 범위 자동 맞춤", "fundus:auto", "—"),
+    ("histogram", "히스토그램", "히스토그램 · 레벨 조정", "histogram", "—"),
+    ("rot_cw", "회전", "오른쪽으로 90° 회전\n▾ 메뉴: 왼쪽 · 상하반전 · 좌우반전", "rot_cw", "—"),
+    ("tool:text", "글자", "클릭한 곳에 글자 입력\n▾ 메뉴: 화살표 + 글자", "text", "—"),
+    ("annot_undo", "지우기", "마지막 측정 · 글자 지우기\n▾ 메뉴: 모두 지우기", "annot_clear", "—"),
 )
 
 # in the 영상 처리 menu (and the keys: Delete) but not on the toolbar — 0.13.9
@@ -132,6 +158,10 @@ MENU_HIDDEN = ("tool:cd_length", "tool:zoom", "samples", "wide_compare")   # (th
 MEASURE = ("tool:length", "tool:angle", "tool:pin", "tool:text", "annot_undo")
 # 0.13.36: one key each for the processing used most (not while typing in a box)
 LETTER_KEYS = {"chan:redfree": "R", "auto": "A", "op:sharpen": "S", "negative": "N", "original": "O"}
+# the key of a command, beside its name in the tooltip (and after it in the status bar)
+KEYS = {"input": "Ctrl+N", "search": "Ctrl+F", "list": "Ctrl+0", "prev": "PageUp · ←", "next": "PageDown · →",
+        "view:simple": "Ctrl+1", "view:multi": "Ctrl+2", "view:all": "Ctrl+5", "view3d": "Ctrl+3",
+        "print": "Ctrl+P", "samples": "Ctrl+D", "undo": "Ctrl+Z", "annot_undo": "Delete", **LETTER_KEYS}
 # the image processing toolbar, left to right
 PROCBAR = tuple(spec for spec in PROCESSING if spec is None or spec[0] not in PROCBAR_HIDDEN)
 
@@ -167,6 +197,50 @@ MENUS = {
              ("copy", "클립보드로 복사 (Ctrl+C)")),
 }
 CHECKABLE = ("negative", "auto", "list", "tools", "wide_compare") + VIEW_COMMANDS
+
+
+# ---------------------------------------------------------------------------
+# A button's tooltip (0.13.53): name and key · what it does, in a line · a table of the ways to use it
+# ---------------------------------------------------------------------------
+def tip_lines(tip: str) -> tuple[str, list[tuple[str, str]]]:
+    """The first line of a tooltip, and each line after it as (하는 것, 되는 것) — ("", line) for a
+    line without ": " (a note across the table)."""
+    lines = [ln.strip() for ln in tip.split("\n") if ln.strip()]
+    if not lines:
+        return "", []
+    rows = []
+    for ln in lines[1:]:
+        what, sep, then = ln.partition(": ")
+        rows.append((what, then) if sep else ("", ln))
+    return lines[0], rows
+
+
+def tip_status(label: str, tip: str, key: str = "") -> str:
+    """The status bar's line: the name, its key and the tooltip's first line — one line, never the table."""
+    first, _rows = tip_lines(tip)
+    name = f"{label} ({key})" if key else label
+    return f"{name} — {first}" if first else name
+
+
+def tip_html(label: str, tip: str, key: str = "") -> str:
+    """The tooltip: the name in bold with its key in grey, the first line, then the ways to use it as
+    two columns (하는 것 in grey · 되는 것) — one to a line, nothing wrapped into a block of text."""
+    e = html.escape
+    first, rows = tip_lines(tip)
+    head = f"<b>{e(label)}</b>"
+    if key:
+        head += f"&nbsp;&nbsp;&nbsp;<span style='color:{theme.TEXT3}'>{e(key)}</span>"
+    out = head + (f"<br>{e(first)}" if first else "")
+    if rows:
+        cells = []
+        for what, then in rows:
+            if what:
+                cells.append(f"<tr><td style='color:{theme.TEXT2}; padding-right:14px; white-space:nowrap'>{e(what)}</td>"
+                             f"<td style='white-space:nowrap'>{e(then)}</td></tr>")
+            else:
+                cells.append(f"<tr><td colspan='2' style='color:{theme.TEXT2}; white-space:nowrap'>{e(then)}</td></tr>")
+        out += "<table cellspacing='0' cellpadding='2' style='margin-top:6px'>" + "".join(cells) + "</table>"
+    return out
 
 
 # ---------------------------------------------------------------------------
