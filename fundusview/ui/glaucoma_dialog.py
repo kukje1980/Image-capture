@@ -1454,7 +1454,15 @@ class DiscTab(_Tab):
             if hit is None:
                 self._drag = (x, y, self.yaw, self.pitch)
                 return
-            self._take(hit, self._off_screen(x, y))
+            if hit[1] == "c":                                    # an outline: moved as the surface under the cursor
+                self._take(hit, self._off_screen(x, y))
+                return
+            # a point: kept where the cursor holds it as it is seen (0.13.54) — not moved by the step between
+            # the surface's points under the cursor, which is not the point itself where the wall is seen
+            # edge-on (a ray meeting the hollow's wall more than once)
+            e = getattr(self, hit[0])["pts"][hit[1]]
+            sx, sy = self._on_screen(e)[0]
+            self._take(hit, e, (sx - x, sy - y))
             return
         if self.disc is None or not self.sw_lines.isChecked():
             return
@@ -1488,11 +1496,12 @@ class DiscTab(_Tab):
                     near, hit = d, (key, "c")
         return hit
 
-    def _take(self, hit: tuple, at) -> None:
-        """Hold ``hit`` (``_hit``), taken at ``at`` (the picture's pixels)."""
+    def _take(self, hit: tuple, at, off=(0.0, 0.0)) -> None:
+        """Hold ``hit`` (``_hit``), taken at ``at`` (the picture's pixels); ``off``: (3D) from the cursor to where
+        the point taken is seen."""
         e = getattr(self, hit[0])
         self._drag = {"key": hit[0], "what": hit[1], "at": (float(at[0]), float(at[1])), "pts": e["pts"].copy(),
-                      "mid": G.centre(e)}
+                      "mid": G.centre(e), "off": (float(off[0]), float(off[1]))}
         self.view.setCursor(Qt.CursorShape.CrossCursor)
         self.view.update()
 
@@ -1542,9 +1551,9 @@ class DiscTab(_Tab):
             x0, y0, yaw, pitch = self._drag
             self.set_view(yaw + (x - x0) * 0.3, pitch - (y - y0) * 0.3)
             return
-        if self.mode == "3d":                                    # a point on the turned surface
-            x, y = self._off_screen(x, y)
         g = self._drag
+        if self.mode == "3d":                                    # a point on the turned surface
+            x, y = self._off_screen(x + g["off"][0], y + g["off"][1])
         side = float(self.img.shape[0])
         dx, dy = x - g["at"][0], y - g["at"][1]
         pts = g["pts"].copy()

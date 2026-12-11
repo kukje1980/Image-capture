@@ -399,11 +399,25 @@ def test_tab_draws_the_lines_fitted_in_2d_on_the_surface_in_3d(app):
     tab._press(*at)
     assert not tab.sw_auto.isChecked() and (tab.yaw, tab.pitch) == shown and isinstance(tab._drag, dict)
     tab._move(at[0] + 18, at[1] + 6)
-    want = tab._off_screen(at[0] + 18, at[1] + 6) - tab._off_screen(*at)
+    want = tab._off_screen(at[0] + 18, at[1] + 6)
     tab._release()
     assert tab._drag is None and tab.state["cup"] == "hand"
-    assert np.hypot(*(tab.cup["pts"][2] - before[2] - want)) < 2.0 and (tab.cup["pts"][3:] == before[3:]).all()
+    assert np.hypot(*(tab.cup["pts"][2] - want)) < 0.5 and (tab.cup["pts"][3:] == before[3:]).all()
     assert tab._on_screen(tab.cup["pts"][2:3])[0] == pytest.approx((at[0] + 18, at[1] + 6), abs=1.5)
+    # … whatever the turn (0.13.54): where the hollow's wall is seen nearly edge-on the ray through the cursor
+    # meets it more than once — the point still goes under the cursor (it went up to 10 px off)
+    held = tab.cup["pts"].copy()
+    for yaw, pitch in ((-20.0, -20.0), (-20.0, 20.0), (-20.0, -16.0), (-16.0, 3.7), (0.0, 12.0)):
+        tab.set_view(yaw, pitch)
+        tab.cup["pts"] = before.copy()
+        at = tab._on_screen(tab.cup["pts"])[2]
+        tab._press(*at)
+        assert isinstance(tab._drag, dict) and tab._drag["what"] == 2
+        tab._move(at[0] + 18, at[1] + 6)
+        tab._release()
+        assert tab._on_screen(tab.cup["pts"][2:3])[0] == pytest.approx((at[0] + 18, at[1] + 6), abs=1.5)
+    tab.cup["pts"] = held
+    tab._changed()
     assert tab.note().endswith(f"수직 C/D {tab.metrics()['vertical']:.2f}") and tab.badge().startswith("C/D ")
     middle = tab._on_screen([G.centre(tab.cup)])[0]                # the middle dot: the whole outline moves
     assert tab._hit(*middle, tab._on_screen) == ("cup", "c")
@@ -639,6 +653,23 @@ def test_project_finds_a_texture_point_where_render_draws_it_and_unproject_goes_
             img = disc3d.render(tex, H, 18.0, yaw, pitch, out_px=n, light=0.0, perspective=persp)
             ys, xs = np.nonzero(img.max(axis=2) > 128)
             assert len(xs) and (xs.mean(), ys.mean()) == pytest.approx((x, y), abs=1.5)
+    # (0.13.54) deep and turned far, the bowl's wall is seen nearly edge-on: a ray meets it more than once.
+    # unproject still finds a point seen at that very pixel, and the one render shows there (the highest)
+    grid = np.stack(np.meshgrid(np.arange(30, 131, 5.0), np.arange(30, 131, 5.0)), -1).reshape(-1, 2)
+    tex = np.zeros((n, n, 3), np.uint8)
+    tex[..., 0], tex[..., 1], tex[..., 2] = xx, yy, 128                # (each pixel: where it is)
+    for yaw, pitch, persp in ((-30, 10, 0.0), (25, -20, disc3d.VIEW_DIST)):
+        seen = disc3d.project(grid, H, 60.0, yaw, pitch, n=n, perspective=persp)
+        back = disc3d.unproject(seen, H, 60.0, yaw, pitch, n=n, perspective=persp)
+        assert disc3d.project(back, H, 60.0, yaw, pitch, n=n, perspective=persp) == pytest.approx(seen, abs=0.3)
+        img = disc3d.render(tex, H, 60.0, yaw, pitch, out_px=n, light=0.0, perspective=persp).astype(float)
+        sy, sx = (a.ravel() for a in np.mgrid[20:140:4, 20:140:4])
+        shown = img[sy, sx, :2]
+        jump = np.max([np.hypot(*(img[sy + dy, sx + dx, :2] - shown).T) for dy in range(-2, 3) for dx in range(-2, 3)],
+                      axis=0)
+        clear = (jump < 6) & (img[sy, sx, 2] > 100)                    # (on the sheet, not at a fold's edge)
+        got = disc3d.unproject(np.stack([sx, sy], -1).astype(float), H, 60.0, yaw, pitch, n=n, perspective=persp)
+        assert clear.sum() > 400 and np.hypot(*(got[clear] - shown[clear]).T).max() < 2.0
 
 
 def _big_photo(i, rgb):

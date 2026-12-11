@@ -834,11 +834,16 @@ def render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0
 def _height_at(H: np.ndarray, pts: np.ndarray, n: int) -> np.ndarray:
     """The surface ``H`` (any size) at points of the ``n``-pixel texture (bilinear; 0 off the sheet)."""
     m = H.shape[0]
-    at = (np.asarray(pts, np.float64) + 0.5) * (m / n) - 0.5
-    mx = at[:, 0].astype(np.float32).reshape(1, -1)
-    my = at[:, 1].astype(np.float32).reshape(1, -1)
-    return cv2.remap(np.ascontiguousarray(H, np.float32), mx, my, cv2.INTER_LINEAR,
-                     borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)[0].astype(np.float64)
+    at = (np.asarray(pts, np.float64).reshape(-1, 2) + 0.5) * (m / n) - 0.5
+    k = len(at)
+    if k == 0:
+        return np.zeros(0)
+    w = min(k, 4096)                                             # (rows of a map: remap takes < 32767 a side)
+    mx = np.zeros(-(-k // w) * w, np.float32)
+    my = np.zeros_like(mx)
+    mx[:k], my[:k] = at[:, 0], at[:, 1]
+    return cv2.remap(np.ascontiguousarray(H, np.float32), mx.reshape(-1, w), my.reshape(-1, w), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=0.0).ravel()[:k].astype(np.float64)
 
 
 def _view(n: int, yaw_deg: float, pitch_deg: float, out_px: int | None, zoom: float):
@@ -862,10 +867,16 @@ def project(pts: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pit
 
 
 def unproject(xy: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float, n: int = TEX_PX,
-              out_px: int | None = None, zoom: float = 0.86, perspective: float = 0.0, iters: int = 12) -> np.ndarray:
+              out_px: int | None = None, zoom: float = 0.86, perspective: float = 0.0, iters: int = 24) -> np.ndarray:
     """The point of the texture ((k, 2), ``n`` px) seen at pixels ``xy`` ((k, 2)) of the picture
     :func:`render` draws with the same arguments — the inverse of :func:`project` on the surface facing the
-    viewer (a handle dragged over the turned disc)."""
+    viewer (a handle dragged over the turned disc).
+
+    The ray through a pixel meets the sheet where ``u = flat - h(u) · depth_px · e``: one unknown, the height
+    ``t`` there. Where a wall of the hollow is seen nearly edge-on the ray meets it more than once; the one
+    seen is the highest (as :func:`render` takes the first along ``e``). So the ray is walked down from the
+    top in half-pixel steps to the first meeting, then that step is halved ``iters`` times (0.13.54: a
+    fixed-point step went to another meeting there, or did not settle)."""
     xy = np.asarray(xy, np.float64).reshape(-1, 2)
     R, A, d, out_px, s, co, ct = _view(n, yaw_deg, pitch_deg, out_px, zoom)
     Ainv = np.linalg.inv(A)
@@ -874,11 +885,30 @@ def unproject(xy: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pi
         zc = R[2, :2] @ Ainv
         p = p * ((perspective * n) / np.maximum(perspective * n + p @ zc, 1e-6))[:, None]
     flat = p @ Ainv.T                                            # where the photo's plane is seen there …
-    e = Ainv @ d
-    u = flat.copy()
-    for _ in range(iters):                                       # … then moved back along e by the height there
-        u = 0.5 * u + 0.5 * (flat - (_height_at(H, u + ct, n) * depth_px)[:, None] * e[None, :])
-    return u + ct
+    e = Ainv @ d                                                 # … and the step back along the sheet per height
+    ke = float(np.hypot(*e))
+    Hf = np.asarray(H, np.float64)
+    hi = max(float(Hf.max()), 0.0) * depth_px                    # (0: off the sheet)
+    lo = min(float(Hf.min()), 0.0) * depth_px
+    if ke * (hi - lo) < 0.25 or len(flat) == 0:                  # facing: the relief moves nothing
+        return flat - (_height_at(H, flat + ct, n) * depth_px)[:, None] * e[None, :] + ct
+
+    def miss(t):                                                 # the surface's height over the ray's, there
+        u = flat[:, None, :] - t[..., None] * e
+        h = _height_at(H, (u + ct).reshape(-1, 2), n).reshape(t.shape) * depth_px
+        return h - t
+
+    step = 0.5 / ke                                              # half a texture pixel along the sheet
+    ts = (hi + 1e-6) - np.arange(int(math.ceil((hi - lo) / step)) + 2) * step
+    g = miss(np.broadcast_to(ts, (len(flat), len(ts))))          # < 0 above the surface (the top: all)
+    j = np.argmax(g >= 0.0, axis=1)                              # the first step down into it (the last: always)
+    a, b = ts[np.maximum(j - 1, 0)], ts[j]
+    for _ in range(iters):
+        mid = 0.5 * (a + b)
+        under = miss(mid[:, None])[:, 0] >= 0.0
+        a, b = np.where(under, a, mid), np.where(under, mid, b)
+    t = 0.5 * (a + b)
+    return flat - t[:, None] * e[None, :] + ct
 
 
 def anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float,
