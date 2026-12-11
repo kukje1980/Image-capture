@@ -110,7 +110,7 @@ def test_the_photo_list_is_sorted_by_date_bookmarks(win):
     assert w._book == "*" and len(w._strip_ids()) == 7 and w.picks() == [od3, os3]
     # [Simple] starts again from the bookmark's exam
     w.set_book("2025-12-01")
-    _click(app, w, os2)
+    _click(app, w, od2)                                    # (0.13.53: od2 unpicked — os2 alone)
     assert w.picks() == [os2]
     _press(w, "view:simple")
     assert w.picks() == [od2, os2] and w._book == "2025-12-01"
@@ -172,7 +172,7 @@ def test_the_wheel_over_the_photo_list_turns_the_bookmarks(win):
     assert w._book == "2026-03-02"
 
     # photos pinned stay above whatever the bookmark; its tab counts them (✓)
-    _click(app, w, os3)
+    _click(app, w, od3)                                    # (0.13.53: od3 unpicked — os3 alone)
     _wheel(app, w, -1)
     assert w._book == "2025-12-01" and w.picks() == [os3] and _cells(w) == ([os3], os3)
     _click(app, w, od2)
@@ -187,7 +187,7 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     from PySide6.QtCore import QPoint
 
     from fundusview.ui.main_window import THUMB_GRID
-    from fundusview.ui.thumbs import PICK_ROLE, SHOWN
+    from fundusview.ui.thumbs import PICK_ROLE
 
     app, w, db, refs, ids = win
     _open(app, w, refs["kim"])
@@ -223,7 +223,7 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     assert "클릭해서 고정" in w.lbl_status.text()
     assert _cells(w) == ([od3, os3], od3) and w.multi.count == 2
     assert w.picks() == [od3, os3] and not w._own_picks() and w.current["id"] == od3
-    assert _item(w, rf3).data(PICK_ROLE) == 0 and _item(w, od3).data(PICK_ROLE) == SHOWN
+    assert _item(w, rf3).data(PICK_ROLE) == 0 and _item(w, od3).data(PICK_ROLE) == 1   # (0.13.53: numbered)
     # … the photos follow the mouse: a little to the side, the same photo a little smaller, its neighbour larger
     was = rects[k].width()
     _move(app, w, at + QPoint(12, 0))
@@ -575,35 +575,55 @@ def test_the_photos_grow_and_shrink_step_by_step(win):
         motion.set_enabled(False)
 
 
-def test_the_list_opens_on_the_newest_exam_or_on_all_as_set(win, monkeypatch):
-    """설정 → 일반 → 환자를 열면 사진 목록은: 최신 검사 (처음 설정) — the newest exam's bookmark — or 전체: the
-    photos of every exam; the newest OD | OS above either way. Remembered."""
+def test_the_list_opens_on_all_or_on_the_newest_exam_as_set(win, monkeypatch):
+    """설정 → 일반 → 환자를 열면 사진 목록은: 전체 (처음 설정, 0.13.53) — the photos of every exam — or 최신
+    검사: the newest exam's bookmark; the newest OD | OS above either way. Remembered."""
     from fundusview.config import Settings, config_dir
     from fundusview.ui.dialogs import SettingsDialog
+    from fundusview.ui.main_window import MainWindow
 
     app, w, db, refs, ids = win
     od3, os3 = ids["od3"], ids["os3"]
-    assert w.settings.open_book == "latest"
-    _open(app, w, refs["kim"])
-    assert w._book == "2026-03-02" and w.thumbs.count() == 3 and _cells(w) == ([od3, os3], od3)
+    assert Settings().open_book == "all" and MainWindow.UI_VERSION >= 12
+    assert w.settings.open_book == "latest"          # (this library's tests: 최신 검사)
 
     def choose(dlg):
-        assert [dlg.open_book.itemData(i) for i in range(dlg.open_book.count())] == ["latest", "all"]
+        assert [dlg.open_book.itemData(i) for i in range(dlg.open_book.count())] == ["all", "latest"]
         dlg.open_book.setCurrentIndex(dlg.open_book.findData(want))
         return True
     monkeypatch.setattr(SettingsDialog, "exec", choose)
     want = "all"
     w._open_settings()
     assert w.settings.open_book == "all" and Settings.load(config_dir() / "settings.json").open_book == "all"
+    _open(app, w, refs["kim"])
+    assert w._book == "*" and w.thumbs.count() == 7 and _cells(w) == ([od3, os3], od3)
+    assert w.book_bar.currentIndex() == 0
+    want = "latest"
+    w._open_settings()
     other = next(k for k in refs if k != "kim")
     _open(app, w, refs[other])
     _open(app, w, refs["kim"])
-    assert w._book == "*" and w.thumbs.count() == 7 and _cells(w) == ([od3, os3], od3)
-    want = "latest"
-    w._open_settings()
-    _open(app, w, refs[other])
-    _open(app, w, refs["kim"])
-    assert w._book == "2026-03-02" and w.thumbs.count() == 3
+    assert w._book == "2026-03-02" and w.thumbs.count() == 3 and _cells(w) == ([od3, os3], od3)
+
+
+def test_older_settings_open_on_all_once(tmp_path):
+    """0.13.53 (화면 12): settings of an older version get 전체 once — chosen again after that, it stays."""
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    s = Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False, ui_version=11,
+                 open_book="latest")
+    w = MainWindow(s, Database(tmp_path / "lib" / "fundus.db"))
+    assert (s.ui_version, s.open_book) == (MainWindow.UI_VERSION, "all")
+    w.close()
+    s.open_book = "latest"
+    w = MainWindow(s, Database(tmp_path / "lib" / "fundus.db"))
+    assert s.open_book == "latest"
+    w.close()
 
 
 def test_the_photo_rows_go_down_and_come_up_again(win):
@@ -732,8 +752,8 @@ def test_the_rows_lowered_come_up_while_the_mouse_is_on_the_bookmarks(win):
     app.processEvents()
     pop = w.rows_popup
     assert not w.settings.thumbs_autoshow and not w.act_thumbs_auto.isChecked() and not pop.armed
-    # the option is under the ▾ of the 내리기 button too (with 내리기 itself)
-    assert w.btn_fold.menu().actions() == [w.act_thumbs_fold, w.act_thumbs_auto]
+    # the option is on a right click on the 내리기 arrow too (with 내리기 itself)
+    assert w._fold_menu.actions() == [w.act_thumbs_fold, w.act_thumbs_auto] and w.btn_fold.menu() is None   # (0.13.53: on a right click — the arrow alone)
     high = w.thumbs.height()
 
     # switched on: the rows go down (that is when it does anything), the bookmarks stay
@@ -758,8 +778,8 @@ def test_the_rows_lowered_come_up_while_the_mouse_is_on_the_bookmarks(win):
         assert w.tabs.geometry() == views and w.book_bar.mapTo(w, QPoint(0, 0)) == books   # nothing moved
         assert w.thumbs.row_eyes() == ["OD", "OS"] and [e for e, _ in w.eye_rail.badge_rects()] == ["OD", "OS"]
         # … a click on a photo there pins it as on the list under the bookmarks; the rows stay up under the mouse
-        QCursor.setPos(w.thumbs.viewport().mapToGlobal(w.thumbs.visualItemRect(_item(w, os3)).center()))
-        _click(app, w, os3)
+        QCursor.setPos(w.thumbs.viewport().mapToGlobal(w.thumbs.visualItemRect(_item(w, od3)).center()))
+        _click(app, w, od3)                                # (0.13.53: od3 unpicked — os3 alone)
         assert w.picks() == [os3] and pop.is_up()
         # the mouse goes away (onto the photos): the rows go down again after a moment, nothing moving
         app.processEvents()

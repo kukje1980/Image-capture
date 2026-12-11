@@ -776,12 +776,12 @@ class DiscTab(_Tab):
     * The shape (``disc3d.py``): estimated from the photo (밝기 · 혈관 꺾임 · 하이브리드), or — with a second
       photo of the same eye taken the same day — from the parallax between the two (2장 스테레오). Its lines
       of equal depth are drawn in both views, and in 3D it is the surface the photo is laid on.
-    * (0.13.53) It opens on the 3D view rocking, the photo alone: the lines (C/D 선 · 등고선 · 꺾임 점) are off
+    * (0.13.54) It opens on the 3D view rocking, the photo alone: the lines (C/D 선 · 등고선 · 꺾임 점) are off
       until switched on in the column of picture buttons left of the picture — 2D · 3D, 흔들기 · 입체 조명,
       C/D 선 · 등고선 · 꺾임 점, 시신경 다발 — and the cards on the right come out with [설정]. With C/D 선 on,
       the points are dragged on the turned surface too (``disc3d.project`` · ``unproject``), the C/D in a
       corner.
-    * (0.13.54) 전체: the whole photographed field (a 176° photo: nearly half the eye) turned as the inside of
+    * (0.13.55) 전체: the whole photographed field (a 176° photo: nearly half the eye) turned as the inside of
       the eye — its bowl from the camera's angle and projection, the disc's hollow (the same estimate as 3D,
       deeper to be seen from afar) and the vessels on it, the C/D lines too while shown (``disc3d.whole_*``)."""
     ROCK_YAW, ROCK_PITCH, ROCK_S = 16.0, 6.0, 4.0        # 자동으로 흔들기: degrees each way, seconds a swing
@@ -831,7 +831,7 @@ class DiscTab(_Tab):
         self._timer.setInterval(50)
         self._timer.timeout.connect(self._tick)
 
-        # -- the column of picture buttons left of the picture (0.13.53): 2D · 3D, how the 3D moves and looks,
+        # -- the column of picture buttons left of the picture (0.13.54): 2D · 3D, how the 3D moves and looks,
         #    what is drawn over the photo (all off at first: the photo alone), the nerve — and 설정, which brings
         #    out the cards on the right (hidden at first)
         self.views = _ChipChoice(DT_VIEWS)
@@ -1407,7 +1407,7 @@ class DiscTab(_Tab):
     # -- 2D or 3D ----------------------------------------------------------------------------------------
     def set_mode(self, mode: str) -> None:
         """``2d``: the photo with the outlines to fit · ``3d``: the disc turned as a surface, the photo and
-        the same outlines laid on it · ``whole`` (0.13.54): the whole photographed field turned, the disc's
+        the same outlines laid on it · ``whole`` (0.13.55): the whole photographed field turned, the disc's
         hollow in it (전체 안저 3D)."""
         self.mode = mode if mode in ("3d", "whole") and (mode == "3d" or self.photo is not None) else "2d"
         self.views.set(self.mode)
@@ -1457,7 +1457,7 @@ class DiscTab(_Tab):
             if hit[1] == "c":                                    # an outline: moved as the surface under the cursor
                 self._take(hit, self._off_screen(x, y))
                 return
-            # a point: kept where the cursor holds it as it is seen (0.13.54) — not moved by the step between
+            # a point: kept where the cursor holds it as it is seen (0.13.55) — not moved by the step between
             # the surface's points under the cursor, which is not the point itself where the wall is seen
             # edge-on (a ray meeting the hollow's wall more than once)
             e = getattr(self, hit[0])["pts"][hit[1]]
@@ -1618,7 +1618,7 @@ class DiscTab(_Tab):
                 for col, w in ((QColor(20, 20, 20), 3.4), (QColor(*(BEND_USED if main else BEND_INNER)), 1.7)):
                     p.setPen(QPen(col, w * u))
                     p.drawEllipse(QPointF(float(x), float(y)), 6.5 * u, 6.5 * u)
-        if not self._lines_on():                                 # (0.13.53: off at first — the photo alone)
+        if not self._lines_on():                                 # (0.13.54: off at first — the photo alone)
             return
         for key, col in (("cup", CUP_COLOR), ("disc", DISC_COLOR)):
             path = _poly_path(G.curve(getattr(self, key)))
@@ -1820,7 +1820,7 @@ class DiscTab(_Tab):
             return np.hstack(row)
         return draw(self._texture3d(), H, self.depth_px(), yaw, pitch, **kw)
 
-    # -- 전체 안저 3D (0.13.54): the whole photographed field turned, the disc's hollow in it ---------------
+    # -- 전체 안저 3D (0.13.55): the whole photographed field turned, the disc's hollow in it ---------------
     def _whole_circle(self):
         """The photographed field of the photo shown — ``(cx, cy, r)`` — and its geometry (None: not known; a
         circle round the whole photo then, the surface kept flat)."""

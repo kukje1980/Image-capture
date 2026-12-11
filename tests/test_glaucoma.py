@@ -299,7 +299,7 @@ def test_disc_tab_cuts_around_the_disc_and_each_point_moves_on_its_own(app):
     assert tab.has_image() and tab.img.shape[0] == tab.img.shape[1]
     assert tab.disc["pts"].shape == (G.RING, 2) == tab.cup["pts"].shape       # eight points an outline
     assert not tab.warn.isVisibleTo(tab) and tab.hint.text() == ""
-    assert not tab.sw_lines.isChecked()                             # (0.13.53: the lines hidden — nothing to take)
+    assert not tab.sw_lines.isChecked()                             # (0.13.54: the lines hidden — nothing to take)
     tab._press(*tab.cup["pts"][0])
     assert tab._drag is None
     tab.sw_lines.setChecked(True)                                   # [C/D 선]: shown, each point taken by hand
@@ -427,7 +427,7 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     on = dict(lines)[0.3]
     assert np.ptp(on[:, 1]) == pytest.approx(np.ptp(G.curve(tab.cup)[:, 1]), rel=0.02)   # the yellow line lies on it
     shown = tab.render()
-    assert not tab.sw_contour.isChecked()                           # (0.13.53: drawn when asked for)
+    assert not tab.sw_contour.isChecked()                           # (0.13.54: drawn when asked for)
     tab.sw_contour.setChecked(True)
     assert not (tab.render() == shown).all()
     tab.sw_contour.setChecked(False)
@@ -841,8 +841,18 @@ def test_two_photos_picked_by_plain_clicks_are_the_stereo_pair(app, tmp_path, mo
 
         def pick(*rows):                                            # as plain clicks on the photo list do
             w.clear_picks()
-            for r in rows:
-                w._toggle_pick(r["id"])
+            want = [r["id"] for r in rows]                          # (0.13.53: Simple's pair numbered already:
+            for i in want:                                          #  clicks on the others, on those out of order)
+                if i not in w._picks:
+                    w._toggle_pick(i, add_to_shown=True)
+            keep = []
+            for i in list(w._picks):
+                if want[len(keep):len(keep) + 1] == [i]:
+                    keep.append(i)
+                else:
+                    w._toggle_pick(i)
+            for i in want[len(keep):]:
+                w._toggle_pick(i, add_to_shown=True)
             w._select_from_multi(rows[0]["id"])
             app.processEvents()
             assert w._picks == [r["id"] for r in rows] and w._own_picks() and w.compare is None

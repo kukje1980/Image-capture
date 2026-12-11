@@ -108,7 +108,8 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         bar, body = w.findChild(QWidget, "bar3d"), w.inspector.widget()
         shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
         assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시", "화각 표시",
-                                                       "병변 핀", "슬릿 스캔", "크게 보기", "안구 모형", "사진"}
+                                                       "병변 핀", "슬릿 스캔", "크게 보기", "안구 모형", "사진",
+                                                       "한 장", "두 장"}          # (0.13.53: 한 장 | 두 장)
         # 0.13.46: 설정 holds 안구 모형 · 사진 (황반 · 유두 지정) · 시점 only; 표시 · 사진 맞춤 · 슬릿 스캔 come up
         # under their pictures; 화각 표시 is on from the start
         for gone in (w.c_device3d, w.c_autofind3d, w.c_surface3d, w.b_journey, w.s_journey, w.seg_view, w.s_glass,
@@ -377,13 +378,32 @@ def test_3d_depth_bar_beside_the_eye(app, tmp_path, demo_dir, import_and_wait):
         w._view_buttons["front"].click()
         w._tween._finish()
         assert bar.bottom_text == "깊게" and w.s_cut.value() == 25
-        # inside the eye there is no cut: no bar; outside again, the bar
+        # 0.13.53: inside the eye the bar is there too — how deep the eye point sits (동공 … 망막)
+        w.r_in.setChecked(True)
+        app.processEvents()
+        eye.set_mode("inside")
+        assert bar.isVisible() and (bar.max_text, bar.min_text) == ("동공", "망막")
+        assert w.s_cut.value() == w.INSIDE_DEPTH0 and eye.in_z == pytest.approx(0.35, abs=0.01)
+        w.s_cut.setValue(100)
+        assert eye.in_z == pytest.approx(0.95) and bar.text() == "동공"
+        w.s_cut.setValue(0)
+        assert eye.in_z == pytest.approx(-0.4)
+        w.r_out.setChecked(True)
+        app.processEvents()
+        assert bar.isVisible() and (bar.max_text, bar.min_text) == ("닫힘", "깊게") and w.s_cut.value() == 25
+        assert eye.cut == pytest.approx(0.25)
+        # … and both bars off (표시 → 깊이 · 배율 막대 보기), kept; on again
+        w.c_barsshow3d.setChecked(False)
+        app.processEvents()
+        assert not bar.isVisible() and not w.zoom_bar.isVisible() and not s.bars_shown3d
+        assert not w.c_bars3d.isEnabled()
         w.r_in.setChecked(True)
         app.processEvents()
         assert not bar.isVisible()
         w.r_out.setChecked(True)
+        w.c_barsshow3d.setChecked(True)
         app.processEvents()
-        assert bar.isVisible()
+        assert bar.isVisible() and w.zoom_bar.isVisible() and s.bars_shown3d
         # the window resized: the bar stays at the eye's right edge
         w.resize(1200, 800)
         app.processEvents()
@@ -657,12 +677,79 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         w._on_action("pano3d_alone")
         assert _wait(app, lambda: show.playing, timeout=5.0)
         assert not s.pano3d_side and not w.scan_photo.isVisible()
-        assert [a.isChecked() for a in w.menus["pano3d"].actions()] == [False, True]
+        assert [a.isChecked() for a in w.menus["pano3d"].actions() if not a.isSeparator()] == [False, True, False]
         show.stop()
         w._on_action("view3d")                                                 # [3D] from it: the plain eye
         assert w._tab() == "3d" and w.acts["view3d"].isChecked() and not w.acts["pano3d"].isChecked()
         w._go("all")
         assert not w.acts["pano3d"].isChecked() and not w.acts["view3d"].isChecked()
+        # 0.13.53: played to its end (in the eye, the photo beside it), then Detail → [3D]: the plain eye
+        # from outside again, the photo beside it as before — nothing of the panorama left
+        side_before = w.c_side3d.isChecked()
+        w._on_action("pano3d_side")
+        assert _wait(app, lambda: show.playing, timeout=5.0) and w.scan_photo.isVisible()
+        show._timer.stop()
+        show._apply(show.frame(show.total))
+        show.playing = False
+        show.finished.emit()
+        w._tween._finish()
+        eye.journey_scrub(1.0)
+        eye.journey_end()
+        assert eye.mode == "inside" or w.r_in.isChecked()
+        w._go("all")
+        w._on_action("view3d")
+        app.processEvents()
+        assert w._tab() == "3d" and w.acts["view3d"].isChecked() and not w.acts["pano3d"].isChecked()
+        assert eye.mode == "outside" and w.r_out.isChecked() and not eye.journey_on()
+        assert eye.scan is None and w.c_side3d.isChecked() == side_before and w._pre_pano is None
     finally:
         w.close()
         db.close()
+
+
+def test_panorama_3d_plays_over_again_until_touched(monkeypatch):
+    """파노라마 3D ▾ → 반복 재생 (0.13.53): the round is played again after the way in reaches the retina, until
+    the eye is touched or the setting is switched off — kept in the settings, ticked in the ▾."""
+    from fundusview.config import Settings
+    from fundusview.ui import main_window as mw
+    from fundusview.ui.toolbars import MENUS
+
+    assert not Settings().pano3d_loop
+    assert MENUS["pano3d"][-1][0] == "pano3d_loop"
+
+    class Eye:
+        def __init__(self):
+            self.left = 0
+        def isVisible(self):
+            return True
+        def journey_leave(self):
+            self.left += 1
+        def journey_end(self):
+            pass
+
+    class Show:
+        playing = False
+
+    class Fake:
+        PANO_LOOP_PAUSE_MS = 0
+        def __init__(self):
+            self.settings = Settings(pano3d_loop=True)
+            self.settings.save = lambda: None
+            self.eye3d, self._show, self.on, self.played = Eye(), Show(), True, 0
+            self.lbl_status = type("L", (), {"setText": lambda self, t: None})()
+        def _pano_on(self):
+            return self.on
+        def _play_intro3d(self):
+            self.played += 1
+    f = Fake()
+    mw.MainWindow._pano_loop_again(f, started=10.0)
+    assert f.played == 1 and f.eye3d.left == 1                         # again, from outside
+    f._pano_touch_at = 11.0                                            # touched after the round began: it stays
+    mw.MainWindow._pano_loop_again(f, started=10.0)
+    assert f.played == 1
+    f._pano_touch_at = 0.0
+    f.settings.pano3d_loop = False                                     # switched off: it stays
+    mw.MainWindow._pano_loop_again(f, started=10.0)
+    f.settings.pano3d_loop, f.on = True, False                         # the 3D page left: it stays
+    mw.MainWindow._pano_loop_again(f, started=10.0)
+    assert f.played == 1

@@ -61,7 +61,7 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
 
         # Simple's newest OD | OS are not "picked": nothing to clear
         texts, menu = labels(a)
-        # (0.13.53) Glaucoma… first, and no Montage line: an OD | OS cannot make one picture
+        # (0.13.54) Glaucoma… first, and no Montage line: an OD | OS cannot make one picture
         assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
                          "전체 선택 해제",
                          "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…"]      # (0.13.43: 3D)

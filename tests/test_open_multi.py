@@ -26,7 +26,8 @@ def win(tmp_path):
     app = QApplication.instance() or QApplication([])
     db, refs, ids = _library(tmp_path)
     s = Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False, last_patient="",
-                 open_view="odos", ui_version=MainWindow.UI_VERSION)      # (환자를 열면: Simple)
+                 open_view="odos", open_book="latest",
+                 ui_version=MainWindow.UI_VERSION)      # (최신 검사 · 환자를 열면: Simple)
     w = MainWindow(s, db)
     w.patient_list.select_delay = 0          # a selection goes through at once (no key stepping here)
     w.show()
@@ -134,9 +135,9 @@ def test_a_patient_opens_on_simple_with_its_newest_od_and_os(win):
     # 화면 분할 is in the menu bar's row on Simple; the two are shown, not pinned (nothing to let go)
     assert w.multi_bar.isVisible() and _pinned(w) == 0 and not w.btn_clear_picks.isVisible()
     # the strip lists the newest exam's photos of a known eye (미상 is under 눈 → 미상); the two shown
-    # are framed there, without a number
+    # are framed there — numbered ① ② as picked (0.13.53: OPEN_PICKED)
     assert w._book == "2026-03-02" and w.thumbs.count() == 3
-    assert _item(w, ids["od3"]).data(PICK_ROLE) == SHOWN == _item(w, ids["os3"]).data(PICK_ROLE)
+    assert (_item(w, ids["od3"]).data(PICK_ROLE), _item(w, ids["os3"]).data(PICK_ROLE)) == (1, 2)
     assert _item(w, ids["rf3"]).data(PICK_ROLE) == 0
 
     # an earlier exam checked on the patient list: that exam's OD | OS
@@ -314,10 +315,11 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     assert w.picks() == [od3, os3, rf3] and w._own_picks()
     _click(app, w, rf3)
     assert w.picks() == [od3, os3] and not w._own_picks() and _cells(w)[0] == [od3, os3]
-    # … and so does [선택 해제]
+    # … and so does [선택 해제] — a click on one of the two takes that one out, the other stays (0.13.53)
     _click(app, w, os3)
+    assert w.picks() == [od3] and w._own_picks()
     _click(app, w, rf3)
-    assert w.picks() == [os3, rf3] and w.btn_clear_picks.isVisible()
+    assert w.picks() == [od3, rf3] and w.btn_clear_picks.isVisible()
     w.btn_clear_picks.click()
     app.processEvents()
     assert w.picks() == [od3, os3] and not w.btn_clear_picks.isVisible() and _cells(w)[0] == [od3, os3]
@@ -340,6 +342,8 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
 
 
 def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
+    from PySide6.QtCore import Qt
+
     from fundusview.ui.thumbs import PICK_ROLE
 
     app, w, db, refs, ids = win
@@ -354,17 +358,22 @@ def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
     assert w._tab() == "multi" and w.picks() == [od3, os3] and _lit(w) == ["view:simple"]
     assert w.multi.count == 2 and _cells(w) == ([od3, os3], od3) and w.multi_bar.isVisible()
     assert not w.btn_clear_picks.isVisible() and _pinned(w) == 0
-    assert all(w.thumbs.item(i).data(PICK_ROLE) <= 0 for i in range(w.thumbs.count()))
+    # (0.13.53: the two numbered ① ② as picked, the others not)
+    assert [w.thumbs.item(i).data(PICK_ROLE) for i in range(w.thumbs.count())
+            if w.thumbs.item(i).data(Qt.ItemDataRole.UserRole) in (od3, os3)] == [1, 2]
+    assert all(w.thumbs.item(i).data(PICK_ROLE) == 0 for i in range(w.thumbs.count())
+               if w.thumbs.item(i).data(Qt.ItemDataRole.UserRole) not in (od3, os3))
 
-    # a click picks the photo: only the picked ones are shown, the clicked one selected; the layout
-    # grows with them: 1 → 2 → 3 → 4 → 6 (one of the two shown clicked first: that one alone)
-    for k, (iid, count) in enumerate(((od3, 1), (os3, 2), (od2, 3), (os2, 4), (od1, 6))):
+    # a click on one of the two takes it out (the other stays); a click on another photo adds it — only the
+    # picked ones are shown, the clicked one selected; the layout grows with them: 1 → 2 → 3 → 4 → 6
+    for iid, picked, count in ((os3, [od3], 1), (os3, [od3, os3], 2), (od2, [od3, os3, od2], 3),
+                               (os2, [od3, os3, od2, os2], 4), (od1, [od3, os3, od2, os2, od1], 6)):
         _click(app, w, iid)
-        assert w.multi.count == count and _cells(w) == ([od3, os3, od2, os2, od1][:k + 1], iid)
-        assert _item(w, iid).data(PICK_ROLE) == k + 1
+        assert w.multi.count == count and _cells(w) == (picked, picked[-1])
+        assert _item(w, picked[-1]).data(PICK_ROLE) == len(picked)
     assert w.current["id"] == od1 and "고정한 사진 5장" in w.multi.mode_text
     assert _pinned(w) == 5 and w.btn_clear_picks.isVisible()
-    assert not montage.isEnabled() and "섞여" in w.acts["montage"].toolTip()      # (0.13.53: OD and OS — off)
+    assert not montage.isEnabled() and "섞여" in w.acts["montage"].toolTip()      # (0.13.54: OD and OS — off)
     # its processing is that photo's own: the cells of the others stay as they were
     before = {c.image_id: c.view._rgb.copy() for c in w.multi.cells if c.isVisible() and c.image_id}
     w._on_action("chan:redfree")
@@ -561,7 +570,7 @@ def test_a_new_photo_takes_its_eyes_place(win):
     assert w.book_bar.tabText(1).startswith("2026-04-01")
     # a photo pinned by hand: it stays; the new photo is shown large — and [Simple] puts the newest
     # OD | OS on the page again
-    _click(app, w, new)
+    w._toggle_pick(ids["od3"])                             # (0.13.53: od3 unpicked — the new photo alone)
     assert w.picks() == [new] and w._own_picks()
     new_od = db.insert_image(patient_ref=refs["kim"], exam_date="2026-04-01", exam_time="09:02:00", laterality="OD",
                              modality="color", file_path=os.path.join(folder, "p3.png"), sha256="new_od")
@@ -804,7 +813,7 @@ def test_the_photo_being_adjusted_is_framed_in_blue(win):
     QTest.mouseClick(other.view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
     app.processEvents()
     assert [other.image_id] == [w.current["id"]] == framed()
-    _click(app, w, od3)                                    # (od3 pinned: alone)
+    _click(app, w, os3)                                    # (0.13.53: os3 unpicked — od3 alone)
     assert [c.image_id for c in w.multi.cells if c.isVisible() and c.image_id] == [od3]
 
 

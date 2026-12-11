@@ -170,7 +170,7 @@ def test_tab_with_one_photo(app):
 
     saved = []
     dlg = GlaucomaDialog(_photo(1, _disc_picture()), save_record=lambda *a: saved.append(a) or 5)
-    tab = dlg.disc                                                  # 디스크 C/D · 3D: one tab — 0.13.53: 3D first,
+    tab = dlg.disc                                                  # 디스크 C/D · 3D: one tab — 0.13.54: 3D first,
     assert tab.mode == "3d" and tab.views.key() == "3d" and tab.sw_auto.isChecked()     # rocking, the photo alone
     assert not any(sw.isChecked() for sw in (tab.sw_lines, tab.sw_contour, tab.sw_bends, tab.sw_nerve))
     assert tab.s_strands.value() == 20 and not tab.panel_shown() and tab.panel.isHidden() and tab.badge() == ""
@@ -364,7 +364,7 @@ def test_tab_draws_the_lines_fitted_in_2d_on_the_surface_in_3d(app):
         near = tab._texture3d()[y - 2:y + 3, x - 2:x + 3].reshape(-1, 3).astype(int)
         want = np.array([CUP_COLOR.red(), CUP_COLOR.green(), CUP_COLOR.blue()])
         return int(np.abs(near - want).sum(axis=1).min()) < 60
-    assert not yellow_at(0)                                         # (0.13.53: off at first — [C/D 선])
+    assert not yellow_at(0)                                         # (0.13.54: off at first — [C/D 선])
     tab.sw_lines.setChecked(True)
     assert all(yellow_at(i) for i in range(G.RING))
     lines = tab.compose()
@@ -388,7 +388,7 @@ def test_tab_draws_the_lines_fitted_in_2d_on_the_surface_in_3d(app):
     tab.set_field("near")                                           # another field: the same lines on the photo
     assert tab.metrics()["vertical"] == pytest.approx(v, abs=1e-6) and yellow_at(4)
     assert tab.compose().shape == (disc3d.TEX_PX, disc3d.TEX_PX, 3)
-    # (0.13.53) the points are dragged on the turned surface too: taken where the 3D view shows them, put
+    # (0.13.54) the points are dragged on the turned surface too: taken where the 3D view shows them, put
     # where the surface is under the cursor — it stops rocking; elsewhere a drag turns it
     tab.set_field("normal")
     tab.sw_auto.setChecked(True)
@@ -404,7 +404,7 @@ def test_tab_draws_the_lines_fitted_in_2d_on_the_surface_in_3d(app):
     assert tab._drag is None and tab.state["cup"] == "hand"
     assert np.hypot(*(tab.cup["pts"][2] - want)) < 0.5 and (tab.cup["pts"][3:] == before[3:]).all()
     assert tab._on_screen(tab.cup["pts"][2:3])[0] == pytest.approx((at[0] + 18, at[1] + 6), abs=1.5)
-    # … whatever the turn (0.13.54): where the hollow's wall is seen nearly edge-on the ray through the cursor
+    # … whatever the turn (0.13.55): where the hollow's wall is seen nearly edge-on the ray through the cursor
     # meets it more than once — the point still goes under the cursor (it went up to 10 px off)
     held = tab.cup["pts"].copy()
     for yaw, pitch in ((-20.0, -20.0), (-20.0, 20.0), (-20.0, -16.0), (-16.0, 3.7), (0.0, 12.0)):
@@ -633,7 +633,7 @@ def test_vessels_and_hybrid_read_a_cup_wider_than_its_pallor():
 
 
 def test_project_finds_a_texture_point_where_render_draws_it_and_unproject_goes_back():
-    """(0.13.53) The C/D lines' handles on the turned disc: ``project`` puts a point of the photo where
+    """(0.13.54) The C/D lines' handles on the turned disc: ``project`` puts a point of the photo where
     ``render`` shows it; ``unproject`` takes a place on the picture back to the photo (a handle dragged)."""
     n = 160
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float64)
@@ -653,7 +653,7 @@ def test_project_finds_a_texture_point_where_render_draws_it_and_unproject_goes_
             img = disc3d.render(tex, H, 18.0, yaw, pitch, out_px=n, light=0.0, perspective=persp)
             ys, xs = np.nonzero(img.max(axis=2) > 128)
             assert len(xs) and (xs.mean(), ys.mean()) == pytest.approx((x, y), abs=1.5)
-    # (0.13.54) deep and turned far, the bowl's wall is seen nearly edge-on: a ray meets it more than once.
+    # (0.13.55) deep and turned far, the bowl's wall is seen nearly edge-on: a ray meets it more than once.
     # unproject still finds a point seen at that very pixel, and the one render shows there (the highest)
     grid = np.stack(np.meshgrid(np.arange(30, 131, 5.0), np.arange(30, 131, 5.0)), -1).reshape(-1, 2)
     tex = np.zeros((n, n, 3), np.uint8)
@@ -704,7 +704,7 @@ def test_tab_shows_the_three_estimates_alone_and_side_by_side(app):
     pts, used = tab.bends()
     assert len(pts) >= 8 and used.sum() >= 7
     plain = tab.compose()
-    assert not tab.sw_bends.isChecked()                             # (0.13.53: off until asked for)
+    assert not tab.sw_bends.isChecked()                             # (0.13.54: off until asked for)
     tab.sw_bends.setChecked(True)                                   # the bends drawn on the photo
     marked = tab.compose()
     assert not (marked == plain).all()
@@ -944,7 +944,7 @@ def test_tab_shows_the_nerve_only_when_asked(app):
     assert tab.card_nerve.isHidden() and not tab.sw_nerve.isEnabled()   # (a 3D picture: only with the 3D)
     tab.set_mode("3d")
     tab.set_view(-50, 10)
-    assert tab.sw_nerve.isEnabled() and tab.card_nerve.isHidden()   # (0.13.53: an icon; its card when on)
+    assert tab.sw_nerve.isEnabled() and tab.card_nerve.isHidden()   # (0.13.54: an icon; its card when on)
     assert not tab.sw_nerve.isChecked() and tab.fibres() is None and tab.nerve_rows.isHidden()
     before = tab.compose()
     assert not tab._timer.isActive() and "시신경" not in tab.note()
@@ -977,7 +977,7 @@ def test_tab_shows_the_nerve_only_when_asked(app):
     dlg.close()
 
 
-# -- 전체 안저 3D (0.13.54) ------------------------------------------------------------------------------
+# -- 전체 안저 3D (0.13.55) ------------------------------------------------------------------------------
 def test_the_whole_field_is_the_inside_of_the_eye_with_the_disc_hollow_laid_on_it():
     """The eye's bowl comes from the camera (its angle and projection): 0 at the pole, rising to the field's
     edge as an eye of the photo's own scale does, down again beyond it; the disc's shape is laid on the box
@@ -1053,7 +1053,7 @@ def _wide_photo(i=1, geometry=True):
 
 
 def test_tab_turns_the_whole_field_with_the_disc_hollow_in_it(app):
-    """[전체] (0.13.54): the whole 176° photo as the inside of the eye, the disc's hollow (the shape chosen)
+    """[전체] (0.13.55): the whole 176° photo as the inside of the eye, the disc's hollow (the shape chosen)
     where the disc is, the C/D lines over it while shown — turned by the mouse, rocking like the 3D."""
     from fundusview.ui.glaucoma_dialog import GlaucomaDialog
 
