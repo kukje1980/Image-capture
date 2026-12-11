@@ -1,4 +1,4 @@
-"""전체 보기 (0.13.53) — every photo of the patients chosen in the 환자 목록, in a window of its own.
+"""전체 보기 (0.13.54) — every photo of the patients chosen in the 환자 목록, in a window of its own.
 
 In the patient list a click chooses one patient; Shift+click chooses the patients between as well,
 Ctrl+click one more (or one less), Ctrl+A all of them. [전체 보기] (the grid icon) then shows their

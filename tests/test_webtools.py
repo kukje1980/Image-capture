@@ -399,6 +399,7 @@ const fs = require('fs');
     import time
 
     web_served.settings.multi_view = False                 # (the viewer's first setting; the tests' is on)
+    web_served.settings.open_book = "latest"               # (최신 검사 first, then 전체)
 
     def settle(folder):
         for _ in range(600):

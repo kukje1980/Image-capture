@@ -1,4 +1,4 @@
-"""0.13.53 — 환자 목록: the right-click menu without 사진 보기 · 3D로 보기, several patients chosen at once
+"""0.13.54 — 환자 목록: the right-click menu without 사진 보기 · 3D로 보기, several patients chosen at once
 (Shift+click · Ctrl+click · Ctrl+A) and [전체 보기]: every photo of the chosen ones in a window of its
 own (all_photos.py), a double click there opening that photo large in the main window."""
 import os

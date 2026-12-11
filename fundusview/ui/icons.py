@@ -88,7 +88,7 @@ GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
                      "folder", "import", "patient_add", "patient_move", "star"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
-    **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
+    **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "view_one", "view_two", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
@@ -619,6 +619,19 @@ def _draw(name: str, g: _Glyph) -> None:
         g.line(17, 32, 49, 47, g.hi(A_BLUE, ink), 3)
         g.fill(g.hi(A_BLUE))
         p.drawEllipse(QPointF(16, 32), 5.5, 5.5)
+    elif name == "view_one":  # 3D 한 장 (0.13.53): the eye alone on the page
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(6, 10, 52, 44), 6, 6)
+        g.fill(g.hi(A_RETINA, soft))
+        p.drawEllipse(QPointF(32, 32), 14, 14)
+    elif name == "view_two":  # 3D 두 장: the eye, and the photo beside it (사진 나란히)
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(4, 10, 27, 44), 5, 5)
+        p.drawRoundedRect(QRectF(33, 10, 27, 44), 5, 5)
+        g.fill(g.hi(A_RETINA, soft))
+        p.drawEllipse(QPointF(17.5, 32), 9, 9)
+        g.fill(g.hi(A_BLUE, soft))
+        p.drawEllipse(QPointF(46.5, 32), 9, 9)
     elif name in _GLAUCOMA:
         _draw_glaucoma(name, g)
     else:

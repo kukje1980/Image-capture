@@ -16,10 +16,10 @@ photos. This window is laid out the same way, from top to bottom:
 One click on a patient selects it (here and in the main window) and shows its exams; a double
 click, Enter or [사진 보기] opens its photos in the main window and puts this window away —
 환자 목록 (Ctrl+0) brings it back. The right-click menu has what is done to the patient (정보 수정 ·
-합치기 · 삭제), not the ways of looking at its photos (0.13.53: 사진 보기 · 3D로 보기 went: a double click
+합치기 · 삭제), not the ways of looking at its photos (0.13.54: 사진 보기 · 3D로 보기 went: a double click
 and the buttons open them).
 
-Several patients can be chosen (0.13.53): Shift+click chooses the patients between as well,
+Several patients can be chosen (0.13.54): Shift+click chooses the patients between as well,
 Ctrl+click one more (or one less), Ctrl+A all of them; [전체 보기] (the grid icon) shows every photo
 of the chosen ones in a window of its own (all_photos.py). The last one clicked is the patient of
 the main window and of the exams.
@@ -720,7 +720,7 @@ class PatientListWindow(QDialog):
 
     def menu_actions(self, ref) -> list[tuple[str, object]]:
         """What the right-click menu of a row offers: what is done to the patient — no 사진 보기 · 3D로
-        보기 (0.13.53: a double click and the buttons open the photos). ★ 미분류 has none."""
+        보기 (0.13.54: a double click and the buttons open the photos). ★ 미분류 has none."""
         if ref in (None, UNASSIGNED):
             return []
         return [("환자 정보 수정…", self.editRequested.emit), ("환자 합치기…", self.mergeRequested.emit),
