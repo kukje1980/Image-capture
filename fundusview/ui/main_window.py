@@ -92,6 +92,7 @@ from .multi_view import MultiView
 from .sample_compare import SampleCompareDialog
 from .peek import SCALES as PEEK_SCALES, scale_name
 from .patient_list import SEX_LABEL, UNASSIGNED, PatientListWindow, age_on
+from .all_photos import AllPhotosWindow
 from .photo_grid import GridPhoto, PhotoGrid
 from .landmarks_view import LandmarkPhoto
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
@@ -1118,6 +1119,8 @@ class MainWindow(QMainWindow):
         self.patient_list = PatientListWindow(self.db, self)
         self.patient_list.patientSelected.connect(self._pick_patient)
         self.patient_list.openRequested.connect(self.open_patient)
+        self.patient_list.allRequested.connect(self.show_all_photos)
+        self.all_photos: AllPhotosWindow | None = None     # 전체 보기 (0.13.53): made when first asked for
         self.patient_list.examChecked.connect(self._on_exam_checked)
         self.patient_list.editRequested.connect(self._edit_patient)
         self.patient_list.deleteRequested.connect(self._delete_patient)
@@ -2485,6 +2488,8 @@ class MainWindow(QMainWindow):
         ref = self._patient_ref
         if ref not in (None, UNASSIGNED) and self.db.get_patient(ref) is None:
             self._set_patient(None)
+        if self.all_photos is not None and self.all_photos.isVisible():
+            self.all_photos.reload()             # 전체 보기: a new photo in, a patient gone …
 
     def _select_patient_ref(self, ref) -> None:
         """Make ``ref`` (UNASSIGNED / ``patients.id`` / None) the patient on screen, in both windows."""
@@ -2745,6 +2750,8 @@ class MainWindow(QMainWindow):
         self._sync_views()
 
     def _raise_main(self) -> None:
+        if self.all_photos is not None:          # 전체 보기 makes way for the photos, as the patient list does
+            self.all_photos.hide()
         if self.isMinimized():                   # up as it was before: on the whole screen, maximised or a window
             self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
             self.show()
@@ -2774,6 +2781,40 @@ class MainWindow(QMainWindow):
             if self._picks:
                 self._select_from_multi(self._picks[0])
             self._refill_multis()
+
+    # -- 전체 보기 (0.13.53) -------------------------------------------------------------------------
+    ALL_HINT = "전체 보기에서 연 사진 — 다시 전체 보기: 환자 목록(Ctrl+0)의 [전체 보기]"
+
+    def show_all_photos(self, refs=None) -> None:
+        """[전체 보기] of the patient list: every photo of the patients chosen there (Shift · Ctrl+click:
+        several), in a window of its own over the photos (all_photos.py)."""
+        refs = list(refs) if refs is not None else self.patient_list.selected_refs()
+        if not refs:
+            return
+        win = self.all_photos
+        if win is None:
+            win = self.all_photos = AllPhotosWindow(self.db, self)
+            win.photoOpened.connect(self._open_from_all)
+        win.place_over(self)
+        win.set_patients(refs)
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        win.sheet.setFocus()
+
+    def _open_from_all(self, ref, image_id: int) -> None:
+        """A photo double clicked in 전체 보기: its patient here, the photo large (Detail); the windows
+        over the photos make way (전체 보기 comes back as it was with the patient list's [전체 보기])."""
+        if self._closing:
+            return
+        if ref != self._patient_ref:
+            self._select_patient_ref(ref)
+        if self._patient_ref != ref or self.db.get_image(image_id) is None:
+            return
+        self.patient_list.hide()
+        self._raise_main()
+        self.open_large(image_id)
+        self.lbl_status.setText(self.ALL_HINT)
 
     # -- the 환자 목록 window ---------------------------------------------------------------------------
     def show_patient_list(self, search: bool = False) -> None:
@@ -8088,6 +8129,8 @@ class MainWindow(QMainWindow):
             t.stop()                           # nothing reads the database after it is closed
         pl._pending = None
         pl.hide()
+        if self.all_photos is not None:
+            self.all_photos.hide()
         if self.share_server is not None:
             self.share_server.stop()
             self.share_server = None
