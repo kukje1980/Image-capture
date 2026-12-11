@@ -308,6 +308,11 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
             assert w.picks() == pair + [ids[2]] and w.multi.count == 3 and w.current["id"] == ids[2]
             for i in pair:
                 w._toggle_pick(i)
+        else:                                # (0.13.53: one of the pair, numbered already — it leaves, the other stays)
+            rest = [i for i in pair if i != ids[2]]
+            assert w.picks() == rest and w.multi.count == 1
+            _click(w, w.thumbs.item(2))
+            w._toggle_pick(rest[0])
         assert w._tab() == "multi" and w.picks() == [ids[2]] and w.multi.count == 1 and w.current["id"] == ids[2]
         _click(w, w.thumbs.item(0))
         assert w.picks() == [ids[2], ids[0]] and w.multi.count == 2 and w.current["id"] == ids[0]

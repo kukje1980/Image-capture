@@ -110,7 +110,7 @@ def test_the_photo_list_is_sorted_by_date_bookmarks(win):
     assert w._book == "*" and len(w._strip_ids()) == 7 and w.picks() == [od3, os3]
     # [Simple] starts again from the bookmark's exam
     w.set_book("2025-12-01")
-    _click(app, w, os2)
+    _click(app, w, od2)                                    # (0.13.53: od2 unpicked — os2 alone)
     assert w.picks() == [os2]
     _press(w, "view:simple")
     assert w.picks() == [od2, os2] and w._book == "2025-12-01"
@@ -172,7 +172,7 @@ def test_the_wheel_over_the_photo_list_turns_the_bookmarks(win):
     assert w._book == "2026-03-02"
 
     # photos pinned stay above whatever the bookmark; its tab counts them (✓)
-    _click(app, w, os3)
+    _click(app, w, od3)                                    # (0.13.53: od3 unpicked — os3 alone)
     _wheel(app, w, -1)
     assert w._book == "2025-12-01" and w.picks() == [os3] and _cells(w) == ([os3], os3)
     _click(app, w, od2)
@@ -187,7 +187,7 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     from PySide6.QtCore import QPoint
 
     from fundusview.ui.main_window import THUMB_GRID
-    from fundusview.ui.thumbs import PICK_ROLE, SHOWN
+    from fundusview.ui.thumbs import PICK_ROLE
 
     app, w, db, refs, ids = win
     _open(app, w, refs["kim"])
@@ -223,7 +223,7 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     assert "클릭해서 고정" in w.lbl_status.text()
     assert _cells(w) == ([od3, os3], od3) and w.multi.count == 2
     assert w.picks() == [od3, os3] and not w._own_picks() and w.current["id"] == od3
-    assert _item(w, rf3).data(PICK_ROLE) == 0 and _item(w, od3).data(PICK_ROLE) == SHOWN
+    assert _item(w, rf3).data(PICK_ROLE) == 0 and _item(w, od3).data(PICK_ROLE) == 1   # (0.13.53: numbered)
     # … the photos follow the mouse: a little to the side, the same photo a little smaller, its neighbour larger
     was = rects[k].width()
     _move(app, w, at + QPoint(12, 0))
@@ -778,8 +778,8 @@ def test_the_rows_lowered_come_up_while_the_mouse_is_on_the_bookmarks(win):
         assert w.tabs.geometry() == views and w.book_bar.mapTo(w, QPoint(0, 0)) == books   # nothing moved
         assert w.thumbs.row_eyes() == ["OD", "OS"] and [e for e, _ in w.eye_rail.badge_rects()] == ["OD", "OS"]
         # … a click on a photo there pins it as on the list under the bookmarks; the rows stay up under the mouse
-        QCursor.setPos(w.thumbs.viewport().mapToGlobal(w.thumbs.visualItemRect(_item(w, os3)).center()))
-        _click(app, w, os3)
+        QCursor.setPos(w.thumbs.viewport().mapToGlobal(w.thumbs.visualItemRect(_item(w, od3)).center()))
+        _click(app, w, od3)                                # (0.13.53: od3 unpicked — os3 alone)
         assert w.picks() == [os3] and pop.is_up()
         # the mouse goes away (onto the photos): the rows go down again after a moment, nothing moving
         app.processEvents()

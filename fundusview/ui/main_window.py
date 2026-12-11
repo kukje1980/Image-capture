@@ -2548,6 +2548,10 @@ class MainWindow(QMainWindow):
         if self._grid_mode():
             self.lbl_status.setText(self.MULTI_HINT)
 
+    # 0.13.53: Simple's newest OD | OS come up as picked — numbered ① ② in the photo list; a click on one of
+    # them takes that one out (the other stays), a click on another photo adds it. (Before, the two were only
+    # framed, and a click on one of them left that one alone: the clicks seemed to do something else.)
+    OPEN_PICKED = True
     OPEN_BLANK = False      # 0.13.49: a patient opens on Simple with its newest OD | OS again (True: an empty page)
     BLANK_SIMPLE = "아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다"
 
@@ -3772,7 +3776,9 @@ class MainWindow(QMainWindow):
         the two pinned with it (one of the two clicked: that one alone, as before)."""
         simple = self._tab() != "grid"
         if simple and self._picks and self._picks == self._default_picks:
-            if add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
+            if self.OPEN_PICKED and image_id in self._picks and len(self._picks) > 1:
+                self._default_picks = []               # (0.13.53: picked already — this one leaves, the other stays)
+            elif add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
                 self._carried = list(self._default_picks)   # (not clicked: 삭제 · 내보내기 leave them, 0.13.49)
                 self._default_picks = []               # (0.13.43: the two shown stay — the click adds to them)
             else:
@@ -3971,7 +3977,7 @@ class MainWindow(QMainWindow):
 
     def _mark_picks(self) -> None:
         """The photos picked are framed in the photo list and on Multi, with their pick number."""
-        own = self._own_picks()
+        own = self._own_picks() or (self.OPEN_PICKED and bool(self._picks) and self._tab() != "grid")
         for i in range(self.thumbs.count()):
             it = self.thumbs.item(i)
             iid = it.data(Qt.ItemDataRole.UserRole)
@@ -6176,8 +6182,45 @@ class MainWindow(QMainWindow):
         self._go_3d()
 
     def _go_3d(self) -> None:
-        """[3D] to the one photo: the 3D page, as it is (the 좌우 슬릿 스캔 and the way in: 파노라마 3D)."""
+        """[3D] to the one photo: the 3D page, as it is (the 좌우 슬릿 스캔 and the way in: 파노라마 3D) —
+        but not as 파노라마 3D left it (0.13.53): inside the eye with the photo beside it, the [3D] of
+        Detail opened on the retina seen from inside. Then the eye from outside again, closed, as [3D] opens."""
         self._go("3d")
+        self._leave_pano3d()
+
+    def _leave_pano3d(self) -> None:
+        """What 파노라마 3D did to the 3D page undone: the scan stopped, out of the eye (at once), the photo
+        beside it as it was before, the front cut, the first view."""
+        before = getattr(self, "_pre_pano", None)
+        if before is None:
+            return
+        self._pre_pano = None
+        self._pano3d = False
+        if self._show.playing:
+            self._show.stop()
+        self._end_intro3d()
+        eye = self.eye3d
+        eye.scan = None
+        eye.scan_beam = 0.0
+        self.scan_photo.set_scan(None)
+        if eye.journey_on() or eye.mode != "outside":
+            eye.journey_scrub(0.0)
+            eye.journey_end()
+            if eye.mode != "outside":
+                eye.set_mode("outside")
+        eye.section_axis = "v"
+        self.r_out.setChecked(True)               # (the eye is outside already: no way out to play)
+        self.seg_mode._anim.stop()
+        self.seg_mode._thumb = self.seg_mode._target()     # (the 외부 · 내부 thumb at 외부 at once)
+        self.seg_mode.update()
+        if self.c_side3d.isChecked() != before["side"]:
+            self.c_side3d.setChecked(before["side"])
+        self._tween._finish()
+        self._cut_values["front"] = 25
+        self._sync_view_combo("front")
+        eye.half, eye.cut = 0.0, 0.25
+        eye.reset_view()
+        self._sync_views()
 
     def open_pano3d(self, side: bool | None = None) -> None:
         """파노라마 3D (0.13.49): the selected photo alone on the 3D page — from outside, cut across (가로 단면)
@@ -6192,6 +6235,8 @@ class MainWindow(QMainWindow):
             return
         if self._show.playing:
             self._show.stop()
+        if getattr(self, "_pre_pano", None) is None:       # (what [3D] goes back to: _leave_pano3d)
+            self._pre_pano = {"side": self.c_side3d.isChecked()}
         if self._tab() != "3d":
             self._go("3d")
         self._pano3d = True

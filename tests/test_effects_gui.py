@@ -663,6 +663,25 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         assert w._tab() == "3d" and w.acts["view3d"].isChecked() and not w.acts["pano3d"].isChecked()
         w._go("all")
         assert not w.acts["pano3d"].isChecked() and not w.acts["view3d"].isChecked()
+        # 0.13.53: played to its end (in the eye, the photo beside it), then Detail → [3D]: the plain eye
+        # from outside again, the photo beside it as before — nothing of the panorama left
+        side_before = w.c_side3d.isChecked()
+        w._on_action("pano3d_side")
+        assert _wait(app, lambda: show.playing, timeout=5.0) and w.scan_photo.isVisible()
+        show._timer.stop()
+        show._apply(show.frame(show.total))
+        show.playing = False
+        show.finished.emit()
+        w._tween._finish()
+        eye.journey_scrub(1.0)
+        eye.journey_end()
+        assert eye.mode == "inside" or w.r_in.isChecked()
+        w._go("all")
+        w._on_action("view3d")
+        app.processEvents()
+        assert w._tab() == "3d" and w.acts["view3d"].isChecked() and not w.acts["pano3d"].isChecked()
+        assert eye.mode == "outside" and w.r_out.isChecked() and not eye.journey_on()
+        assert eye.scan is None and w.c_side3d.isChecked() == side_before and w._pre_pano is None
     finally:
         w.close()
         db.close()
