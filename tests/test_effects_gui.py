@@ -657,7 +657,7 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         w._on_action("pano3d_alone")
         assert _wait(app, lambda: show.playing, timeout=5.0)
         assert not s.pano3d_side and not w.scan_photo.isVisible()
-        assert [a.isChecked() for a in w.menus["pano3d"].actions()] == [False, True]
+        assert [a.isChecked() for a in w.menus["pano3d"].actions() if not a.isSeparator()] == [False, True, False]
         show.stop()
         w._on_action("view3d")                                                 # [3D] from it: the plain eye
         assert w._tab() == "3d" and w.acts["view3d"].isChecked() and not w.acts["pano3d"].isChecked()
@@ -666,3 +666,51 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
     finally:
         w.close()
         db.close()
+
+
+def test_panorama_3d_plays_over_again_until_touched(monkeypatch):
+    """파노라마 3D ▾ → 반복 재생 (0.13.53): the round is played again after the way in reaches the retina, until
+    the eye is touched or the setting is switched off — kept in the settings, ticked in the ▾."""
+    from fundusview.config import Settings
+    from fundusview.ui import main_window as mw
+    from fundusview.ui.toolbars import MENUS
+
+    assert not Settings().pano3d_loop
+    assert MENUS["pano3d"][-1][0] == "pano3d_loop"
+
+    class Eye:
+        def __init__(self):
+            self.left = 0
+        def isVisible(self):
+            return True
+        def journey_leave(self):
+            self.left += 1
+        def journey_end(self):
+            pass
+
+    class Show:
+        playing = False
+
+    class Fake:
+        PANO_LOOP_PAUSE_MS = 0
+        def __init__(self):
+            self.settings = Settings(pano3d_loop=True)
+            self.settings.save = lambda: None
+            self.eye3d, self._show, self.on, self.played = Eye(), Show(), True, 0
+            self.lbl_status = type("L", (), {"setText": lambda self, t: None})()
+        def _pano_on(self):
+            return self.on
+        def _play_intro3d(self):
+            self.played += 1
+    f = Fake()
+    mw.MainWindow._pano_loop_again(f, started=10.0)
+    assert f.played == 1 and f.eye3d.left == 1                         # again, from outside
+    f._pano_touch_at = 11.0                                            # touched after the round began: it stays
+    mw.MainWindow._pano_loop_again(f, started=10.0)
+    assert f.played == 1
+    f._pano_touch_at = 0.0
+    f.settings.pano3d_loop = False                                     # switched off: it stays
+    mw.MainWindow._pano_loop_again(f, started=10.0)
+    f.settings.pano3d_loop, f.on = True, False                         # the 3D page left: it stays
+    mw.MainWindow._pano_loop_again(f, started=10.0)
+    assert f.played == 1

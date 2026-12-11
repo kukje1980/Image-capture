@@ -37,8 +37,8 @@ OPEN_VIEWS = (("odos", "Simple — 최신 OD | OS 두 장을 나란히, 아래 �
 
 
 # 설정 → 일반 → 환자를 열면 사진 목록은 (Settings.open_book): the 날짜 책갈피 the photo list opens on
-OPEN_BOOKS = (("latest", "최신 검사 — 가장 최근 검사일(오늘 찍었으면 오늘)의 사진 먼저"),
-              ("all", "전체 — 모든 검사일의 사진을 한꺼번에"))
+OPEN_BOOKS = (("all", "전체 — 모든 검사일의 사진을 한꺼번에, 화면에는 가장 최근 사진 (처음 설정)"),
+              ("latest", "최신 검사 — 가장 최근 검사일(오늘 찍었으면 오늘)의 사진만"))
 
 
 # 설정 → 일반 → 켤 때 창 (Settings.start_window, 0.13.47): how the program's window comes up
@@ -395,8 +395,9 @@ class SettingsDialog(QDialog):
         self.open_view.setEnabled(bool(settings.multi_view))     # (16장 보기: 화면 · 툴바 탭에서 켠 뒤에)
         self.open_book = _combo(OPEN_BOOKS, "all" if settings.open_book == "all" else "latest")
         self.open_book.setToolTip("환자를 열 때 아래 사진 목록이 먼저 보여 주는 날짜 책갈피\n"
-                                  "최신 검사 (처음 설정): 가장 최근 검사일의 사진만 — 다른 날짜는 책갈피나 휠로 넘깁니다.\n"
-                                  "전체: 모든 검사일의 사진을 한 목록에. 위의 큰 화면에는 어느 쪽이든 최신 OD | OS가 나옵니다.")
+                                  "전체 (처음 설정): 모든 검사일의 사진을 한 목록에.\n"
+                                  "최신 검사: 가장 최근 검사일의 사진만 — 다른 날짜는 책갈피나 휠로 넘깁니다.\n"
+                                  "위의 큰 화면에는 어느 쪽이든 가장 최근 OD | OS가 나옵니다.")
         f2.addRow("환자를 열면 사진 목록은", self.open_book)
         self.disc3d_method = _combo(DISC3D_METHODS, settings.disc3d_method)
         self.disc3d_method.setToolTip("녹내장 분석 → 디스크 C/D · 3D에서 사진 한 장의 모양을 처음에 이 방법으로 추정합니다\n"

@@ -26,7 +26,8 @@ def win(tmp_path):
     app = QApplication.instance() or QApplication([])
     db, refs, ids = _library(tmp_path)
     s = Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False, last_patient="",
-                 open_view="odos", ui_version=MainWindow.UI_VERSION)      # (환자를 열면: Simple)
+                 open_view="odos", open_book="latest",
+                 ui_version=MainWindow.UI_VERSION)      # (최신 검사 · 환자를 열면: Simple)
     w = MainWindow(s, db)
     w.patient_list.select_delay = 0          # a selection goes through at once (no key stepping here)
     w.show()

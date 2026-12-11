@@ -575,35 +575,55 @@ def test_the_photos_grow_and_shrink_step_by_step(win):
         motion.set_enabled(False)
 
 
-def test_the_list_opens_on_the_newest_exam_or_on_all_as_set(win, monkeypatch):
-    """설정 → 일반 → 환자를 열면 사진 목록은: 최신 검사 (처음 설정) — the newest exam's bookmark — or 전체: the
-    photos of every exam; the newest OD | OS above either way. Remembered."""
+def test_the_list_opens_on_all_or_on_the_newest_exam_as_set(win, monkeypatch):
+    """설정 → 일반 → 환자를 열면 사진 목록은: 전체 (처음 설정, 0.13.53) — the photos of every exam — or 최신
+    검사: the newest exam's bookmark; the newest OD | OS above either way. Remembered."""
     from fundusview.config import Settings, config_dir
     from fundusview.ui.dialogs import SettingsDialog
+    from fundusview.ui.main_window import MainWindow
 
     app, w, db, refs, ids = win
     od3, os3 = ids["od3"], ids["os3"]
-    assert w.settings.open_book == "latest"
-    _open(app, w, refs["kim"])
-    assert w._book == "2026-03-02" and w.thumbs.count() == 3 and _cells(w) == ([od3, os3], od3)
+    assert Settings().open_book == "all" and MainWindow.UI_VERSION >= 12
+    assert w.settings.open_book == "latest"          # (this library's tests: 최신 검사)
 
     def choose(dlg):
-        assert [dlg.open_book.itemData(i) for i in range(dlg.open_book.count())] == ["latest", "all"]
+        assert [dlg.open_book.itemData(i) for i in range(dlg.open_book.count())] == ["all", "latest"]
         dlg.open_book.setCurrentIndex(dlg.open_book.findData(want))
         return True
     monkeypatch.setattr(SettingsDialog, "exec", choose)
     want = "all"
     w._open_settings()
     assert w.settings.open_book == "all" and Settings.load(config_dir() / "settings.json").open_book == "all"
+    _open(app, w, refs["kim"])
+    assert w._book == "*" and w.thumbs.count() == 7 and _cells(w) == ([od3, os3], od3)
+    assert w.book_bar.currentIndex() == 0
+    want = "latest"
+    w._open_settings()
     other = next(k for k in refs if k != "kim")
     _open(app, w, refs[other])
     _open(app, w, refs["kim"])
-    assert w._book == "*" and w.thumbs.count() == 7 and _cells(w) == ([od3, os3], od3)
-    want = "latest"
-    w._open_settings()
-    _open(app, w, refs[other])
-    _open(app, w, refs["kim"])
-    assert w._book == "2026-03-02" and w.thumbs.count() == 3
+    assert w._book == "2026-03-02" and w.thumbs.count() == 3 and _cells(w) == ([od3, os3], od3)
+
+
+def test_older_settings_open_on_all_once(tmp_path):
+    """0.13.53 (화면 12): settings of an older version get 전체 once — chosen again after that, it stays."""
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    s = Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False, ui_version=11,
+                 open_book="latest")
+    w = MainWindow(s, Database(tmp_path / "lib" / "fundus.db"))
+    assert (s.ui_version, s.open_book) == (MainWindow.UI_VERSION, "all")
+    w.close()
+    s.open_book = "latest"
+    w = MainWindow(s, Database(tmp_path / "lib" / "fundus.db"))
+    assert s.open_book == "latest"
+    w.close()
 
 
 def test_the_photo_rows_go_down_and_come_up_again(win):

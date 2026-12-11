@@ -362,6 +362,9 @@ class MainWindow(QMainWindow):
                 # opened on 16장 보기; the 3D bars at their places until 막대 옮기기 is switched on
                 settings.multi_view = settings.open_view != SIMPLE_MODE
                 settings.bars_movable3d = bool(settings.depth_bar3d or settings.zoom_bar3d)
+            if settings.ui_version < 12:
+                # 12: a patient opens with the photo list on 전체 (every exam), its newest OD | OS on screen
+                settings.open_book = "all"
             settings.ui_version = self.UI_VERSION
         else:
             relabel = False
@@ -5078,6 +5081,8 @@ class MainWindow(QMainWindow):
             self.open_pano3d()
         elif key in ("pano3d_side", "pano3d_alone"):
             self.open_pano3d(side=key == "pano3d_side")
+        elif key == "pano3d_loop":               # 반복 재생 (0.13.53): on — and it starts; off — the round ends there
+            self.set_pano3d_loop(not self.settings.pano3d_loop)
         elif key.startswith("view:"):            # Simple · Multi (16장) · Detail
             self._show_view(key[5:], toggle=True)
         elif key == "montage":
@@ -5656,7 +5661,8 @@ class MainWindow(QMainWindow):
         self._toggle_scan()
         if not side and self.c_side3d.isChecked():
             self.c_side3d.setChecked(False)  # 안구만: the eye on the whole page
-        self.lbl_status.setText("파노라마 3D — 좌우 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)")
+        self.lbl_status.setText("파노라마 3D" + (" 반복 재생" if self.settings.pano3d_loop else "")
+                                + " — 좌우 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)")
 
     def _end_intro3d(self) -> bool:
         """The intro's way of the slit and its end are put back as they were; True when it was playing."""
@@ -5678,7 +5684,7 @@ class MainWindow(QMainWindow):
             eye.section_axis = "v"
             self._sync_from_eye()
             if self._tab() == "3d" and not eye.moving():
-                eye.journey_play(1.0)
+                eye.journey_play(1.0, done=lambda: self._pano_loop_after(started))   # (반복 재생: again)
 
         front = dict(eye.HOME, dist=eye.DIST0)
         started = time.perf_counter()
@@ -6087,14 +6093,15 @@ class MainWindow(QMainWindow):
     # -- 효과: 입체 조명 · 자동 회전 -----------------------------------------------------------
     RELIEF = 0.6            # strength of 입체 조명
     SPIN = 10.0             # 자동 회전, degrees per second
-    UI_VERSION = 11         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
+    UI_VERSION = 12         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
                             # as the web page (자세히, 황반·유두 자동으로 찾기); 4: the 3D eye shows the
                             # original photo (망막 입체 — 표면 높낮이 and 입체 조명 — off from the start);
                             # 5: the 3D wheel zooms, the depth is on the 깊이 막대 beside the eye;
                             # 6: a patient opens on 16장 보기; 7: RetiCam-sized 일반 45° photos → RetiCam 176°;
                             # 8: a patient opens on Simple (날짜 책갈피 · 미리 보기 · 클릭으로 고정);
                             # 9: no loupe over the large photos without a button · 미리 보기 on;
-                            # 11: [Multi] · 16장 보기 and moving the 3D bars only when switched on
+                            # 11: [Multi] · 16장 보기 and moving the 3D bars only when switched on;
+                            # 12: the photo list opens on 전체, the newest OD | OS on screen
 
     def _on_relief(self, on: bool) -> None:
         self.settings.relief3d = bool(on)
@@ -6188,6 +6195,9 @@ class MainWindow(QMainWindow):
         if self._tab() != "3d":
             self._go("3d")
         self._pano3d = True
+        if not getattr(self, "_pano_watch", False):       # (반복 재생 stops at a touch of the eye)
+            self._pano_watch = True
+            self.eye3d.interacted.connect(lambda: setattr(self, "_pano_touch_at", time.perf_counter()))
         self._sync_views()
         QTimer.singleShot(300, self._play_intro3d)
 
@@ -6195,9 +6205,38 @@ class MainWindow(QMainWindow):
         """파노라마 3D ▾: the way chosen ticked."""
         side = bool(self.settings.pano3d_side)
         menu = getattr(self, "menus", {}).get("pano3d")
-        for a, on in zip(menu.actions() if menu is not None else (), (side, not side)):
+        acts = [a for a in menu.actions() if not a.isSeparator()] if menu is not None else []
+        for a, on in zip(acts, (side, not side, bool(self.settings.pano3d_loop))):
             a.setCheckable(True)
             a.setChecked(on)
+
+    PANO_LOOP_PAUSE_MS = 2500    # 반복 재생: the retina seen from inside this long, then from the start again
+
+    def set_pano3d_loop(self, on: bool) -> None:
+        """파노라마 3D 반복 재생 (0.13.53): the scan and the way in, over and over (for the waiting room or
+        to explain to a patient) until the eye is touched or the 3D page is left. Kept in the settings."""
+        self.settings.pano3d_loop = bool(on)
+        self.settings.save()
+        self._sync_pano3d_menu()
+        if on and not (self._pano_on() and (self._show.playing or getattr(self, "_intro", None))):
+            self.open_pano3d()
+        elif not on:
+            self.lbl_status.setText("파노라마 3D 반복 재생을 껐습니다 — 이번 재생이 끝나면 멈춥니다")
+
+    def _pano_loop_after(self, started: float) -> None:
+        """The way in has reached the retina: with 반복 재생, a pause, then the round again."""
+        if self.settings.pano3d_loop and self._pano_on():
+            self.lbl_status.setText("파노라마 3D 반복 재생 — 잠시 뒤 처음부터 다시 (안구를 누르면 멈춥니다)")
+            QTimer.singleShot(self.PANO_LOOP_PAUSE_MS, lambda: self._pano_loop_again(started))
+
+    def _pano_loop_again(self, started: float) -> None:
+        eye = self.eye3d
+        if (not self.settings.pano3d_loop or not self._pano_on() or self._show.playing
+                or getattr(self, "_pano_touch_at", 0.0) > started or not eye.isVisible()):
+            return                               # touched, left, switched off: it stays where it is
+        eye.journey_leave()
+        eye.journey_end()
+        self._play_intro3d()
 
     def _open_pair3d(self, ids: list[int] | None = None) -> bool:
         """여러 장 3D: each of the photos ``ids`` (default: Simple's two) on its own 3D eye — side by
