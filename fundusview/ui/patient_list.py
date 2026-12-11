@@ -8,7 +8,7 @@ photos. This window is laid out the same way, from top to bottom:
   Typing filters at once; Enter picks the only match.
 * the patient table, the whole width — 환자 ID · 이름 · 성별 · 생년월일 · 나이 · 최근 검사 · 검사 수 ·
   영상, sorted by 환자 ID. A click on a column header sorts by that column, a second click the other
-  way. ★ 미분류 (photos without a patient ID) stays on top. Under it the selected patient's 검사 목록:
+  way; 정렬 [환자 ID순 · 최근 방문순 · 이름순] does the usual ones in one click (0.13.52). ★ 미분류 (photos without a patient ID) stays on top. Under it the selected patient's 검사 목록:
   one row per exam day, newest first — the selected row is the current exam. No patient information
   panel beside them (the table has it) and no photos: they are seen in the main window.
 * [정보 수정] · [환자 삭제] · [사진 가져오기] · [3D] · [사진 보기] · [닫기].
@@ -48,6 +48,10 @@ COLUMNS = ("환자 ID", "이름", "성별", "생년월일", "나이", "최근 �
 COL_ID, COL_NAME, COL_SEX, COL_BIRTH, COL_AGE, COL_LAST, COL_EXAMS, COL_IMAGES = range(len(COLUMNS))
 NUMERIC = (COL_AGE, COL_EXAMS, COL_IMAGES)
 NEWEST_FIRST = (COL_LAST, COL_EXAMS, COL_IMAGES)     # the first click on these sorts the largest first
+# 정렬 단추 (0.13.52): the orders asked for most, one click each (the column titles sort too)
+SORTS = (("id", "환자 ID순", (COL_ID, True), "환자 ID 순서 (작은 번호부터)"),
+         ("visit", "최근 방문순", (COL_LAST, False), "가장 최근에 검사(방문)한 환자부터"),
+         ("name", "이름순", (COL_NAME, True), "이름 가나다 순서"))
 EXAM_COLUMNS = ("검사일", "눈", "사진", "촬영")
 SELECT_DELAY_MS = 150      # stepping through the table with the keys: the patient follows once it pauses
 
@@ -96,6 +100,7 @@ class PatientListWindow(QDialog):
     worklistRequested = Signal()            # 워크리스트 (the day's orders of the worklist server)
     filesDropped = Signal(list)             # files / folders dropped on the window
     shown = Signal(bool)                    # the window came up / went away
+    sortChanged = Signal(int, bool)         # the order was changed by hand (the main window keeps it)
 
     def __init__(self, db: Database, parent=None):
         super().__init__(parent)
@@ -148,38 +153,46 @@ class PatientListWindow(QDialog):
         cond = QFrame()
         cond.setObjectName("card")
         cl = QGridLayout(cond)
-        cl.setContentsMargins(12, 10, 12, 10)
-        cl.setHorizontalSpacing(8)
-        cl.setVerticalSpacing(8)
+        cl.setContentsMargins(14, 12, 14, 12)
+        cl.setHorizontalSpacing(12)
+        cl.setVerticalSpacing(6)
         self._search_timer = QTimer(self, singleShot=True, timeout=self.refresh)
         self.f_id, self.f_name, self.f_birth = QLineEdit(), QLineEdit(), QLineEdit()
         for c, (label, edit, hint) in enumerate((("환자 ID", self.f_id, "환자 ID (일부만 적어도 됨)"),
                                                  ("이름", self.f_name, "이름 · 초성 (예: ㅎㄱㄷ)"),
                                                  ("생년월일", self.f_birth, "예: 1958-03-12 · 1958 · 0312"))):
+            # (0.13.52) large boxes, the label above each: read from across the room
             lab = QLabel(label)
-            lab.setObjectName("kvKey")
-            cl.addWidget(lab, 0, 2 * c)
+            lab.setObjectName("searchKey")
+            cl.addWidget(lab, 0, c)
+            edit.setObjectName("bigSearch")
             edit.setPlaceholderText(hint)
             edit.setClearButtonEnabled(True)
-            edit.setMinimumWidth(120)
+            edit.setMinimumWidth(160)
+            edit.setMinimumHeight(44)
             edit.textChanged.connect(lambda: self._search_timer.start(200))
             edit.returnPressed.connect(self._search_enter)
-            cl.addWidget(edit, 0, 2 * c + 1)
+            cl.addWidget(edit, 1, c)
+            cl.setColumnStretch(c, 1)
         self.btn_clear = QPushButton("지우기")
         self.btn_clear.setObjectName("plain")
         self.btn_clear.setToolTip("검색 조건을 모두 지우고 전체 환자를 봅니다")
         self.btn_clear.clicked.connect(self.clear_search)
-        cl.addWidget(self.btn_clear, 0, 6)
+        self.btn_clear.setMinimumHeight(44)
+        cl.addWidget(self.btn_clear, 1, 3)
+        line = QHBoxLayout()                        # 검사일 … 정렬
+        line.setContentsMargins(0, 6, 0, 0)
+        line.setSpacing(8)
         lab = QLabel("검사일")
-        lab.setObjectName("kvKey")
-        cl.addWidget(lab, 1, 0)
+        lab.setObjectName("searchKey")
+        line.addWidget(lab)
         self.period_buttons = {k: segment(label, "이 기간에 검사(촬영)한 환자") for k, label in PERIODS}
         self.period_buttons["all"].setChecked(True)
         seg = Segmented(list(self.period_buttons.values()))
         seg.setFixedWidth(300)
         for k, b in self.period_buttons.items():
             b.toggled.connect(lambda on, k=k: on and self.set_period(k))
-        cl.addWidget(seg, 1, 1, 1, 2)
+        line.addWidget(seg)
         span = QHBoxLayout()
         span.setSpacing(6)
         self.d_from, self.d_to = QDateEdit(), QDateEdit()
@@ -198,8 +211,18 @@ class PatientListWindow(QDialog):
         self.range_w.setLayout(span)
         span.setContentsMargins(0, 0, 0, 0)
         self.range_w.setVisible(False)              # only with 기간
-        cl.addWidget(self.range_w, 1, 3, 1, 4)
-        cl.setColumnStretch(7, 1)
+        line.addWidget(self.range_w)
+        line.addStretch(1)
+        lab = QLabel("정렬")
+        lab.setObjectName("searchKey")
+        line.addWidget(lab)
+        self.sort_buttons = {k: segment(label, tip) for k, label, _o, tip in SORTS}
+        self.sort_seg = Segmented(list(self.sort_buttons.values()))
+        self.sort_seg.setFixedWidth(300)
+        for k, _l, order, _t in SORTS:
+            self.sort_buttons[k].clicked.connect(lambda _c=False, o=order: self.sort_by(*o))
+        line.addWidget(self.sort_seg)
+        cl.addLayout(line, 2, 0, 1, 4)
         root.addWidget(cond)
         # 최근 본 환자: the last patients opened (the main window keeps them: Settings.recent_patients)
         self.recent_row = QWidget()
@@ -494,6 +517,7 @@ class PatientListWindow(QDialog):
         col, asc = self._sort
         self.table.horizontalHeader().setSortIndicator(
             col, Qt.SortOrder.AscendingOrder if asc else Qt.SortOrder.DescendingOrder)
+        self._sync_sort_buttons()
         self._highlight()
         total = len(patients)
         shown = sum(ref != UNASSIGNED for ref, _ in entries)
@@ -515,8 +539,32 @@ class PatientListWindow(QDialog):
         if ascending is None:
             cur, asc = self._sort
             ascending = (not asc) if cur == col else col not in NEWEST_FIRST
+        changed = self._sort != (col, ascending)
         self._sort = (col, ascending)
         self.refresh()
+        if changed:
+            self.sortChanged.emit(col, ascending)
+
+    def set_sort(self, col: int, ascending: bool) -> None:
+        """The order kept from the last time (no ``sortChanged``)."""
+        if 0 <= col < len(COLUMNS) and self._sort != (col, bool(ascending)):
+            self._sort = (col, bool(ascending))
+            self.refresh()
+
+    def sort_name(self) -> str | None:
+        """Which 정렬 단추 the order is ("id" · "visit" · "name"), None for another column."""
+        return next((k for k, _l, order, _t in SORTS if order == self._sort), None)
+
+    def _sync_sort_buttons(self) -> None:
+        on = self.sort_name()
+        group = self.sort_seg.group
+        group.setExclusive(False)              # (another column: none of them is lit)
+        for k, b in self.sort_buttons.items():
+            blocked = b.blockSignals(True)
+            b.setChecked(k == on)
+            b.blockSignals(blocked)
+        group.setExclusive(True)
+        self.sort_seg.update()
 
     def sort_order(self) -> tuple[int, bool]:
         return self._sort
