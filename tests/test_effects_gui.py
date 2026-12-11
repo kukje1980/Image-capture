@@ -108,7 +108,8 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         bar, body = w.findChild(QWidget, "bar3d"), w.inspector.widget()
         shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
         assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시", "화각 표시",
-                                                       "병변 핀", "슬릿 스캔", "크게 보기", "안구 모형", "사진"}
+                                                       "병변 핀", "슬릿 스캔", "크게 보기", "안구 모형", "사진",
+                                                       "한 장", "두 장"}          # (0.13.53: 한 장 | 두 장)
         # 0.13.46: 설정 holds 안구 모형 · 사진 (황반 · 유두 지정) · 시점 only; 표시 · 사진 맞춤 · 슬릿 스캔 come up
         # under their pictures; 화각 표시 is on from the start
         for gone in (w.c_device3d, w.c_autofind3d, w.c_surface3d, w.b_journey, w.s_journey, w.seg_view, w.s_glass,
@@ -377,13 +378,32 @@ def test_3d_depth_bar_beside_the_eye(app, tmp_path, demo_dir, import_and_wait):
         w._view_buttons["front"].click()
         w._tween._finish()
         assert bar.bottom_text == "깊게" and w.s_cut.value() == 25
-        # inside the eye there is no cut: no bar; outside again, the bar
+        # 0.13.53: inside the eye the bar is there too — how deep the eye point sits (동공 … 망막)
+        w.r_in.setChecked(True)
+        app.processEvents()
+        eye.set_mode("inside")
+        assert bar.isVisible() and (bar.max_text, bar.min_text) == ("동공", "망막")
+        assert w.s_cut.value() == w.INSIDE_DEPTH0 and eye.in_z == pytest.approx(0.35, abs=0.01)
+        w.s_cut.setValue(100)
+        assert eye.in_z == pytest.approx(0.95) and bar.text() == "동공"
+        w.s_cut.setValue(0)
+        assert eye.in_z == pytest.approx(-0.4)
+        w.r_out.setChecked(True)
+        app.processEvents()
+        assert bar.isVisible() and (bar.max_text, bar.min_text) == ("닫힘", "깊게") and w.s_cut.value() == 25
+        assert eye.cut == pytest.approx(0.25)
+        # … and both bars off (표시 → 깊이 · 배율 막대 보기), kept; on again
+        w.c_barsshow3d.setChecked(False)
+        app.processEvents()
+        assert not bar.isVisible() and not w.zoom_bar.isVisible() and not s.bars_shown3d
+        assert not w.c_bars3d.isEnabled()
         w.r_in.setChecked(True)
         app.processEvents()
         assert not bar.isVisible()
         w.r_out.setChecked(True)
+        w.c_barsshow3d.setChecked(True)
         app.processEvents()
-        assert bar.isVisible()
+        assert bar.isVisible() and w.zoom_bar.isVisible() and s.bars_shown3d
         # the window resized: the bar stays at the eye's right edge
         w.resize(1200, 800)
         app.processEvents()

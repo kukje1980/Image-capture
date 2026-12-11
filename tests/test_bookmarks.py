@@ -752,8 +752,8 @@ def test_the_rows_lowered_come_up_while_the_mouse_is_on_the_bookmarks(win):
     app.processEvents()
     pop = w.rows_popup
     assert not w.settings.thumbs_autoshow and not w.act_thumbs_auto.isChecked() and not pop.armed
-    # the option is under the ▾ of the 내리기 button too (with 내리기 itself)
-    assert w.btn_fold.menu().actions() == [w.act_thumbs_fold, w.act_thumbs_auto]
+    # the option is on a right click on the 내리기 arrow too (with 내리기 itself)
+    assert w._fold_menu.actions() == [w.act_thumbs_fold, w.act_thumbs_auto] and w.btn_fold.menu() is None   # (0.13.53: on a right click — the arrow alone)
     high = w.thumbs.height()
 
     # switched on: the rows go down (that is when it does anything), the bookmarks stay
