@@ -1219,6 +1219,7 @@ class EyeView(QOpenGLWidget):
         self.yaw, self.pitch, self.dist = self.HOME["yaw"], self.HOME["pitch"], self.DIST0
         self.target = np.zeros(3)      # orbit pivot (outside): moves toward what is zoomed into
         self.in_yaw, self.in_pitch, self.in_fov, self.in_z = 0.0, 0.0, self.FOV0, 0.35
+        self.in_depth = 0.35       # 0.13.53: 내부's eye point as the 깊이 막대 set it (동공 0.95 … 망막 −0.4)
         self.out_fov = 38.0            # outside field of view (들어가며 보기 widens it on the way in)
         # 들어가며 보기: 0 the whole eye … 1 the retina (내부)
         self.journey_j = 0.0
@@ -1496,11 +1497,23 @@ class EyeView(QOpenGLWidget):
             self.detail = detail
             self.update()
 
+    IN_DEPTH = (-0.4, 0.95)        # 내부 깊이: the eye point from near the retina to just behind the pupil
+
+    def set_in_depth(self, z: float) -> None:
+        """내부 깊이 (0.13.53): where the eye point sits on the axis — 0.95 just behind the pupil (the whole
+        retina, as a bowl) … −0.4 near the retina (as from outside, deeper or shallower)."""
+        self.in_depth = min(self.IN_DEPTH[1], max(self.IN_DEPTH[0], float(z)))
+        if self.mode == "inside" and not self.journey_running():
+            self.in_z = self.in_depth
+            self._view_changed()
+
     def set_mode(self, mode: str) -> None:
         """외부 ("outside") or 내부 ("inside"), at once (``enter`` glides there)."""
         self.stop_motion()
         self.journey_end()
         self.mode, self.dark, self.out_fov = mode, 0.0, 38.0
+        if mode == "inside":
+            self.in_z = self.in_depth
         self.journey_j = 1.0 if mode == "inside" else 0.0
         self.journeyChanged.emit(self.journey_j)
         self._view_changed()
@@ -1709,8 +1722,9 @@ class EyeView(QOpenGLWidget):
                        target=tuple(float(x) * (1.0 - k) for x in f["target"]), out_fov=38.0)
         else:
             k = _ease((j - a) / (1.0 - a))
-            knots = ((0.0, 1.9), (0.2, 1.12), (0.78, 0.45), (1.0, self.JOURNEY_Z))
-            z = self.JOURNEY_Z
+            end = self.in_depth                          # (0.13.53: as deep as the 깊이 막대 says)
+            knots = ((0.0, 1.9), (0.2, 1.12), (0.78, max(0.45, end)), (1.0, end))
+            z = end
             for (k0, z0), (k1, z1) in zip(knots, knots[1:]):
                 if k <= k1:
                     z = _lerp(z0, z1, (k - k0) / (k1 - k0))
@@ -1728,7 +1742,7 @@ class EyeView(QOpenGLWidget):
         self.yaw, self.pitch, self.dist = p["yaw"], p["pitch"], p["dist"]
         self.target = np.asarray(p["target"], np.float64)
         if p["mode"] == "inside":
-            self.mode, self.in_fov, self.in_z = "inside", self.FOV0, self.JOURNEY_Z
+            self.mode, self.in_fov, self.in_z = "inside", self.FOV0, self.in_depth
             self.in_yaw, self.in_pitch = self.walk_yaw, self.walk_pitch
         else:
             self.mode = "outside"
