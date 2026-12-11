@@ -180,7 +180,7 @@ def test_tab_with_one_photo(app):
     # the column of picture buttons left of the picture: 2D · 3D, 흔들기 · 입체 조명, C/D 선 · 등고선 · 꺾임 점,
     # 시신경 다발 — and 설정 at its foot
     column = [b.text() for b in tab.strip.widget().findChildren(type(tab.sw_auto)) if b.objectName() == "chip"]
-    assert column == ["2D", "3D", "흔들기", "입체 조명", "C/D 선", "등고선", "꺾임 점", "시신경 다발", "설정"]
+    assert column == ["2D", "3D", "전체", "흔들기", "입체 조명", "C/D 선", "등고선", "꺾임 점", "시신경 다발", "설정"]
     assert tab.strip.x() < tab.view.x()
     # nothing written round the picture: the explanations are in the buttons' tips, the switches are icons
     assert tab.hint.isHidden() and tab.status.isHidden() and "점을 끌어" in tab.views.buttons[0].toolTip()
@@ -943,4 +943,150 @@ def test_tab_shows_the_nerve_only_when_asked(app):
     tab.sw_nerve.setChecked(False)
     tab.sw_ana.setChecked(False)
     assert (tab.compose() == before).all()
+    dlg.close()
+
+
+# -- 전체 안저 3D (0.13.54) ------------------------------------------------------------------------------
+def test_the_whole_field_is_the_inside_of_the_eye_with_the_disc_hollow_laid_on_it():
+    """The eye's bowl comes from the camera (its angle and projection): 0 at the pole, rising to the field's
+    edge as an eye of the photo's own scale does, down again beyond it; the disc's shape is laid on the box
+    the photo cut round the disc covers, the vessels round it."""
+    import math
+    n, tmax = 256, math.radians(88)
+    c = (n - 1) / 2.0
+    for name in ("equidistant", "radial", "perspective", "stereographic"):
+        bowl = disc3d.eye_bowl(n, tmax, name)
+        row = bowl[n // 2, n // 2:n - 4]                            # from the pole towards the edge
+        assert bowl[n // 2, n // 2] < 0.5 and (np.diff(row) >= -1e-3).all() and row[-1] > 30
+        assert bowl[0, 0] == 0.0                                    # beyond the field: down again, out of the way
+    equi = disc3d.eye_bowl(n, tmax, "equidistant")
+    x = n // 2 + 64                                                 # half way out: 44° from the pole
+    r = math.hypot(x - c, n // 2 - c) / (n / 2)
+    assert equi[n // 2, x] == pytest.approx(n / 2 / tmax * (1 - math.cos(r * tmax)), rel=0.01)
+    yy, xx = np.mgrid[0:64, 0:64]
+    hollow = -np.exp(-((xx - 31.5) ** 2 + (yy - 31.5) ** 2) / 60.0).astype(np.float32)
+    vessels = np.zeros((n, n), np.float32)
+    vessels[200, :] = vessels[80, :] = 1.0                          # one far from the disc, one across it
+    H, depth = disc3d.whole_surface(equi, hollow, (100, 60, 40), 20.0, vessels)
+    assert np.abs(H).max() == pytest.approx(1.0) and depth == pytest.approx(np.abs(H * depth).max())
+    rel = H * depth - (equi - 0.5 * float(equi.max()))             # (turned about the bowl's middle)
+    y, x = np.unravel_index(np.argmin(rel), rel.shape)
+    assert (x, y) == (pytest.approx(119.5, abs=1.0), pytest.approx(79.5, abs=1.0)) and rel.min() == pytest.approx(-20, abs=1)
+    assert rel[200, 30] == pytest.approx(20 * disc3d.WHOLE_VESSEL_H, abs=1e-3)       # a vessel: a low ridge …
+    assert abs(rel[80, 120] - (-20)) < 1.0                          # … but on the disc, the disc's own shape
+    assert np.abs(rel[100:190, :]).max() < 1e-3                     # nothing else changed
+    flat, d0 = disc3d.whole_surface(equi, None, None, 0.0)
+    assert flat.min() == pytest.approx(-1.0, abs=0.01) and d0 == pytest.approx(0.5 * float(equi.max()), rel=0.01)
+
+
+def test_the_whole_field_is_cut_at_its_edge_as_it_is_seen():
+    import math
+    n = 256
+    bowl = disc3d.eye_bowl(n, math.radians(88), "radial")
+    H, depth = disc3d.whole_surface(bowl, None, None, 0.0)
+    rng = np.random.default_rng(3)
+    tex = (rng.random((n, n, 3)) * 200 + 40).astype(np.uint8)
+    yy, xx = np.mgrid[0:n, 0:n]
+    r = np.hypot(xx - (n - 1) / 2, yy - (n - 1) / 2)
+    front = disc3d.whole_render(tex, H, depth, 0, 0, perspective=disc3d.VIEW_DIST)
+    plain = disc3d.render(tex, H, depth, 0, 0, perspective=disc3d.VIEW_DIST)
+    inner = r < 0.8 * 0.86 * n / 2
+    assert (front[inner] == plain[inner]).all()                     # the front view: the photo itself
+    assert (front[r > 0.86 * n / 2 + 1] == 0).all()                 # … and nothing beyond the field
+    turned = disc3d.whole_render(tex, H, depth, -25, 12, perspective=disc3d.VIEW_DIST)
+    a = np.linspace(0, 2 * math.pi, 360, endpoint=False)
+    rad = n / 2 - 1.0                                               # (the field's edge, on the sheet)
+    rim = disc3d.project(np.stack([(n - 1) / 2 + rad * np.cos(a), (n - 1) / 2 + rad * np.sin(a)], 1),
+                         H, depth, -25, 12, n, perspective=disc3d.VIEW_DIST)
+    inside = np.zeros((n, n), np.uint8)
+    cv2.fillPoly(inside, [np.round(rim).astype(np.int32)], 1)
+    inside = cv2.dilate(inside, np.ones((5, 5), np.uint8))
+    assert (turned[inside == 0] == 0).all() and turned[inside == 1].any()
+    glasses = disc3d.whole_anaglyph(tex, H, depth, -25, 12, perspective=disc3d.VIEW_DIST)
+    assert glasses.shape == turned.shape and not (glasses == turned).all()
+
+
+def _wide_photo(i=1, geometry=True):
+    """A 176° photo (SYSEYE RetiCam's angle and projection), its disc found as the viewer finds it."""
+    from fundusview import discpair, imaging, measure
+    from fundusview.demo import synth_fundus
+    from fundusview.ui.glaucoma_dialog import Photo
+
+    size, circle = (720, 720), (360.0, 360.0, 350.0)
+    geo = measure.Geometry(*circle, fov_deg=176, fov_type="internal", projection="radial")
+    rgb = synth_fundus(eye="OD", fov_deg=176, fov_type="internal", projection="radial", size=size, circle=circle, seed=3)
+    d = imaging.detect_disc(rgb, circle, disc_frac=3.8 / 88)
+    px = discpair.disc_diameter_px(geo, d[:2], size)
+    return Photo(i, rgb, "OD", (float(d[0]), float(d[1])), px, None, True, "2026-12-09 10:00:00", "176°", True,
+                 geo if geometry else None)
+
+
+def test_tab_turns_the_whole_field_with_the_disc_hollow_in_it(app):
+    """[전체] (0.13.54): the whole 176° photo as the inside of the eye, the disc's hollow (the shape chosen)
+    where the disc is, the C/D lines over it while shown — turned by the mouse, rocking like the 3D."""
+    from fundusview.ui.glaucoma_dialog import GlaucomaDialog
+
+    ph = _wide_photo()
+    dlg = GlaucomaDialog(ph)
+    tab = dlg.disc
+    assert [b.text() for b in tab.views.buttons] == ["2D", "3D", "전체"] and tab.views.buttons[2].isEnabled()
+    empty = GlaucomaDialog(None)
+    assert not empty.disc.views.buttons[2].isEnabled()
+    tab.set_mode("whole")
+    assert tab.mode == "whole" and tab.views.key() == "whole" and tab.sw_auto.isEnabled() and tab.sw_light.isEnabled()
+    assert not any(sw.isEnabled() for sw in (tab.sw_nerve, tab.sw_contour, tab.sw_bends, tab.sw_compare))
+    assert tab.s_curve.isVisibleTo(tab.panel) and tab.s_curve.isEnabled() and tab.hint.text() == ""
+    v = tab.metrics()["vertical"]
+    assert tab.note() == f"녹내장 분석 — 전체 안저 3D (176° · 유두 1장 추정 · 하이브리드) · 수직 C/D {v:.2f}"
+    tab.set_view(0, 0)
+    front = tab.compose()
+    assert front.shape == (disc3d.WHOLE_PX, disc3d.WHOLE_PX, 3)
+    b = tab._whole_base()
+    n, z = disc3d.WHOLE_PX, 0.86                                     # the front view: the photo itself
+    small = cv2.resize(b["tex"], (round(n * z),) * 2, interpolation=cv2.INTER_AREA)
+    o = (n - small.shape[0]) // 2
+    mid = slice(o + 120, o + small.shape[0] - 120)
+    assert np.abs(front[mid, mid].astype(int) - small[120:-120, 120:-120].astype(int)).mean() < 6
+    # the disc's hollow lies where the photo has the disc
+    H, depth = tab.whole_heights()
+    rel = H * depth - (b["bowl"] - 0.5 * float(b["bowl"].max()))
+    y, x = np.unravel_index(np.argmin(rel), rel.shape)
+    dx, dy = ((np.array(ph.disc) - (b["x0"], b["y0"])) + 0.5) * b["k"] - 0.5
+    assert np.hypot(x - dx, y - dy) < 0.35 * ph.disc_px * b["k"] and rel.min() < -0.2 * ph.disc_px * b["k"]
+    tab.set_view(-22, 14)
+    turned = tab.compose()
+    assert not (turned == front).all()
+    # the C/D lines: over the picture where the turned field shows the disc (and in what is saved)
+    plain = tab.render()
+    tab.sw_lines.setChecked(True)
+    lined = tab.render()
+    assert tab.badge() == f"C/D {v:.2f}" and not (lined == plain).all()
+    k, sx, sy = tab._to_whole()
+    at = disc3d.project([np.array(G.centre(tab.disc)) * k + (sx, sy)], H, depth, -22, 14, n,
+                        perspective=disc3d.VIEW_DIST)[0]
+    changed = np.argwhere((lined != plain).any(axis=2))
+    assert np.hypot(*(changed.mean(axis=0)[::-1] - at)) < 0.5 * ph.disc_px * b["k"]
+    tab.sw_ana.setChecked(True)                                     # (red–cyan: the lines on the surface)
+    assert tab.compose().shape == turned.shape
+    tab.sw_ana.setChecked(False)
+    # 안구 곡면: 0 % flat
+    tab.s_curve.slider.setValue(0)
+    assert tab.whole_heights()[1] < depth / 3
+    tab.s_curve.slider.setValue(100)
+    # the mouse turns it — nothing to take this small
+    tab._press(10, 10)
+    assert isinstance(tab._drag, tuple)
+    tab._move(50, 10)
+    tab._release()
+    assert tab.yaw == pytest.approx(-22 + 12)
+    tab.set_mode("3d")                                              # the disc's own 3D again
+    assert tab.sw_nerve.isEnabled() and tab.sw_contour.isEnabled() and not tab.s_curve.isVisibleTo(tab.panel)
+    assert tab.note().startswith("녹내장 분석 — 유두 3D")
+    # a photo whose angle is not known: the whole photo, flat — said so
+    other = GlaucomaDialog(_wide_photo(geometry=False))
+    flat = other.disc
+    flat.set_mode("whole")
+    assert "화각을 알 수 없는" in flat.hint.text() and not flat.s_curve.isEnabled()
+    assert flat.note().startswith("녹내장 분석 — 전체 안저 3D (유두 1장 추정") and flat.compose() is not None
+    assert float(np.abs(flat._whole_base()["bowl"]).max()) == 0.0
     dlg.close()

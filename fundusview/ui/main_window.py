@@ -6932,7 +6932,8 @@ class MainWindow(QMainWindow):
         return Photo(row["id"], rgb, self._glaucoma_eye(row), src.disc,
                      discpair.disc_diameter_px(src.geometry, src.disc, (rgb.shape[1], rgb.shape[0])),
                      fovea, src.found == "saved", src.when, src.caption,
-                     scale_known=bool(src.geometry is not None and src.geometry.r > 0 and src.geometry.fov_deg))
+                     scale_known=bool(src.geometry is not None and src.geometry.r > 0 and src.geometry.fov_deg),
+                     geometry=src.geometry)
 
     def _glaucoma_series(self, first, eye: str | None, also=()) -> list:
         """시간별 비교: the photos of ``first``'s patient that show the optic disc of the same eye

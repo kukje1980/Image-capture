@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .. import disc3d, discpair, imaging
+from .. import disc3d, discpair, imaging, relief
 from .. import glaucoma as G
 from ..timeline import common_eye
 from . import theme
@@ -60,6 +60,7 @@ class Photo:
     when: str = ""                     # "YYYY-MM-DD HH:MM:SS"
     caption: str = ""
     scale_known: bool = False          # ``disc_px`` stands on the camera's field of view (not a guess)
+    geometry: object | None = None     # measure.Geometry: the field's circle, angle and projection (전체 안저 3D)
 
     @property
     def day(self) -> str:
@@ -678,7 +679,10 @@ DT_VIEWS = (("2d", "2D", "선 맞추기 — 초록 선은 디스크 경계(공�
                          "[C/D 선]을 켜고 점을 끌어 맞추고, 가운데 표시(바깥 고리 = 디스크 · 안쪽 점 = 컵)나 선을 끌면 "
                          "통째로 옮겨집니다", "view2d"),
             ("3d", "3D", "돌려 보기 — 같은 사진 · 같은 선을 입체 표면으로. 끌어서 돌립니다 ([C/D 선]을 켜면 점을 끌어 "
-                         "선을 맞춥니다).\n색과 밝기는 찍힌 그대로(정면 = 원래 사진), 깊이는 추정한 상대값", "view3d"))
+                         "선을 맞춥니다).\n색과 밝기는 찍힌 그대로(정면 = 원래 사진), 깊이는 추정한 상대값", "view3d"),
+            ("whole", "전체", "전체 안저 3D — 찍힌 사진 전체(176° 등)를 안구 안쪽처럼 오목한 면으로 돌려 봅니다.\n"
+                              "곡면은 카메라의 화각 · 투영 그대로, 유두의 함몰은 [3D]와 같은 추정을 멀리서도 보이게 "
+                              f"{disc3d.WHOLE_RELIEF:g}배 깊게, 혈관은 낮은 능선으로 — 끌어서 돌립니다", "view_whole"))
 DT_LINES_TIP = ("C/D 선 — 초록 선은 디스크 경계, 노란 선은 컵 경계. 켜면 2D · 3D 모두에서 점을 끌어 맞춥니다\n"
                 "(가운데 표시나 선을 끌면 통째로 옮겨집니다) · 왼쪽 위에 수직 C/D")
 DT_STRIP_W = 84          # the column of picture buttons left of the picture
@@ -776,7 +780,10 @@ class DiscTab(_Tab):
       until switched on in the column of picture buttons left of the picture — 2D · 3D, 흔들기 · 입체 조명,
       C/D 선 · 등고선 · 꺾임 점, 시신경 다발 — and the cards on the right come out with [설정]. With C/D 선 on,
       the points are dragged on the turned surface too (``disc3d.project`` · ``unproject``), the C/D in a
-      corner."""
+      corner.
+    * (0.13.54) 전체: the whole photographed field (a 176° photo: nearly half the eye) turned as the inside of
+      the eye — its bowl from the camera's angle and projection, the disc's hollow (the same estimate as 3D,
+      deeper to be seen from afar) and the vessels on it, the C/D lines too while shown (``disc3d.whole_*``)."""
     ROCK_YAW, ROCK_PITCH, ROCK_S = 16.0, 6.0, 4.0        # 자동으로 흔들기: degrees each way, seconds a swing
     LIMIT = 65.0                                         # how far the surface turns (degrees)
 
@@ -808,6 +815,9 @@ class DiscTab(_Tab):
         self.state = {"disc": "default", "cup": "default"}       # default · auto · hand · none (not found)
         self._tex: dict = {}              # field (disc diameters) → the photos round their discs (② laid on ①)
         self._surfaces: dict = {}         # (field, source, method, flipped) → (heights, what is known of them)
+        self._whole: dict | None = None   # 전체 안저 3D: the whole field cut square, the eye's bowl, the vessels
+        self._whole_H: tuple | None = None    # … (what it was made of, heights, depth_px)
+        self._whole_shown: tuple | None = None    # … the surface the picture on the screen was drawn on
         self._lines = None                # (key, the lines of equal depth drawn)
         self._spread = None               # (key, each method's vertical C/D)
         self._both = None                 # (key, each photo's vertical C/D)
@@ -826,6 +836,7 @@ class DiscTab(_Tab):
         #    out the cards on the right (hidden at first)
         self.views = _ChipChoice(DT_VIEWS)
         self.views.changed.connect(self.set_mode)
+        self.views.buttons[2].setEnabled(photo is not None)     # (전체: a photo to show whole)
         self.sw_auto = _Chip("rock", "흔들기", "저절로 좌우로 조금씩 돌립니다 (3D)", checked=True)
         self.sw_auto.toggled.connect(lambda _on: self._restart())
         self.sw_light = _Chip("bright", "입체 조명", "돌려 볼 때 보는 쪽 경사면은 조금 밝게, 등진 쪽은 조금 어둡게 — "
@@ -906,6 +917,9 @@ class DiscTab(_Tab):
         self.s_depth = _Slider("깊이 과장", 0, 200, 100, 5, lambda v: f"{v:.0f}%")
         self.s_depth.setToolTip("100%: 가장 깊은 곳이 유두 지름의 0.4배 (깊은 컵 정도, 약 0.7 mm) — 올리면 더 깊게 과장합니다")
         self.s_depth.changed.connect(lambda _v: self._draw())
+        self.s_curve = _Slider("안구 곡면", 0, 100, 100, 10, lambda v: f"{v:.0f}%")
+        self.s_curve.setToolTip("전체 안저 3D: 망막을 안구 안쪽처럼 오목하게 — 100%: 카메라의 화각 · 투영 그대로 · 0%: 평면")
+        self.s_curve.changed.connect(lambda _v: self._draw())
         self.sw_ana = _Chip("anaglyph", "적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
         self.sw_compare = _Chip("compare", "나란히", "")
         self.sw_compare.toggled.connect(lambda _on: self._changed())
@@ -919,7 +933,7 @@ class DiscTab(_Tab):
         self.b_tilt = _button("비스듬히", icon="tilt", tip="비스듬히 기울여서")
         self.b_front.clicked.connect(lambda: self.set_view(0.0, 0.0))
         self.b_tilt.clicked.connect(lambda: self.set_view(-22.0, 14.0))
-        self.card3d = card("3D", self.s_depth, _chips(self.sw_ana, self.sw_compare, self.sw_flick),
+        self.card3d = card("3D", self.s_depth, self.s_curve, _chips(self.sw_ana, self.sw_compare, self.sw_flick),
                            self.speed, _pair_row(self.b_front, self.b_tilt), lines=False)
         self.side.addWidget(self.card3d)
         # the nerve behind the disc: a picture to explain with (off until asked for — [시신경 다발] in the column;
@@ -1038,7 +1052,7 @@ class DiscTab(_Tab):
         self.warn.setToolTip("" if self.photo.disc_found else "사진 화면에서 오른쪽 클릭 → 시신경 유두로 지정하세요")
         self.warn.setVisible(not self.photo.disc_found)
         self._sync_hint()
-        if self.mode != "3d":
+        if not self._turning():
             self.view.set_rgb(self.img)
         self._changed()
 
@@ -1058,9 +1072,10 @@ class DiscTab(_Tab):
 
     def _sync_hint(self) -> None:
         """A warning of the cards (the disc not found: its place a guess) under the picture while they are
-        hidden."""
+        hidden — and, 전체 안저 3D, that the field is shown flat (its angle not known)."""
         warn = self.warn.text() if self.photo is not None and not self.photo.disc_found else ""
-        self.hint.setText("" if self.panel_shown() else warn)
+        flat = self._whole_flat() if getattr(self, "mode", "") == "whole" else None
+        self.hint.setText(" · ".join(x for x in ("" if self.panel_shown() else warn, flat or "") if x))
         self.hint.setToolTip(self.warn.toolTip())
 
     def _lines_shown(self) -> None:
@@ -1392,23 +1407,35 @@ class DiscTab(_Tab):
     # -- 2D or 3D ----------------------------------------------------------------------------------------
     def set_mode(self, mode: str) -> None:
         """``2d``: the photo with the outlines to fit · ``3d``: the disc turned as a surface, the photo and
-        the same outlines laid on it."""
-        self.mode = "3d" if mode == "3d" else "2d"
+        the same outlines laid on it · ``whole`` (0.13.54): the whole photographed field turned, the disc's
+        hollow in it (전체 안저 3D)."""
+        self.mode = mode if mode in ("3d", "whole") and (mode == "3d" or self.photo is not None) else "2d"
         self.views.set(self.mode)
-        three = self.mode == "3d"
+        three, whole = self._turning(), self.mode == "whole"
         self.card3d.setVisible(three)
-        for sw in (self.sw_auto, self.sw_light, self.sw_nerve):      # (the 3D's own: off in 2D)
+        for sw in (self.sw_auto, self.sw_light):                 # (the turned views' own: off in 2D)
             sw.setEnabled(three)
-        self.view.overlay = self._labels if three else self._overlay
+        self.sw_nerve.setEnabled(self.mode == "3d")              # (the disc's own 3D: not the whole field)
+        for sw in (self.sw_contour, self.sw_bends, self.sw_compare):
+            sw.setEnabled(not whole)
+        self.sw_flick.setEnabled(self.same_eye and not whole)
+        self.s_curve.setVisible(whole)
+        self.s_curve.setEnabled(not whole or self._whole_flat() is None)
+        self.view.overlay = self._whole_lines if whole else self._labels if three else self._overlay
         self._drag = None
         self.view.unsetCursor()
         if not three:
             self.view.set_rgb(self.img)
+        self._sync_hint()
         self._restart()
+
+    def _turning(self) -> bool:
+        """A surface turned (3D · 전체), not the photo with the lines (2D)."""
+        return self.mode in ("3d", "whole")
 
     def _changed(self) -> None:
         self._report()
-        if self.mode == "3d":
+        if self._turning():
             self._draw()
         else:
             self.view.update()
@@ -1417,8 +1444,9 @@ class DiscTab(_Tab):
     def _press(self, x: float, y: float) -> None:
         """What lies under the cursor — with the C/D lines shown: the nearest point; the mark in an outline's
         middle (the cup's dot first where it lies inside the disc's ring); else an outline's line (the whole
-        outline). In 3D the same on the turned surface (it stops rocking); elsewhere the surface turns."""
-        if self.mode == "3d":
+        outline). In 3D the same on the turned surface (it stops rocking); elsewhere the surface turns (전체: it
+        turns)."""
+        if self._turning():
             if self.sw_auto.isChecked():                         # rocking: held as it is on the screen
                 self.yaw, self.pitch = self._shown
             hit = self._hit(x, y, self._on_screen) if self._grabbable3d() else None
@@ -1542,7 +1570,7 @@ class DiscTab(_Tab):
     # -- drawing (2D) ------------------------------------------------------------------------------------
     def render(self):
         """The picture shown: the photo with the outlines (2D), or the surface as turned now (3D)."""
-        return self.view.render_rgb() if self.mode == "3d" else self.render_2d()
+        return self.view.render_rgb() if self._turning() else self.render_2d()
 
     def render_2d(self, lines: bool | None = None):
         """The photo with what is drawn over it, at the picture's own size — whichever view is shown.
@@ -1639,10 +1667,10 @@ class DiscTab(_Tab):
         return self.ROCK_YAW * math.sin(a), self.pitch * 0.5 + self.ROCK_PITCH * math.cos(a)
 
     def _flickering(self) -> bool:
-        return self.same_eye and self.sw_flick.isChecked()
+        return self.same_eye and self.sw_flick.isChecked() and self.mode != "whole"
 
     def _pulsing(self) -> bool:
-        return self.sw_nerve.isChecked() and self.sw_pulse.isChecked()
+        return self.sw_nerve.isChecked() and self.sw_pulse.isChecked() and self.mode == "3d"
 
     def comparing(self) -> bool:
         """나란히 비교 (3D): the ways to the shape of the source chosen side by side — the three one-photo
@@ -1653,7 +1681,7 @@ class DiscTab(_Tab):
         self.speed.setVisible(self._flickering())
         self.nerve_rows.setVisible(self.sw_nerve.isChecked())
         self.card_nerve.setVisible(self.mode == "3d" and self.sw_nerve.isChecked())
-        if (self.mode == "3d" and self.photo is not None and self.isVisible()
+        if (self._turning() and self.photo is not None and self.isVisible()
                 and (self.sw_auto.isChecked() or self._flickering() or self._pulsing())):
             self._timer.start()
         else:
@@ -1661,7 +1689,7 @@ class DiscTab(_Tab):
         self._draw()
 
     def _tick(self) -> None:
-        if not self.isVisible() or self.mode != "3d":
+        if not self.isVisible() or not self._turning():
             self._timer.stop()
             return
         if self._flickering():
@@ -1703,7 +1731,7 @@ class DiscTab(_Tab):
         what is shown now — ``disc3d.fibre_paths`` on the outlines as fitted — or None: the option is off
         or nothing is shown."""
         H = self.heights()
-        if H is None or self.disc is None or not self.sw_nerve.isChecked() or self.comparing():
+        if H is None or self.disc is None or not self.sw_nerve.isChecked() or self.comparing() or self.mode != "3d":
             return None
         i = self.shown_photo()
         k, sh = self._to_display()
@@ -1756,7 +1784,9 @@ class DiscTab(_Tab):
         return tex
 
     def compose(self):
-        """The surface as turned now (3D), or None."""
+        """The surface as turned now (3D · 전체), or None."""
+        if self.mode == "whole":
+            return self._compose_whole()
         H = self.heights() if self.img is not None else None
         if H is None:
             return None
@@ -1780,6 +1810,121 @@ class DiscTab(_Tab):
                 row += [gap, v]
             return np.hstack(row)
         return draw(self._texture3d(), H, self.depth_px(), yaw, pitch, **kw)
+
+    # -- 전체 안저 3D (0.13.54): the whole photographed field turned, the disc's hollow in it ---------------
+    def _whole_circle(self):
+        """The photographed field of the photo shown — ``(cx, cy, r)`` — and its geometry (None: not known; a
+        circle round the whole photo then, the surface kept flat)."""
+        geo = self.photo.geometry
+        if geo is not None and getattr(geo, "r", 0) and geo.r > 0:
+            return (float(geo.cx), float(geo.cy), float(geo.r)), geo
+        h, w = self.photo.rgb.shape[:2]
+        return (w / 2.0, h / 2.0, math.hypot(w, h) / 2.0), None
+
+    def _whole_flat(self) -> str | None:
+        """Why the whole field is shown flat (its angle not known), or None."""
+        if self.photo is None:
+            return None
+        _circle, geo = self._whole_circle()
+        return None if geo is not None and geo.fov_deg else "화각을 알 수 없는 사진 — 곡면 없이 평면으로 봅니다"
+
+    def _whole_base(self) -> dict:
+        """The whole field of the photo cut square (``disc3d.whole_square``), the eye's bowl at 100 % and the
+        vessels on that texture — read once."""
+        if self._whole is None:
+            ph = self.photo
+            circle, geo = self._whole_circle()
+            n = disc3d.WHOLE_PX
+            tex, k, x0, y0 = disc3d.whole_square(ph.rgb, circle, n)
+            flat = self._whole_flat() is not None
+            bowl = (np.zeros((n, n), np.float32) if flat else
+                    disc3d.eye_bowl(n, geo.tmax, geo.projection, geo.viewpoint, geo.radial_c))
+            v, step = relief.vessels(ph.rgb, circle, 45.0 if flat else math.degrees(geo.tmax))
+            q = np.arange(n, dtype=np.float32)                   # the texture's pixels → the photo's → the vessels'
+            mx = ((q + 0.5) / k - 0.5 + x0 + 0.5) / step - 0.5
+            my = ((q + 0.5) / k - 0.5 + y0 + 0.5) / step - 0.5
+            vt = cv2.remap(v, np.repeat(mx[None, :], n, 0), np.repeat(my[:, None], n, 1), cv2.INTER_LINEAR,
+                           borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+            self._whole = {"tex": tex, "k": k, "x0": x0, "y0": y0, "bowl": bowl, "vessels": vt,
+                           "fov": None if flat else float(geo.fov_deg)}
+        return self._whole
+
+    def _whole_box(self, factor: float) -> tuple[float, float, float]:
+        """Where the photo cut ``factor`` disc diameters round its disc lies on the whole field's texture:
+        ``(x, y, side)`` (pixel edges)."""
+        b, ph = self._whole_base(), self.photo
+        side = max(8, int(round(factor * ph.disc_px)))         # (as glaucoma.crop_square cuts it)
+        x0, y0 = int(round(ph.disc[0] - side / 2.0)), int(round(ph.disc[1] - side / 2.0))
+        return (x0 - b["x0"]) * b["k"], (y0 - b["y0"]) * b["k"], side * b["k"]
+
+    def whole_heights(self) -> tuple[np.ndarray, float] | None:
+        """전체 안저 3D: the whole field's surface ``(H, depth_px)`` — the eye's bowl (안구 곡면), the disc's
+        shape as chosen (``disc3d.WHOLE_RELIEF`` times deeper: seen from afar) and the vessels."""
+        if self.photo is None:
+            return None
+        found = self._surface(factor=DT_EST_FIELD)
+        key = (id(found[0]) if found else None, self.s_depth.value(), self.s_curve.value())
+        if self._whole_H is None or self._whole_H[0] != key:
+            b = self._whole_base()
+            h_px = (self.s_depth.value() / 100.0 * disc3d.DEPTH_DD * self.photo.disc_px * b["k"]
+                    * disc3d.WHOLE_RELIEF)
+            H, depth = disc3d.whole_surface(b["bowl"] * (self.s_curve.value() / 100.0),
+                                            found[0] if found else None, self._whole_box(DT_EST_FIELD), h_px,
+                                            b["vessels"])
+            self._whole_H = (key, H, depth, found)            # (``found`` kept: its id stays its own)
+        return self._whole_H[1], self._whole_H[2]
+
+    def _to_whole(self) -> tuple[float, float, float]:
+        """``(k, sx, sy)``: a point p of the picture (2D's pixels) lies at ``p · k + (sx, sy)`` of the whole
+        field's texture."""
+        x, y, side = self._whole_box(self._factor())
+        s = side / float(self.img.shape[0])                    # (texture pixels a pixel of the picture)
+        return s, x + 0.5 * s - 0.5, y + 0.5 * s - 0.5
+
+    def _texture_whole(self) -> np.ndarray:
+        """The whole field to lay on its surface — with the C/D lines on it while they are shown for red–cyan
+        glasses (else they are drawn over the picture: ``_whole_lines``)."""
+        tex = self._whole_base()["tex"]
+        if not self.sw_lines.isChecked() or self.disc is None or self.img is None or not self.sw_ana.isChecked():
+            return tex
+        tex = tex.copy()
+        k, sx, sy = self._to_whole()
+        for line_pts, col in ((G.curve(self.disc), DISC_COLOR), (G.curve(self.cup), CUP_COLOR)):
+            line = [np.round((np.asarray(line_pts) * k + (sx, sy)) * 8).astype(np.int32)]
+            cv2.polylines(tex, line, True, (20, 20, 20), 2, cv2.LINE_AA, shift=3)     # (a small disc: thin)
+            cv2.polylines(tex, line, True, (col.red(), col.green(), col.blue()), 1, cv2.LINE_AA, shift=3)
+        return tex
+
+    def _whole_lines(self, p: QPainter) -> None:
+        """전체 안저 3D: the C/D lines where the turned field shows them — drawn over the picture, thin and
+        even (laid on a disc this small, its steep hollow would draw them out into bands)."""
+        if (self.mode != "whole" or not self.sw_lines.isChecked() or self.disc is None or self.img is None
+                or self.sw_ana.isChecked() or not self.view.has_image()):
+            return
+        if self._whole_shown is None:
+            return
+        H, depth = self._whole_shown                             # (the surface the picture shown was drawn on)
+        k, sx, sy = self._to_whole()
+        yaw, pitch = self._shown
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for e, col in ((self.disc, DISC_COLOR), (self.cup, CUP_COLOR)):
+            seen = disc3d.project(G.curve(e) * k + (sx, sy), H, depth, yaw, pitch, disc3d.WHOLE_PX,
+                                  perspective=disc3d.VIEW_DIST) + 0.5
+            poly = QPolygonF([QPointF(float(x), float(y)) for x, y in seen])
+            for c, w in ((QColor("#111111"), 3.4), (col, 1.7)):
+                p.setPen(QPen(c, w))
+                p.drawPolygon(poly)
+
+    def _compose_whole(self):
+        found = self.whole_heights()
+        if found is None:
+            return None
+        yaw, pitch = self._angles()
+        self._shown, self._whole_shown = (yaw, pitch), found
+        draw = disc3d.whole_anaglyph if self.sw_ana.isChecked() else disc3d.whole_render
+        return draw(self._texture_whole(), found[0], found[1], yaw, pitch,
+                    light=1.0 if self.sw_light.isChecked() else 0.0, perspective=disc3d.VIEW_DIST)
 
     def _labels(self, p: QPainter) -> None:
         """나란히 비교: each view's name and vertical C/D over it (the one chosen in orange)."""
@@ -1858,7 +2003,7 @@ class DiscTab(_Tab):
         return f"C/D {m['vertical']:.2f}" if m and self.sw_lines.isChecked() and not self.comparing() else ""
 
     def _draw(self) -> None:
-        if self.mode != "3d":
+        if not self._turning():
             return
         self.view.set_rgb(self.compose())
         nerve = self.fibres()
@@ -1972,11 +2117,16 @@ class DiscTab(_Tab):
 
     def note(self) -> str:
         m = self.metrics()
-        if self.mode != "3d":
+        if not self._turning():
             if not m:
                 return "녹내장 분석 — C/D"
             return f"녹내장 분석 — 수직 C/D {m['vertical']:.2f}" + (" (2장 스테레오)" if self.source == "stereo" else "")
         stereo = self.source == "stereo"
+        if self.mode == "whole":
+            fov = self._whole_base()["fov"]
+            kind = "2장 스테레오" if stereo else f"1장 추정 · {S3_METHOD_NAMES[self.method]}"
+            return (f"녹내장 분석 — 전체 안저 3D ({f'{fov:g}° · ' if fov else ''}유두 {kind})"
+                    + (f" · 수직 C/D {m['vertical']:.2f}" if m else ""))
         if self.comparing():
             v = self.by_method()
             return ("녹내장 분석 — 유두 3D " + ("(2장 스테레오 · 둘 나란히)" if stereo else "(1장 추정 · 셋 나란히)")
@@ -1992,7 +2142,7 @@ class DiscTab(_Tab):
     def image_ids(self) -> list[int]:
         if self.photo is None:
             return []
-        if self.source == "stereo" or (self.mode == "3d" and self._flickering()):
+        if self.source == "stereo" or (self._turning() and self._flickering()):
             return [p.image_id for p in self.photos]
         return [self.photo.image_id]
 

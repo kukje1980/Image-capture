@@ -626,7 +626,7 @@ def _draw(name: str, g: _Glyph) -> None:
 
 
 # the buttons of 녹내장 분석 (glaucoma_dialog.py): drawn as the others, in the look "accent"
-_GLAUCOMA = ("view2d", "view3d", "autofit", "contour", "cup_contour", "bends", "rock", "anaglyph", "compare",
+_GLAUCOMA = ("view2d", "view3d", "view_whole", "autofit", "contour", "cup_contour", "bends", "rock", "anaglyph", "compare",
              "flick", "front", "tilt", "nerve", "xray", "pulse", "follow", "sectors", "vfgrid", "fovea", "align",
              "timeline", "swap", "depth_flip")
 
@@ -652,6 +652,20 @@ def _draw_glaucoma(name: str, g: _Glyph) -> None:
         path.cubicTo(QPointF(23, 50), QPointF(41, 50), QPointF(44, 31))
         g.stroke(yellow, 3.5)
         p.drawPath(path)
+    elif name == "view_whole":   # the whole field as a bowl seen a little from the side, the disc in it
+        p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 40), alpha=90)))
+        g.stroke(w=3.5)
+        p.drawEllipse(QPointF(32, 30), 27, 20)
+        path = QPainterPath(QPointF(7, 33))
+        path.cubicTo(QPointF(12, 58), QPointF(52, 58), QPointF(57, 33))
+        g.stroke(w=3.5)
+        p.drawPath(path)
+        g.stroke(g.hi(A_RED, soft), 2.5)
+        p.drawArc(QRectF(14, 18, 30, 22), 30 * 16, 120 * 16)
+        g.stroke(green, 3)
+        p.drawEllipse(QPointF(42, 31), 6, 5)
+        g.fill(yellow)
+        p.drawEllipse(QPointF(42, 31), 2.5, 2.2)
     elif name == "autofit":      # the disc found: a ring in the corners of a frame
         g.stroke(w=4)
         for (x, y), (dx, dy) in (((8, 8), (1, 1)), ((56, 8), (-1, 1)), ((8, 56), (1, -1)), ((56, 56), (-1, -1))):

@@ -106,6 +106,8 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         assert opened == [{"first_id": cur}, {"first_id": away}]
         dlg, why = w._build_glaucoma(first_id=away)       # the window itself: built from that one photo
         assert dlg is not None and why == ""
+        geo = dlg.disc.photo.geometry                     # (0.13.54: the field's circle and angle — 전체 안저 3D)
+        assert geo is not None and geo.r > 0 and geo.fov_deg
         dlg.deleteLater()
         w.close()                                         # the 돋보기 setting is kept
         assert (s.loupe_mag, s.loupe_size) == (6.0, 360)
