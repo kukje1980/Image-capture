@@ -1618,6 +1618,16 @@ class MainWindow(QMainWindow):
         self.b_fov3d.toggled.connect(self.c_fov3d.setChecked)
         self.c_fov3d.toggled.connect(lambda on: (self.b_fov3d.blockSignals(True), self.b_fov3d.setChecked(on),
                                                  self.b_fov3d.blockSignals(False)))
+        # 깊이·배율 막대 숨기기 — 표시(b_show3d) 메뉴 안의 체크박스로만 가능하던 것을 바로 누르는
+        # 아이콘으로: 켜면 막대가 보이고, 끄면 안구 위 깊이·배율 막대가 화면에서 사라진다 (설정에 기억).
+        self.b_bars3d = QPushButton()
+        self.b_bars3d.setObjectName("toggle")
+        self.b_bars3d.setCheckable(True)
+        self.b_bars3d.setChecked(bool(self.settings.bars_shown3d))
+        self._bar_icon(self.b_bars3d, "zoom", "깊이·배율 막대",
+                       "안구 위에 떠 있는 깊이·배율 막대를 숨기거나 다시 보입니다 — 숨겨도 휠 확대와 "
+                       "안구 열기(표시 메뉴)는 그대로 됩니다")
+        self.b_bars3d.toggled.connect(self.set_bars_shown3d)
         # 0.13.46: 안구 모형 (간단히 · 자세히, 3D 소개) and 사진 (황반 · 유두 지정) out of 설정 too — the panel
         # beside the eye is gone
         self.b_model3d = QPushButton()
@@ -1629,6 +1639,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.b_fit3d)
         top.addWidget(self.b_show3d)
         top.addWidget(self.b_fov3d)
+        top.addWidget(self.b_bars3d)
         top.addWidget(self.b_pin3d)
         top.addWidget(self.b_pin_menu3d)
         top.addWidget(self.b_scan)
@@ -1916,6 +1927,12 @@ class MainWindow(QMainWindow):
             self.c_barsshow3d.blockSignals(True)
             self.c_barsshow3d.setChecked(on)
             self.c_barsshow3d.blockSignals(False)
+        # 3D 바의 깊이·배율 막대 아이콘(b_bars3d)도 같은 값으로 — 어느 쪽에서 바꿔도 함께 맞춘다
+        bars_btn = getattr(self, "b_bars3d", None)
+        if bars_btn is not None and bars_btn.isChecked() != on:
+            bars_btn.blockSignals(True)
+            bars_btn.setChecked(on)
+            bars_btn.blockSignals(False)
         self.c_bars3d.setEnabled(on)
         if self.settings.bars_shown3d != on:
             self.settings.bars_shown3d = on
@@ -3918,6 +3935,13 @@ class MainWindow(QMainWindow):
             self._click_3d(image_id)
             return
         if self._tab() != "multi":
+            # 보고 있는(이미 선택된) 사진을 다시 클릭: 고른 번호가 있으면 해제 — Simple 밖(Detail·분석
+            # 화면)에서는 다시 클릭해도 번호가 남아 뺄 수 없던 문제. 사진은 그대로 보이고 번호만 빠진다.
+            if self.current is not None and self.current["id"] == image_id and image_id in self._picks:
+                self._toggle_pick(image_id)
+                n = len(self._picks)
+                self.lbl_status.setText(f"선택을 해제했습니다 — {n}장 고른 상태" if n else "선택을 모두 해제했습니다")
+                return
             self._select_from_multi(image_id)
             return
         before = list(self._picks)
