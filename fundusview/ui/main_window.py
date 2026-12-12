@@ -1081,6 +1081,8 @@ class MainWindow(QMainWindow):
         for key, text, tip, fn in (
                 ("min", "—", "최소화 — 작업 표시줄로 내립니다 (다시 누르면 화면 전체로)", self.showMinimized),
                 ("window", "❐", "창으로 (F11 — 다시 누르면 화면 전체)", lambda: self.set_full_screen(False)),
+                ("small", "❏", "작은 창으로 — 화면 일부만 차지하는 창이 됩니다 (F11: 다시 화면 전체)",
+                 lambda: self._to_small_window()),
                 ("close", "✕", "프로그램 종료", lambda: self._on_action("exit"))):
             b = QToolButton(self.win_btns)
             b.setObjectName(f"win_{key}")
@@ -1647,6 +1649,16 @@ class MainWindow(QMainWindow):
         self.b_fov3d.toggled.connect(self.c_fov3d.setChecked)
         self.c_fov3d.toggled.connect(lambda on: (self.b_fov3d.blockSignals(True), self.b_fov3d.setChecked(on),
                                                  self.b_fov3d.blockSignals(False)))
+        # 깊이·배율 막대 숨기기 — 표시(b_show3d) 메뉴 안의 체크박스로만 가능하던 것을 바로 누르는
+        # 아이콘으로: 켜면 막대가 보이고, 끄면 안구 위 깊이·배율 막대가 화면에서 사라진다 (설정에 기억).
+        self.b_bars3d = QPushButton()
+        self.b_bars3d.setObjectName("toggle")
+        self.b_bars3d.setCheckable(True)
+        self.b_bars3d.setChecked(bool(self.settings.bars_shown3d))
+        self._bar_icon(self.b_bars3d, "zoom", "깊이·배율 막대",
+                       "안구 위에 떠 있는 깊이·배율 막대를 숨기거나 다시 보입니다 — 숨겨도 휠 확대와 "
+                       "안구 열기(표시 메뉴)는 그대로 됩니다")
+        self.b_bars3d.toggled.connect(self.set_bars_shown3d)
         # 0.13.46: 안구 모형 (간단히 · 자세히, 3D 소개) and 사진 (황반 · 유두 지정) out of 설정 too — the panel
         # beside the eye is gone
         self.b_model3d = QPushButton()
@@ -1658,6 +1670,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.b_fit3d)
         top.addWidget(self.b_show3d)
         top.addWidget(self.b_fov3d)
+        top.addWidget(self.b_bars3d)
         top.addWidget(self.b_pin3d)
         top.addWidget(self.b_pin_menu3d)
         top.addWidget(self.b_scan)
@@ -1945,6 +1958,12 @@ class MainWindow(QMainWindow):
             self.c_barsshow3d.blockSignals(True)
             self.c_barsshow3d.setChecked(on)
             self.c_barsshow3d.blockSignals(False)
+        # 3D 바의 깊이·배율 막대 아이콘(b_bars3d)도 같은 값으로 — 어느 쪽에서 바꿔도 함께 맞춘다
+        bars_btn = getattr(self, "b_bars3d", None)
+        if bars_btn is not None and bars_btn.isChecked() != on:
+            bars_btn.blockSignals(True)
+            bars_btn.setChecked(on)
+            bars_btn.blockSignals(False)
         self.c_bars3d.setEnabled(on)
         if self.settings.bars_shown3d != on:
             self.settings.bars_shown3d = on
@@ -2949,6 +2968,22 @@ class MainWindow(QMainWindow):
                 self.showNormal()
         self._sync_full_screen()
 
+    def _to_small_window(self) -> None:
+        """작은 창 (❏ — 화면 전체일 때 메뉴 줄의 ✕ 옆): 화면 전체에서 곧장 보통 크기의 창으로.
+        ❐(창으로)는 최대화 창으로 돌아가 여전히 화면을 다 채우므로, 화면 일부만 차지하는
+        창을 바로 원할 때 쓴다 — 화면의 80% (최대 1600×960) 크기로 가운데에 놓는다."""
+        self._full_from = "normal"
+        self.set_full_screen(False)
+        if self.isMaximized():
+            self.showNormal()
+        g = self.screen().availableGeometry()
+        # 전체 화면 geometry 가 남아 그대로 화면을 다 덮거나, 반대로 너무 작게 복원되는 경우 정돈
+        if self.width() >= g.width() - 8 or self.width() < 900 or self.height() < 600:
+            w = min(1600, int(g.width() * 0.8))
+            h = min(960, int(g.height() * 0.8))
+            self.resize(w, h)
+            self.move(g.x() + (g.width() - w) // 2, g.y() + (g.height() - h) // 2)
+
     def _sync_full_screen(self) -> None:
         """보기 → 화면 전체 checked, and the window's own 최소화 · 창으로 · 닫기 in the menu bar's row, while the
         window is on the whole screen (also when Windows or the window manager put it there or took it away)."""
@@ -3947,6 +3982,15 @@ class MainWindow(QMainWindow):
             self._click_3d(image_id)
             return
         if self._tab() != "multi":
+            # 보고 있는(이미 선택된) 사진을 다시 클릭: 손으로 골라 번호가 붙은 사진이면 해제 —
+            # Simple 밖(Detail·분석 화면)에서는 다시 클릭해도 번호가 남아 뺄 수 없던 문제.
+            # (Simple 이 알아서 보여 준 최신 OD|OS 는 손으로 고른 게 아니므로 기존 동작 유지)
+            if (self.current is not None and self.current["id"] == image_id
+                    and self._own_picks() and image_id in self._picks):
+                self._toggle_pick(image_id)
+                n = len(self._picks)
+                self.lbl_status.setText(f"선택을 해제했습니다 — {n}장 고른 상태" if n else "선택을 모두 해제했습니다")
+                return
             self._select_from_multi(image_id)
             return
         before = list(self._picks)

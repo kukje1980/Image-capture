@@ -108,7 +108,8 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         bar, body = w.findChild(QWidget, "bar3d"), w.inspector.widget()
         shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
         assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시", "화각 표시",
-                                                       "병변 핀", "슬릿 스캔", "크게 보기", "안구 모형", "사진",
+                                                       "깊이·배율 막대", "병변 핀", "슬릿 스캔", "크게 보기",
+                                                       "안구 모형", "사진",
                                                        "한 장", "두 장"}          # (0.13.53: 한 장 | 두 장)
         # 0.13.46: 설정 holds 안구 모형 · 사진 (황반 · 유두 지정) · 시점 only; 표시 · 사진 맞춤 · 슬릿 스캔 come up
         # under their pictures; 화각 표시 is on from the start

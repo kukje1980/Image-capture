@@ -364,6 +364,19 @@ class Database:
             return self._all("SELECT * FROM images WHERE patient_ref IS NULL" + order)
         return self._all("SELECT * FROM images WHERE patient_ref = ?" + order, (ref,))
 
+    def latest_exam_time(self, ref: int | None, exam_date: str | None) -> str | None:
+        """``exam_date`` 검사일에 찍힌 이 환자 사진들 중 가장 늦은 exam_time — 없으면 ``None``.
+        합성 사진(디스크 2장·몽타주 등)을 그 날짜 그룹의 맨 앞(최신)에 놓을 때 쓴다."""
+        if not exam_date:
+            return None
+        if ref is None:
+            row = self._one("SELECT MAX(exam_time) FROM images WHERE patient_ref IS NULL AND exam_date = ?",
+                            (exam_date,))
+        else:
+            row = self._one("SELECT MAX(exam_time) FROM images WHERE patient_ref = ? AND exam_date = ?",
+                            (ref, exam_date))
+        return row[0] if row is not None else None
+
     def count_unassigned(self) -> int:
         return self._one("SELECT COUNT(*) FROM images WHERE patient_ref IS NULL")[0]
 
