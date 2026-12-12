@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import math
+import zlib
 
 import numpy as np
 import pytest
@@ -153,6 +154,53 @@ def test_the_eye_is_set_or_found_again(web_served):
     assert got["eye_choice"] == "auto" and got["laterality"] in ("OD", "OS")
     assert photos.meta_of(c.db.get_image(row["id"]))["sources"]["laterality"] in ("fovea-estimate", "disc-estimate")
     assert c.raw("/api/tool/eye3d/eye", {"id": row["id"], "eye": "OU"})[0] == 400
+
+
+def test_the_detachment_is_estimated_and_kept_as_the_viewer_does(web_served):
+    """망막박리 (추정) (0.13.60): the range and the tears are kept with the photo (meta_json["rd"], detach.to_meta),
+    the height is detach.estimate's — 자동으로 찾기, a painted range, a tear marked and taken away, 모두 지우기."""
+    from fundusview import detach
+    c = web_served
+    row = _marked(c.db)
+    disc, fovea = [row["disc_x"], row["disc_y"]], [row["fovea_x"], row["fovea_y"]]
+    q = {"id": row["id"], "tmax": 22.5, "disc": disc, "fovea": fovea}
+    got = c.get(f"/api/tool/eye3d/rd?id={row['id']}&tmax=22.5&disc={disc[0]},{disc[1]}&fovea={fovea[0]},{fovea[1]}")
+    rgb = c.web.load(row)
+    circle, _, _ = photos.marks_of(row)
+    g = detach.grid(rgb, circle, 22.5, tuple(disc), tuple(fovea))
+    assert (got["h"], got["w"]) == g.shape and got["step"] == g.step and got["R"] == pytest.approx(g.R)
+    assert not got["found"] and got["est"] is None and got["mask"] == ""
+    # a range painted on the page (as detach.brush would): estimated, kept with the photo
+    mask = np.zeros(g.shape, np.float32)
+    for k in range(6):
+        detach.brush(mask, g, (g.cx + g.R * (0.35 + 0.05 * k)) * g.step, g.cy * g.step)
+    sent = detach.to_meta({}, mask, [])["rd"]["mask"]
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "set", "mask": sent, "tears": [], "store": True})
+    cam = placement.Camera(circle[0], circle[1], circle[2], row["fov_deg"] or get_profile(row["profile"]).fov_deg,
+                           row["fov_type"] or get_profile(row["profile"]).fov_type,
+                           row["projection"] or get_profile(row["profile"]).projection)
+    want = detach.estimate(mask, g, [], cam)
+    D = np.frombuffer(zlib.decompress(base64.b64decode(got["est"]["D"])), "<u2").reshape(g.shape) / 65535.0
+    assert np.abs(D - want.D).max() < 1e-4
+    assert got["est"]["info"]["clock"] == want.info.clock and got["est"]["info"]["top"] == pytest.approx(want.info.top)
+    kept, tears = detach.from_meta(photos.meta_of(c.db.get_image(row["id"])), g.shape)
+    assert kept is not None and (kept == mask).all() and tears == [] and c.changes
+    # a tear where it is detached: marked — and at the same place again, taken away
+    x, y = (g.cx + g.R * 0.5) * g.step, g.cy * g.step
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "tear", "mask": sent, "tears": [], "x": x, "y": y})
+    assert got["added"] and len(got["tears"]) == 1 and got["est"]["info"]["tears"][0][0] in (2, 3, 4, 8, 9, 10)
+    assert detach.from_meta(photos.meta_of(c.db.get_image(row["id"])), g.shape)[1] == [(round(x, 1), round(y, 1))]
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "tear", "mask": sent, "tears": got["tears"], "x": x + 1, "y": y})
+    assert not got["added"] and got["tears"] == []
+    back = c.get(f"/api/tool/eye3d/rd?id={row['id']}&tmax=22.5&disc={disc[0]},{disc[1]}&fovea={fovea[0]},{fovea[1]}")
+    assert back["found"] and back["mask"] == sent
+    # 자동으로 찾기: what detach.suggest finds (or nothing: what was kept stays); 모두 지우기: nothing kept
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "auto"})
+    assert got["found"] == (detach.suggest(g) is not None)
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "clear"})
+    assert got["est"] is None and "rd" not in photos.meta_of(c.db.get_image(row["id"]))
+    for bad in ({"op": "grow"}, {"op": "set", "mask": "AAAA"}, {"op": "tear"}, {"op": "set", "tmax": 0}):
+        assert c.raw("/api/tool/eye3d/rd_edit", {**q, **bad})[0] == 400, bad
 
 
 # -- the static files ----------------------------------------------------------------------------------

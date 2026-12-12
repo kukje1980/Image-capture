@@ -19,7 +19,9 @@ eye (``_update_3d`` · ``_push_mapping`` · ``_refresh_photo3d``):
 * ``relief``   — the heights of 망막 높낮이 (``relief.vessels`` · ``relief.height_map``);
 * ``settings`` — the 3D settings of the viewer (the page keeps its own, starting from these), the
   devices of the 장비 list;
-* ``save_mapping`` (화각·투영 저장) and ``eye`` (눈: 자동 · OD · OS) — the 3D tab's changes to a photo.
+* ``save_mapping`` (화각·투영 저장) and ``eye`` (눈: 자동 · OD · OS) — the 3D tab's changes to a photo;
+* ``rd`` · ``rd_edit`` — 망막박리 (추정) (0.13.60, ``detach.py``): the range and the tears kept with the
+  photo (``meta_json["rd"]``), the height estimated from them and the photo, as ``_push_rd`` · ``_rd_store``.
 
 The disc and the macula are marked with ``/api/photo/<id>/mark`` and the pins kept with
 ``/api/photo/<id>/pins``, as on the 2D page.
@@ -39,7 +41,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from .. import imaging, photos, placement
+from .. import detach, imaging, photos, placement
 from .. import projection as proj
 from .. import relief as rl
 from ..montage import coverage_span, span_text
@@ -290,6 +292,133 @@ def span(req):
         a = imaging.fundus_alpha(rgb, circle)
         s = coverage_span(a, math.radians(tmax), circle)
     return {"span": [float(s[0]), float(s[1])], "text": span_text(s) if s[0] or s[1] else ""}
+
+
+# -- 망막박리 (추정): main_window._push_rd · _rd_auto · _rd_store · _rd_tear, detach.py -------------------------
+_GRIDS: OrderedDict = OrderedDict()       # (id, file, tmax, disc, fovea) → (detach.Grid, circle)
+_GRIDS_LOCK = threading.Lock()
+
+
+def _rd_grid(req, row):
+    """The photo on the analysis grid (``EyeView.detach_grid``) for the field and the marks the eye has, and
+    the photo's camera as 사진 맞춤 has it (for the tears' distance from the macula)."""
+    tmax = req.float("tmax")
+    if not 0.5 <= tmax <= 150:
+        raise ValueError("tmax: out of range")
+    disc, fovea = _point(req, "disc"), _point(req, "fovea")
+    circle, _, _ = photos.marks_of(row)
+    key = (row["id"], row["file_path"], round(tmax, 2), disc, fovea)
+    with _GRIDS_LOCK:
+        hit = _GRIDS.get(key)
+    if hit is None:
+        rgb = req.web.load(row)
+        if rgb is None:
+            raise LookupError("file")
+        if not circle:
+            circle = tuple(float(v) for v in imaging.detect_circle(rgb))
+        hit = (detach.grid(rgb, circle, tmax, disc, fovea), circle)
+        with _GRIDS_LOCK:
+            _GRIDS[key] = hit
+            while len(_GRIDS) > 4:
+                _GRIDS.popitem(last=False)
+    g, circle = hit
+    prof = get_profile(row["profile"])
+    fov = req.float("fov_deg", 0.0) or float(row["fov_deg"] or prof.fov_deg)
+    fov_type = req.str("fov_type") or row["fov_type"] or prof.fov_type
+    projection = req.str("projection") or row["projection"] or prof.projection
+    if fov_type not in ("internal", "external") or projection not in proj.PROJECTIONS or not 1.0 <= fov <= 300.0:
+        raise ValueError("mapping: out of range")
+    cam = placement.Camera(circle[0], circle[1], circle[2], fov, fov_type, projection, float(prof.viewpoint),
+                           float(prof.radial_c), req.float("roll", 0.0))
+    return g, cam
+
+
+def _z16(a: np.ndarray) -> str:
+    """0…1 values as 16-bit numbers (little-endian), deflated, base64."""
+    return _z(np.round(np.clip(a, 0.0, 1.0) * 65535.0).astype("<u2").tobytes())
+
+
+def _rd_reply(g, mask, tears, cam, **extra) -> dict:
+    """The detachment as the page draws it: the grid, the range (as kept: ``detach.to_meta``) and the tears,
+    and the estimate — the height ``D`` and 박리 진행's order ``G`` on the grid, and what is said of it."""
+    est = detach.estimate(mask, g, tears, cam) if mask is not None else None
+    kept = detach.to_meta({}, mask, tears).get("rd", {})
+    h, w = g.shape
+    out = {"w": int(w), "h": int(h), "step": float(g.step), "cx": float(g.cx), "cy": float(g.cy), "R": float(g.R),
+           "ppd": float(g.ppd), "mask": kept.get("mask", ""), "tears": [[round(float(x), 1), round(float(y), 1)] for x, y in tears],
+           "est": None, "brush": detach.BRUSH, "max_lift": detach.MAX_LIFT, "tear_deg": detach.TEAR_DEG,
+           "soft": detach.SOFT, "eye_mm": detach.EYE_RADIUS_MM, **extra}
+    if est is not None:
+        i = est.info
+        out["est"] = {"D": _z16(est.D), "G": _z16(est.G), "step": float(est.step),
+                      "info": {"hours": i.hours, "clock": i.clock, "macula": i.macula, "top": float(i.top),
+                               "share": float(i.share), "tears": [[int(hr), None if mm is None else float(mm)] for hr, mm in i.tears]}}
+    return out
+
+
+def _rd_mask(req, g):
+    """The range the page sends (``detach.to_meta``'s form) on the grid — None when there is none."""
+    raw = req.get("mask")
+    if not raw:
+        return None
+    h, w = g.shape
+    mask, _ = detach.from_meta({"rd": {"w": w, "h": h, "mask": raw, "tears": []}}, g.shape)
+    if mask is None:
+        raise ValueError("mask: not for this photo")
+    return mask
+
+
+def _rd_tears(req) -> list:
+    out = []
+    for t in (req.get("tears") or [])[: detach.MAX_TEARS]:
+        x, y = (float(v) for v in t)
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError("tears: not points")
+        out.append((x, y))
+    return out
+
+
+@action("eye3d", "rd")
+def rd(req):
+    """GET ?id=12&tmax=88&disc=x,y&fovea=x,y&fov_deg&fov_type&projection&roll — the detachment kept with the
+    photo, on the analysis grid, with its estimate (``found``: something is kept)."""
+    row = req.row("id")
+    with req.work():
+        g, cam = _rd_grid(req, row)
+        mask, tears = detach.from_meta(photos.meta_of(row), g.shape)
+        return _rd_reply(g, mask, tears, cam, found=mask is not None)
+
+
+@action("eye3d", "rd_edit", method="POST", write=True)
+def rd_edit(req):
+    """POST {id, tmax, disc, fovea, fov_deg, fov_type, projection, roll, op, mask, tears, x, y, store} — 자동으로
+    찾기 ("auto"), 모두 지우기 ("clear"), the range painted (``mask``, "set") or a tear at (x, y) ("tear":
+    marked, or taken away when one is there). Kept with the photo (``store``, as at the end of a stroke)."""
+    row = req.row("id")
+    op = req.str("op")
+    if op not in ("auto", "clear", "set", "tear"):
+        raise ValueError("op: auto, clear, set or tear")
+    extra = {}
+    with req.work():
+        g, cam = _rd_grid(req, row)
+        mask, tears = _rd_mask(req, g), _rd_tears(req)
+        store = req.bool("store", True)
+        if op == "auto":
+            found = detach.suggest(g)
+            extra["found"] = found is not None
+            if found is None:
+                store = False
+            else:
+                mask, tears = found, []
+        elif op == "clear":
+            mask, tears = None, []
+        elif op == "tear":
+            x, y = req.float("x"), req.float("y")
+            extra["added"] = detach.toggle_tear(tears, x, y, (g.cx * g.step, g.cy * g.step, g.R * g.step), g.R / g.ppd)
+        if store:
+            fresh = req.db.get_image(row["id"])
+            req.db.update_image(row["id"], meta_json=detach.to_meta(photos.meta_of(fresh), mask, tears))
+        return _rd_reply(g, mask, tears, cam, **extra)
 
 
 # -- the static data: shaders, eye model, textures (made again with ``python -m fundusview.webtools.eye3d``) --
