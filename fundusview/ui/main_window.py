@@ -5906,38 +5906,63 @@ class MainWindow(QMainWindow):
         self._show.direction, self._show.turn_after = was["direction"], True
         return True
 
+    PANO_IN_S = 9.0              # 파노라마 3D: from above the section to the retina, one move (seconds)
+
     def _intro_inside(self) -> None:
-        """The intro's end: the section closes as the eye turns to the front, then in through the cornea."""
+        """The intro's end (0.13.59: one unbroken move): the camera swings down from above the section,
+        which closes meanwhile, and goes on in through the pupil and the lens to the retina — the edges of
+        the picture dark through the pupil, a warm light through the lens (``EyeView.journey_play`` cine).
+        The field of view's rays fade instead of going out. A touch stops it where it is."""
         eye = self.eye3d
         eye.scan = None
         eye.scan_beam = 0.0
         self.scan_photo.set_scan(None)
+        if self._tab() != "3d" or eye.moving():
+            eye.section_axis = "v"
+            self._apply_fov_marks()
+            self._sync_from_eye()
+            return
+        started = time.perf_counter()
+        self._pano_going_in = True
 
-        def go_in():
+        def arrived():
+            self._pano_going_in = False
             eye.section_axis = "v"
             self._sync_from_eye()
-            if self._tab() == "3d" and not eye.moving():
-                eye.journey_play(1.0, done=lambda: self._pano_loop_after(started))   # (반복 재생: again)
+            self._pano_loop_after(started)                 # (반복 재생: again)
 
-        front = dict(eye.HOME, dist=eye.DIST0)
-        started = time.perf_counter()
+        if self.c_fov3d.isChecked():                       # (화각 표시 on: the marks stay)
+            self._apply_fov_marks()
+        else:
+            a0 = eye.fov_alpha
 
-        def go_in_untouched():               # (a touch on the way ends the tween: then no way in)
-            eye.section_axis = "v"
-            if eye._touched > started:
-                self._sync_from_eye()
-                return
-            go_in()
+            def fade(k: float) -> None:
+                eye.fov_alpha = a0 * (1.0 - k)
+                eye.update()
 
-        self._tween.go(front, 0.0, 0.0, duration=1.2, done=go_in_untouched)
+            self._pano_fade = motion.Tween(fade, 0.9, motion.ease_in_out, self._apply_fov_marks)
+            self._pano_fade.start()
+        eye.journey_play(1.0, done=arrived, duration=self.PANO_IN_S, cine=True)
+
+    def _pano_touched(self) -> None:
+        """The eye was touched: 반복 재생 ends with this round; the way in stops (the boxes follow the eye)."""
+        self._pano_touch_at = time.perf_counter()
+        if getattr(self, "_pano_going_in", False):
+            self._pano_going_in = False
+            QTimer.singleShot(400, self._pano_settled)     # (after the section has closed: EyeView._fade_veil)
+
+    def _pano_settled(self) -> None:
+        if self._tab() == "3d" and not self._show.playing and getattr(self, "_intro", None) is None:
+            if self.eye3d.half < 0.5:
+                self.eye3d.section_axis = "v"
+            self._sync_from_eye()
 
     def _on_scan_finished(self) -> None:
         """The presentation is over; the eye keeps turning until the user takes over (the 3D intro: it
         goes on into the eye)."""
         self._scan_buttons("▶ 슬릿 스캔")
         if self._end_intro3d():
-            self._apply_fov_marks()
-            self._intro_inside()
+            self._intro_inside()                 # (the field of view's rays fade on the way)
             return
         self._sync_from_eye()
 
@@ -6469,7 +6494,7 @@ class MainWindow(QMainWindow):
         self._pano3d = True
         if not getattr(self, "_pano_watch", False):       # (반복 재생 stops at a touch of the eye)
             self._pano_watch = True
-            self.eye3d.interacted.connect(lambda: setattr(self, "_pano_touch_at", time.perf_counter()))
+            self.eye3d.interacted.connect(self._pano_touched)
         self._sync_views()
         QTimer.singleShot(300, self._play_intro3d)
 
@@ -6506,9 +6531,29 @@ class MainWindow(QMainWindow):
         if (not self.settings.pano3d_loop or not self._pano_on() or self._show.playing
                 or getattr(self, "_pano_touch_at", 0.0) > started or not eye.isVisible()):
             return                               # touched, left, switched off: it stays where it is
-        eye.journey_leave()
-        eye.journey_end()
-        self._play_intro3d()
+        def again() -> None:                 # (in the dark: out of the eye, the round from its start)
+            if not self._pano_on() or getattr(self, "_pano_touch_at", 0.0) > started or self._show.playing:
+                self._pano_dark(1.0, 0.0, 0.4)
+                return
+            eye.journey_leave()
+            eye.journey_end()
+            self._play_intro3d()
+            if self._show.playing:
+                eye.dark = 1.0                   # (the show starts lit: dark again, then the light comes up)
+            self._pano_dark(1.0, 0.0, 0.7)
+
+        self._pano_dark(0.0, 1.0, 0.45, again)   # 0.13.59: through the dark instead of a jump out of the eye
+
+    def _pano_dark(self, d0: float, d1: float, seconds: float, done=None) -> None:
+        """The 3D eye's picture fades to black (1) or back (0)."""
+        eye = self.eye3d
+
+        def step(k: float) -> None:
+            eye.dark = d0 + (d1 - d0) * k
+            eye.update()
+
+        self._pano_dark_tween = motion.Tween(step, seconds, motion.ease_in_out, done)
+        self._pano_dark_tween.start()
 
     def _open_pair3d(self, ids: list[int] | None = None) -> bool:
         """여러 장 3D: each of the photos ``ids`` (default: Simple's two) on its own 3D eye — side by

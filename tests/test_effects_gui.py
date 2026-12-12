@@ -665,9 +665,10 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         show.playing = False
         show.finished.emit()
         assert show.direction == "down" and show.turn_after                    # as the viewer had it
-        assert w._tween.active()
-        w._tween._finish()
+        # (0.13.59: one move from above the section into the eye — here, without motion, there at once)
+        assert not w._tween.active() and eye.mode == "inside"
         assert eye.journey_on() and eye.section_axis == "v" and eye.half == 0.0
+        assert eye.fx_vignette == 0.0 and eye.fx_glow == 0.0 and eye.dark == 0.0
         eye.journey_end()
         # a touch while it plays: it stops, nothing goes in
         w._play_intro3d()
@@ -693,7 +694,6 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         show._apply(show.frame(show.total))
         show.playing = False
         show.finished.emit()
-        w._tween._finish()
         eye.journey_scrub(1.0)
         eye.journey_end()
         assert eye.mode == "inside" or w.r_in.isChecked()
@@ -719,10 +719,13 @@ def test_panorama_3d_plays_over_again_until_touched(monkeypatch):
     assert MENUS["pano3d"][-1][0] == "pano3d_loop"
 
     class Eye:
+        dark = 0.0
         def __init__(self):
             self.left = 0
         def isVisible(self):
             return True
+        def update(self):
+            pass
         def journey_leave(self):
             self.left += 1
         def journey_end(self):
@@ -742,9 +745,11 @@ def test_panorama_3d_plays_over_again_until_touched(monkeypatch):
             return self.on
         def _play_intro3d(self):
             self.played += 1
+        _pano_dark = mw.MainWindow._pano_dark
     f = Fake()
     mw.MainWindow._pano_loop_again(f, started=10.0)
     assert f.played == 1 and f.eye3d.left == 1                         # again, from outside
+    assert f.eye3d.dark == 0.0                                         # (through the dark, and lit again)
     f._pano_touch_at = 11.0                                            # touched after the round began: it stays
     mw.MainWindow._pano_loop_again(f, started=10.0)
     assert f.played == 1
