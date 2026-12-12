@@ -285,7 +285,39 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app):
     assert gap.max() * sec["mm"] == pytest.approx(gap.max() / b["eye_px"] * 12.0)
     tab.s_section.set(0)                                                  # the horizontal: below the detachment
     assert (tab.section()["retina"] - tab.section()["wall"]).max() < gap.max()
+
+    # 0.13.65 — a click on the picture puts the cut through that place (its direction kept); a drag turns as before
+    from fundusview import disc3d as d3
+    tab.sw_auto.setChecked(False)
+    tab.set_view(-20, 10)
+    tab.s_section.set(150)
+    tab.compose()
+    middle = tab.section()
+    assert middle["at"] is None and tab._section_at is None
+    H, depth = tab._whole_shown
+    want = (n / 2 - 0.30 * n, n / 2 - 0.22 * n)                           # a place on the detached part
+    sx, sy = d3.project(np.float64([want]), H, depth, -20, 10, n, perspective=d3.VIEW_DIST)[0] + 0.5
+    tab._press(float(sx), float(sy))
+    tab._move(float(sx) + 2, float(sy) + 1)                               # (the hand trembles: still a click)
+    tab._release()
+    assert tab._section_at == pytest.approx(want, abs=1.5) and (tab.yaw, tab.pitch) == (-20, 10)
+    there = tab.section()
+    line = d3.section_points(n, 150, through=tab._section_at)
+    assert np.hypot(*(line[0] - (n - 1) / 2)) == pytest.approx(np.hypot(*(line[-1] - (n - 1) / 2)), abs=1.0)  # edge to edge
+    u, w = (line[-1] - line[0]).astype(float), np.float64(want) - line[0]
+    off = (u[0] * w[1] - u[1] * w[0]) / np.hypot(*u)
+    assert abs(off) < 1.5 and 0 < there["at"] < there["x"][-1]            # through the place, the place marked
+    i = int(np.searchsorted(there["x"], there["at"]))
+    assert (there["retina"] - there["wall"])[i] > 0.2 * top               # lifted there
+    assert len(there["x"]) == len(middle["x"]) and there["x"][-1] < middle["x"][-1]   # a chord: shorter than the diameter
+    assert not np.array_equal(tab.compose(), cut)
+    tab._press(float(sx), float(sy))
+    tab._move(float(sx) + 60, float(sy))                                  # a drag: the field turns, the cut stays
+    tab._release()
+    assert tab.yaw == pytest.approx(-20 + 18) and tab._section_at == pytest.approx(want, abs=1.5)
+    assert not tab.section_through(n + 40.0, 10.0) and not tab.section_through(2.0, 2.0)   # off the field: no
     tab.sw_section.setChecked(False)
+    assert tab._section_at is None and not tab.section_through(float(sx), float(sy))      # off: the middle next time
     assert tab.compose().shape == square.shape
     tab.sw_rd.setChecked(False)
     assert np.allclose(tab.whole_heights()[0] * tab.whole_heights()[1], Z0) and tab.hint.text() == ""
