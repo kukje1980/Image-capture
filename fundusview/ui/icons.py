@@ -88,7 +88,7 @@ GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
                      "folder", "import", "patient_add", "patient_move", "star"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
-    **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
+    **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "view_one", "view_two", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
@@ -619,6 +619,19 @@ def _draw(name: str, g: _Glyph) -> None:
         g.line(17, 32, 49, 47, g.hi(A_BLUE, ink), 3)
         g.fill(g.hi(A_BLUE))
         p.drawEllipse(QPointF(16, 32), 5.5, 5.5)
+    elif name == "view_one":  # 3D 한 장 (0.13.53): the eye alone on the page
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(6, 10, 52, 44), 6, 6)
+        g.fill(g.hi(A_RETINA, soft))
+        p.drawEllipse(QPointF(32, 32), 14, 14)
+    elif name == "view_two":  # 3D 두 장: the eye, and the photo beside it (사진 나란히)
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(4, 10, 27, 44), 5, 5)
+        p.drawRoundedRect(QRectF(33, 10, 27, 44), 5, 5)
+        g.fill(g.hi(A_RETINA, soft))
+        p.drawEllipse(QPointF(17.5, 32), 9, 9)
+        g.fill(g.hi(A_BLUE, soft))
+        p.drawEllipse(QPointF(46.5, 32), 9, 9)
     elif name in _GLAUCOMA:
         _draw_glaucoma(name, g)
     else:
@@ -626,7 +639,7 @@ def _draw(name: str, g: _Glyph) -> None:
 
 
 # the buttons of 녹내장 분석 (glaucoma_dialog.py): drawn as the others, in the look "accent"
-_GLAUCOMA = ("view2d", "view3d", "autofit", "contour", "cup_contour", "bends", "rock", "anaglyph", "compare",
+_GLAUCOMA = ("view2d", "view3d", "view_whole", "autofit", "contour", "cup_contour", "bends", "rock", "anaglyph", "compare",
              "flick", "front", "tilt", "nerve", "xray", "pulse", "follow", "sectors", "vfgrid", "fovea", "align",
              "timeline", "swap", "depth_flip")
 
@@ -652,6 +665,20 @@ def _draw_glaucoma(name: str, g: _Glyph) -> None:
         path.cubicTo(QPointF(23, 50), QPointF(41, 50), QPointF(44, 31))
         g.stroke(yellow, 3.5)
         p.drawPath(path)
+    elif name == "view_whole":   # the whole field as a bowl seen a little from the side, the disc in it
+        p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 40), alpha=90)))
+        g.stroke(w=3.5)
+        p.drawEllipse(QPointF(32, 30), 27, 20)
+        path = QPainterPath(QPointF(7, 33))
+        path.cubicTo(QPointF(12, 58), QPointF(52, 58), QPointF(57, 33))
+        g.stroke(w=3.5)
+        p.drawPath(path)
+        g.stroke(g.hi(A_RED, soft), 2.5)
+        p.drawArc(QRectF(14, 18, 30, 22), 30 * 16, 120 * 16)
+        g.stroke(green, 3)
+        p.drawEllipse(QPointF(42, 31), 6, 5)
+        g.fill(yellow)
+        p.drawEllipse(QPointF(42, 31), 2.5, 2.2)
     elif name == "autofit":      # the disc found: a ring in the corners of a frame
         g.stroke(w=4)
         for (x, y), (dx, dy) in (((8, 8), (1, 1)), ((56, 8), (-1, 1)), ((8, 56), (1, -1)), ((56, 56), (-1, -1))):

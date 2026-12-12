@@ -101,7 +101,8 @@ def win(tmp_path):
     app = QApplication.instance() or QApplication([])
     db, refs, ids = _library(tmp_path)
     s = Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False, last_patient="",
-                 open_view="odos", ui_version=MainWindow.UI_VERSION)      # (환자를 열면: Simple)
+                 open_view="odos", open_book="latest",
+                 ui_version=MainWindow.UI_VERSION)      # (최신 검사 · 환자를 열면: Simple)
     w = MainWindow(s, db)
     assert (w.width(), w.height()) == (1600, 960)        # the size the program opens with
     w.patient_list.select_delay = 0                     # a selection goes through at once (no key stepping here)
@@ -452,6 +453,16 @@ def test_glaucoma_window_and_the_patient_lists_buttons(win):
     assert dlg is not None and why == "" and dlg.progress.has_image()
     assert dlg.tabs.currentWidget() is dlg.progress       # two exam days: 경과 비교 comes first
     dlg.close()
+    # (0.13.55) [Glaucoma] on Detail, other photos picked: the photo looked at, on 디스크 C/D · 3D
+    w.open_large(ids["od2"])
+    w._picks, w._default_picks = [ids["od3"], ids["od2"], ids["os2"]], []
+    w._mark_picks()
+    assert w._tab() == "all" and w.current["id"] == ids["od2"]
+    dlg, why = w._build_glaucoma()
+    assert dlg is not None and why == "" and dlg.tabs.currentWidget() is dlg.disc
+    assert dlg.disc.photo.image_id == ids["od2"] and dlg.disc.mode == "3d" and not dlg.disc.panel_shown()
+    dlg.close()
+    w.clear_picks()
     # the patient list: 사진 보기 (the selected exam's OD | OS on 다중 보기, OD selected) / 3D (that exam's photo)
     w.show_patient_list()
     w.patient_list.set_exam("2025-12-01")

@@ -295,10 +295,14 @@ def _photo(image_id, eye="OD", seed=4, when="2026-01-05 10:00:00", shift=0):
 def test_disc_tab_cuts_around_the_disc_and_each_point_moves_on_its_own(app):
     from fundusview.ui.glaucoma_dialog import DT_CUP_DOT, DT_GRAB, DiscTab
 
-    tab = DiscTab(_photo(1))
+    tab = DiscTab(_photo(1), view="2d")
     assert tab.has_image() and tab.img.shape[0] == tab.img.shape[1]
     assert tab.disc["pts"].shape == (G.RING, 2) == tab.cup["pts"].shape       # eight points an outline
-    assert not tab.warn.isVisibleTo(tab)
+    assert not tab.warn.isVisibleTo(tab) and tab.hint.text() == ""
+    assert not tab.sw_lines.isChecked()                             # (0.13.55: the lines hidden — nothing to take)
+    tab._press(*tab.cup["pts"][0])
+    assert tab._drag is None
+    tab.sw_lines.setChecked(True)                                   # [C/D 선]: shown, each point taken by hand
     tab.reset_outlines()                                            # (the size a disc has there: not yet fitted)
     tab._changed()
     side = tab.img.shape[0]
@@ -397,8 +401,9 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     from fundusview import disc3d
     from fundusview.ui.glaucoma_dialog import DiscTab
 
-    tab = DiscTab(_disc_photo(cup=0.5, scale_known=True))
+    tab = DiscTab(_disc_photo(cup=0.5, scale_known=True), view="2d")
     assert tab.state == {"disc": "auto", "cup": "auto"} and tab.method == "hybrid"
+    tab.sw_lines.setChecked(True)
     side = tab.img.shape[0]
     rd = side / 3.5 / 2.0                                           # the radius a disc is expected to have there
     disc = G.curve(tab.disc)
@@ -422,8 +427,11 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     on = dict(lines)[0.3]
     assert np.ptp(on[:, 1]) == pytest.approx(np.ptp(G.curve(tab.cup)[:, 1]), rel=0.02)   # the yellow line lies on it
     shown = tab.render()
-    tab.sw_contour.setChecked(False)
+    assert not tab.sw_contour.isChecked()                           # (0.13.55: drawn when asked for)
+    tab.sw_contour.setChecked(True)
     assert not (tab.render() == shown).all()
+    tab.sw_contour.setChecked(False)
+    assert (tab.render() == shown).all()
     # 컵 기준 깊이: a deeper line of equal depth is a smaller cup — the cup goes there
     tab.s_level.slider.setValue(round(60 / 5))
     assert tab.metrics()["vertical"] < m["vertical"] - 0.03 and "하이브리드 60%" in tab.lbl_state.text()
@@ -456,7 +464,12 @@ def test_disc_tab_starts_on_the_disc_margin_and_the_cup_on_a_line_of_equal_depth
     assert flat.state == {"disc": "none", "cup": "none"} and "못 찾음" in flat.lbl_state.text()
     assert flat.metrics()["vertical"] == pytest.approx(0.50 / 1.05, abs=0.01)
     lost = DiscTab(_disc_photo(found=False))                        # the disc's place is only a guess: not fitted
-    assert lost.state == {"disc": "default", "cup": "default"} and lost.warn.isVisibleTo(lost)
+    assert lost.state == {"disc": "default", "cup": "default"} and lost.warn.isVisibleTo(lost.panel)
+    assert lost.hint.text() == lost.warn.text() != ""                 # (said under the picture: the cards hidden)
+    lost.show_panel(True)
+    assert lost.panel.isVisibleTo(lost) and lost.warn.isVisibleTo(lost) and lost.hint.text() == ""
+    lost.show_panel(False)
+    assert not lost.panel.isVisibleTo(lost) and lost.hint.text() == lost.warn.text()
     lost.auto_fit()                                                 # … until asked
     assert lost.state == {"disc": "auto", "cup": "auto"}
     assert DiscTab(None).metrics() is None
@@ -828,8 +841,18 @@ def test_two_photos_picked_by_plain_clicks_are_the_stereo_pair(app, tmp_path, mo
 
         def pick(*rows):                                            # as plain clicks on the photo list do
             w.clear_picks()
-            for r in rows:
-                w._toggle_pick(r["id"])
+            want = [r["id"] for r in rows]                          # (0.13.53: Simple's pair numbered already:
+            for i in want:                                          #  clicks on the others, on those out of order)
+                if i not in w._picks:
+                    w._toggle_pick(i, add_to_shown=True)
+            keep = []
+            for i in list(w._picks):
+                if want[len(keep):len(keep) + 1] == [i]:
+                    keep.append(i)
+                else:
+                    w._toggle_pick(i)
+            for i in want[len(keep):]:
+                w._toggle_pick(i, add_to_shown=True)
             w._select_from_multi(rows[0]["id"])
             app.processEvents()
             assert w._picks == [r["id"] for r in rows] and w._own_picks() and w.compare is None
@@ -890,11 +913,11 @@ def test_od_os_compare_puts_the_fellow_eye_next_to_and_over_this_one(app):
         dlg.tabs.setCurrentWidget(tab)
         app.processEvents()
         assert asked == [1] and tab.other is not None and tab.other.photo is os_ and tab.has_image()
-        mine = dlg.disc.render()
+        mine = dlg.disc.render_2d(lines=True)                         # (this eye's photo and its lines, as in 2D)
         side = tab.compose()
         assert side.shape == (mine.shape[0], 2 * mine.shape[1] + F.GAP, 3)
         assert (side[:, :mine.shape[1]] == mine).all()               # OD on the left, as taken
-        assert (side[:, mine.shape[1] + F.GAP:] == G.match_size(tab.other.render(), mine)).all()
+        assert (side[:, mine.shape[1] + F.GAP:] == G.match_size(tab.other.render_2d(lines=True), mine)).all()
         m = tab.cds()
         assert m["OD"]["vertical"] == dlg.disc.metrics()["vertical"] and m["OS"] is not None
         assert "수직" in tab.lbl.text() and "(이 눈)" in tab.lbl.text() and "수직 C/D 차이" in tab.lbl.text()

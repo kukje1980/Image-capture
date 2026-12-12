@@ -41,11 +41,13 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         acts = {a.text(): a for a in menu.actions() if a.text()}
         texts = list(acts)
         # 0.13.43: the lines of the photo list's menu, each with its small picture — then the large photo's own
+        # 0.13.55: Glaucoma… first; no Montage line for an OD | OS on screen (it could only say they are mixed)
         assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
-                         "전체 선택 해제", "Montage (2장)…",
+                         "전체 선택 해제",
                          "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…", "시신경유두", "황반", "돋보기"]
         assert all(not a.icon().isNull() for a in acts.values())
-        assert texts[:13] == [a.text() for a in w._build_photo_menu(other.image_id).actions() if a.text()]
+        assert texts[:12] == [a.text() for a in w._build_photo_menu(other.image_id).actions() if a.text()]
+        assert not w.acts["montage"].isEnabled() and "섞여" in w.acts["montage"].toolTip()
         # 돋보기 ▸ 배율 · 크기: one setting for every photo, kept in the settings when the window closes
         from fundusview.ui import image_view as IV
         loupe = {a.text(): a for a in acts["돋보기"].menu().actions() if a.text() and not a.isSeparator()}
@@ -59,9 +61,8 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         opened = []
         monkeypatch.setattr(w, "open_montage", lambda *a, **k: opened.append("montage"))
         monkeypatch.setattr(w, "open_glaucoma", lambda *a, **k: opened.append(("glaucoma", k)))
-        acts["Montage (2장)…"].trigger()
         acts["Glaucoma…"].trigger()
-        assert opened == ["montage", ("glaucoma", {"first_id": other.image_id})]
+        assert opened == [("glaucoma", {"first_id": other.image_id})]
 
         acts["3D — 화면의 사진 2장"].trigger()                                   # both on 3D eyes
         app.processEvents()
@@ -105,6 +106,8 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         assert opened == [{"first_id": cur}, {"first_id": away}]
         dlg, why = w._build_glaucoma(first_id=away)       # the window itself: built from that one photo
         assert dlg is not None and why == ""
+        geo = dlg.disc.photo.geometry                     # (0.13.56: the field's circle and angle — 전체 안저 3D)
+        assert geo is not None and geo.r > 0 and geo.fov_deg
         dlg.deleteLater()
         w.close()                                         # the 돋보기 setting is kept
         assert (s.loupe_mag, s.loupe_size) == (6.0, 360)

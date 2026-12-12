@@ -92,6 +92,7 @@ from .multi_view import MultiView
 from .sample_compare import SampleCompareDialog
 from .peek import SCALES as PEEK_SCALES, scale_name
 from .patient_list import SEX_LABEL, UNASSIGNED, PatientListWindow, age_on
+from .all_photos import AllPhotosWindow
 from .photo_grid import GridPhoto, PhotoGrid
 from .landmarks_view import LandmarkPhoto
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
@@ -126,7 +127,7 @@ GRID_MODE, SIMPLE_MODE = "grid", "odos"      # Settings.open_view: a patient ope
 GONE_VIEWS = {"review": "all", "2d": "all", "cmp": "all"}
 PATIENT_LIST_KEY = "Ctrl+0"                  # the 환자 목록 window
 FOLD_KEY = "Ctrl+T"                          # 사진 목록 내리기 · 올리기 (the photo rows under the views)
-FOLD_TEXT = ("▼ 사진 목록 내리기", "▲ 사진 목록 올리기")   # the button left of the 날짜 책갈피, rows up · down
+FOLD_TEXT = ("▼", "▲")   # the button left of the 날짜 책갈피, rows down · up (0.13.57: the arrow only)
 THUMB_GRID = (94, 72)                        # 사진 목록(아래): a cell — the photo fills it (a 4:3 photo: 84 × 63),
                                              # the date lies on the photo (thumbs.py)
 LATEST = "latest"                            # 날짜 책갈피 of a patient just opened: its newest exam
@@ -362,6 +363,9 @@ class MainWindow(QMainWindow):
                 # opened on 16장 보기; the 3D bars at their places until 막대 옮기기 is switched on
                 settings.multi_view = settings.open_view != SIMPLE_MODE
                 settings.bars_movable3d = bool(settings.depth_bar3d or settings.zoom_bar3d)
+            if settings.ui_version < 12:
+                # 12: a patient opens with the photo list on 전체 (every exam), its newest OD | OS on screen
+                settings.open_book = "all"
             settings.ui_version = self.UI_VERSION
         else:
             relabel = False
@@ -472,7 +476,7 @@ class MainWindow(QMainWindow):
             a.setIconVisibleInMenu(False)
             self._icon_acts.append((a, icon))     # (drawn again in another look: _set_icon_style)
         # (the VK-2's own name of the button — ``vk`` — is no longer shown: 0.13.17)
-        # 0.13.53: name · key · what it does in a line, then the ways to use it as a table (toolbars.tip_html);
+        # 0.13.57: name · key · what it does in a line, then the ways to use it as a table (toolbars.tip_html);
         # the status bar has the one line
         a.setToolTip(tip_html(label, tip, short) if tip else label)
         a.setStatusTip(tip_status(label, tip, short) if tip else "")
@@ -633,13 +637,16 @@ class MainWindow(QMainWindow):
         self.act_thumbs_auto.setToolTip("사진 목록을 내린 동안 아래 날짜 책갈피 줄에 마우스를 올리면 OD · OS 사진 줄이 큰 사진 위로 "
                                         "올라오고, 마우스가 벗어나면 다시 내려갑니다 (큰 사진 크기는 그대로) — 켜면 사진 목록을 내립니다")
         self.act_thumbs_auto.toggled.connect(lambda on: self.set_strip_autoshow(on))
-        # the same two under the ▾ of the 내리기 · 올리기 button, left of the bookmarks
+        # the same two on a right click on the 내리기 · 올리기 arrow, left of the bookmarks (0.13.57: the
+        # arrow alone — no ▾ beside it)
         fold_menu = QMenu(self.btn_fold)
         fold_menu.addAction(self.act_thumbs_fold)
         fold_menu.addAction(self.act_thumbs_auto)
         fold_menu.setToolTipsVisible(True)
-        self.btn_fold.setMenu(fold_menu)
-        self.btn_fold.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self._fold_menu = fold_menu
+        self.btn_fold.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.btn_fold.customContextMenuRequested.connect(
+            lambda pos: fold_menu.exec(self.btn_fold.mapToGlobal(pos)))
         # what is written on the photos of the list, and how they are lined up
         sub = m.addMenu("사진 목록 표시")
         self.act_thumb_date = sub.addAction("날짜")
@@ -1120,6 +1127,8 @@ class MainWindow(QMainWindow):
         self.patient_list = PatientListWindow(self.db, self)
         self.patient_list.patientSelected.connect(self._pick_patient)
         self.patient_list.openRequested.connect(self.open_patient)
+        self.patient_list.allRequested.connect(self.show_all_photos)
+        self.all_photos: AllPhotosWindow | None = None     # 전체 보기 (0.13.54): made when first asked for
         self.patient_list.examChecked.connect(self._on_exam_checked)
         self.patient_list.editRequested.connect(self._edit_patient)
         self.patient_list.deleteRequested.connect(self._delete_patient)
@@ -1398,7 +1407,7 @@ class MainWindow(QMainWindow):
         self._view_buttons["front"].setChecked(True)
         self.c_view3d.currentIndexChanged.connect(lambda _: (self._sync_view_buttons(),
                                                              self._set_3d_view(self.c_view3d.currentData())))
-        self._cut_values = {"front": 25, "section": 0}
+        self._cut_values = {"front": 25, "section": 0, "inside": self.INSIDE_DEPTH0}
         self.s_cut = QSlider(Qt.Orientation.Horizontal)
         self.s_cut.setRange(-30, 100)
         self.s_cut.setValue(25)
@@ -1434,7 +1443,14 @@ class MainWindow(QMainWindow):
         self.c_bars3d.setToolTip("켜면 깊이 막대 · 배율 막대를 끌어서 옮기고 더블클릭으로 가로 ↔ 세로로 바꿀 수 있습니다 "
                                  "(끄면 제자리에 고정)")
         self.c_bars3d.setChecked(bool(self.settings.bars_movable3d))
+        self.c_bars3d.setEnabled(bool(self.settings.bars_shown3d))
         self.c_bars3d.toggled.connect(lambda on: self._set_bars_movable(on))
+        # 막대 보기 (0.13.57): the 깊이 · 배율 막대 over the eye, or none (the wheel · +/− still zoom)
+        self.c_barsshow3d = Switch("깊이 · 배율 막대 보기")
+        self.c_barsshow3d.setToolTip("켜면 3D 안구 위에 깊이 막대 · 배율 막대가 나옵니다 — 끄면 막대 없이 안구만 "
+                                     "(확대는 휠 · +/−로 그대로)")
+        self.c_barsshow3d.setChecked(bool(self.settings.bars_shown3d))
+        self.c_barsshow3d.toggled.connect(lambda on: self.set_bars_shown3d(on))
 
         # -- effects ---------------------------------------------------------------------------
         self.c_relief3d = Switch("입체 조명")
@@ -1457,6 +1473,15 @@ class MainWindow(QMainWindow):
         self.c_side3d = Switch("사진 나란히")
         self.c_side3d.setToolTip("3D 안구 오른쪽에 사진을 평면으로 함께 보여 줍니다 (검은 바탕)")
         self.c_side3d.toggled.connect(self._on_side_photo)
+        # 한 장 | 두 장 (0.13.57): the eye alone, or the photo beside it (사진 나란히) — on the bar, both in
+        # 외부 and 내부
+        self.r_one3d, self.r_two3d = segment(""), segment("")
+        self._bar_icon(self.r_one3d, "view_one", "한 장", "3D 안구만 크게 봅니다")
+        self._bar_icon(self.r_two3d, "view_two", "두 장", "3D 안구 오른쪽에 사진을 평면으로 함께 봅니다 (사진 나란히)")
+        self.seg_side3d = Segmented([self.r_one3d, self.r_two3d], on_card=False)
+        self.r_one3d.setChecked(True)
+        self.r_two3d.toggled.connect(lambda on: self.c_side3d.isChecked() != on and self.c_side3d.setChecked(on))
+        self.c_side3d.toggled.connect(lambda on: (self.r_two3d if on else self.r_one3d).setChecked(True))
 
         # -- what is shown -----------------------------------------------------------------------
         self.c_nerve = Switch("시신경")
@@ -1576,6 +1601,7 @@ class MainWindow(QMainWindow):
         self._bar_icon(self.b_inspector, "settings", "설정",
                        "3D 보기 설정 열기 / 닫기 — 안구 모형 (간단히 · 자세히) · 사진 (황반 · 유두 지정) · 시점")
         top.addWidget(self.seg_mode)
+        top.addWidget(self.seg_side3d)
         top.addWidget(self.c_spin3d)
         top.addStretch(1)
         # 0.13.46: 사진 맞춤 · 표시 out of 설정, each behind a picture on the bar (its settings come up under
@@ -1583,7 +1609,7 @@ class MainWindow(QMainWindow):
         self.b_fit3d = QPushButton()
         self._bar_icon(self.b_fit3d, "align", "사진 맞춤", "실제 위치에 맞춤 · 화각 · 화각 기준 · 투영 · 회전")
         self.b_show3d = QPushButton()
-        self._bar_icon(self.b_show3d, "nerve", "표시", "시신경 · 외안근 · 각도 격자 · 영상 처리 적용 · 막대 옮기기")
+        self._bar_icon(self.b_show3d, "nerve", "표시", "시신경 · 외안근 · 각도 격자 · 영상 처리 적용 · 깊이 · 배율 막대 보기 · 막대 옮기기")
         self.b_fov3d = QPushButton()
         self.b_fov3d.setObjectName("toggle")
         self.b_fov3d.setCheckable(True)
@@ -1633,6 +1659,8 @@ class MainWindow(QMainWindow):
         self.depth_bar = DepthBar(self.s_cut, self.eye3d)
         self.zoom_bar = ZoomBar(self.s_zoom3d, self.eye3d)
         self._set_bars_movable(bool(self.settings.bars_movable3d), save=False)
+        for b in (self.depth_bar, self.zoom_bar):
+            b.set_shown(bool(self.settings.bars_shown3d))
         self.depth_bar.placed.connect(self._on_bar_placed)
         self.zoom_bar.placed.connect(self._on_bar_placed)
 
@@ -1794,7 +1822,7 @@ class MainWindow(QMainWindow):
         self.pop_scan3d = self._popup3d(self.b_scan, "슬릿 스캔", self.seg_slit, self.lbl_slit, self.b_scan2,
                                         on_click=False)
         self.pop_show3d = self._popup3d(self.b_show3d, "표시", self.c_nerve, self.c_muscle, self.c_grid,
-                                        self.c_adj3d, self.c_bars3d)
+                                        self.c_adj3d, self.c_barsshow3d, self.c_bars3d)
         self.pop_fit3d = self._popup3d(self.b_fit3d, "사진 맞춤", self.c_align3d, setting_row("화각", self.sp_fov),
                                        setting_row("화각 기준", self.c_fovtype), setting_row("투영", self.c_proj),
                                        setting_row("회전", self.sp_roll), self.b_fit_fov, b_save_map)
@@ -1872,7 +1900,25 @@ class MainWindow(QMainWindow):
             self._depth_wheel = 0.0
         self.s_cut.setValue(v)
         lo, hi = self.s_cut.minimum(), self.s_cut.maximum()
+        if self.r_in.isChecked():
+            self._where.say("깊이 — 동공 쪽" if v >= hi else f"깊이 {round(100 * (hi - v) / (hi - lo))}% (망막 쪽으로)",
+                            hold=1.0)
+            return
         self._where.say("깊이 — 닫힌 안구" if v >= hi else f"깊이 {round(100 * (hi - v) / (hi - lo))}%", hold=1.0)
+
+    def set_bars_shown3d(self, on: bool) -> None:
+        """막대 보기 (표시 · 0.13.57): the 깊이 · 배율 막대 over the eye, or none; remembered."""
+        on = bool(on)
+        for b in (self.depth_bar, self.zoom_bar):
+            b.set_shown(on)
+        if self.c_barsshow3d.isChecked() != on:
+            self.c_barsshow3d.blockSignals(True)
+            self.c_barsshow3d.setChecked(on)
+            self.c_barsshow3d.blockSignals(False)
+        self.c_bars3d.setEnabled(on)
+        if self.settings.bars_shown3d != on:
+            self.settings.bars_shown3d = on
+            self.settings.save()
 
     def _set_bars_movable(self, on: bool, save: bool = True) -> None:
         """막대 옮기기 (표시): off — 깊이 막대 · 배율 막대 stay at their own places; on — they are dragged over
@@ -2487,6 +2533,8 @@ class MainWindow(QMainWindow):
         ref = self._patient_ref
         if ref not in (None, UNASSIGNED) and self.db.get_patient(ref) is None:
             self._set_patient(None)
+        if self.all_photos is not None and self.all_photos.isVisible():
+            self.all_photos.reload()             # 전체 보기: a new photo in, a patient gone …
 
     def _select_patient_ref(self, ref) -> None:
         """Make ``ref`` (UNASSIGNED / ``patients.id`` / None) the patient on screen, in both windows."""
@@ -2547,6 +2595,10 @@ class MainWindow(QMainWindow):
         if self._grid_mode():
             self.lbl_status.setText(self.MULTI_HINT)
 
+    # 0.13.57: Simple's newest OD | OS come up as picked — numbered ① ② in the photo list; a click on one of
+    # them takes that one out (the other stays), a click on another photo adds it. (Before, the two were only
+    # framed, and a click on one of them left that one alone: the clicks seemed to do something else.)
+    OPEN_PICKED = True
     OPEN_BLANK = False      # 0.13.49: a patient opens on Simple with its newest OD | OS again (True: an empty page)
     BLANK_SIMPLE = "아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다"
 
@@ -2747,6 +2799,8 @@ class MainWindow(QMainWindow):
         self._sync_views()
 
     def _raise_main(self) -> None:
+        if self.all_photos is not None:          # 전체 보기 makes way for the photos, as the patient list does
+            self.all_photos.hide()
         if self.isMinimized():                   # up as it was before: on the whole screen, maximised or a window
             self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
             self.show()
@@ -2776,6 +2830,40 @@ class MainWindow(QMainWindow):
             if self._picks:
                 self._select_from_multi(self._picks[0])
             self._refill_multis()
+
+    # -- 전체 보기 (0.13.54) -------------------------------------------------------------------------
+    ALL_HINT = "전체 보기에서 연 사진 — 다시 전체 보기: 환자 목록(Ctrl+0)의 [전체 보기]"
+
+    def show_all_photos(self, refs=None) -> None:
+        """[전체 보기] of the patient list: every photo of the patients chosen there (Shift · Ctrl+click:
+        several), in a window of its own over the photos (all_photos.py)."""
+        refs = list(refs) if refs is not None else self.patient_list.selected_refs()
+        if not refs:
+            return
+        win = self.all_photos
+        if win is None:
+            win = self.all_photos = AllPhotosWindow(self.db, self)
+            win.photoOpened.connect(self._open_from_all)
+        win.place_over(self)
+        win.set_patients(refs)
+        win.show()
+        win.raise_()
+        win.activateWindow()
+        win.sheet.setFocus()
+
+    def _open_from_all(self, ref, image_id: int) -> None:
+        """A photo double clicked in 전체 보기: its patient here, the photo large (Detail); the windows
+        over the photos make way (전체 보기 comes back as it was with the patient list's [전체 보기])."""
+        if self._closing:
+            return
+        if ref != self._patient_ref:
+            self._select_patient_ref(ref)
+        if self._patient_ref != ref or self.db.get_image(image_id) is None:
+            return
+        self.patient_list.hide()
+        self._raise_main()
+        self.open_large(image_id)
+        self.lbl_status.setText(self.ALL_HINT)
 
     # -- the 환자 목록 window ---------------------------------------------------------------------------
     def show_patient_list(self, search: bool = False) -> None:
@@ -3643,7 +3731,7 @@ class MainWindow(QMainWindow):
              "올리면 잠깐 보입니다" if popup else f"아래 OD · OS 사진 줄을 다시 올립니다 ({FOLD_KEY})")
             if self._strip_folded else
             f"아래 OD · OS 사진 줄을 내려 큰 사진을 더 크게 봅니다 — 날짜 책갈피는 남습니다 ({FOLD_KEY})"
-        ) + "\n▾: 마우스를 올리면 보이기")
+        ) + "\n오른쪽 클릭: 마우스를 올리면 보이기")
 
     def _host_rows(self, popup: bool) -> None:
         """The photo rows (OD · OS and the eye of each) in their row under the bookmarks, or held by the
@@ -3771,7 +3859,9 @@ class MainWindow(QMainWindow):
         the two pinned with it (one of the two clicked: that one alone, as before)."""
         simple = self._tab() != "grid"
         if simple and self._picks and self._picks == self._default_picks:
-            if add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
+            if self.OPEN_PICKED and image_id in self._picks and len(self._picks) > 1:
+                self._default_picks = []               # (0.13.57: picked already — this one leaves, the other stays)
+            elif add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
                 self._carried = list(self._default_picks)   # (not clicked: 삭제 · 내보내기 leave them, 0.13.49)
                 self._default_picks = []               # (0.13.43: the two shown stay — the click adds to them)
             else:
@@ -3970,7 +4060,7 @@ class MainWindow(QMainWindow):
 
     def _mark_picks(self) -> None:
         """The photos picked are framed in the photo list and on Multi, with their pick number."""
-        own = self._own_picks()
+        own = self._own_picks() or (self.OPEN_PICKED and bool(self._picks) and self._tab() != "grid")
         for i in range(self.thumbs.count()):
             it = self.thumbs.item(i)
             iid = it.data(Qt.ItemDataRole.UserRole)
@@ -3985,11 +4075,29 @@ class MainWindow(QMainWindow):
         n = len(self._picks)
         pinned = n if self._own_picks() else 0         # (Simple's newest OD | OS are not pinned)
         self.btn_clear_picks.setVisible(pinned > 0)
-        self.acts["montage"].setEnabled(n >= 2)
+        ready, mixed = self._montage_ready()
+        act = self.acts["montage"]
+        if not hasattr(self, "_montage_tip"):
+            self._montage_tip = act.toolTip()
+        act.setEnabled(ready)
+        act.setToolTip(self._montage_tip + (f"<div style='color:{theme.ORANGE}; margin-top:6px'>지금은 꺼짐 — "
+                                            "고른 사진에 오른쪽 눈과 왼쪽 눈이 섞여 있습니다 (같은 눈의 사진만 고르세요)"
+                                            "</div>" if mixed else ""))
         if hasattr(self, "lbl_grid_picks"):    # (built after the first call)
             self.lbl_grid_picks.setText(f"{n}장 선택 — [Multi]: 고른 사진만 보기" if n else "")
             self.lbl_grid_picks.setVisible(n > 0)
             self.btn_grid_clear.setVisible(n > 0)
+
+    def _montage_ready(self) -> tuple[bool, bool]:
+        """``(ready, mixed)``: [Montage] can make one picture of the photos picked — two or more, none of the
+        other eye — and whether they mix the two eyes (0.13.55: then [Montage] is off and the photo's menu has
+        no Montage line; before, Simple's OD | OS made it say only "오른쪽 눈과 왼쪽 눈 사진이 섞여 있습니다", and
+        in the menu it stood where Glaucoma… is)."""
+        if len(self._picks) < 2:
+            return False, False
+        eyes = {r["laterality"] for r in (self.db.get_image(i) for i in self._picks) if r is not None}
+        mixed = len(eyes & {"OD", "OS"}) > 1
+        return not mixed, mixed
 
     @staticmethod
     def _toned(src: np.ndarray, st: dict) -> np.ndarray:
@@ -4273,14 +4381,16 @@ class MainWindow(QMainWindow):
                                lambda: self._clear_grid_picks() if self._tab() == "grid" else self.clear_picks())
         clear.setEnabled(bool(pinned))
         clear.setToolTip("고른 사진을 모두 해제합니다")
-        if len(multi) >= 2:
+        # (0.13.55) Glaucoma… before Montage: always in the same place, however many photos are picked — the
+        # Montage line that came before it with two picked was taken for it (and said the eyes were mixed)
+        menu.addAction(line_icon("glaucoma"), "Glaucoma…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
+            "녹내장 분석 — 이 사진 한 장으로 (같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께)")
+        if len(multi) >= 2 and self._montage_ready()[0]:
             menu.addAction(line_icon("montage"), f"Montage ({len(multi)}장)…", lambda: self.open_montage()).setToolTip(
                 "고른 사진을 한 장으로 합칩니다 (몽타주)")
         row = self.db.get_image(iid)
         if row is not None and self._montage_definition(row):
             menu.addAction(line_icon("montage"), "Montage 다시 편집…", lambda: self.edit_montage(iid))
-        menu.addAction(line_icon("glaucoma"), "Glaucoma…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
-            "녹내장 분석 — 이 사진 한 장으로 (같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께)")
         menu.addAction(line_icon("eye3d"), "3D", lambda: self._cell_3d(iid)).setToolTip("이 사진을 3D 안구로")
         ids = self._picked_ids()
         if len(ids) >= 2 and iid in ids:
@@ -5080,6 +5190,8 @@ class MainWindow(QMainWindow):
             self.open_pano3d()
         elif key in ("pano3d_side", "pano3d_alone"):
             self.open_pano3d(side=key == "pano3d_side")
+        elif key == "pano3d_loop":               # 반복 재생 (0.13.57): on — and it starts; off — the round ends there
+            self.set_pano3d_loop(not self.settings.pano3d_loop)
         elif key.startswith("view:"):            # Simple · Multi (16장) · Detail
             self._show_view(key[5:], toggle=True)
         elif key == "montage":
@@ -5525,6 +5637,10 @@ class MainWindow(QMainWindow):
             self.s_cut.blockSignals(True)
             self.s_cut.setValue(v)
             self.s_cut.blockSignals(False)
+        if self.r_in.isChecked():             # 0.13.57: 내부 — how deep the eye point sits (동공 … 망막)
+            self._cut_values["inside"] = v
+            self.eye3d.set_in_depth(self._inside_z(v))
+            return
         mode = self.c_view3d.currentData()
         self._cut_values[mode] = v
         if mode == "section":                 # 0: through the axis (half) … 100: closed
@@ -5538,16 +5654,33 @@ class MainWindow(QMainWindow):
     # -- 세로 단면 · 망막 투시 · 슬릿 스캔 -------------------------------------------------
     def _sync_view_combo(self, mode: str) -> None:
         """Show ``mode`` in the selector and its depth on the slider (no signals)."""
-        for w in (self.c_view3d, self.s_cut):
-            w.blockSignals(True)
+        self.c_view3d.blockSignals(True)
         self.c_view3d.setCurrentIndex(max(0, self.c_view3d.findData(mode)))
-        self.s_cut.setRange(*((0, 100) if mode == "section" else (-30, 100)))
-        self.s_cut.setValue(self._cut_values[mode])
-        for w in (self.c_view3d, self.s_cut):
-            w.blockSignals(False)
-        self.depth_bar.set_bottom("절반" if mode == "section" else "깊게")
+        self.c_view3d.blockSignals(False)
         self._sync_view_buttons()
-        self.s_cut.setEnabled(self.r_out.isChecked())
+        self._sync_cut_slider()
+
+    # 내부 깊이 (0.13.57): the 깊이 막대 inside the eye — 100 (동공) … 0 (망막), at first where the way in ends
+    INSIDE_DEPTH0 = 56
+
+    def _inside_z(self, v: int) -> float:
+        lo, hi = EyeView.IN_DEPTH
+        return lo + (hi - lo) * v / 100.0
+
+    def _sync_cut_slider(self, inside: bool | None = None) -> None:
+        """The 깊이 slider (and its bar) for where one looks from: outside the depth of the cut (앞쪽 절개 ·
+        세로 단면), inside the eye how deep the eye point sits — the bar is there either way (0.13.57)."""
+        inside = self.r_in.isChecked() if inside is None else inside
+        mode = "inside" if inside else (self.c_view3d.currentData() or "front")
+        self.s_cut.blockSignals(True)
+        self.s_cut.setRange(*((-30, 100) if mode == "front" else (0, 100)))
+        self.s_cut.setValue(self._cut_values[mode])
+        self.s_cut.blockSignals(False)
+        self.depth_bar.set_ends(*(("동공", "망막") if inside else ("닫힘", "절반" if mode == "section" else "깊게")))
+        if inside:
+            self.eye3d.set_in_depth(self._inside_z(self._cut_values["inside"]))
+        self.s_cut.setEnabled(True)
+        self.depth_bar.update()
 
     def _set_3d_view(self, mode: str, animate: bool = True) -> None:
         """앞쪽 절개 (front) or 세로 단면 (section), gliding to a fitting camera."""
@@ -5658,7 +5791,8 @@ class MainWindow(QMainWindow):
         self._toggle_scan()
         if not side and self.c_side3d.isChecked():
             self.c_side3d.setChecked(False)  # 안구만: the eye on the whole page
-        self.lbl_status.setText("파노라마 3D — 좌우 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)")
+        self.lbl_status.setText("파노라마 3D" + (" 반복 재생" if self.settings.pano3d_loop else "")
+                                + " — 좌우 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)")
 
     def _end_intro3d(self) -> bool:
         """The intro's way of the slit and its end are put back as they were; True when it was playing."""
@@ -5680,7 +5814,7 @@ class MainWindow(QMainWindow):
             eye.section_axis = "v"
             self._sync_from_eye()
             if self._tab() == "3d" and not eye.moving():
-                eye.journey_play(1.0)
+                eye.journey_play(1.0, done=lambda: self._pano_loop_after(started))   # (반복 재생: again)
 
         front = dict(eye.HOME, dist=eye.DIST0)
         started = time.perf_counter()
@@ -5811,11 +5945,11 @@ class MainWindow(QMainWindow):
     def _on_3d_mode(self, outside: bool) -> None:
         self._show.stop()
         self._tween._finish()
-        self.s_cut.setEnabled(outside)
         self.c_view3d.setEnabled(outside)
         self.seg_view.setEnabled(outside)
         if not outside and self.c_view3d.currentData() != "front":
             self._sync_view_combo("front")
+        self._sync_cut_slider(not outside)    # (the 깊이 막대: 외부 the cut · 내부 the eye point, 0.13.57)
         # 들어가며 보기: in through the cornea, the pupil and the lens / back out (at once when
         # 부드러운 움직임 is off); the simple model fades through black
         self.eye3d.enter("outside" if outside else "inside")
@@ -5883,9 +6017,9 @@ class MainWindow(QMainWindow):
             (self.r_in if inside else self.r_out).setChecked(True)
             for b in (self.r_out, self.r_in):
                 b.blockSignals(False)
-            self.s_cut.setEnabled(not inside)
             self.c_view3d.setEnabled(not inside)
             self.seg_view.setEnabled(not inside)
+            self._sync_cut_slider(inside)
         if j <= 0.001:
             self._where.say(self.WALK_HINT if eye.walk else "")
             return
@@ -6089,14 +6223,15 @@ class MainWindow(QMainWindow):
     # -- 효과: 입체 조명 · 자동 회전 -----------------------------------------------------------
     RELIEF = 0.6            # strength of 입체 조명
     SPIN = 10.0             # 자동 회전, degrees per second
-    UI_VERSION = 11         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
+    UI_VERSION = 12         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
                             # as the web page (자세히, 황반·유두 자동으로 찾기); 4: the 3D eye shows the
                             # original photo (망막 입체 — 표면 높낮이 and 입체 조명 — off from the start);
                             # 5: the 3D wheel zooms, the depth is on the 깊이 막대 beside the eye;
                             # 6: a patient opens on 16장 보기; 7: RetiCam-sized 일반 45° photos → RetiCam 176°;
                             # 8: a patient opens on Simple (날짜 책갈피 · 미리 보기 · 클릭으로 고정);
                             # 9: no loupe over the large photos without a button · 미리 보기 on;
-                            # 11: [Multi] · 16장 보기 and moving the 3D bars only when switched on
+                            # 11: [Multi] · 16장 보기 and moving the 3D bars only when switched on;
+                            # 12: the photo list opens on 전체, the newest OD | OS on screen
 
     def _on_relief(self, on: bool) -> None:
         self.settings.relief3d = bool(on)
@@ -6171,8 +6306,45 @@ class MainWindow(QMainWindow):
         self._go_3d()
 
     def _go_3d(self) -> None:
-        """[3D] to the one photo: the 3D page, as it is (the 좌우 슬릿 스캔 and the way in: 파노라마 3D)."""
+        """[3D] to the one photo: the 3D page, as it is (the 좌우 슬릿 스캔 and the way in: 파노라마 3D) —
+        but not as 파노라마 3D left it (0.13.57): inside the eye with the photo beside it, the [3D] of
+        Detail opened on the retina seen from inside. Then the eye from outside again, closed, as [3D] opens."""
         self._go("3d")
+        self._leave_pano3d()
+
+    def _leave_pano3d(self) -> None:
+        """What 파노라마 3D did to the 3D page undone: the scan stopped, out of the eye (at once), the photo
+        beside it as it was before, the front cut, the first view."""
+        before = getattr(self, "_pre_pano", None)
+        if before is None:
+            return
+        self._pre_pano = None
+        self._pano3d = False
+        if self._show.playing:
+            self._show.stop()
+        self._end_intro3d()
+        eye = self.eye3d
+        eye.scan = None
+        eye.scan_beam = 0.0
+        self.scan_photo.set_scan(None)
+        if eye.journey_on() or eye.mode != "outside":
+            eye.journey_scrub(0.0)
+            eye.journey_end()
+            if eye.mode != "outside":
+                eye.set_mode("outside")
+        eye.section_axis = "v"
+        self.r_out.setChecked(True)               # (the eye is outside already: no way out to play)
+        self.seg_mode._anim.stop()
+        self.seg_mode._thumb = self.seg_mode._target()     # (the 외부 · 내부 thumb at 외부 at once)
+        self.seg_mode.update()
+        if self.c_side3d.isChecked() != before["side"]:
+            self.c_side3d.setChecked(before["side"])
+        self._tween._finish()
+        self._cut_values["front"] = 25
+        self._sync_view_combo("front")
+        eye.half, eye.cut = 0.0, 0.25
+        eye.reset_view()
+        self._sync_views()
 
     def open_pano3d(self, side: bool | None = None) -> None:
         """파노라마 3D (0.13.49): the selected photo alone on the 3D page — from outside, cut across (가로 단면)
@@ -6187,9 +6359,14 @@ class MainWindow(QMainWindow):
             return
         if self._show.playing:
             self._show.stop()
+        if getattr(self, "_pre_pano", None) is None:       # (what [3D] goes back to: _leave_pano3d)
+            self._pre_pano = {"side": self.c_side3d.isChecked()}
         if self._tab() != "3d":
             self._go("3d")
         self._pano3d = True
+        if not getattr(self, "_pano_watch", False):       # (반복 재생 stops at a touch of the eye)
+            self._pano_watch = True
+            self.eye3d.interacted.connect(lambda: setattr(self, "_pano_touch_at", time.perf_counter()))
         self._sync_views()
         QTimer.singleShot(300, self._play_intro3d)
 
@@ -6197,9 +6374,38 @@ class MainWindow(QMainWindow):
         """파노라마 3D ▾: the way chosen ticked."""
         side = bool(self.settings.pano3d_side)
         menu = getattr(self, "menus", {}).get("pano3d")
-        for a, on in zip(menu.actions() if menu is not None else (), (side, not side)):
+        acts = [a for a in menu.actions() if not a.isSeparator()] if menu is not None else []
+        for a, on in zip(acts, (side, not side, bool(self.settings.pano3d_loop))):
             a.setCheckable(True)
             a.setChecked(on)
+
+    PANO_LOOP_PAUSE_MS = 2500    # 반복 재생: the retina seen from inside this long, then from the start again
+
+    def set_pano3d_loop(self, on: bool) -> None:
+        """파노라마 3D 반복 재생 (0.13.57): the scan and the way in, over and over (for the waiting room or
+        to explain to a patient) until the eye is touched or the 3D page is left. Kept in the settings."""
+        self.settings.pano3d_loop = bool(on)
+        self.settings.save()
+        self._sync_pano3d_menu()
+        if on and not (self._pano_on() and (self._show.playing or getattr(self, "_intro", None))):
+            self.open_pano3d()
+        elif not on:
+            self.lbl_status.setText("파노라마 3D 반복 재생을 껐습니다 — 이번 재생이 끝나면 멈춥니다")
+
+    def _pano_loop_after(self, started: float) -> None:
+        """The way in has reached the retina: with 반복 재생, a pause, then the round again."""
+        if self.settings.pano3d_loop and self._pano_on():
+            self.lbl_status.setText("파노라마 3D 반복 재생 — 잠시 뒤 처음부터 다시 (안구를 누르면 멈춥니다)")
+            QTimer.singleShot(self.PANO_LOOP_PAUSE_MS, lambda: self._pano_loop_again(started))
+
+    def _pano_loop_again(self, started: float) -> None:
+        eye = self.eye3d
+        if (not self.settings.pano3d_loop or not self._pano_on() or self._show.playing
+                or getattr(self, "_pano_touch_at", 0.0) > started or not eye.isVisible()):
+            return                               # touched, left, switched off: it stays where it is
+        eye.journey_leave()
+        eye.journey_end()
+        self._play_intro3d()
 
     def _open_pair3d(self, ids: list[int] | None = None) -> bool:
         """여러 장 3D: each of the photos ``ids`` (default: Simple's two) on its own 3D eye — side by
@@ -6915,7 +7121,8 @@ class MainWindow(QMainWindow):
         return Photo(row["id"], rgb, self._glaucoma_eye(row), src.disc,
                      discpair.disc_diameter_px(src.geometry, src.disc, (rgb.shape[1], rgb.shape[0])),
                      fovea, src.found == "saved", src.when, src.caption,
-                     scale_known=bool(src.geometry is not None and src.geometry.r > 0 and src.geometry.fov_deg))
+                     scale_known=bool(src.geometry is not None and src.geometry.r > 0 and src.geometry.fov_deg),
+                     geometry=src.geometry)
 
     def _glaucoma_series(self, first, eye: str | None, also=()) -> list:
         """시간별 비교: the photos of ``first``'s patient that show the optic disc of the same eye
@@ -6972,9 +7179,13 @@ class MainWindow(QMainWindow):
         """``(dialog, "")`` for the shown photo (or ``first_id``) — with ``second_id`` (default: the ②
         photo, else the other of two photos of one eye picked by plain clicks) as its pair for stereo
         and progression, and the photos of the same eye for 시간별 비교 (``start="timeline"``: opened
-        there; ``start="stereo"``: 스테레오 보기, which needs the two) — or ``(None, why not)``."""
+        there; ``start="stereo"``: 스테레오 보기, which needs the two) — or ``(None, why not)``. From Detail
+        (0.13.55), with no pair asked for, it opens on 디스크 C/D · 3D of the photo looked at, whatever else
+        is picked."""
         if first_id is None and self.current is None:
             return None, "사진을 고르세요."
+        if start is None and second_id is None and self._tab() == "all":
+            start = "disc"
         first = self.db.get_image(self.current["id"] if first_id is None else first_id)
         if first is None:
             return None, "사진이 삭제되었습니다. 다시 선택하세요."
@@ -8090,6 +8301,8 @@ class MainWindow(QMainWindow):
             t.stop()                           # nothing reads the database after it is closed
         pl._pending = None
         pl.hide()
+        if self.all_photos is not None:
+            self.all_photos.hide()
         if self.share_server is not None:
             self.share_server.stop()
             self.share_server = None

@@ -35,7 +35,7 @@ from . import icons, theme
 from .icons import icon as line_icon
 
 # (key, label, tooltip, icon, VK-2 name) — every command; CMDBAR says which are on the command toolbar.
-# The tooltip (0.13.53): its first line says what the button does, in one line (the status bar shows it);
+# The tooltip (0.13.57): its first line says what the button does, in one line (the status bar shows it);
 # each line after it is one way of using it — "하는 것: 되는 것" — set out as a table in the tooltip
 # (``tip_html``). The keyboard key is in KEYS, beside the name.
 COMMANDS = (
@@ -76,7 +76,7 @@ COMMANDS = (
     ("pano3d", "파노라마 3D", "고른 사진 한 장: 가로 단면 → 슬릿 스캔 → 안구 안으로\n"
                            "가로 단면: 바깥에서 좌우 화각을 표시\n"
                            "안구를 누르거나 돌리기: 멈춤\n"
-                           "▾ 메뉴: 안저 사진 나란히 (오른쪽에 사진) · 안구만",
+                           "▾ 메뉴: 안저 사진 나란히 · 안구만 · 반복 재생",
      "pano3d", "—"),
     ("montage", "Montage", "고른 사진 (같은 눈, 2장 이상)을 한 장으로 합치기\n"
                            "사진 고르기: Simple · Multi에서\n"
@@ -190,7 +190,8 @@ MENUS = {
             ("region:inferior", "아래쪽 주변부"), ("region:nasal", "코쪽 주변부"),
             ("region:temporal", "귀쪽 주변부")),
     # 파노라마 3D (0.13.49): the photo beside the eye, or the eye alone (the one chosen is ticked)
-    "pano3d": (("pano3d_side", "안저 사진 나란히 (오른쪽에 사진)"), ("pano3d_alone", "안구만 (사진 없이)")),
+    "pano3d": (("pano3d_side", "안저 사진 나란히 (오른쪽에 사진)"), ("pano3d_alone", "안구만 (사진 없이)"), None,
+               ("pano3d_loop", "반복 재생 — 안구를 누를 때까지 처음부터 되풀이")),
     "import": (("import_files", "파일 가져오기…"), ("import_dir", "폴더 가져오기…"),
                ("scan", "감시 폴더 지금 검사")),
     "save": (("save_file", "파일로 저장…"), ("save_record", "환자 기록에 새 사진으로 저장"),
@@ -200,7 +201,7 @@ CHECKABLE = ("negative", "auto", "list", "tools", "wide_compare") + VIEW_COMMAND
 
 
 # ---------------------------------------------------------------------------
-# A button's tooltip (0.13.53): name and key · what it does, in a line · a table of the ways to use it
+# A button's tooltip (0.13.57): name and key · what it does, in a line · a table of the ways to use it
 # ---------------------------------------------------------------------------
 def tip_lines(tip: str) -> tuple[str, list[tuple[str, str]]]:
     """The first line of a tooltip, and each line after it as (하는 것, 되는 것) — ("", line) for a

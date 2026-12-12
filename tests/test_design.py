@@ -320,7 +320,7 @@ def test_icon_looks_put_the_glyph_first(app):
 
 
 def test_toolbar_tips_are_a_line_and_a_table(app, tmp_path):
-    """0.13.53: a toolbar button's tooltip is its name (with its key), what it does in one line, then one row
+    """0.13.57: a toolbar button's tooltip is its name (with its key), what it does in one line, then one row
     per way of using it ("하는 것: 되는 것") — not a block of text wrapped round; the status bar has the one line."""
     from fundusview.config import Settings
     from fundusview.db import Database

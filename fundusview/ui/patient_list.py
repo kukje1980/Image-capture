@@ -11,22 +11,29 @@ photos. This window is laid out the same way, from top to bottom:
   way; 정렬 [환자 ID순 · 최근 방문순 · 이름순] does the usual ones in one click (0.13.52). ★ 미분류 (photos without a patient ID) stays on top. Under it the selected patient's 검사 목록:
   one row per exam day, newest first — the selected row is the current exam. No patient information
   panel beside them (the table has it) and no photos: they are seen in the main window.
-* [정보 수정] · [환자 삭제] · [사진 가져오기] · [3D] · [사진 보기] · [닫기].
+* [정보 수정] · [환자 삭제] · [사진 가져오기] · [전체 보기] · [3D] · [사진 보기] · [닫기].
 
 One click on a patient selects it (here and in the main window) and shows its exams; a double
 click, Enter or [사진 보기] opens its photos in the main window and puts this window away —
-환자 목록 (Ctrl+0) brings it back.
+환자 목록 (Ctrl+0) brings it back. The right-click menu has what is done to the patient (정보 수정 ·
+합치기 · 삭제), not the ways of looking at its photos (0.13.54: 사진 보기 · 3D로 보기 went: a double click
+and the buttons open them).
 
-The window holds no selection of its own: a click only *asks* the main window for a patient
+Several patients can be chosen (0.13.54): Shift+click chooses the patients between as well,
+Ctrl+click one more (or one less), Ctrl+A all of them; [전체 보기] (the grid icon) shows every photo
+of the chosen ones in a window of its own (all_photos.py). The last one clicked is the patient of
+the main window and of the exams.
+
+The current patient is not this window's own: a click only *asks* the main window for a patient
 (``patientSelected``); the main window selects it and calls ``set_current`` back, so the list and
-the photos always agree.
+the photos always agree. Which patients are chosen besides it is kept here (``_chosen``).
 """
 from __future__ import annotations
 
 import re
 from datetime import date, timedelta
 
-from PySide6.QtCore import QDate, QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QEvent, QItemSelection, QItemSelectionModel, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDateEdit, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
@@ -38,6 +45,7 @@ from .. import hangul
 from .. import review
 from ..db import Database
 from . import motion, theme
+from .icons import icon as line_icon
 from .widgets import Segmented, filling, segment
 
 UNASSIGNED = -1
@@ -91,6 +99,7 @@ def _exam_eyes(rows) -> str:
 class PatientListWindow(QDialog):
     patientSelected = Signal(object)        # UNASSIGNED / patients.id — asks the main window to select
     openRequested = Signal(object, str)     # patient, where: "multi" (사진 보기) / "3d"
+    allRequested = Signal(list)             # 전체 보기: the patients chosen (several: Shift · Ctrl+click)
     examChecked = Signal(str)               # the exam date now selected
     editRequested = Signal()                # 정보 수정
     deleteRequested = Signal()              # 환자 삭제
@@ -115,6 +124,7 @@ class PatientListWindow(QDialog):
         self.today = date.today              # tests set another day
         self.select_delay = SELECT_DELAY_MS  # tests set 0: a selection goes through at once
         self._ref = None                     # the selected patient (the main window's current one)
+        self._chosen: list = []              # the patients chosen in the table (Shift · Ctrl+click: several)
         self._exam: str | None = None        # selected exam date
         self._images: list = []
         self._exam_dates: list[str] = []
@@ -245,7 +255,8 @@ class PatientListWindow(QDialog):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(32)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        # Shift+click: the patients between as well · Ctrl+click: one more (or one less) · Ctrl+A: all
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
@@ -262,7 +273,7 @@ class PatientListWindow(QDialog):
         hdr.sectionClicked.connect(self._on_header)
         self.table.itemSelectionChanged.connect(self._on_row_selected)
         self.table.viewport().installEventFilter(self)
-        self.table.doubleClicked.connect(lambda _: self._open_selected())
+        self.table.doubleClicked.connect(lambda index: self._open_row(index.row()))
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._row_menu)
         for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -328,7 +339,8 @@ class PatientListWindow(QDialog):
         # -- buttons ---------------------------------------------------------------------------
         row = QHBoxLayout()
         row.setSpacing(8)
-        hint = QLabel("한 번 누르기: 검사 목록 · 두 번 누르기 / Enter: 사진 보기 · Esc: 닫기")
+        hint = QLabel("한 번 누르기: 선택 · Shift / Ctrl+누르기: 여러 명 선택 · 두 번 누르기 / Enter: 사진 보기 · "
+                      "[전체 보기]: 고른 환자의 사진 모두 · Esc: 닫기")
         hint.setObjectName("caption")
         hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)     # cut, not a wider window
         row.addWidget(hint, 1)
@@ -348,6 +360,11 @@ class PatientListWindow(QDialog):
                                    "환자 정보가 없는 사진은 그 자리에서 환자를 지정할 수 있습니다\n"
                                    "(이 창에 파일·폴더를 끌어다 놓아도 됩니다)")
         self.btn_import.clicked.connect(self.importRequested.emit)
+        self.btn_all = QPushButton(line_icon("multi9"), "전체 보기")
+        self.btn_all.setIconSize(QSize(18, 18))
+        self.btn_all.setToolTip("고른 환자의 사진을 모두 한 창에 봅니다\n"
+                                "여러 명 고르기: Shift+클릭(사이의 환자 모두) · Ctrl+클릭(한 명씩 더하기 · 빼기) · Ctrl+A(모두)")
+        self.btn_all.clicked.connect(self._request_all)
         self.btn_3d = QPushButton("3D")
         self.btn_3d.setToolTip("선택한 검사의 사진을 3D 안구 모형으로 엽니다")
         self.btn_3d.clicked.connect(lambda: self._request("3d"))
@@ -359,7 +376,8 @@ class PatientListWindow(QDialog):
         self.btn_close = QPushButton("닫기")
         self.btn_close.setToolTip("환자 목록 창을 닫습니다 — 다시 열기: 환자 목록 (Ctrl+0)")
         self.btn_close.clicked.connect(self.hide)
-        for b in (self.btn_edit, self.btn_merge, self.btn_delete, self.btn_import, self.btn_3d, self.btn_open, self.btn_close):
+        for b in (self.btn_edit, self.btn_merge, self.btn_delete, self.btn_import, self.btn_all, self.btn_3d,
+                  self.btn_open, self.btn_close):
             row.addWidget(b)
         root.addLayout(row)
         for b in self.findChildren(QPushButton):     # Enter belongs to the table (open), not to a button
@@ -397,8 +415,13 @@ class PatientListWindow(QDialog):
             if e.type() == QEvent.Type.MouseButtonPress:
                 self._pressing = True
             elif e.type() == QEvent.Type.MouseButtonRelease:
-                self._pressing = False
+                # (after the table has had the release: a click on one of several chosen makes it the
+                # only one then — still a click, not the keys)
+                QTimer.singleShot(0, self, self._released)
         return False
+
+    def _released(self) -> None:
+        self._pressing = False
 
     def dragEnterEvent(self, e) -> None:
         if e.mimeData().hasUrls():
@@ -600,22 +623,55 @@ class PatientListWindow(QDialog):
     def row_of(self, ref) -> int:
         return next((r for r, x in enumerate(self.refs()) if x == ref), -1)
 
-    def _highlight(self) -> None:
-        self.table.blockSignals(True)
-        self.table.clearSelection()
-        r = self.row_of(self._ref)
-        if r >= 0:
-            self.table.selectRow(r)
-        self.table.blockSignals(False)
+    def _row_ref(self, row: int):
+        it = self.table.item(row, 0) if row >= 0 else None
+        return it.data(Qt.ItemDataRole.UserRole) if it is not None else None
 
-    def _selected_ref(self):
-        rows = self.table.selectionModel().selectedRows()
-        return self.table.item(rows[0].row(), 0).data(Qt.ItemDataRole.UserRole) if rows else None
+    def selected_refs(self) -> list:
+        """The patients chosen in the table (Shift · Ctrl+click: several), in the table's order —
+        those the search hides are not among them."""
+        return [self._row_ref(r) for r in sorted(i.row() for i in self.table.selectionModel().selectedRows())]
+
+    def _highlight(self) -> None:
+        """The chosen patients' rows selected (as far as the search shows them; none chosen: the
+        current patient's), the current patient's row the current one."""
+        want = set(self._chosen) if self._chosen else ({self._ref} if self._ref is not None else set())
+        rows = {r for r, ref in enumerate(self.refs()) if ref in want}
+        sm = self.table.selectionModel()
+        blocked = self.table.blockSignals(True)
+        try:
+            if {i.row() for i in sm.selectedRows()} != rows:     # (the same already: Qt's own state kept)
+                model, last = self.table.model(), self.table.columnCount() - 1
+                sel = QItemSelection()
+                for r in sorted(rows):
+                    sel.select(model.index(r, 0), model.index(r, last))
+                sm.select(sel, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+                # made final: a Shift+click afterwards adds the patients between to these, as Qt's own would
+                sm.select(QItemSelection(), QItemSelectionModel.SelectionFlag.Select)
+            r = self.row_of(self._ref)
+            if r >= 0 and self.table.currentIndex().row() != r:
+                sm.setCurrentIndex(self.table.model().index(r, 0), QItemSelectionModel.SelectionFlag.NoUpdate)
+        finally:
+            self.table.blockSignals(blocked)
+        self._sync_all()
+
+    def _sync_all(self) -> None:
+        """[전체 보기]: on when the chosen patients have photos; it says how many when several."""
+        rows = [i.row() for i in self.table.selectionModel().selectedRows()]
+        photos = sum(int(self.table.item(r, COL_IMAGES).text() or 0) for r in rows)
+        self.btn_all.setEnabled(photos > 0)
+        self.btn_all.setText(f"전체 보기 ({len(rows)}명)" if len(rows) > 1 else "전체 보기")
 
     def _on_row_selected(self) -> None:
-        ref = self._selected_ref()
-        if ref is None:
+        chosen = self.selected_refs()
+        self._chosen = chosen
+        self._sync_all()
+        if not chosen:
             return
+        # the patient of the main window (and of the exams): the row clicked last — Ctrl+click took it
+        # out: the one on screen while it stays chosen, else the first chosen
+        cur = self._row_ref(self.table.currentIndex().row())
+        ref = cur if cur in chosen else (self._ref if self._ref in chosen else chosen[0])
         self._pending = ref
         # a click goes through at once; the arrow keys go through when the stepping pauses (every
         # patient passed would otherwise read its photos)
@@ -640,7 +696,14 @@ class PatientListWindow(QDialog):
             self.table.setFocus()
 
     def _open_selected(self) -> None:
-        ref = self._selected_ref()
+        """Enter: the patient of the current row (the one clicked last) opens in the main window."""
+        self._open_row(self.table.currentIndex().row())
+
+    def _open_row(self, row: int) -> None:
+        """A double click (Enter) on a row: that patient's photos in the main window."""
+        ref = self._row_ref(row)
+        if ref is None:
+            ref = self._ref
         if ref is None:
             return
         self._select_timer.stop()
@@ -649,24 +712,43 @@ class PatientListWindow(QDialog):
             self.patientSelected.emit(ref)
         self._request("multi")
 
+    def _request_all(self) -> None:
+        """[전체 보기]: every photo of the chosen patients (none chosen: the one on screen)."""
+        refs = self.selected_refs() or ([self._ref] if self._ref is not None else [])
+        if refs:
+            self.allRequested.emit(refs)
+
+    def menu_actions(self, ref) -> list[tuple[str, object]]:
+        """What the right-click menu of a row offers: what is done to the patient — no 사진 보기 · 3D로
+        보기 (0.13.54: a double click and the buttons open the photos). ★ 미분류 has none."""
+        if ref in (None, UNASSIGNED):
+            return []
+        return [("환자 정보 수정…", self.editRequested.emit), ("환자 합치기…", self.mergeRequested.emit),
+                ("환자 삭제…", self.deleteRequested.emit)]
+
     def _row_menu(self, pos) -> None:
         r = self.table.rowAt(pos.y())
         if r < 0:
             return
-        ref = self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)
+        ref = self._row_ref(r)
+        actions = self.menu_actions(ref)
+        if not actions:
+            return
         if ref != self._ref:
-            self.table.selectRow(r)
+            # a right click on one of several chosen keeps them chosen (Qt left the selection as it
+            # was); that patient is the one the menu is about, in the main window too
+            if ref not in self.selected_refs():
+                self.table.selectRow(r)
             self._select_timer.stop()
+            self._pending = ref
             self._send_selection()
         menu = QMenu(self)
-        menu.addAction("사진 보기", lambda: self._request("multi"))
-        menu.addAction("3D로 보기", lambda: self._request("3d"))
-        if ref != UNASSIGNED:
-            menu.addSeparator()
-            menu.addAction("환자 정보 수정…", self.editRequested.emit)
-            menu.addAction("환자 합치기…", self.mergeRequested.emit)
-            menu.addAction("환자 삭제…", self.deleteRequested.emit)
-        menu.exec(self.table.viewport().mapToGlobal(pos))
+        for text, slot in actions:
+            menu.addAction(text, slot)
+        self._popup(menu, self.table.viewport().mapToGlobal(pos))
+
+    def _popup(self, menu: QMenu, gpos) -> None:
+        menu.exec(gpos)                        # (tests put this aside: no waiting for a click)
 
     def _request(self, where: str) -> None:
         if self._ref is None:
@@ -685,10 +767,15 @@ class PatientListWindow(QDialog):
 
     def set_current(self, ref, exam: str | None = None) -> None:
         """The main window's patient changed (or its photos did): show it here. The selected exam
-        is kept for the same patient while it still exists, else the newest one."""
+        is kept for the same patient while it still exists, else the newest one. One of the patients
+        chosen here: they stay chosen; another (a new photo, 최근 본 환자, the EMR …): it alone."""
         if ref != self._ref:
             self._exam = None
         self._ref = ref
+        if ref is None:
+            self._chosen = []
+        elif ref not in self._chosen:
+            self._chosen = [ref]
         if exam is not None:
             self._exam = exam
         self._highlight()

@@ -123,6 +123,7 @@ class Settings:
     depth_bar3d: str = ""
     zoom_bar3d: str = ""
     bars_movable3d: bool = False    # 3D 막대 옮기기: 깊이 · 배율 막대 dragged / laid down by hand (off: fixed)
+    bars_shown3d: bool = True       # 3D 막대 보기 (0.13.53): the 깊이 · 배율 막대 over the eye (off: none at all)
     # Motion and 3D effects (보기 → 부드러운 움직임; 3D 안구: 입체 조명, 자동 회전)
     smooth_motion: bool = True
     relief3d: bool = False          # 3D 입체 조명 (off: the photo keeps its own brightness, as taken)
@@ -133,6 +134,7 @@ class Settings:
                                     # off: the photo lies smooth on the retina, as taken)
     surface_height3d: int = 45      # … 높이 0 … 100
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
+    pano3d_loop: bool = False  # 파노라마 3D 반복 재생 (0.13.53): over again until the eye is touched
     pano3d_side: bool = True  # 파노라마 3D (0.13.49): the fundus photo beside the eye (False: the eye alone)
     intro3d: bool = True            # (0.13.46's 3D 소개 — since 0.13.49 its own button, 파노라마 3D: no longer read)
     autofind3d: bool = True         # 3D 사진: the macula and disc found automatically are used (off: only marked ones)
@@ -175,9 +177,10 @@ class Settings:
     # 목록은 날짜 책갈피로 · "grid" = 16장 보기 (VK-2 방식) — 사진 16장을 한 화면에, 골라서 [Multi]로
     # 고른 사진만 보기. Anything else (an older "overview") is 16장 보기.
     open_view: str = "odos"
-    # 환자를 열면 사진 목록은 (설정 → 일반): "latest" = 가장 최근 검사일의 사진 (처음 설정) · "all" = 전체
-    # (모든 검사일의 사진) — the 날짜 책갈피 the photo list opens on
-    open_book: str = "latest"
+    # 환자를 열면 사진 목록은 (설정 → 일반): "all" = 전체 (모든 검사일의 사진, 처음 설정 — 0.13.53) ·
+    # "latest" = 가장 최근 검사일의 사진만 — the 날짜 책갈피 the photo list opens on. Either way the
+    # newest OD | OS is on screen above it.
+    open_book: str = "all"
     # The photos of the list grow toward the mouse like the icons of the Dock of a Mac (보기 → 사진
     # 목록에 마우스를 올리면 미리 보기)
     hover_preview: bool = True
