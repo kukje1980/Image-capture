@@ -278,3 +278,124 @@ def test_pictures_are_asked_again_and_told_the_same_by_their_tag(served, tmp_pat
     assert res.image_id == row["id"]                   # (SQLite gives the newest row's number out again)
     assert _get(base + f"/api/file/{row['id']}/thumb", head).headers["ETag"] != tag_before
     assert _get(base + f"/api/render/{row['id']}?ch=rgb&ops=&max=256", head).headers["ETag"] != render_before
+
+
+# -- in a browser: the page as the viewer (0.13.41 – 0.13.61) --------------------------------------------
+PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], dialogs: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1280, height: 860}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('dialog', d => { out.dialogs.push(d.message()); d.accept(); });
+  const msg = () => page.$eval('#stMsg', e => e.textContent);
+  try {
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#key', '비밀 1234');
+    await page.click('#login button');
+    await page.waitForSelector('#plw:not([hidden])');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    out.title = await page.title();
+    out.ver = await page.$eval('#stVer', e => e.textContent);
+    out.sorts = await page.$$eval('#plSorts button', t => t.map(x => x.textContent));
+    await page.click('#plSorts button[data-key="name"]');
+    out.sortKept = await page.evaluate(() => localStorage.getItem('fv.plSort'));
+    // several patients (Ctrl+click) → [전체 보기]
+    const rows = await page.$$('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await rows[0].click();
+    await rows[1].click({modifiers: ['Control']});
+    out.allText = await page.$eval('#plAll', e => e.textContent);
+    out.allPhotos = await page.$$eval('#ptable tbody tr.on', t => t.reduce((n, r) => n + +r.cells[7].textContent, 0));
+    await page.click('#plAll');
+    await page.waitForSelector('.ap-tile');
+    out.tiles = await page.$$eval('.ap-tile', t => t.length);
+    await page.keyboard.press('Escape');
+    // the patient with the most photos
+    const best = await page.$$eval('#ptable tbody tr[data-ref]:not([data-ref="none"])',
+      t => t.map(r => [r.dataset.ref, +r.cells[7].textContent]).sort((a, b) => b[1] - a[1])[0]);
+    await page.dblclick(`#ptable tbody tr[data-ref="${best[0]}"]`);
+    await page.waitForFunction(n => document.querySelectorAll('#rows .th').length === n, best[1]);
+    out.thumbs = best[1];
+    out.tips = await page.$$eval('#cmdbar .tb', t => Object.fromEntries(t.map(x => [x.dataset.key, x.title])));
+    out.afShown = await page.$eval('#procbar .tb[data-key="chan:af"]', e => !e.hidden);
+    // the photo list's menu, in the viewer's order
+    await (await page.$$('#rows .th'))[0].click({button: 'right'});
+    out.menu = await page.$$eval('#menu > button', t => t.map(x => x.textContent));
+    await page.keyboard.press('Escape');
+    // a range (Shift+click), then Delete — asked once — and [↩ 삭제 되돌리기]
+    await (await page.$$('#rows .th'))[0].click();
+    await page.waitForTimeout(400);
+    await (await page.$$('#rows .th'))[best[1] - 1].click({modifiers: ['Shift']});
+    await page.waitForTimeout(400);
+    out.picked = await msg();
+    await (await page.$$('#rows .th'))[0].dispatchEvent('pointerdown');
+    await page.keyboard.press('Delete');
+    await page.waitForSelector('#undoTrash:not([hidden])');
+    out.deleted = await msg();
+    out.left = await page.$$eval('#rows .th', t => t.length);
+    await page.click('#undoTrash');
+    await page.waitForFunction(n => document.querySelectorAll('#rows .th').length === n, best[1]);
+    out.undone = await msg();
+    // the date book's menu
+    await page.click('#books button[data-book=""]', {button: 'right'});
+    out.book = await page.$$eval('#menu > button', t => t.map(x => x.textContent));
+    await page.keyboard.press('Escape');
+    // 작업 기록
+    await page.click('#cmdbar .tb[data-key="settings"] .caret');
+    await page.click('#menu button:has-text("작업 기록")');
+    await page.waitForSelector('.mg-card .mg-table tbody tr');
+    out.log = await page.$$eval('.mg-card .mg-table tbody tr', t => t.map(r => r.cells[1].textContent));
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def _browser():
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        return None
+    ok = subprocess.run([node, "-e", "require('playwright')"], capture_output=True, timeout=60)
+    return node if ok.returncode == 0 else None
+
+
+def test_the_page_manages_photos_as_the_viewer(served, tmp_path):
+    """A browser: the version in the title, the patient list's sort buttons and several patients' [전체 보기],
+    the toolbar's short tips, the photo menu in the viewer's order, Shift+click → Delete (asked once) → [↩ 삭제
+    되돌리기], the date book's menu and 작업 기록."""
+    import subprocess
+
+    from fundusview import __version__
+
+    node = _browser()
+    if node is None:
+        pytest.skip("node with playwright not installed")
+    db, _, base, _ = served
+    script = tmp_path / "page.js"
+    script.write_text(PAGE, encoding="utf-8")
+    out = subprocess.run([node, str(script), base], capture_output=True, text=True, timeout=300, cwd=str(tmp_path))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert not got["errors"], got["errors"]
+    assert got["title"] == f"안저 사진 뷰어 (Fundus Viewer) v{__version__}" and got["ver"] == f"v{__version__}"
+    assert got["sorts"] == ["환자 ID순", "최근 방문순", "이름순"] and json.loads(got["sortKept"]) == ["name", True]
+    assert got["allText"] == "전체 보기 (2명)" and got["tiles"] == got["allPhotos"] > 0
+    assert got["thumbs"] >= 3
+    assert got["tips"]["list"] == "환자 목록 (Ctrl+0)" and got["tips"]["input"] == "환자 입력 (Ctrl+N)"
+    assert got["tips"]["explain"] == "설명 (F5)" and not got["afShown"]           # (모의 AF: when 설정 says so)
+    assert got["menu"][:7] == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
+                               "전체 선택 해제"]
+    n = got["thumbs"]
+    assert got["picked"].startswith(f"{n}장 골랐습니다")
+    assert got["dialogs"] == [f"고른 사진 {n}장을 지울까요?\n지운 사진은 설정 ▾ → 지운 사진 (휴지통)에서 복원할 수 있습니다.\n"
+                              "(원본 파일과 라이브러리 사본은 지우지 않습니다)"]
+    assert got["deleted"].startswith(f"{n}장을 지웠습니다") and got["left"] == 0
+    assert got["undone"] == f"{n}장을 되돌렸습니다" and db.count_trash() == 0
+    assert got["book"][0] == "모두 고르기" and got["book"][-1] == f"삭제 — {n}장…"
+    assert got["log"][:2] == ["사진 복원", "사진 삭제"]
