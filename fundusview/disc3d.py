@@ -1018,14 +1018,21 @@ def whole_relief(n: int, disc_H: np.ndarray | None, disc_box, h_px: float,
     return Z
 
 
-def section_points(n: int, angle_deg: float, count: int | None = None) -> np.ndarray:
-    """The points (x, y — texture pixels) of the line across the whole field through its middle, ``angle_deg``
-    anticlockwise from the horizontal as the photo is seen: from one edge of the field to the other."""
-    count = count or n
+def section_points(n: int, angle_deg: float, count: int | None = None, through=None) -> np.ndarray:
+    """The points (x, y — texture pixels) of the line across the whole field, ``angle_deg`` anticlockwise from
+    the horizontal as the photo is seen, from one edge of the field to the other — through the field's
+    middle, or through the point ``through`` (texture pixels; one outside the field: taken to its edge)."""
     c, half = (n - 1) / 2.0, n / 2.0 - 0.5 - WHOLE_TRIM * n / WHOLE_PX
-    t = np.linspace(-half, half, count)
     a = math.radians(angle_deg)
-    return np.stack([c + t * math.cos(a), c - t * math.sin(a)], axis=1).astype(np.float32)
+    ux, uy = math.cos(a), -math.sin(a)
+    qx, qy = (0.0, 0.0) if through is None else (float(through[0]) - c, float(through[1]) - c)
+    r = math.hypot(qx, qy)
+    if r > 0.98 * half:                                          # (a chord there would be a point)
+        qx, qy = qx * 0.98 * half / r, qy * 0.98 * half / r
+    b = qx * ux + qy * uy
+    root = math.sqrt(max(b * b - (qx * qx + qy * qy - half * half), 0.0))
+    t = np.linspace(-b - root, -b + root, count or n)
+    return np.stack([c + qx + t * ux, c + qy + t * uy], axis=1).astype(np.float32)
 
 
 def section_heights(Z: np.ndarray, pts: np.ndarray) -> np.ndarray:
