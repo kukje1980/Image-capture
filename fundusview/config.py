@@ -209,7 +209,7 @@ class Settings:
     # switched on; the 영상 처리 buttons taken off the toolbar (their keys, toolbars.PROCBAR)
     multi_view: bool = False
     hidden_tools: list[str] = field(default_factory=list)
-    # … 모의 자가형광 단추 (0.13.55, a trial): the 영상 처리 toolbar's [모의 AF] — a colour photo worked out as an
+    # … 모의 자가형광 단추 (0.13.57, a trial): the 영상 처리 toolbar's [모의 AF] — a colour photo worked out as an
     # autofluorescence photo of the eye would look (pseudo_af.py; docs/pseudo_af.md). Off: no button
     pseudo_af: bool = False
     # Sharing with other computers (share.py, 설정 → 공유): "off" — this computer only; "server" — this

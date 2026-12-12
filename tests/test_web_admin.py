@@ -95,7 +95,7 @@ def test_settings_round_trip_and_the_program_is_told_what_they_were(web_served, 
     assert [f.path for f in old["watch"]] == before_watch and "view" in old
     assert s.clinic_name == "○○안과의원" and s.stable_seconds == 3.5 and s.date_order == "dmy"
     assert s.thumb_kind is False and s.hidden_tools == ["negative"]
-    assert d["values"]["pseudo_af"] is False and s.pseudo_af is True      # 모의 자가형광 단추 (0.13.55)
+    assert d["values"]["pseudo_af"] is False and s.pseudo_af is True      # 모의 자가형광 단추 (0.13.57)
     assert s.custom_sidecar_keys == ["PtNo = 환자 ID"]
     assert (s.pacs_host, s.pacs_port, s.pacs_ae, s.dicom_ae) == ("10.0.0.9", 11112, "PACS", "FUNDUS")
     assert str(cam) in [f.path for f in s.watch_folders]
