@@ -328,6 +328,23 @@ def test_the_detachment_on_the_whole_field_is_the_viewers(web_library, desk):
     out = core.compose_whole(-22, 14, lines=False, rd=W.RD_HEIGHT, section=a)
     seen = tab.compose()
     assert seen.shape[0] == out.shape[0] + desk.GD.SECTION_H and np.array_equal(out, seen[:out.shape[0]])
+    # 0.13.65: a click puts the cut through that place (its direction kept) — a yellow dot there, its place along the line
+    n = disc3d.WHOLE_PX
+    assert tab.section_through(n * 0.3, n * 0.62) and tab._section_at is not None
+    at = tab._section_at
+    assert np.array_equal(core.texture_whole(False, W.RD_HEIGHT, a, at), tab._texture_whole())
+    got, want = core.section(a, 100, 100, W.RD_HEIGHT, at), tab.section()
+    for k in ("x", "retina", "wall"):
+        assert np.allclose(got[k], want[k], atol=1e-3), k
+    assert want["at"] is not None and got["at"] == pytest.approx(want["at"])
+    assert not np.allclose(got["retina"], core.section(a, 100, 100, W.RD_HEIGHT)["retina"])   # (not the middle's line)
+    tab.sw_auto.setChecked(False)
+    out = core.compose_whole(-22, 14, lines=False, rd=W.RD_HEIGHT, section=a, at=at)
+    seen = tab.compose()
+    assert np.array_equal(out, seen[:out.shape[0]])
+    tab.sw_section.setChecked(False)
+    tab.sw_section.setChecked(True)
+    assert tab._section_at is None                                      # ([단면] off and on: the middle again)
     core.disc, core.cup = {"pts": np.array(tab.disc["pts"])}, {"pts": np.array(tab.cup["pts"])}
     assert core.note(whole=True, rd=True) == tab.note() and tab.note().endswith(" · 망막박리 높이 추정 표시")
 
@@ -830,6 +847,41 @@ const { chromium } = require('playwright');
               sliders: [!d.sRd.hidden, !d.sSection.hidden], section: {x: s.x, retina: s.retina, wall: s.wall, mm: s.mm},
               picture: [pic.canvas.width, pic.canvas.height], pnote: pic.note};
     }), 'compare');
+    // 0.13.65: a press that does not move puts the cut through that place; a drag turns the field as before
+    const d0 = () => document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+    const spot = async (fx, fy) => page.evaluate(([fx, fy]) => {
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, r = d.stage.getBoundingClientRect(), [ow, oh] = d.outSize();
+      const n = d.info.whole_px;
+      return [r.left + fx * n / ow * r.width, r.top + fy * n / oh * r.height];
+    }, [fx, fy]);
+    out.peakSeen = await page.evaluate(async () => {        // (where the retina stands highest, as it is seen: a height to say)
+      const m = await import(new URL('/web/t_glaucoma.js', location.href).href);
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, n = d.info.whole_px, r = d.rdShown();
+      const [x, y] = m.turnedView(m.rotation(...d.shown), n, n, d.info.view_dist, d.wholeZ(d.W.get(d.wKey()))).project([r.peak])[0];
+      return [(x + 0.5) / n, (y + 0.5) / n];
+    });
+    const [cx, cy] = await spot(...out.peakSeen);
+    await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 2, cy + 1); await page.mouse.up();
+    await page.waitForTimeout(400);
+    out.clicked = await limit(page.evaluate(async () => {
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, said = [];
+      const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (t, ...rest) { said.push(String(t)); return fill.call(this, t, ...rest); };
+      try { d.draw3d(); } finally { CanvasRenderingContext2D.prototype.fillText = fill; }
+      const s = d.section(d.W.get(d.wKey())), p = d.renderParams();
+      return {at: d.sectionAt, shown: d.shown, yaw: d.yaw, pitch: d.pitch, auto: d.on.auto, along: s.at, params: {section: p.section, at: p.at},
+              section: {x: s.x, retina: s.retina, wall: s.wall}, said: said.filter(t => /여기 약/.test(t))};
+    }), 'click');
+    const [dx, dy] = await spot(0.55, 0.45);
+    await page.mouse.move(dx, dy); await page.mouse.down(); await page.mouse.move(dx + 40, dy + 10, {steps: 4}); await page.mouse.up();
+    await page.waitForTimeout(300);
+    out.dragged = await page.evaluate(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return {at: d.sectionAt, yaw: d.yaw, pitch: d.pitch}; });
+    await page.click('.gl .gl-tool:has-text("단면")');
+    await page.click('.gl .gl-tool:has-text("단면")');
+    await page.waitForTimeout(300);
+    out.again = await page.evaluate(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.sectionAt);
+    out.tips = await page.evaluate(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      return [d.chSection.title, d.sSection.title]; });
   } catch (e) { out.errors.push(String(e && e.stack || e)); }
   await b.close();
   console.log(JSON.stringify(out));
@@ -870,3 +922,28 @@ def test_the_page_lifts_the_detachment_and_cuts_the_section(web_served, web_brow
         got = np.asarray(r["section"][key])
         assert got.shape == want[key].shape and np.abs(got - want[key]).mean() < 0.5, key
     assert r["section"]["mm"] == pytest.approx(want["mm"])
+    # 0.13.65: the press (moved 2 px: still a click) put the cut through the place seen there — disc3d.unproject of
+    # the field as it was shown; the side view along that line is DiscTab.section's, the place said in yellow
+    k = out["clicked"]
+    assert k["auto"] is False and k["at"] is not None and k["params"]["section"] == angle
+    n = disc3d.WHOLE_PX
+    H, depth = core.whole_heights(100, 100, W.RD_HEIGHT)
+    yaw, pitch = k["shown"]
+    fx, fy = out["peakSeen"]
+    u, v = disc3d.unproject(np.float64([[fx * n - 0.5, fy * n - 0.5]]), H, depth, yaw, pitch, n,
+                            perspective=disc3d.VIEW_DIST)[0]
+    assert np.hypot(k["at"][0] - u, k["at"][1] - v) < 3.0, (k["at"], (u, v))
+    assert k["params"]["at"] == pytest.approx(k["at"], abs=1e-3)
+    want = core.section(angle, 100, 100, W.RD_HEIGHT, tuple(k["at"]))
+    for key in ("x", "retina", "wall"):
+        got = np.asarray(k["section"][key])
+        assert got.shape == want[key].shape and np.abs(got - want[key]).mean() < 0.5, key
+    assert k["along"] == pytest.approx(want["at"], abs=1e-3)
+    i = min(int(np.searchsorted(want["x"], want["at"])), len(want["x"]) - 1)
+    gap = want["retina"][i] - want["wall"][i]
+    assert gap > 0.75 and k["said"] == [f"여기 약 {gap * want['mm']:.1f} mm (추정)"], (k["said"], gap)
+    assert np.hypot(k["at"][0] - info["peak"][0], k["at"][1] - info["peak"][1]) < 4.0
+    g = out["dragged"]                                             # (a drag: turned, the cut where it was)
+    assert g["at"] == k["at"] and g["yaw"] != k["yaw"]
+    assert out["again"] is None                                    # ([단면] off and on: through the middle again)
+    assert out["tips"][1] == "단면: 자르는 선의 방향 — 0°: 가로 · 90°: 세로 (자르는 곳은 사진을 눌러 정합니다)"

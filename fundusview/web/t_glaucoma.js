@@ -14,6 +14,7 @@ const NEED_SAME_EYE = "같은 눈(OD 또는 OS)이 확인된 사진 두 장이 �
 const MISSING = "이 기능은 아직 웹 화면에 없습니다 — 뷰어 프로그램에서 쓰세요";
 const GREEN = "#30d158", YELLOW = "#ffd60a", ORANGE = "#ff9f0a", RED = "#ff453a";
 const DT_GRAB = 14, DT_CUP_DOT = 6, DT_LINE = 7, DT_TURN = 6;
+const CLICK_PX = 4;                // a press that moves no farther than this (screen px) is a click (전체 · 단면: the cut goes there)
 const ROCK_YAW = 16, ROCK_PITCH = 6, ROCK_S = 4, LIMIT = 65;
 const ZOOM = 0.86, S3_COMPARE_PX = 420, S3_GAP = 8;
 const BEND_USED = "rgb(63,224,255)", BEND_INNER = "rgb(255,92,200)";
@@ -573,7 +574,8 @@ class DiscTab {
     this.queue = Promise.resolve(); this.rseq = 0;
     this.H = new Map(); this.T = new Map(); this.nerve = new Map(); this.loading = new Map();
     this.W = new Map(); this.WI = new Map(); this.WT = new Map();          // 전체 안저 3D: the surface's parts · where the lines lie · the field
-    this.WR = new Map(); this.rdHeight = RD_HEIGHT; this.sectionAngle = 0; this.sectionSet = false;   // … 망막박리 · 단면
+    this.WR = new Map(); this.rdHeight = RD_HEIGHT; this.sectionAngle = 0; this.sectionSet = false;
+    this.sectionAt = null;                                        // 단면: the place the cut goes through (texture px; null: the middle)   // … 망막박리 · 단면
     this.build(box);
     this.ready = this.start();
   }
@@ -620,8 +622,8 @@ class DiscTab {
                      "(전체 안저 3D · 적청 안경에서도).\n높이는 측정이 아니라 추정입니다 · 범위와 열공은 3D 탭의 " +
                      "[망막박리 (추정)]에서 그린 것을 씁니다(없으면 자동으로 찾음)", this.on.rd, v => { this.on.rd = v; this.rdToggled(); });
     this.chSection = tool("profile", "단면", "단면 (전체 안저 3D) — 사진 가운데를 지나는 선으로 자른 옆모습을 사진 아래에 " +
-                          "그립니다: 안구 벽과 그 위의 망막, 박리된 곳은 벽에서 떨어져 보입니다.\n자르는 방향은 [설정]의 " +
-                          "[단면 방향] 막대로 · 높이는 추정입니다", false, v => { this.on.section = v; this.sectionToggled(); });
+                          "그립니다: 안구 벽과 그 위의 망막, 박리된 곳은 벽에서 떨어져 보입니다.\n사진의 원하는 곳을 누르면 " +
+                          "그곳을 지나게 자릅니다 · 방향은 [설정]의 [단면 방향] 막대로 · 높이는 추정입니다", false, v => { this.on.section = v; this.sectionToggled(); });
     this.chPanel = tool("settings", "설정", "오른쪽에 설정과 수치 (C/D · 모양 · 3D · 림) 보이기 / 숨기기", false, v => this.showPanel(v));
     const gap = () => el("div", {class: "gl-gap"});
     this.strip.append(this.cViews, gap(), this.chAuto, this.chLight, gap(), this.chLines, this.chContour, this.chBends, gap(),
@@ -666,7 +668,7 @@ class DiscTab {
     this.sRd.title = "망막박리 (추정): 들뜬 망막의 높이 — 100: 가장 높은 곳 약 5 mm. 측정값이 아닙니다";
     this.sSection = slider({label: "단면 방향", min: 0, max: 175, step: 5, value: 0, format: v => `${fix(v, 0)}°`,
                             onInput: v => { this.sectionAngle = v; this.draw3d(); }});
-    this.sSection.title = "단면: 사진 가운데를 지나 자르는 선의 방향 — 0°: 가로 · 90°: 세로";
+    this.sSection.title = "단면: 자르는 선의 방향 — 0°: 가로 · 90°: 세로 (자르는 곳은 사진을 눌러 정합니다)";
     this.card3d = card("3D", sDepth, this.sCurve, this.sRd, this.sSection, chips(3, this.chAna, this.chCompare, this.chFlick),
                        this.sSpeed, pairRow(bFront, bTilt));
     side.append(this.card3d);
@@ -1338,25 +1340,48 @@ class DiscTab {
         this.sSection.set(this.sectionAngle);
       }
     }
+    if (!this.on.section) this.sectionAt = null;                  // (next time: through the middle again)
     show(this.sSection, this.mode === "whole" && this.on.section);
     this.fitStage();
   }
-  // disc3d.section_points: the line across the field through its middle, `angle` anticlockwise from the horizontal
-  sectionPoints(angle, count) {
+  // disc3d.section_points: the line across the field, `angle` anticlockwise from the horizontal, from one edge of the
+  // field to the other — through its middle, or through `through` (texture px; one outside the field: taken to its edge)
+  sectionPoints(angle, count, through = null) {
     const n = this.info.whole_px, c = (n - 1) / 2, half = n / 2 - 0.5 - this.info.whole_trim * n / this.info.whole_px;
-    const a = angle * Math.PI / 180, pts = [];
-    for (let i = 0; i < count; i++) { const t = -half + 2 * half * i / (count - 1); pts.push([c + t * Math.cos(a), c - t * Math.sin(a)]); }
+    const a = angle * Math.PI / 180, ux = Math.cos(a), uy = -Math.sin(a);
+    let [qx, qy] = through ? [through[0] - c, through[1] - c] : [0, 0];
+    const r = Math.hypot(qx, qy);
+    if (r > 0.98 * half) { qx *= 0.98 * half / r; qy *= 0.98 * half / r; }    // (a chord there would be a point)
+    const b = qx * ux + qy * uy, root = Math.sqrt(Math.max(b * b - (qx * qx + qy * qy - half * half), 0));
+    const t0 = -b - root, t1 = -b + root, pts = [];
+    for (let i = 0; i < count; i++) { const t = t0 + (t1 - t0) * i / (count - 1); pts.push([c + qx + t * ux, c + qy + t * uy]); }
     return pts;
   }
-  // DiscTab.section: the retina and the wall under it along the line (texture px towards the viewer), x along it
+  // DiscTab.section: the retina and the wall under it along the line (texture px towards the viewer), x along it,
+  // `at`: the place pressed as a distance along the line (null: none)
   section(d) {
-    let pts = this.sectionPoints(this.sectionAngle, this.info.whole_px);
+    let pts = this.sectionPoints(this.sectionAngle, this.info.whole_px, this.sectionAt);
     if (pts[0][0] > pts[pts.length - 1][0]) pts = pts.reverse();
-    const top = this.wholeZ(d), under = this.wholeZ(d, true), r = this.WR.get("rd");
+    const top = this.wholeZ(d), under = this.wholeZ(d, true), r = this.WR.get("rd"), p = this.sectionAt;
     const retina = pts.map(([x, y]) => top(x, y));
     return {x: pts.map(([x, y]) => Math.hypot(x - pts[0][0], y - pts[0][1])), retina,
-            wall: pts.map(([x, y], i) => Math.min(under(x, y), retina[i])), mm: r ? r.mm : (this.WI.get(this.wiKey()) || {}).mm};
+            wall: pts.map(([x, y], i) => Math.min(under(x, y), retina[i])), mm: r ? r.mm : (this.WI.get(this.wiKey()) || {}).mm,
+            at: p ? Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) : null};
   }
+  // DiscTab.section_through: 단면 on, the whole field shown — the cut goes through the place seen at (x, y) of the
+  // picture (its pixels, pixel centres; its direction kept). False where that is not on the field (or 단면 is off).
+  sectionThrough(x, y) {
+    const d = this.W.get(this.wKey()), n = this.info.whole_px;
+    if (this.mode !== "whole" || !this.on.section || !d || !this.shown) return false;
+    if (!(x + 0.5 >= 0 && x + 0.5 < n && y + 0.5 >= 0 && y + 0.5 < n)) return false;   // (the section's own picture, under it)
+    const [u, v] = turnedView(rotation(...this.shown), n, n, this.info.view_dist, this.wholeZ(d)).unproject(x, y);
+    const c = (n - 1) / 2;
+    if (!(Number.isFinite(u) && Number.isFinite(v)) || Math.hypot(u - c, v - c) > n / 2) return false;
+    this.sectionAt = [u, v];
+    this.draw3d();
+    return true;
+  }
+  sectionReset() { this.sectionAt = null; this.draw3d(); }
   // DiscTab.section_picture: the wall, the retina over it (orange where it is off the wall, the space under it
   // filled), the viewer's side up — at (x0, y0) of g, `width` × `height`, q canvas px a pixel
   drawSection(g, x0, y0, width, height, q, d) {
@@ -1395,6 +1420,25 @@ class DiscTab {
       text += "  ·  주황: 떨어진 망막" + (s.mm ? ` (가장 높은 곳 약 ${(gap * s.mm).toFixed(1)} mm — 추정)` : " (추정)");
     }
     g.fillText(text, 10, 16, width - 20);
+    if (s.at !== null) {                                          // the place pressed: a yellow mark, its height said
+      let i = x.findIndex(v => v >= s.at);
+      if (i < 0) i = x.length - 1;
+      const [X, Y] = at(x[i], top[i]);
+      g.save();
+      g.strokeStyle = "rgba(255,214,10,0.667)"; g.lineWidth = 1.5; g.setLineDash([6, 3]); g.lineCap = "butt";
+      g.beginPath(); g.moveTo(X, 30); g.lineTo(X, height - 6); g.stroke();
+      g.restore();
+      g.fillStyle = "rgb(255,214,10)";
+      g.beginPath(); g.arc(X, Y, 4.5, 0, TAU); g.fill();
+      const gapAt = top[i] - wall[i];
+      if (s.mm && gapAt > 0.75) {
+        const right = X < width - 150;
+        g.textAlign = right ? "left" : "right";
+        g.fillText(`여기 약 ${(gapAt * s.mm).toFixed(1)} mm (추정)`, right ? X + 8 : X - 8, 39, 140);
+        g.textAlign = "left";
+      }
+      g.fillStyle = "#c9d1d9";
+    }
     if (s.mm) {                                                   // 5 mm, at the picture's own scale
       const w5 = 5 / s.mm * k, y = height - 12;
       g.strokeStyle = "#c9d1d9"; g.lineWidth = 2;
@@ -1427,7 +1471,9 @@ class DiscTab {
     const mesh = rd ? S.mesh(`whole|${this.wKey()}|rd`, d.bowl, d.m, n, d.rel, rd.lift, rd.shade) : S.mesh(`whole|${this.wKey()}`, d.bowl, d.m, n, d.rel);
     const inTex = this.on.lines && this.on.ana;                  // (for red–cyan glasses the lines are on the field itself)
     const sec = this.on.section ? this.sectionAngle : null;
-    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec]), () => this.textureWhole(tex0, info, inTex, sec));
+    const secAt = this.on.section ? this.sectionAt : null;
+    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec, secAt]),
+                          () => this.textureWhole(tex0, info, inTex, sec, secAt));
     const cb = this.curve / 100;
     const o = {depth: 1, n, P: this.info.view_dist, light: this.on.light ? 1 : 0, contours: false, alpha: 1,
                whole: {cb, cr: this.depth / 100, cl: rd ? this.rdPx(rd) : 0, off: 0.5 * cb * d.top,
@@ -1449,15 +1495,20 @@ class DiscTab {
     if (this.on.section) this.drawSection(g, 0, W, n, SECTION_H, q, d);
     this.nerveText(null);
   }
-  textureWhole(img, info, lines, section = null) {
+  textureWhole(img, info, lines, section = null, at = null) {
     const n = this.info.whole_px, c = this.wholeCanvas || (this.wholeCanvas = el("canvas", {width: n, height: n}));
     const g = c.getContext("2d");
     g.drawImage(img, 0, 0, n, n);
     if (section !== null) {                                       // (DiscTab._section_texture: the line it is cut along)
-      const [a, b] = this.sectionPoints(section, 2);
+      const [a, b] = this.sectionPoints(section, 2, at);
       g.save(); g.lineCap = "round";
       for (const [col, w] of [["rgb(20,20,20)", 4], ["#ffffff", 2]]) {
         g.beginPath(); g.moveTo(a[0] + 0.5, a[1] + 0.5); g.lineTo(b[0] + 0.5, b[1] + 0.5); g.strokeStyle = col; g.lineWidth = w; g.stroke();
+      }
+      if (at) {                                                   // the place pressed: a dot on the line
+        for (const [col, r] of [["rgb(20,20,20)", 6], ["rgb(255,214,10)", 4]]) {
+          g.beginPath(); g.arc(at[0] + 0.5, at[1] + 0.5, r, 0, TAU); g.fillStyle = col; g.fill();
+        }
       }
       g.restore();
     }
@@ -1581,7 +1632,8 @@ class DiscTab {
         this.draw3d();
         return;
       }
-      this.turn = {x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch, k: this.outSize()[0] / (this.stage.clientWidth || 1)};
+      this.turn = {x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch, k: this.outSize()[0] / (this.stage.clientWidth || 1),
+                   click: [x, y]};                                // (전체 · 단면: a press that does not move puts the cut there)
       this.draw3d();
     });
     c.addEventListener("pointermove", e => {
@@ -1599,13 +1651,17 @@ class DiscTab {
         }
         return;
       }
+      if (g.click && Math.hypot(e.clientX - g.x, e.clientY - g.y) <= CLICK_PX) return;   // (a click: the hand trembles)
+      g.click = null;
       this.yaw = clamp(g.yaw + (e.clientX - g.x) * g.k * 0.3, -LIMIT, LIMIT);
       this.pitch = clamp(g.pitch - (e.clientY - g.y) * g.k * 0.3, -LIMIT, LIMIT);
       this.draw3d();
     });
-    const up = () => {
+    const up = e => {
+      const clicked = this.turn && e.type === "pointerup" ? this.turn.click : null;
       this.turn = null;
       if (this.drag) { this.drag = null; c.style.cursor = ""; this.draw3d(); this.call("report"); }
+      else if (clicked) this.sectionThrough(...clicked);          // 단면: a click puts the cut there
     };
     c.addEventListener("pointerup", up);
     c.addEventListener("pointercancel", up);
@@ -1615,7 +1671,8 @@ class DiscTab {
     const [yaw, pitch] = this.angles(), t = now() - this.t0;
     if (this.mode === "whole") {
       return this.body({whole: true, yaw, pitch, depth: this.depth, curve: this.curve, light: this.on.light, lines: this.on.lines,
-                        anaglyph: this.on.ana, rd: this.on.rd ? this.rdHeight : null, section: this.on.section ? this.sectionAngle : null});
+                        anaglyph: this.on.ana, rd: this.on.rd ? this.rdHeight : null, section: this.on.section ? this.sectionAngle : null,
+                        at: this.on.section && this.sectionAt ? this.sectionAt.map(v => Math.round(v * 1000) / 1000) : null});
     }
     return this.body({yaw, pitch, depth: this.depth, light: this.on.light, contours: this.on.contour, lines: this.on.lines,
       bends: this.on.bends, anaglyph: this.on.ana, compare: this.comparing(), phase: this.flickering() ? this.phase : null,

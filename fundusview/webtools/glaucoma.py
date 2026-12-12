@@ -239,6 +239,17 @@ def _pts(a, nd: int = 2) -> list:
     return np.round(np.asarray(a, np.float64), nd).tolist()
 
 
+def _place(v) -> tuple[float, float] | None:
+    """A place the page sent (``[x, y]`` or ``"x,y"`` — 단면's point, texture pixels); None: none or not a place."""
+    if v is None or v == "":
+        return None
+    try:
+        x, y = (float(t) for t in (v.split(",") if isinstance(v, str) else v))
+    except (TypeError, ValueError):
+        return None
+    return (x, y) if math.isfinite(x) and math.isfinite(y) else None
+
+
 def _outline(v, what: str) -> dict | None:
     """An outline the page sent: its ``G.RING`` points."""
     if v is None or v == "":
@@ -919,20 +930,23 @@ class DiscCore:
             return "망막박리: 박리로 보이는 곳을 찾지 못했습니다 — 3D 탭의 [망막박리 (추정)]에서 범위를 그려 주세요"
         return "망막박리 " + est.info.text(height / 100.0)
 
-    def section(self, angle: float, depth: float = 100.0, curve: float = 100.0, rd: float | None = None) -> dict:
+    def section(self, angle: float, depth: float = 100.0, curve: float = 100.0, rd: float | None = None,
+                at=None) -> dict:
         """DiscTab.section: the whole field along the line of 단면 — ``retina`` and ``wall`` (texture pixels towards
         the viewer; they part where the retina is detached), ``x`` (texture pixels along the line), ``mm`` (a
-        texture pixel in mm at the eye's 12 mm radius; None: the field's angle is not known)."""
+        texture pixel in mm at the eye's 12 mm radius; None: the field's angle is not known), ``at`` (the place
+        pressed — ``at``: texture pixels, None: the line through the middle — as a distance along the line)."""
         H, depth_px = self.whole_heights(depth, curve, rd)
         b = self.whole_base()
         wall = self.whole_heights(depth, curve)
-        pts = disc3d.section_points(b["tex"].shape[0], angle)
+        pts = disc3d.section_points(b["tex"].shape[0], angle, None, at)
         if pts[0, 0] > pts[-1, 0]:                               # (the photo's left on the left)
             pts = pts[::-1].copy()
+        along = None if at is None else float(np.hypot(at[0] - pts[0, 0], at[1] - pts[0, 1]))
         retina = disc3d.section_heights(H * depth_px, pts)
         under = disc3d.section_heights(wall[0] * wall[1], pts)
         x = np.hypot(pts[:, 0] - pts[0, 0], pts[:, 1] - pts[0, 1])
-        return {"x": x, "retina": retina, "wall": np.minimum(under, retina),
+        return {"x": x, "retina": retina, "wall": np.minimum(under, retina), "at": along,
                 "mm": detach.EYE_RADIUS_MM / b["eye_px"] if self.whole_fov() else None}
 
     def whole_box(self, factor: float) -> tuple[float, float, float]:
@@ -982,18 +996,24 @@ class DiscCore:
         s = side / float(self.side)
         return s, x + 0.5 * s - 0.5, y + 0.5 * s - 0.5
 
-    def texture_whole(self, lines: bool = False, rd: float | None = None, section: float | None = None) -> np.ndarray:
+    def texture_whole(self, lines: bool = False, rd: float | None = None, section: float | None = None,
+                      at=None) -> np.ndarray:
         """The whole field to lay on its surface — lit along a detachment's slopes (``rd``: 박리 높이), the line of
-        단면 on it (``section``: its direction), the C/D lines on it for red–cyan glasses (``lines``)."""
+        단면 on it (``section``: its direction; ``at``: the place it goes through, texture pixels — a yellow dot
+        there; None: the middle), the C/D lines on it for red–cyan glasses (``lines``)."""
         tex = self.whole_base()["tex"]
         if rd is not None:
             tex = self.rd_texture(tex, rd)
         if section is not None:                          # (DiscTab._section_texture)
             tex = tex.copy()
-            pts = disc3d.section_points(tex.shape[0], section, 2)
+            pts = disc3d.section_points(tex.shape[0], section, 2, at)
             a, b = (tuple(int(round(v * 8)) for v in p) for p in pts)
             cv2.line(tex, a, b, (20, 20, 20), 4, cv2.LINE_AA, shift=3)
             cv2.line(tex, a, b, (255, 255, 255), 2, cv2.LINE_AA, shift=3)
+            if at is not None:                           # the place pressed: a dot on the line
+                c = tuple(int(round(v * 8)) for v in at)
+                cv2.circle(tex, c, 6 * 8, (20, 20, 20), -1, cv2.LINE_AA, shift=3)
+                cv2.circle(tex, c, 4 * 8, (255, 214, 10), -1, cv2.LINE_AA, shift=3)
         if not lines or self.disc is None:
             return tex
         tex = tex.copy()
@@ -1006,13 +1026,14 @@ class DiscCore:
 
     def compose_whole(self, yaw: float, pitch: float, *, depth: float = 100.0, curve: float = 100.0,
                       light: bool = True, lines: bool = True, anaglyph: bool = False, rd: float | None = None,
-                      section: float | None = None) -> np.ndarray:
+                      section: float | None = None, at=None) -> np.ndarray:
         """DiscTab._compose_whole with ``_whole_lines`` over it (the picture 전체 saves): the C/D lines where the
         turned field shows them, thin and even (in the texture for red–cyan glasses); the detached retina lifted at
-        박리 높이 ``rd`` and the line of 단면 (``section``) on the field — the page draws 단면 itself under it."""
+        박리 높이 ``rd`` and the line of 단면 (``section``, through ``at``) on the field — the page draws 단면 itself
+        under it."""
         H, depth_px = self.whole_heights(depth, curve, rd)
         draw = disc3d.whole_anaglyph if anaglyph else disc3d.whole_render
-        out = draw(self.texture_whole(lines and anaglyph, rd, section), H, depth_px, yaw, pitch,
+        out = draw(self.texture_whole(lines and anaglyph, rd, section, at), H, depth_px, yaw, pitch,
                    light=1.0 if light else 0.0, perspective=disc3d.VIEW_DIST)
         if lines and not anaglyph and self.disc is not None:
             out = np.ascontiguousarray(out)
@@ -1184,7 +1205,8 @@ def disc_render(req):
                                      light=req.bool("light", True), lines=req.bool("lines", True),
                                      anaglyph=req.bool("anaglyph"),
                                      rd=None if rd in (None, "") else min(100.0, max(5.0, float(rd))),
-                                     section=None if section in (None, "") else float(section) % 180.0)
+                                     section=None if section in (None, "") else float(section) % 180.0,
+                                     at=_place(req.get("at")))
             return Reply.png(out) if req.bool("png") else Reply.jpeg(out, 92)
         out = core.compose(req.float("yaw", -22.0), req.float("pitch", 14.0), depth=req.float("depth", 100.0),
                            light=req.bool("light", True), contours=req.bool("contours", True),
