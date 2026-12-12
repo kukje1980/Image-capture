@@ -555,6 +555,7 @@ class MainWindow(QMainWindow):
                     m.addAction(self._act(*item))
             self.menus[key] = m
         self._sync_pano3d_menu()             # (파노라마 3D ▾: the way chosen ticked)
+        self._sync_rd3d_menu()               # (박리 3D ▾: the same)
         # 병변 핀 ▾: 골라 지우기 (filled when it opens) before 모두 지우기; the entries are enabled by what
         # the photo on screen has (_sync_pin_actions). The 영상 처리 menu and the 3D ▾ show the same.
         pm = self.menus["tool:pin"]
@@ -811,6 +812,9 @@ class MainWindow(QMainWindow):
         self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 초광각 vs 일반 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
                                          "(F5) — ← → 넘기기 · Esc 끝내기")
         m.addAction(A["wide_compare"])
+        sub = m.addMenu("망막박리 입체로 보기 (추정)")      # 박리 3D (0.13.66): the toolbar button's two ways
+        for a in self.menus["rd3d"].actions():
+            sub.addAction(a)
         m.addSeparator()
         m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
         m.addAction("환자가 보는 모습 (시야 시뮬레이션)…", self.open_sight)
@@ -5506,6 +5510,10 @@ class MainWindow(QMainWindow):
             self.open_glaucoma()
         elif key == "timeline":
             self.open_glaucoma(start="timeline")
+        elif key == "rd3d":                   # 박리 3D (0.13.66): the way chosen last
+            self.open_rd3d()
+        elif key in ("rd3d_whole", "rd3d_eye"):
+            self.open_rd3d(key[5:])
         # -- command toolbar ---------------------------------------------------------
         elif key == "input":                        # 환자 입력 (VK-2 INPUT DATA): a patient typed in by hand
             self.input_patient()
@@ -6744,6 +6752,42 @@ class MainWindow(QMainWindow):
             self.eye3d.interacted.connect(self._pano_touched)
         self._sync_views()
         QTimer.singleShot(300, self._play_intro3d)
+
+    RD3D_WAYS = ("whole", "eye")
+
+    def _sync_rd3d_menu(self) -> None:
+        """박리 3D ▾: the way chosen ticked."""
+        way = self.settings.rd3d_way if self.settings.rd3d_way in self.RD3D_WAYS else "whole"
+        menu = getattr(self, "menus", {}).get("rd3d")
+        for a, key in zip(menu.actions() if menu is not None else (), self.RD3D_WAYS):
+            a.setCheckable(True)
+            a.setChecked(key == way)
+
+    def open_rd3d(self, way: str | None = None) -> None:
+        """박리 3D (0.13.66): the detached retina of the photo looked at, lifted (an estimate — detach.py).
+        ``way``: ``"whole"`` — 전체 안저 3D (the whole field turned · 적청 안경 · 단면: the 녹내장 분석 window
+        opened straight there) · ``"eye"`` — the 3D page's eye with 박리 입체 on. None: the one chosen last
+        (the setting; ▾ ticks it)."""
+        if way in self.RD3D_WAYS and way != self.settings.rd3d_way:
+            self.settings.rd3d_way = way
+            self.settings.save()
+        self._sync_rd3d_menu()
+        way = self.settings.rd3d_way if self.settings.rd3d_way in self.RD3D_WAYS else "whole"
+        if self.current is None:
+            self.lbl_status.setText("박리 3D — 사진을 먼저 고르세요")
+            return
+        if way == "eye":
+            self._go_3d()
+            if self.eye3d.detail != "detailed":   # (the lifted retina is drawn in the anatomical eye)
+                self._set_3d_detail("detailed", save=False)
+            self.c_rd3d.setChecked(True)
+            self.lbl_status.setText("박리 3D — 안구 모형: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)")
+            return
+        dlg, why = self._build_glaucoma(start="whole", first_id=self.current["id"])
+        if dlg is None:
+            QMessageBox.information(self, "박리 3D", why)
+            return
+        dlg.exec()
 
     def _sync_pano3d_menu(self) -> None:
         """파노라마 3D ▾: the way chosen ticked."""
