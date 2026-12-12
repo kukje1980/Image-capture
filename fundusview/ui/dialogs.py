@@ -461,7 +461,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(w2, "일반")
 
         # -- screen · toolbar: what is on the toolbars (0.13.17) -----------------------------------
-        from .toolbars import PROCBAR
+        from .toolbars import OPTIONAL, PROCBAR
         w7 = QWidget()
         l7 = QVBoxLayout(w7)
         self.multi_view = QCheckBox("Multi · 16장 보기 사용 — 왼쪽 툴바에 [Multi] 단추 (끄면 여러 장은 Simple에서 봅니다)")
@@ -470,11 +470,18 @@ class SettingsDialog(QDialog):
         self.multi_view.setChecked(bool(settings.multi_view))
         self.multi_view.toggled.connect(self.open_view.setEnabled)
         l7.addWidget(self.multi_view)
+        self.pseudo_af = QCheckBox("모의 자가형광(AF) 단추 사용 (시험) — 영상 처리 툴바의 Red-free 옆에 [모의 AF] 단추")
+        self.pseudo_af.setToolTip("켜면 영상 처리 툴바와 영상 처리 메뉴에 [모의 AF]가 생깁니다 — 컬러 안저 사진을 자가형광(AF) 사진처럼 "
+                                  "계산해 보여 줍니다.\n실제 AF 사진이 아닙니다: 컬러 사진에 보이지 않는 변화는 나오지 않습니다. 환자 설명 · "
+                                  "교육용이며 판독 · 진단에 쓰지 마세요.\n사진에는 「모의 AF」가 적혀 나오고, 환자 기록에 새 사진으로 "
+                                  "저장되지 않습니다.")
+        self.pseudo_af.setChecked(bool(settings.pseudo_af))
+        l7.addWidget(self.pseudo_af)
         l7.addWidget(QLabel("아래 영상 처리 툴바에 둘 단추 — 체크를 끄면 툴바와 영상 처리 메뉴에서 빠집니다."))
         grid7 = QGridLayout()
         hidden = set(settings.hidden_tools or ())
         self.tool_checks: dict[str, QCheckBox] = {}
-        for i, spec in enumerate(sp for sp in PROCBAR if sp is not None):
+        for i, spec in enumerate(sp for sp in PROCBAR if sp is not None and sp[0] not in OPTIONAL):
             cb = QCheckBox(spec[1])
             cb.setToolTip(spec[2])
             cb.setChecked(spec[0] not in hidden)
@@ -1090,6 +1097,7 @@ class SettingsDialog(QDialog):
         s.start_window = self.start_window.currentData()
         s.open_view = self.open_view.currentData()
         s.multi_view = self.multi_view.isChecked()
+        s.pseudo_af = self.pseudo_af.isChecked()
         s.check_updates = self.check_updates.isChecked()
         s.export_format = self.export_format.currentData()
         s.export_name = self.export_name.text().strip()

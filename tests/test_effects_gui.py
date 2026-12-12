@@ -109,7 +109,7 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
         assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시", "화각 표시",
                                                        "병변 핀", "망막박리 (추정)", "슬릿 스캔", "크게 보기", "안구 모형",
-                                                       "사진", "한 장", "두 장"}  # (0.13.53: 한 장 | 두 장 · 0.13.58: 망막박리)
+                                                       "사진", "한 장", "두 장"}  # (0.13.53: 한 장 | 두 장 · 0.13.59: 망막박리)
         # 0.13.46: 설정 holds 안구 모형 · 사진 (황반 · 유두 지정) · 시점 only; 표시 · 사진 맞춤 · 슬릿 스캔 come up
         # under their pictures; 화각 표시 is on from the start
         for gone in (w.c_device3d, w.c_autofind3d, w.c_surface3d, w.b_journey, w.s_journey, w.seg_view, w.s_glass,

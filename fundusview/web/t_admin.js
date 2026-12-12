@@ -177,6 +177,8 @@ export async function settings(ctx, opts = {}) {
       chk("multi_view", "Multi · 16장 보기 사용 — 왼쪽 툴바에 [Multi] 단추 (끄면 여러 장은 Simple에서 봅니다)",
         "끔 (처음 설정): 환자를 열면 Simple(최신 OD | OS) — 사진 목록을 클릭해 여러 장을 함께 봅니다.\n켬: [Multi] 단추와 16장 보기를 쓰고, 일반 탭의 「환자를 열면」에서 16장 보기를 고를 수 있습니다.",
         on => { if (openView) openView.disabled = !on; }),
+      chk("pseudo_af", "모의 자가형광(AF) 단추 사용 (시험) — 뷰어 프로그램의 영상 처리 툴바, Red-free 옆에 [모의 AF] 단추",
+        "컬러 안저 사진을 자가형광(AF) 사진처럼 계산해 보여 줍니다 — 실제 AF 사진이 아닙니다. 환자 설명 · 교육용이며 판독 · 진단에 쓰지 마세요."),
       el("p", {class: "adm-intro", text: "아래 영상 처리 툴바에 둘 단추 — 체크를 끄면 툴바와 영상 처리 메뉴에서 빠집니다."}),
       grid));
   };
