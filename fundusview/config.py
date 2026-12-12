@@ -133,6 +133,8 @@ class Settings:
     surface3d: bool = False         # 3D 망막 입체: 표면 높낮이 (the retina raised by its relief, relief.py;
                                     # off: the photo lies smooth on the retina, as taken)
     surface_height3d: int = 45      # … 높이 0 … 100
+    rd3d: bool = False              # 3D 망막박리 (추정): 박리 입체 (the detached retina lifted, detach.py)
+    rd_height3d: int = 55           # … 높이 5 … 100 (100: the highest place about 5 mm)
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
     pano3d_loop: bool = False  # 파노라마 3D 반복 재생 (0.13.53): over again until the eye is touched
     pano3d_side: bool = True  # 파노라마 3D (0.13.49): the fundus photo beside the eye (False: the eye alone)

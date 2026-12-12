@@ -2362,6 +2362,18 @@ function rdSuggest(P, tmaxDeg) {
     if (comp.length >= keepArea) { for (const i of comp) mask[i] = 1; found += comp.length; }
   }
   if (!found) return false;
+  // a place inside it that is not pale (a tear's bare bed, a vessel) is detached too: holes are filled
+  const out = new Uint8Array(w * h);
+  for (let x = 0; x < w; x++) { stack.push(x, (h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { stack.push(y * w, y * w + w - 1); }
+  while (stack.length) {
+    const i = stack.pop();
+    if (out[i] || mask[i]) continue;
+    out[i] = 1;
+    const x = i % w, y = (i / w) | 0;
+    if (x > 0) stack.push(i - 1); if (x < w - 1) stack.push(i + 1); if (y > 0) stack.push(i - w); if (y < h - 1) stack.push(i + w);
+  }
+  for (let i = 0; i < w * h; i++) if (!out[i]) mask[i] = 1;
   rd.mask = mask; rd.tears = [];
   return true;
 }

@@ -26,7 +26,6 @@ import re
 import sys
 from pathlib import Path
 
-import cv2
 import numpy as np
 from PIL import Image
 
@@ -192,35 +191,6 @@ PHOTOS = (   # key, label, eye, device, fov, synth arguments
 )
 
 
-def detach(rgb: np.ndarray, circle) -> np.ndarray:
-    """A made-up retinal detachment painted on a demo photo (a right eye): the upper temporal retina
-    pale and grey with rippling folds, the macula still on, a horseshoe tear near its upper edge —
-    what 망막박리 (추정) is tried on."""
-    cx, cy, R = circle
-    h, w = rgb.shape[:2]
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    u, v = (xx - cx) / R, (yy - cy) / R
-    far = (-0.80, -0.74)
-    d = np.hypot(u - far[0], v - far[1])
-    ang = np.arctan2(v - far[1], u - far[0])
-    radius = 0.90 + 0.035 * np.sin(ang * 7.0)
-    m = np.clip((radius - d) / 0.04, 0.0, 1.0) * (np.hypot(u, v) <= 1.0)
-    m = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 0.008 * R)
-    out = rgb.astype(np.float32)
-    deep = np.clip((radius - d) / 0.5, 0.0, 1.0)                       # paler where it stands higher
-    k = (m * (0.34 + 0.30 * deep))[..., None]
-    out = out * (1.0 - k) + np.array([206.0, 198.0, 188.0], np.float32) * k
-    folds = np.sin(d * 46.0 + 2.2 * np.sin(ang * 5.0)) * np.sin(ang * 3.0 + d * 9.0)
-    out += (m * (0.25 + 0.75 * deep) * 20.0 * folds)[..., None]
-    t = (-0.36, -0.60)                                                  # the tear: bare, red; a pale flap edge
-    e = np.hypot((u - t[0]) / 0.060, (v - t[1]) / 0.042)
-    hole = cv2.GaussianBlur(np.clip((1.0 - e) / 0.25, 0.0, 1.0).astype(np.float32), (0, 0), 0.003 * R)[..., None]
-    out = out * (1.0 - 0.85 * hole) + np.array([150.0, 52.0, 30.0], np.float32) * 0.85 * hole
-    rim = np.exp(-((e - 1.08) / 0.10) ** 2) * (v < t[1] + 0.02)
-    out += (rim * 46.0)[..., None]
-    return np.clip(out, 0, 255).astype(np.uint8)
-
-
 def photos() -> list[dict]:
     out = []
     for key, label, eye, device, fov, kw in PHOTOS:
@@ -232,7 +202,7 @@ def photos() -> list[dict]:
             circle = (size[0] / 2.0, size[1] / 2.0, size[1] / 2.0 * 0.97)
         rgb = demo.synth_fundus(eye=eye, fov_deg=fov, size=size, circle=circle, **kw)
         if rd:
-            rgb = detach(rgb, circle)
+            rgb = demo.paint_detachment(rgb, circle)
         if device == "camera45" and fov >= 45:   # a 4:3 frame, the circle cut at the top and bottom
             h = size[0] * 3 // 4
             top = (size[0] - h) // 2
