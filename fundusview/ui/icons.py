@@ -599,7 +599,7 @@ def _draw(name: str, g: _Glyph) -> None:
     elif name == "discpair":  # two optic discs side by side
         for cx in (17.0, 47.0):
             g.disc(cx, 32, 13, 5.5)
-    elif name == "disc3d":    # 유두 3D (Detail, 0.13.65): the disc seen from the side — the retina a tilted sheet,
+    elif name == "disc3d":    # 유두 3D (Detail, 0.13.67): the disc seen from the side — the retina a tilted sheet,
         p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 45), alpha=175)))    # the cup a hollow under it, "3D"
         g.p.setPen(g.pen(w=3.5))
         p.drawPolygon(QPolygonF([QPointF(3, 50), QPointF(15, 27), QPointF(61, 27), QPointF(49, 50)]))

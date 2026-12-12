@@ -669,6 +669,7 @@ class StereoTab(_PairTab):
 # lines lie on the disc turned as a surface (3D) — one shape, one choice of how it is estimated, one C/D.
 DT_GRAB = 14.0           # a point is taken from this near (screen px)
 DT_CUP_DOT = 6.0         # … the cup's centre dot, inside the disc's centre ring, from this near
+CLICK_PX = 4.0           # a press that moves no farther than this is a click (전체 · 단면: the cut goes there)
 SECTION_H = 260          # 단면: the picture's height under the turned field (px)
 RD_SHADE = 0.24          # 망막박리 on the whole field: how much the lifted retina's slope lights or darkens the photo
 DT_LINE = 7.0            # … and an outline's line from this near: the whole outline moves
@@ -861,8 +862,8 @@ class DiscTab(_Tab):
                            checked=photo is not None and isinstance((photo.meta or {}).get("rd"), dict))
         self.sw_rd.toggled.connect(self._rd_toggled)
         self.sw_section = _Chip("profile", "단면", "단면 (전체 안저 3D) — 사진 가운데를 지나는 선으로 자른 옆모습을 사진 아래에 "
-                                "그립니다: 안구 벽과 그 위의 망막, 박리된 곳은 벽에서 떨어져 보입니다.\n자르는 방향은 [설정]의 "
-                                "[단면 방향] 막대로 · 높이는 추정입니다")
+                                "그립니다: 안구 벽과 그 위의 망막, 박리된 곳은 벽에서 떨어져 보입니다.\n사진의 원하는 곳을 누르면 "
+                                "그곳을 지나게 자릅니다 · 방향은 [설정]의 [단면 방향] 막대로 · 높이는 추정입니다")
         self.sw_section.toggled.connect(self._section_toggled)
         self.sw_panel = _Chip("settings", "설정", "오른쪽에 설정과 수치 (C/D · 모양 · 3D · 림) 보이기 / 숨기기")
         self.sw_light.toggled.connect(lambda _on: self._draw())
@@ -940,9 +941,11 @@ class DiscTab(_Tab):
         self.s_rd.setToolTip("망막박리 (추정): 들뜬 망막의 높이 — 100: 가장 높은 곳 약 5 mm. 측정값이 아닙니다")
         self.s_rd.changed.connect(lambda _v: (self._sync_hint(), self._draw()))
         self.s_section = _Slider("단면 방향", 0, 175, 0, 5, lambda v: f"{v:.0f}°")
-        self.s_section.setToolTip("단면: 사진 가운데를 지나 자르는 선의 방향 — 0°: 가로 · 90°: 세로")
+        self.s_section.setToolTip("단면: 자르는 선의 방향 — 0°: 가로 · 90°: 세로 (자르는 곳은 사진을 눌러 정합니다)")
         self.s_section.changed.connect(lambda _v: self._draw())
         self._section_set = False                          # (the direction: through the detachment's top at first)
+        self._section_at: tuple | None = None              # the place the cut goes through (texture px; None: the middle)
+        self._clicking: tuple | None = None                # 전체: where the button went down, while it has not moved
         self.sw_ana = _Chip("anaglyph", "적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
         self.sw_compare = _Chip("compare", "나란히", "")
         self.sw_compare.toggled.connect(lambda _on: self._changed())
@@ -1488,6 +1491,7 @@ class DiscTab(_Tab):
             self.sw_auto.setChecked(False)
             if hit is None:
                 self._drag = (x, y, self.yaw, self.pitch)
+                self._clicking = (x, y)
                 return
             if hit[1] == "c":                                    # an outline: moved as the surface under the cursor
                 self._take(hit, self._off_screen(x, y))
@@ -1584,6 +1588,9 @@ class DiscTab(_Tab):
             return
         if isinstance(self._drag, tuple):                        # 3D: turning
             x0, y0, yaw, pitch = self._drag
+            if self._clicking is not None and math.hypot(x - x0, y - y0) <= CLICK_PX:
+                return                                           # (a click: the hand trembles)
+            self._clicking = None
             self.set_view(yaw + (x - x0) * 0.3, pitch - (y - y0) * 0.3)
             return
         g = self._drag
@@ -1607,6 +1614,9 @@ class DiscTab(_Tab):
             return
         held = isinstance(self._drag, dict)                      # (a point or an outline, not the turning)
         self._drag = None
+        clicked, self._clicking = self._clicking, None
+        if clicked is not None and not held:
+            self.section_through(*clicked)                       # 단면: a click puts the cut there
         if held:
             self.view.unsetCursor()
             self._changed()
@@ -2076,18 +2086,52 @@ class DiscTab(_Tab):
                 c = (lift.shape[0] - 1) / 2.0
                 a = math.degrees(math.atan2(-(y - c), x - c)) % 180.0
                 self.s_section.set(min(175, int(round(a / 5.0)) * 5 % 180))
+        if not on:
+            self._section_at = None                              # (next time: through the middle again)
         self.s_section.setVisible(self.mode == "whole" and on)
         self._draw()
+
+    def section_through(self, x: float, y: float) -> bool:
+        """단면 on, the whole field shown: the cut goes through the place seen at ``(x, y)`` of the picture
+        (its direction kept). False where that is not on the field (or 단면 is off)."""
+        if self.mode != "whole" or not self.sw_section.isChecked() or self._whole_shown is None:
+            return False
+        H, depth = self._whole_shown
+        n = disc3d.WHOLE_PX
+        if not (0 <= x < n and 0 <= y < n):                      # (the section's own picture, under it)
+            return False
+        yaw, pitch = self._shown
+        u, v = disc3d.unproject(np.float64([[x - 0.5, y - 0.5]]), H, depth, yaw, pitch, n,
+                                perspective=disc3d.VIEW_DIST)[0]
+        c = (n - 1) / 2.0
+        if not (np.isfinite(u) and np.isfinite(v)) or math.hypot(u - c, v - c) > n / 2.0:
+            return False
+        self._section_at = (float(u), float(v))
+        self._draw()
+        return True
+
+    def section_reset(self) -> None:
+        """The cut back through the field's middle."""
+        self._section_at = None
+        self._draw()
+
+    def _section_line(self, count: int | None = None) -> np.ndarray:
+        n = self._whole_base()["tex"].shape[0]
+        return disc3d.section_points(n, self.s_section.value(), count, self._section_at)
 
     def _section_texture(self, tex: np.ndarray) -> np.ndarray:
         """The photo with the line it is cut along on it (단면 on)."""
         if not self.sw_section.isChecked():
             return tex
         tex = tex.copy()
-        pts = disc3d.section_points(tex.shape[0], self.s_section.value(), 2)
+        pts = self._section_line(2)
         a, b = (tuple(int(round(v * 8)) for v in p) for p in pts)
         cv2.line(tex, a, b, (20, 20, 20), 4, cv2.LINE_AA, shift=3)
         cv2.line(tex, a, b, (255, 255, 255), 2, cv2.LINE_AA, shift=3)
+        if self._section_at is not None:                         # the place pressed: a dot on the line
+            at = tuple(int(round(v * 8)) for v in self._section_at)
+            cv2.circle(tex, at, 6 * 8, (20, 20, 20), -1, cv2.LINE_AA, shift=3)
+            cv2.circle(tex, at, 4 * 8, (255, 214, 10), -1, cv2.LINE_AA, shift=3)
         return tex
 
     def section(self) -> dict | None:
@@ -2098,13 +2142,16 @@ class DiscTab(_Tab):
         if found is None:
             return None
         b = self._whole_base()
-        pts = disc3d.section_points(b["tex"].shape[0], self.s_section.value())
+        pts = self._section_line()
         if pts[0, 0] > pts[-1, 0]:                               # (the photo's left on the left)
             pts = pts[::-1].copy()
+        at = None
+        if self._section_at is not None:                         # the place pressed, along the line
+            at = float(np.hypot(self._section_at[0] - pts[0, 0], self._section_at[1] - pts[0, 1]))
         retina = disc3d.section_heights(found[0] * found[1], pts)
         wall = disc3d.section_heights(self._whole_wall, pts)
         x = np.hypot(pts[:, 0] - pts[0, 0], pts[:, 1] - pts[0, 1])
-        return {"x": x, "retina": retina, "wall": np.minimum(wall, retina),
+        return {"x": x, "retina": retina, "wall": np.minimum(wall, retina), "at": at,
                 "mm": detach.EYE_RADIUS_MM / b["eye_px"] if b["fov"] else None}
 
     def section_picture(self, width: int, height: int = SECTION_H) -> np.ndarray:
@@ -2151,6 +2198,21 @@ class DiscTab(_Tab):
             gap = float((top - wall).max())
             text += "  ·  주황: 떨어진 망막" + (f" (가장 높은 곳 약 {gap * mm:.1f} mm — 추정)" if mm else " (추정)")
         p.drawText(QRectF(10, 4, width - 20, 24), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        if s["at"] is not None:                                  # the place pressed: a yellow mark, its height said
+            i = int(np.clip(np.searchsorted(x, s["at"]), 0, len(x) - 1))
+            q = at([x[i]], [top[i]])[0]
+            p.setPen(QPen(QColor(255, 214, 10, 170), 1.5, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(q.x(), 30.0), QPointF(q.x(), height - 6.0))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(255, 214, 10))
+            p.drawEllipse(q, 4.5, 4.5)
+            gap_at = float(top[i] - wall[i])
+            if s["mm"] and gap_at > 0.75:
+                p.setPen(QColor(255, 214, 10))
+                right = q.x() < width - 150
+                p.drawText(QRectF(q.x() + 8 if right else q.x() - 148, 30, 140, 18),
+                           (Qt.AlignmentFlag.AlignLeft if right else Qt.AlignmentFlag.AlignRight)
+                           | Qt.AlignmentFlag.AlignVCenter, f"여기 약 {gap_at * s['mm']:.1f} mm (추정)")
         if s["mm"]:                                              # 5 mm, at the picture's own scale
             w5 = 5.0 / s["mm"] * k
             y = height - 12.0
@@ -2667,7 +2729,8 @@ class GlaucomaDialog(QDialog):
                  sheet=None):
         """``series``: the photos of this eye over time (``timeline.Shot`` — 시간별 비교), ``prefer``:
         those of them the user picked; ``start="timeline"`` · ``"stereo"`` · ``"disc"`` opens on that tab (``disc``:
-        디스크 C/D · 3D of ``current`` even with a pair — the photo of Detail).
+        디스크 C/D · 3D of ``current`` even with a pair — the photo of Detail; ``"whole"``: there in 전체 안저 3D
+        with [망막박리] on — the 박리 3D button).
         ``sheet(parent)``: opens the 청구용 한 장 of the two photos (스테레오 보기 → 보험 청구용). ``method``: how the
         디스크 C/D · 3D tab estimates one photo's shape at first (``disc3d.METHODS``; 설정 → 일반),
         ``stereo_method``: how it draws the stereo depth at first (``disc3d.STEREO_METHODS``; 설정 → 일반)."""
@@ -2710,8 +2773,12 @@ class GlaucomaDialog(QDialog):
             self.tabs.setCurrentWidget(self.timeline)
         elif start == "stereo":
             self.tabs.setCurrentWidget(self.stereo)
-        elif start == "disc":
+        elif start in ("disc", "whole"):
             self.tabs.setCurrentWidget(self.disc)
+            if start == "whole":    # 박리 3D (0.13.66): straight to 전체 안저 3D with the detached retina lifted
+                self.disc.set_mode("whole")
+                if self.disc.mode == "whole":
+                    self.disc.sw_rd.setChecked(True)
         if sheet is not None and candidates is not None:
             self.stereo.b_sheet.setEnabled(True)
             self.stereo.b_sheet.clicked.connect(lambda: sheet(self))

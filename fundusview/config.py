@@ -135,6 +135,7 @@ class Settings:
     surface_height3d: int = 45      # … 높이 0 … 100
     rd3d: bool = False              # 3D 망막박리 (추정): 박리 입체 (the detached retina lifted, detach.py)
     rd_height3d: int = 55           # … 높이 5 … 100 (100: the highest place about 5 mm)
+    rd3d_way: str = "whole"         # 박리 3D 단추 (0.13.66): "whole" 전체 안저 입체 · "eye" 3D 안구 모형
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
     pano3d_loop: bool = False  # 파노라마 3D 반복 재생 (0.13.53): over again until the eye is touched
     pano3d_side: bool = True  # 파노라마 3D (0.13.49): the fundus photo beside the eye (False: the eye alone)
@@ -199,7 +200,7 @@ class Settings:
     # … and the stereo depth of two photos (설정 → 일반): "parallax_vessels" 시차 + 혈관 꺾임 (처음 설정) ·
     # "parallax" 시차 (disc3d.STEREO_METHODS); the tab can switch
     disc3d_stereo_method: str = "parallax_vessels"
-    # Detail's 시신경 유두 pane (0.13.65): the disc turned as a surface (유두 3D — the button in the pane's heading, a
+    # Detail's 시신경 유두 pane (0.13.67): the disc turned as a surface (유두 3D — the button in the pane's heading, a
     # double click on it or on the disc of the big photo) or flat as photographed (처음 설정: nothing of the 3D
     # is worked out until it is asked for)
     detail_disc3d: bool = False
