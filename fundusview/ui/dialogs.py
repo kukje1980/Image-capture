@@ -400,7 +400,7 @@ class SettingsDialog(QDialog):
                                   "위의 큰 화면에는 어느 쪽이든 가장 최근 OD | OS가 나옵니다.")
         f2.addRow("환자를 열면 사진 목록은", self.open_book)
         self.disc3d_method = _combo(DISC3D_METHODS, settings.disc3d_method)
-        self.disc3d_method.setToolTip("녹내장 분석 → 디스크 C/D · 3D에서 사진 한 장의 모양을 처음에 이 방법으로 추정합니다\n"
+        self.disc3d_method.setToolTip("녹내장 분석 → 디스크 C/D · 3D와 Detail의 유두 3D에서 사진 한 장의 모양을 이 방법으로 추정합니다\n"
                                       "(하이브리드가 처음 설정) — 등고선 · 컵 자동 맞춤 · 3D로 돌려 보는 표면이 이 모양입니다.\n"
                                       "창에서는 언제나 밝기 · 혈관 꺾임 · 하이브리드를 바꿔 볼 수 있고, [셋 나란히 비교]로 함께\n"
                                       "볼 수 있습니다. 두 장 스테레오에는 쓰이지 않습니다.")

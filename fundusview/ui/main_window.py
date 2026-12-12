@@ -26,8 +26,9 @@ the photo list (thumbnails: OD row, OS row) lies under the photos, as low as its
   lets it go and the layout fits the number pinned (``_click_pick``); with none pinned the newest
   OD | OS again (multi_view.py).
 * **Detail** (a double click on a photo anywhere): that photo large, with its 황반 and 시신경 유두
-  enlarged on the right (where they are is shown by a frame on the big photo). ◀ ▶ at its sides
-  and ← / → go through the photo list; a click on the list shows that photo.
+  enlarged on the right (where they are is shown by a frame on the big photo) — the disc flat, or turned
+  as a surface (유두 3D, disc3d_pane.py: its heading's button, a double click on it or on the big photo's
+  disc). ◀ ▶ at its sides and ← / → go through the photo list; a click on the list shows that photo.
 * **3D**: the photo shown on the eye model (the icon again: back to the view before).
 
 The 2D view and the 3D eye are moved between Detail and their own pages (like 크게 보기 does for
@@ -75,6 +76,7 @@ from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDia
 from .manage_dialogs import ActivityDialog, PatientPickDialog, TrashDialog
 from .dicom_dialogs import DicomSendDialog, WorklistDialog
 from .disc_pair import DiscPairDialog
+from .disc3d_pane import NO_DISC as DISC3D_NO_DISC, Disc3DView
 from .glaucoma_dialog import GlaucomaDialog, Photo
 from . import icons as icon_looks
 from .icons import icon as line_icon
@@ -1057,6 +1059,7 @@ class MainWindow(QMainWindow):
         self._pages = {"all": self.page_all, "2d": self.page2d, "3d": self.page3d,
                        "multi": self.multi, "grid": self.grid, "3d2": self.pair3d}
         self._ov_on = False
+        self._set_disc3d(bool(self.settings.detail_disc3d), save=False)    # 유두 3D as it was left
         self.dock = DockOverlay(self.thumbs, centre)     # 미리 보기: the grown row of the list, painted over it
         self.tabs.installEventFilter(self)
         self._tab_fade = motion.Crossfade(self.tabs.findChild(QStackedWidget) or self.tabs)
@@ -2494,6 +2497,7 @@ class MainWindow(QMainWindow):
         self.emr.apply()                          # (EMR 연동: 로컬 주소 · 환자 파일 폴더 · 화면 읽기)
         self._apply_buttons()
         self._set_3d_detail(self.settings.view3d_detail, save=False)
+        self._fill_disc3d()                       # (유두 모양 한 장 추정: Detail's 유두 3D too)
         self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
         self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
         if self._grid_mode() != old_view and self.current is not None:
@@ -4369,6 +4373,13 @@ class MainWindow(QMainWindow):
                 and obj in (self.ov_zoom.viewport(), self.ov_macula.viewport())):
             QTimer.singleShot(0, self._ov_apply)
             return False
+        # Detail: a double click on the disc of the big photo turns the 시신경 유두 pane to 3D (and back) —
+        # anywhere else on it, back where Detail was opened from (as before)
+        if (getattr(self, "_ov_on", False) and e.type() == QEvent.Type.MouseButtonDblClick
+                and obj is self.view2d.viewport() and e.button() == Qt.MouseButton.LeftButton
+                and not e.modifiers() and self._disc_hit(e.position().toPoint())):
+            self._set_disc3d(not self._disc3d_on)
+            return True
         if obj is self.thumbs.viewport():
             # the wheel over the photo list: the 날짜 책갈피 before / after
             if e.type() == QEvent.Type.Wheel:
@@ -4756,6 +4767,7 @@ class MainWindow(QMainWindow):
         self.photo3d.set_marks(None, None, None)
         self._set_marking3d(None)
         self.pair3d.clear()
+        self.ov_disc3d.clear()
         self._ov_img, self._ov_targets = None, {}
         for roi in self._ov_rois.values():
             roi.setVisible(False)
@@ -7103,8 +7115,8 @@ class MainWindow(QMainWindow):
             v.set_navigator(False)
             v.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)   # a small pane:
             v.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)     # move by dragging
-            v.setToolTip(f"{what} 확대 — 휠: 배율 · 드래그: 이동 · "
-                         f"더블클릭: 큰 사진을 {what} 쪽으로 확대\n"
+            dbl = "유두 3D로" if v is self.ov_zoom else f"큰 사진을 {what} 쪽으로 확대"
+            v.setToolTip(f"{what} 확대 — 휠: 배율 · 드래그: 이동 · 더블클릭: {dbl}\n"
                          "잘못 찾았으면 여기나 큰 사진에서 오른쪽 클릭 → 황반 / 시신경유두로 지정")
             v.zoomChanged.connect(lambda _: self._ov_sync_roi())
             v.horizontalScrollBar().valueChanged.connect(lambda _: self._ov_sync_roi())
@@ -7113,6 +7125,17 @@ class MainWindow(QMainWindow):
             v.mark_menu = True
             v.discPicked.connect(self._on_disc_picked)
             v.foveaPicked.connect(self._on_fovea_picked)
+        # 유두 3D (0.13.65): the disc pane shows the disc turned as a surface — worked out only when asked for
+        # ([유두 3D] in its heading · a double click on it or on the disc of the big photo); a double click on
+        # the turned disc: flat again
+        self.ov_zoom.dblclick_leaves = True              # (a double click only says so: it does not fit the pane)
+        self.ov_disc3d = Disc3DView()
+        self.ov_disc3d.setToolTip("유두 3D — 드래그: 돌리기 · 휠: 배율 · 오른쪽 클릭: 처음 각도 · 더블클릭: 평면으로")
+        self.ov_disc3d.activated.connect(lambda: self._set_disc3d(False))
+        self._ov_disc_stack = QStackedWidget()
+        self._ov_disc_stack.addWidget(self.ov_zoom)
+        self._ov_disc_stack.addWidget(self.ov_disc3d)
+        self._disc3d_on = False
         self.ov_3d = QWidget()                           # (the 3D eye stays in its own tab)
         self._ov_3d_lay = QVBoxLayout(self.ov_3d)
         self._ov_3d_lay.setContentsMargins(0, 0, 0, 0)
@@ -7132,8 +7155,30 @@ class MainWindow(QMainWindow):
             head.setObjectName("ovHead")
             head.setToolTip(f"큰 사진을 {self._ov_titles[key]} 쪽으로 확대 (큰 사진 전체로: 0 키)")
             head.clicked.connect(lambda _=False, k=key: self._ov_focus(k))
-            body.activated.connect(lambda k=key: self._ov_focus(k))
-            v.addWidget(head)
+            heading = QWidget()
+            row = QHBoxLayout(heading)
+            row.setContentsMargins(0, 0, 4, 0)
+            row.setSpacing(2)
+            row.addWidget(head, 1)
+            if key == "zoom":
+                # [유두 3D]: the disc pane flat ↔ turned (on: lit)
+                b = QToolButton()
+                b.setObjectName("ovDisc3d")
+                b.setCheckable(True)
+                b.setIcon(icon_looks.icon("disc3d", style="accent"))
+                b.setIconSize(QSize(22, 22))
+                b.setFixedSize(34, 26)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.setAccessibleName("유두 3D")
+                b.setToolTip("유두 3D")
+                b.toggled.connect(self._set_disc3d)
+                row.addWidget(b)
+                self.b_disc3d = b
+                body.activated.connect(lambda: self._set_disc3d(True))
+                body = self._ov_disc_stack
+            else:
+                body.activated.connect(lambda k=key: self._ov_focus(k))
+            v.addWidget(heading)
             v.addWidget(body, 1)
             body.setMinimumHeight(60)
             body.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)   # equal heights
@@ -7247,6 +7292,64 @@ class MainWindow(QMainWindow):
             note = "" if found else "  (찾지 못함 — 사진 가운데)"
             self.ov_heads[key].setText(f"{self._ov_titles[key]}{note}   ⤢")
         self._ov_apply()
+        self._fill_disc3d()
+
+    # -- 유두 3D (0.13.65, disc3d_pane.py): Detail's 시신경 유두 pane turned as a surface ------------------------
+    def _set_disc3d(self, on: bool, save: bool = True) -> None:
+        """[유두 3D] (or a double click on the disc pane · on the disc of the big photo · on the turned disc):
+        Detail's 시신경 유두 pane flat ↔ the disc at a slant, as a surface. Remembered (설정): on, every photo
+        shown on Detail is turned — off, nothing of it is worked out."""
+        on = bool(on)
+        self._disc3d_on = on
+        if self.b_disc3d.isChecked() != on:
+            self.b_disc3d.blockSignals(True)
+            self.b_disc3d.setChecked(on)
+            self.b_disc3d.blockSignals(False)
+        self._ov_disc_stack.setCurrentWidget(self.ov_disc3d if on else self.ov_zoom)
+        if save and bool(self.settings.detail_disc3d) != on:
+            self.settings.detail_disc3d = on
+            try:
+                self.settings.save()
+            except OSError:
+                pass
+        if on:
+            self._fill_disc3d()
+        elif self._ov_on:
+            QTimer.singleShot(0, self._ov_apply)      # (the flat pane back on its place)
+        if getattr(self, "_ov_on", False):
+            self._ov_sync_roi()
+
+    def _fill_disc3d(self) -> None:
+        """The turned disc of the photo on Detail (worked out by the pane once it is on screen)."""
+        if not (self._disc3d_on and getattr(self, "_ov_on", False)):
+            return
+        row = self.current
+        rgb = self.view2d._rgb if row is not None else None
+        if rgb is None:
+            self.ov_disc3d.clear()
+        elif row["disc_x"] is None:
+            self.ov_disc3d.clear(DISC3D_NO_DISC)
+        else:
+            src = self._disc_source(row, rgb)
+            size = discpair.disc_diameter_px(src.geometry, src.disc, (rgb.shape[1], rgb.shape[0]))
+            taken = self._cache.get(row["id"])         # the shape from the photo as taken (not its filter)
+            self.ov_disc3d.set_disc(row["id"], rgb, taken, src.disc, size, self.settings.disc3d_method)
+        self._ov_sync_roi()
+
+    def _disc_hit(self, pos) -> bool:
+        """Detail: is ``pos`` (on the big photo's viewport) on the photo's optic disc (as found or marked)?"""
+        row = self.current
+        if row is None or row["disc_x"] is None or not self.view2d.has_image() or self.view2d.tool != "zoom":
+            return False
+        sp = self.view2d.mapToScene(pos)
+        rgb = self.view2d._rgb
+        try:
+            src = self._disc_source(row, rgb)
+            size = discpair.disc_diameter_px(src.geometry, src.disc, (rgb.shape[1], rgb.shape[0]))
+        except Exception:
+            return False
+        reach = max(0.75 * size, 12.0 / max(self.view2d.zoom, 1e-6))   # the disc and a little round it
+        return math.hypot(sp.x() - row["disc_x"], sp.y() - row["disc_y"]) <= reach
 
     def _ov_focus(self, key: str) -> None:
         """The big photo zoomed to the place a pane shows (황반 / 시신경 유두), with its surround."""
@@ -7279,11 +7382,19 @@ class MainWindow(QMainWindow):
         self._ov_sync_roi()
 
     def _ov_sync_roi(self) -> None:
-        """큰 사진 위의 틀 = 두 확대 화면에 지금 보이는 곳 (확대 화면을 끌어 옮기면 틀도 따라감)."""
+        """큰 사진 위의 틀 = 두 확대 화면에 지금 보이는 곳 (확대 화면을 끌어 옮기면 틀도 따라감) — 유두 3D: 돌려
+        보이는 사진의 네모."""
         for key, view in (("macula", self.ov_macula), ("zoom", self.ov_zoom)):
             roi = self._ov_rois[key]
             if not (self._ov_on and view.has_image()):
                 roi.setVisible(False)
+                continue
+            if key == "zoom" and self._disc3d_on:
+                f = self.ov_disc3d.field()
+                r = (QRectF(f[0], f[1], f[2], f[2]).intersected(QRectF(view._pix.pixmap().rect()))
+                     if f is not None else QRectF())
+                roi.setRect(r)
+                roi.setVisible(not r.isEmpty())
                 continue
             vis = view.mapToScene(view.viewport().rect()).boundingRect()
             r = vis.intersected(QRectF(view._pix.pixmap().rect()))
