@@ -36,7 +36,7 @@ import zipfile
 from datetime import date, datetime
 from pathlib import Path
 
-from .. import APP_TITLE, __version__, autosetup, edits, profiles
+from .. import APP_TITLE, __version__, autosetup, edits, exportphoto, profiles
 from ..config import ACTIONS, WatchFolder, config_dir
 from ..models import FIELD_LABELS, META_FIELDS, MODALITY_LABELS
 from . import Reply, action, settings_snapshot
@@ -83,6 +83,15 @@ PROCBAR = (
     ("tool:pin", "병변 핀", "병변 핀 — 클릭한 곳에 핀 — 시계 방향과 유두에서의 거리가 붙습니다 · 핀을 다시 클릭하면 "
                          "지워집니다 (Ctrl+Z: 되돌리기) · 핀을 오른쪽 클릭: 메모 · 지우기 (▾ 메모 · 골라 지우기 · 모두 지우기 · "
                          "되돌리기) · 3D 안구에도 같은 핀이 보입니다"),
+    # 0.13.43: 샘플 — 질환 샘플과 비교; 광각 비교 — on the photo itself
+    ("samples", "샘플", "샘플 — 환자 사진과 질환 샘플 사진을 나란히 (Ctrl+D): 왼쪽은 보고 있는 환자 사진, 오른쪽은 고른 질환의 "
+                      "실제 샘플 사진과 설명"),
+    ("wide_compare", "광각 비교", "광각 비교 — 보고 있는 초광각 사진 위에서: 일반 안저카메라(45°)가 찍는 범위만 보였다가 "
+                              "이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)"),
+    # 0.13.66: 박리 3D — the detached retina lifted, straight from the photo looked at (▾ which of the two ways)
+    ("rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 열립니다 "
+                       "(▾ 로 고르기)\n· 안구 모형: 3D 안구 안에서 들뜬 망막\n· 전체 안저 입체: 사진 전체를 돌려 보기 · "
+                       "적청 안경 · 단면\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용"),
     ("undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터 (지운 핀 되살리기)"),
     ("original", "원본", "모든 처리·조정·측정 해제"),
     None,
@@ -96,10 +105,12 @@ PROCBAR_KEYS = tuple(spec[0] for spec in PROCBAR if spec is not None)
 
 BOOLS = ("watch_on_startup", "auto_detect", "multi_view", "pseudo_af", "thumb_date", "thumb_kind",
          "check_updates", "mwl_own_station", "dicom_jpeg")
-TEXTS = ("clinic_name", "clinic_info")
+TEXTS = ("clinic_name", "clinic_info", "export_name", "export_dir")
+# 내보내기 (사진 오른쪽 클릭 → 내보내기, 0.13.41): the format (exportphoto.FORMATS)
+EXPORT_FORMATS = tuple((k, f[0]) for k, f in exportphoto.FORMATS.items())
 CHOICES = {"opengl": OPENGL, "start_window": START_WINDOWS, "open_view": OPEN_VIEWS, "open_book": OPEN_BOOKS,
            "disc3d_method": DISC3D_METHODS, "disc3d_stereo_method": DISC3D_STEREO_METHODS,
-           "date_order": DATE_ORDER_LABELS, "dicom_sop": DICOM_SOPS}
+           "date_order": DATE_ORDER_LABELS, "dicom_sop": DICOM_SOPS, "export_format": EXPORT_FORMATS}
 DICOM_FIELDS = ("dicom_ae", "pacs_host", "pacs_port", "pacs_ae", "mwl_host", "mwl_port", "mwl_ae", "mwl_modality",
                 "mwl_own_station", "dicom_charset", "dicom_sop", "dicom_jpeg", "dicom_institution")
 ON_SERVER = "서버 컴퓨터의 뷰어 프로그램에서 바꿀 수 있습니다"
@@ -298,7 +309,7 @@ def save_settings(req):
             setattr(s, k, _bool(body[k]))
     for k in TEXTS:
         if k in body:
-            setattr(s, k, str(body[k] or "").strip()[:200])
+            setattr(s, k, str(body[k] or "").strip()[:400 if k == "export_dir" else 200])
     s.clinic_logo = logo
     for k in CHOICES:
         if k in body and k not in DICOM_FIELDS:
@@ -570,12 +581,12 @@ def dicom_send(req):
     job = _new_job("dicom")
     job.of = len(items)
     job.states = {row["id"]: ["대기 중", "dim"] for row in rows}
-    threading.Thread(target=_send_run, args=(job, req.db, req.settings, req.server, rows, items),
+    threading.Thread(target=_send_run, args=(job, req.db, req.settings, req.server, rows, items, req.activity),
                      name="fundus-web-dicom", daemon=True).start()
     return job.answer()
 
 
-def _send_run(job: _Job, db, settings, server, rows, items) -> None:
+def _send_run(job: _Job, db, settings, server, rows, items, log=None) -> None:
     from .. import dicomnet
 
     node = dicomnet.pacs_node(settings)
@@ -623,6 +634,8 @@ def _send_run(job: _Job, db, settings, server, rows, items) -> None:
         job.tone = "bad" if failed else "ok"
         job.again = bool(failed or left)
         db.log("error" if failed else "info", f"DICOM 전송 ({node.label}) — {ok}장" + (f", 실패 {failed}장" if failed else ""))
+        if sent and log is not None:                 # 작업 기록 (main_window.dicom_send)
+            log("DICOM 전송", rows[0], sent, f"실패 {failed}장" if failed else "")
     finally:
         job.finished, job.text, job.at = True, "", time.time()
         if sent:

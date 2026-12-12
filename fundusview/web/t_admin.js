@@ -5,7 +5,7 @@
 // program's own code. Folders are the server computer's: typed, and looked at there. 라이브러리 폴더 and 공유 are
 // shown, not changed (they are the ground the server answering this page stands on).
 import { ToolWindow, toolGet, toolPost, check, button, download, safeName, loadCss, el } from "./tools.js";
-import { today } from "./util.js";
+import { today, setTip } from "./util.js";
 
 loadCss("t_admin.css");
 const A = "admin";
@@ -140,6 +140,9 @@ export async function settings(ctx, opts = {}) {
     };
     openView = sel("open_view");
     openView.disabled = !v.multi_view;
+    const exportName = text("export_name", {placeholder: "{id}_{date}_{eye}"});
+    exportName.title = "쓸 수 있는 말: {id} 환자 ID · {name} 이름 · {date} 촬영일 · {time} 촬영 시각 · {eye} OD / OS · {kind} 종류 · {n} 사진 번호\n" +
+      "예: {id}_{name}_{date}_{eye} → 12345_홍길동_20250915_OD.jpg\n같은 이름이 있으면 _2, _3 …을 붙입니다 (덮어쓰지 않음)";   // (the words it takes: kept whole)
     box.append(scroll(el("div", {class: "adm-form"},
       frow("라이브러리 폴더 (DB·사본)", input(d.library, {readonly: true}), {note: d.library_note}),
       frow("", chk("watch_on_startup", "프로그램 시작 시 폴더 감시 시작 (자동 가져오기)")),
@@ -160,6 +163,11 @@ export async function settings(ctx, opts = {}) {
       frow("전화 · 주소", text("clinic_info", {placeholder: "예: 02-000-0000 · 서울시 ○○구"})),
       frow("로고", el("span", {class: "adm-inline adm-grow"}, logo, button("그림 올리기…", () => file.click(), {title: "이 컴퓨터의 그림 파일을 서버 컴퓨터로 보내 로고로 씁니다"}), file),
         {note: "서버 컴퓨터에 있는 그림 파일의 경로 — 또는 [그림 올리기…]로 이 컴퓨터의 그림을 보냅니다"}),
+      // 내보내기 (사진 오른쪽 클릭 → 내보내기, 0.13.41): the format and the file name — the page downloads them
+      frow("내보내기 — 사진 형식", sel("export_format")),
+      frow("내보내기 — 파일 이름", exportName),
+      frow("내보내기 — 폴더", text("export_dir", {placeholder: "비워 두면 내보낼 때마다 저장할 곳을 묻습니다"}),
+        {server: true, note: "서버 컴퓨터의 뷰어 프로그램이 내보내는 폴더 — 웹 화면에서는 브라우저가 내려받습니다 (여러 장은 zip)"}),
       frow("새 버전 알림", chk("check_updates", "켤 때 새 버전이 있는지 확인 (내려받기 페이지만 봅니다 — 설치는 직접)"), {server: true}))));
   };
 
@@ -177,7 +185,7 @@ export async function settings(ctx, opts = {}) {
       chk("multi_view", "Multi · 16장 보기 사용 — 왼쪽 툴바에 [Multi] 단추 (끄면 여러 장은 Simple에서 봅니다)",
         "끔 (처음 설정): 환자를 열면 Simple(최신 OD | OS) — 사진 목록을 클릭해 여러 장을 함께 봅니다.\n켬: [Multi] 단추와 16장 보기를 쓰고, 일반 탭의 「환자를 열면」에서 16장 보기를 고를 수 있습니다.",
         on => { if (openView) openView.disabled = !on; }),
-      chk("pseudo_af", "모의 자가형광(AF) 단추 사용 (시험) — 뷰어 프로그램의 영상 처리 툴바, Red-free 옆에 [모의 AF] 단추",
+      chk("pseudo_af", "모의 자가형광(AF) 단추 사용 (시험) — 영상 처리 툴바의 Red-free 옆에 [모의 AF] 단추",
         "컬러 안저 사진을 자가형광(AF) 사진처럼 계산해 보여 줍니다 — 실제 AF 사진이 아닙니다. 환자 설명 · 교육용이며 판독 · 진단에 쓰지 마세요."),
       el("p", {class: "adm-intro", text: "아래 영상 처리 툴바에 둘 단추 — 체크를 끄면 툴바와 영상 처리 메뉴에서 빠집니다."}),
       grid));
@@ -217,9 +225,9 @@ export async function settings(ctx, opts = {}) {
         el("span", {class: "dim", text: "AE Title"}), text(prefix + "_ae", {placeholder: "서버의 AE Title", maxlength: 16}), test);
     };
     const ae = text("dicom_ae", {placeholder: "FUNDUSVIEWER", maxlength: 16});
-    ae.title = "이 프로그램의 이름(AE Title, 16자까지) — PACS와 워크리스트 서버에 등록되어 있어야 합니다";
+    setTip(ae, "이 프로그램의 이름(AE Title, 16자까지) — PACS와 워크리스트 서버에 등록되어 있어야 합니다");
     const modality = text("mwl_modality", {placeholder: "비우면 모든 검사", maxlength: 16});
-    modality.title = "워크리스트에서 이 Modality의 검사만 조회하고, 전송하는 사진의 Modality로 씁니다\n안저 사진: OP (Ophthalmic Photography) — 병원 전산에서 쓰는 값에 맞추세요 (예: XC · OT)";
+    setTip(modality, "워크리스트에서 이 Modality의 검사만 조회하고, 전송하는 사진의 Modality로 씁니다\n안저 사진: OP (Ophthalmic Photography) — 병원 전산에서 쓰는 값에 맞추세요 (예: XC · OT)");
     box.append(scroll(el("div", {class: "adm-form"},
       frow("이 프로그램의 AE Title", ae),
       frow("PACS (사진 전송)", node("pacs", "pacs", "PACS에 연결되는지 확인합니다 (C-ECHO)")),
@@ -320,7 +328,8 @@ export async function dicom_send(ctx, opts = {}) {
   else {
     const cur = ctx.photos.find(p => p.id === ctx.current);
     scopes = [["보고 있는 사진", ctx.current ? [ctx.current] : []],
-      ...(ctx.picks.length >= 2 ? [["고른 사진", ctx.picks.slice()]] : []),
+      // (0.13.49: the photos picked by hand in the photo list — not Simple's newest OD | OS beside them)
+      ...((ctx.handPicks || []).length >= 2 ? [["고른 사진", ctx.handPicks.slice()]] : []),
       ["이 검사일의 사진", cur ? ctx.photos.filter(p => p.exam_date === cur.exam_date).map(p => p.id) : []],
       ["이 환자의 사진 모두", ctx.photos.map(p => p.id)]].filter(s => s[1].length);
   }

@@ -12,6 +12,44 @@ const MIN_Z = 0.01, MAX_Z = 40;
 const YELLOW = "#ffd60a", CYAN = "#64d2ff", TEXT = "#f2f2f7";
 const dpr = () => window.devicePixelRatio || 1;
 
+// 돋보기 (image_view.LOUPE): one magnification and one size for every photo — kept in this browser
+// (사진 오른쪽 클릭 → 돋보기 ▸ 배율 · 크기)
+export const LOUPE_MAGS = [2, 3, 4, 6, 8];
+export const LOUPE_SIZES = [["작게", 180], ["보통", 260], ["크게", 360], ["아주 크게", 480]];
+const stored = (k, d) => { try { return +(localStorage.getItem(k) || 0) || d; } catch (e) { return d; } };
+export const LOUPE = {mag: stored("fv.loupeMag", 3), size: stored("fv.loupeSize", 260)};
+export function setLoupe({mag, size} = {}) {
+  if (mag) LOUPE.mag = Math.min(10, Math.max(1.5, +mag));
+  if (size) LOUPE.size = +size;
+  try { localStorage.setItem("fv.loupeMag", String(LOUPE.mag)); localStorage.setItem("fv.loupeSize", String(LOUPE.size)); } catch (e) { /* private window */ }
+}
+
+// 모의 AF (0.13.58, main_window.af_labelled): what the picture is, written in its top-left corner — in its pixels,
+// so a picture saved, copied or printed says it too: it is never taken for an autofluorescence photo
+export const AF_LABEL = "모의 AF — 컬러 사진에서 계산 · 실제 자가형광 사진이 아닙니다";
+export function drawAfLabel(ctx, w, h) {
+  const font = px => `bold ${px}px system-ui, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`;
+  let px = Math.max(10, Math.round(0.022 * Math.max(w, h)));
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.font = font(px);
+  let tw = ctx.measureText(AF_LABEL).width;
+  if (tw > 0.9 * w) {                                  // (a narrow picture: smaller letters)
+    px = Math.max(8, Math.floor(px * 0.9 * w / tw));
+    ctx.font = font(px);
+    tw = ctx.measureText(AF_LABEL).width;
+  }
+  const pad = Math.max(3, Math.floor(px / 3)), bh = Math.round(px * 1.25) + pad;
+  ctx.fillStyle = "rgba(0,0,0,0.706)";
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(pad, pad, tw + 2 * pad, bh, pad); else ctx.rect(pad, pad, tw + 2 * pad, bh);
+  ctx.fill();
+  ctx.fillStyle = "rgb(255,214,10)";
+  ctx.textBaseline = "middle"; ctx.textAlign = "center";
+  ctx.fillText(AF_LABEL, pad + (tw + 2 * pad) / 2, pad + bh / 2 + 0.5);
+  ctx.restore();
+}
+
 export function newState() {
   return {channel: "rgb", ops: [], bright: 0, contrast: 100, gamma: 100, invert: false, auto: false,
           levels: [0, 255], rot: 0, flip: false};
@@ -187,7 +225,7 @@ export class PhotoView {
     this.bmp = null; this.raw = null; this.loadedKey = ""; this.loadedMax = -1; this.autoWin = null;
     this.gen = 0; this.tool = "pan"; this.annots = []; this.work = null; this.showMarks = false; this.rois = null;
     this.cd = null; this.profile = null;      // C/D 비: the cup drawn, waiting for its disc · 회색조: the row shown
-    this.hoverLoupe = false;
+    this.hoverLoupe = false; this.overlay = null;   // (광각 비교: drawn over the photo)
     this.followers = []; this.loupe = null; this.pointers = new Map();
     this._bind();
     new ResizeObserver(() => this._resized()).observe(this.el);
@@ -199,6 +237,7 @@ export class PhotoView {
     this.info = info;
     if (st) this.st = st;
     if (changed) {
+      if (this.overlay) this.setOverlay(null);
       this.annots = []; this.work = null; this.cd = null; this.profile = null;
       this.loadedKey = ""; this.loadedMax = -1; this.raw = null; this.bmp = null;
       this.autoWin = null;
@@ -269,10 +308,11 @@ export class PhotoView {
     }
     const {width: w, height: h} = this.bmp;
     if (this.src.width !== w || this.src.height !== h) { this.src.width = w; this.src.height = h; }
+    const base = () => { this.srcCtx.drawImage(this.bmp, 0, 0); if (st.channel === "af") drawAfLabel(this.srcCtx, w, h); };
     if (toneIsIdentity(st)) {
-      this.srcCtx.drawImage(this.bmp, 0, 0);
+      base();
     } else {
-      if (!this.raw) { this.srcCtx.drawImage(this.bmp, 0, 0); this.raw = this.srcCtx.getImageData(0, 0, w, h); }
+      if (!this.raw) { base(); this.raw = this.srcCtx.getImageData(0, 0, w, h); }
       const t = tableOf(st, this.autoWin), s = this.raw.data;
       const out = this._out && this._out.width === w && this._out.height === h ? this._out : (this._out = new ImageData(w, h));
       const o = out.data;
@@ -349,10 +389,13 @@ export class PhotoView {
       ctx.imageSmoothingQuality = this.s * dpr() * kx > 1.5 ? "low" : "high";
       ctx.drawImage(this.src, 0, 0);
       ctx.setTransform(r, 0, 0, r, 0, 0);
+      if (this.overlay) this.overlay.paint(ctx, (x, y) => this.toScreen(x, y));
       drawMarks(ctx, (x, y) => this.toScreen(x, y), 1, this);
       if (this.profile) this._paintProfile();
       if (this.loupe) this._paintLoupe();
     }
+    // no pointer over the photo while the loupe is there: its cross marks the spot (the hand hid it, bc3f329)
+    this.el.classList.toggle("loupe-on", !!(this.loupe && this.info));
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     for (const f of this.followers) f.paint();
     this.opts.onPaint?.(this);
@@ -407,8 +450,17 @@ export class PhotoView {
     this.paint();
     return true;
   }
+  // -- 광각 비교 ----------------------------------------------------------------------------------------
+  // setOverlay(o): something drawn over the photo, under the marks — o.paint(ctx, toScreen) (t_explain_paint.js
+  // fieldOpener: the 45° field alone, then opening out; its yellow line stays); null: gone (o.stop() called)
+  setOverlay(o) {
+    if (this.overlay && this.overlay !== o) this.overlay.stop?.();
+    this.overlay = o || null;
+    this.paint();
+  }
+
   _paintLoupe() {
-    const {x, y, z} = this.loupe, ctx = this.ctx, R = 90;
+    const {x, y, z} = this.loupe, ctx = this.ctx, R = LOUPE.size / 2;
     ctx.save();
     ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.clip();
     const T = this.matrix(), kx = this.W / this.src.width, ky = this.H / this.src.height, r = dpr();
@@ -420,6 +472,8 @@ export class PhotoView {
     ctx.restore();
     ctx.strokeStyle = "rgba(255,255,255,.8)"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,.47)"; ctx.lineWidth = 1;     // the small cross: the spot (no pointer over it)
+    ctx.beginPath(); ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y); ctx.moveTo(x, y - 8); ctx.lineTo(x, y + 8); ctx.stroke();
   }
 
   // -- pointer ----------------------------------------------------------------------------------------
@@ -429,7 +483,10 @@ export class PhotoView {
     c.addEventListener("wheel", e => {
       e.preventDefault();
       if (!this.info) return;
-      if (this.loupe && !this.loupe.hover) { this.loupe.z = Math.min(Math.max(this.loupe.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1.5), 12); this.paint(); return; }
+      if (this.loupe && !this.loupe.hover) {
+        this.loupe.z = Math.min(Math.max(this.loupe.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), 1.5), 10);
+        setLoupe({mag: this.loupe.z}); this.paint(); return;
+      }
       this.loupe = null;
       const [x, y] = this._pos(e);
       this.zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), x, y);
@@ -483,7 +540,7 @@ export class PhotoView {
     const p = this.toImage(x, y);
     this.drag = {x, y, t: Date.now(), moved: false, p, button: e.button};
     if (e.button !== 0) return;
-    if (this.tool === "loupe") { this.loupe = {x, y, z: this.loupe?.z || 3}; this.paint(); }
+    if (this.tool === "loupe") { this.loupe = {x, y, z: LOUPE.mag}; this.paint(); }
     else if (this.tool === "length" || this.tool === "arrow") { this.work = {k: this.tool, a: p, b: p, text: ""}; }
     else if (this.tool === "cd_length") { this.work = {k: "cdline", stage: this.cd?.cup ? "disc" : "cup", a: p, b: p}; }
     else if (this.tool === "profile") { this._showProfile(p); }
@@ -495,7 +552,7 @@ export class PhotoView {
       // 큰 사진에 마우스를 올리면 돋보기 (보기 menu): while the whole photo is seen, the loupe follows the mouse
       else if (this.hoverLoupe && this.tool === "pan" && this.fitted && e.pointerType === "mouse" && this.info) {
         const [x, y] = this._pos(e);
-        this.loupe = {x, y, z: this.loupe?.z || 3, hover: true};
+        this.loupe = {x, y, z: LOUPE.mag, hover: true};
         this.paint();
       }
       return;

@@ -2,7 +2,7 @@
 
 share.py routes ``/api/tool/<area>/<action>`` (GET and POST) here. Every area is a module of this
 package (``glaucoma.py``, ``stereo.py``, ``compare.py``, ``montage.py``, ``eye3d.py``, ``explain.py``,
-``admin.py``) whose actions
+``admin.py``, ``manage.py``) whose actions
 are registered with :func:`action`::
 
     from . import action, Reply
@@ -40,7 +40,7 @@ import numpy as np
 from PIL import Image
 
 # the areas, in the order the page's menus show them (each a module of this package)
-AREAS = ("glaucoma", "stereo", "compare", "montage", "eye3d", "explain", "admin")
+AREAS = ("glaucoma", "stereo", "compare", "montage", "eye3d", "explain", "admin", "manage")
 
 _ACTIONS: dict[tuple[str, str], "_Action"] = {}
 _loaded = False
@@ -224,6 +224,27 @@ class Req:
         with lock:
             return importer.add_derived(row, np.ascontiguousarray(_u8(rgb)[..., :3]), note, suffix=suffix,
                                         derived_from=derived_from, **fields)
+
+    @property
+    def host(self) -> str:
+        """작업 기록's 컴퓨터 for what a web page did: "웹 <the address of the computer asking>" (share.py sets
+        it; a test has none)."""
+        addr = str(self.headers.get("x-fundus-client") or "").strip()
+        return f"웹 {addr}" if addr else "웹"
+
+    def activity(self, action: str, of=None, n: int = 0, detail: str = "") -> None:
+        """One line of 작업 기록 (main_window._log_activity): ``of`` a patient's row, a photo's row (its
+        patient) or None. A record that cannot be written never stops the work."""
+        try:
+            p = None
+            if of is not None and "patient_id" in of.keys():
+                p = of
+            elif of is not None and of["patient_ref"] is not None:
+                p = self.db.get_patient(of["patient_ref"])
+            self.db.add_activity(action, p["patient_id"] if p else "", (p["name"] or "") if p else "", n, detail,
+                                 self.host)
+        except Exception:
+            pass
 
     def hook(self, name: str, *args) -> bool:
         """Tell the program running the server (its window, or ``--serve``): ``hooks[name](*args)``.

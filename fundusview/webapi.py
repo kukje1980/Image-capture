@@ -20,18 +20,19 @@ import shutil
 import threading
 import time
 import uuid
+import zlib
 from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-from . import edits, imaging, measure, photos, pins, review
+from . import edits, imaging, measure, photos, pins, pseudo_af, review
 from .config import Settings, WatchFolder, config_dir
 from .models import MODALITY_LABELS, PatientAssign, source_label
 from .profiles import get_profile
 
-CHANNELS = ("rgb", "red", "green", "blue", "redfree")
+CHANNELS = ("rgb", "red", "green", "blue", "redfree", "af")    # af: 모의 자가형광 (pseudo_af.py, 0.13.58)
 COMPOSED = ("montage", "disc", "glaucoma")      # pictures the viewer made: no retina geometry to measure on
 EYE_TEXT = {"OD": "OD (우안)", "OS": "OS (좌안)", "OU": "OU"}
 RGB_CACHE = 3                                   # full-size photos kept in memory (a 25 MP photo: 75 MB)
@@ -63,6 +64,13 @@ def _num(v) -> float | None:
     return f if math.isfinite(f) else None
 
 
+def _get(row, key):
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return None
+
+
 def _point(p) -> tuple[float, float]:
     if not isinstance(p, (list, tuple)) or len(p) != 2:
         raise ValueError("point")
@@ -70,6 +78,16 @@ def _point(p) -> tuple[float, float]:
     if x is None or y is None:
         raise ValueError("point")
     return x, y
+
+
+def af_refusal(row, rgb) -> str:
+    """Why no 모의 AF can be made of a photo (main_window._af_possible) — "" when it can."""
+    if rgb is None:
+        return "모의 AF: 보고 있는 사진이 없습니다"
+    if not pseudo_af.can_make(rgb, row["modality"]):
+        kind = MODALITY_LABELS.get(row["modality"] or "", "") or "흑백 사진"
+        return f"모의 AF는 컬러 안저 사진에서만 만듭니다 — 이 사진은 {kind}입니다"
+    return ""
 
 
 def image_path(row) -> str | None:
@@ -142,6 +160,8 @@ class WebService:
         if path is None:
             raise LookupError("file")
         key = (row["id"], self._file_key(path), channel, ops, max_side)
+        if channel == "af":                     # (the disc or the macula marked again: worked out again)
+            key = key + self._af_key(row)
         with self._lock:
             hit = self._out.get(key)
             if hit is not None:
@@ -155,13 +175,65 @@ class WebService:
             src = rgb
             if max_side and max(size) > max_side:
                 src = imaging.shrink(rgb, max_side / max(size))
-            out = imaging.channel_image(imaging.apply_ops(src, ops), channel)
+            if channel == "af":
+                out = self._pseudo_af(row, rgb, imaging.apply_ops(src, ops), size)
+            else:
+                out = imaging.channel_image(imaging.apply_ops(src, ops), channel)
             result = (_jpeg(out), size, self._levels(out))
         with self._lock:
             self._out[key] = result
             while len(self._out) > OUT_CACHE:
                 self._out.popitem(last=False)
         return result
+
+    def render_tag(self, image_id: int, channel: str = "rgb", ops=(), max_side: int = 0) -> str:
+        """What :meth:`render` would answer, in a few letters (the page's browser keeps the picture under
+        it: a photo number given to a new photo — after 삭제 — is another picture, never the old one)."""
+        row = self._row(image_id)
+        path = image_path(row)
+        if path is None:
+            raise LookupError("file")
+        parts = (row["id"], self._file_key(path), channel, tuple(ops), int(max_side or 0),
+                 self._af_key(row) if channel == "af" else ())
+        return f"{zlib.crc32(repr(parts).encode('utf-8')):08x}-{row['id']:x}"
+
+    @staticmethod
+    def _af_key(row) -> tuple:
+        """What a photo's 모의 AF is worked out with: its camera and its marks."""
+        cam = photos.camera(row)
+        _, disc, fovea = photos.marks_of(row)
+        return (None if cam is None else (cam.cx, cam.cy, cam.r, cam.fov_deg, cam.fov_type, cam.projection),
+                disc, fovea, row["laterality"], photos.by_hand(row, "disc"), row["modality"])
+
+    @staticmethod
+    def _pseudo_af(row, full: np.ndarray, src: np.ndarray, size) -> np.ndarray:
+        """모의 AF of the photo ``row`` (main_window._pseudo_af): ``src`` is it with its processing steps, maybe
+        reduced from ``full`` (``size`` its own size). A photo it cannot be made of: :class:`EditError` with
+        the reason, as the viewer's status line says it (the page writes the label 「모의 AF …」 on it)."""
+        why = af_refusal(row, full)
+        if why:
+            raise edits.EditError(why)
+        cam = photos.camera(row)
+        _, disc, fovea = photos.marks_of(row)
+        return pseudo_af.for_photo(src, cam, disc, fovea, size, laterality=row["laterality"],
+                                   sure=photos.by_hand(row, "disc"))
+
+    def af_check(self, image_id: int) -> dict:
+        """[모의 AF] pressed: can it be made of this photo? ``{"ok": True}`` or ``{"ok": False, "text": why}``."""
+        row = self._row(image_id)
+        why = af_refusal(row, self.load(row))
+        return {"ok": not why, "text": why or ""}
+
+    def forget(self, image_ids) -> None:
+        """Everything kept of photos that are gone (삭제 · 휴지통): their number may be given to the next photo
+        imported — main_window._forget_photo."""
+        gone = {int(i) for i in image_ids}
+        with self._lock:
+            for i in gone:
+                self._rgb.pop(i, None)
+            for k in [k for k in self._out if k[0] in gone]:
+                del self._out[k]
+        self._tried.difference_update(gone)
 
     @staticmethod
     def _levels(rgb: np.ndarray) -> dict:
@@ -321,7 +393,8 @@ class WebService:
         return {"id": row["id"], "exam_date": row["exam_date"], "exam_time": row["exam_time"],
                 "laterality": row["laterality"], "modality": row["modality"],
                 "modality_label": MODALITY_LABELS.get(row["modality"] or "", row["modality"] or ""),
-                "fov_deg": row["fov_deg"], "note": row["note"], "width": row["width"], "height": row["height"]}
+                "fov_deg": row["fov_deg"], "note": row["note"], "width": row["width"], "height": row["height"],
+                "starred": bool(_get(row, "starred"))}
 
     def edit_image(self, image_id: int, values: dict) -> dict:
         self._row(image_id)
