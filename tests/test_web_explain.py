@@ -366,6 +366,19 @@ def test_the_scenes_of_explain_mode(c):
     assert [(m["x"], m["y"]) for m in got["marks"]] == [(180.0, 330.0), (330.0, 250.0)]
     cam = photos.camera(row)
     assert got["wide"]["sentence"] == FC.sentence(cam) and got["wide"]["label"].startswith("이 장비")
+    assert got["smooth"] is True                      # (보기 → 부드러운 움직임: the 45° field opens out slowly)
+    # 초광각 vs 일반 (0.13.42): the 45° outline in the photo's pixels and the photo's circle — the page opens a hole
+    # of that shape out to the whole photo, the outline staying as a yellow line
+    circle, disc, fovea = photos.marks_of(row)
+    want = FC.outline(cam, FC.aim(cam, disc=disc, fovea=fovea))
+    assert len(got["wide"]["pts"]) == len(want) >= 8
+    assert np.abs(np.array(got["wide"]["pts"]) - np.array(want, float)).max() <= 0.06
+    assert got["wide"]["circle"] == (None if circle is None else [float(v) for v in circle])
+    xs, ys = zip(*got["wide"]["pts"])
+    assert 0 < min(xs) < max(xs) < row["width"] and 0 < min(ys) < max(ys) < row["height"]
+    # … and by itself, for 광각 비교 on the photo being looked at (0.13.43)
+    assert c.get(API + f"wide?id={row['id']}") == got["wide"]
+    assert "3d" not in json.dumps(list(got)).lower()           # (no 3D 안구 scene — 0.13.42)
     assert got["compare"]["old"] == "2025-07-08 (예전)" and got["compare"]["new"] == "2025-10-14 (지금)"
     # the photo (its own size said: the pins are in its pixels), and as an ordinary 45° camera takes it
     status, data, head = c.raw(API + f"photo?id={row['id']}")
@@ -389,6 +402,7 @@ def test_the_scenes_of_explain_mode(c):
                       if not FC.worth_showing(photos.camera(r)))
     assert c.get(API + f"scenes?id={narrow_one['id']}")["wide"] is None
     assert c.raw(API + f"photo?id={narrow_one['id']}&narrow=1")[0] == 404
+    assert c.raw(API + f"wide?id={narrow_one['id']}")[0] == 404
     # 질환 샘플과 비교's 환자 사진: as the screen shows it
     st = json.dumps({"channel": "green", "invert": True})
     shown = _picture(c, API + f"shown?id={row['id']}&st={st}")
@@ -453,6 +467,41 @@ def test_the_sample_library_from_the_page(c):
     back = c.post(API + "restore_samples")
     assert back["n"] >= 1 and back["text"] == f"프로그램 기본 샘플 {back['n']}장을 다시 넣었습니다"
     assert c.post(API + "restore_samples") == {"n": 0, "text": "프로그램 기본 샘플이 모두 있습니다"}
+
+
+def test_the_marks_on_the_samples_from_the_page(c):
+    """병변 표시 on the real sample photos (0.13.44, ui/sample_marks.py): each disease's photos for the row at the
+    top (ui/sample_bar.py), the marks kept with each sample (samples.marks), changed from the page
+    (samples.set_marks — at most 12, cleaned as the viewer cleans them, taken off for good)."""
+    got = c.get(API + "samples")
+    lib = SampleLibrary(c.settings.library)
+    assert got["marks_max"] == 12
+    for d in got["diseases"]:
+        assert [p["key"] for p in d["photos"]] == [lib._key(p) for p in lib.photos(d["name"])]
+        assert len(d["photos"]) == d["count"] and [p["note"] for p in d["photos"]] == [lib.note(p) for p in lib.photos(d["name"])]
+    # the program's own samples come with draft marks (x · y fractions of the photo, a name)
+    dr = c.get(API + "sample_photos?disease=당뇨망막병증")["photos"]
+    assert dr[0]["marks"] == lib.marks(lib.photos("당뇨망막병증")[0]) and len(dr[0]["marks"]) >= 2
+    assert all(0 <= m["x"] <= 1 and 0 <= m["y"] <= 1 and m["label"] for m in dr[0]["marks"])
+    key = dr[0]["key"]
+    # changed from the page: kept as the viewer keeps them
+    put = [{"x": 0.25, "y": 0.5, "label": "  출혈   — 작은  점 "}, {"x": 1.7, "y": -0.2, "label": "가장자리"},
+           {"x": "bad", "y": 0.1, "label": "버림"}, {"y": 0.3}]
+    want = [{"x": 0.25, "y": 0.5, "label": "출혈 — 작은 점"}, {"x": 1.0, "y": 0.0, "label": "가장자리"}]
+    assert c.post(API + "sample_marks", {"key": key, "marks": put}) == {"marks": want}
+    assert SampleLibrary(c.settings.library).marks(lib.photos("당뇨망막병증")[0]) == want
+    assert c.get(API + "sample_photos?disease=당뇨망막병증")["photos"][0]["marks"] == want
+    # at most 12 (① … ⑫); all taken off stays taken off (not filled again with the draft)
+    many = [{"x": i / 20, "y": 0.5, "label": f"{i}"} for i in range(15)]
+    assert [m["label"] for m in c.post(API + "sample_marks", {"key": key, "marks": many})["marks"]] == [str(i) for i in range(12)]
+    assert c.post(API + "sample_marks", {"key": key, "marks": []}) == {"marks": []}
+    assert c.post(API + "restore_samples")["n"] == 0
+    assert c.get(API + "sample_photos?disease=당뇨망막병증")["photos"][0]["marks"] == []
+    # only the library's own photos; marks a list
+    assert c.raw(API + "sample_marks", {"key": "../fundus.db", "marks": []})[0] == 404
+    assert c.raw(API + "sample_marks", {"key": "당뇨망막병증/없는.jpg", "marks": []})[0] == 404
+    assert c.raw(API + "sample_marks", {"key": key, "marks": "①"})[0] == 400
+    assert c.raw(API + "sample_marks", {"key": key})[0] == 400
 
 
 # -- 환자 화면 · 대기실 화면 --------------------------------------------------------------------------------
