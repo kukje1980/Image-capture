@@ -1081,6 +1081,8 @@ class MainWindow(QMainWindow):
         for key, text, tip, fn in (
                 ("min", "—", "최소화 — 작업 표시줄로 내립니다 (다시 누르면 화면 전체로)", self.showMinimized),
                 ("window", "❐", "창으로 (F11 — 다시 누르면 화면 전체)", lambda: self.set_full_screen(False)),
+                ("small", "❏", "작은 창으로 — 화면 일부만 차지하는 창이 됩니다 (F11: 다시 화면 전체)",
+                 lambda: self._to_small_window()),
                 ("close", "✕", "프로그램 종료", lambda: self._on_action("exit"))):
             b = QToolButton(self.win_btns)
             b.setObjectName(f"win_{key}")
@@ -1695,6 +1697,16 @@ class MainWindow(QMainWindow):
         self.b_fov3d.toggled.connect(self.c_fov3d.setChecked)
         self.c_fov3d.toggled.connect(lambda on: (self.b_fov3d.blockSignals(True), self.b_fov3d.setChecked(on),
                                                  self.b_fov3d.blockSignals(False)))
+        # 깊이·배율 막대 숨기기 — 표시(b_show3d) 메뉴 안의 체크박스로만 가능하던 것을 바로 누르는
+        # 아이콘으로: 켜면 막대가 보이고, 끄면 안구 위 깊이·배율 막대가 화면에서 사라진다 (설정에 기억).
+        self.b_bars3d = QPushButton()
+        self.b_bars3d.setObjectName("toggle")
+        self.b_bars3d.setCheckable(True)
+        self.b_bars3d.setChecked(bool(self.settings.bars_shown3d))
+        self._bar_icon(self.b_bars3d, "zoom", "깊이·배율 막대",
+                       "안구 위에 떠 있는 깊이·배율 막대를 숨기거나 다시 보입니다 — 숨겨도 휠 확대와 "
+                       "안구 열기(표시 메뉴)는 그대로 됩니다")
+        self.b_bars3d.toggled.connect(self.set_bars_shown3d)
         # 0.13.46: 안구 모형 (간단히 · 자세히, 3D 소개) and 사진 (황반 · 유두 지정) out of 설정 too — the panel
         # beside the eye is gone
         self.b_model3d = QPushButton()
@@ -1706,6 +1718,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.b_fit3d)
         top.addWidget(self.b_show3d)
         top.addWidget(self.b_fov3d)
+        top.addWidget(self.b_bars3d)
         top.addWidget(self.b_pin3d)
         top.addWidget(self.b_pin_menu3d)
         top.addWidget(self.b_rd3d)
@@ -2004,6 +2017,12 @@ class MainWindow(QMainWindow):
             self.c_barsshow3d.blockSignals(True)
             self.c_barsshow3d.setChecked(on)
             self.c_barsshow3d.blockSignals(False)
+        # 3D 바의 깊이·배율 막대 아이콘(b_bars3d)도 같은 값으로 — 어느 쪽에서 바꿔도 함께 맞춘다
+        bars_btn = getattr(self, "b_bars3d", None)
+        if bars_btn is not None and bars_btn.isChecked() != on:
+            bars_btn.blockSignals(True)
+            bars_btn.setChecked(on)
+            bars_btn.blockSignals(False)
         self.c_bars3d.setEnabled(on)
         if self.settings.bars_shown3d != on:
             self.settings.bars_shown3d = on
@@ -3008,6 +3027,22 @@ class MainWindow(QMainWindow):
                 self.showNormal()
         self._sync_full_screen()
 
+    def _to_small_window(self) -> None:
+        """작은 창 (❏ — 화면 전체일 때 메뉴 줄의 ✕ 옆): 화면 전체에서 곧장 보통 크기의 창으로.
+        ❐(창으로)는 최대화 창으로 돌아가 여전히 화면을 다 채우므로, 화면 일부만 차지하는
+        창을 바로 원할 때 쓴다 — 화면의 80% (최대 1600×960) 크기로 가운데에 놓는다."""
+        self._full_from = "normal"
+        self.set_full_screen(False)
+        if self.isMaximized():
+            self.showNormal()
+        g = self.screen().availableGeometry()
+        # 전체 화면 geometry 가 남아 그대로 화면을 다 덮거나, 반대로 너무 작게 복원되는 경우 정돈
+        if self.width() >= g.width() - 8 or self.width() < 900 or self.height() < 600:
+            w = min(1600, int(g.width() * 0.8))
+            h = min(960, int(g.height() * 0.8))
+            self.resize(w, h)
+            self.move(g.x() + (g.width() - w) // 2, g.y() + (g.height() - h) // 2)
+
     def _sync_full_screen(self) -> None:
         """보기 → 화면 전체 checked, and the window's own 최소화 · 창으로 · 닫기 in the menu bar's row, while the
         window is on the whole screen (also when Windows or the window manager put it there or took it away)."""
@@ -4006,6 +4041,15 @@ class MainWindow(QMainWindow):
             self._click_3d(image_id)
             return
         if self._tab() != "multi":
+            # 보고 있는(이미 선택된) 사진을 다시 클릭: 손으로 골라 번호가 붙은 사진이면 해제 —
+            # Simple 밖(Detail·분석 화면)에서는 다시 클릭해도 번호가 남아 뺄 수 없던 문제.
+            # (Simple 이 알아서 보여 준 최신 OD|OS 는 손으로 고른 게 아니므로 기존 동작 유지)
+            if (self.current is not None and self.current["id"] == image_id
+                    and self._own_picks() and image_id in self._picks):
+                self._toggle_pick(image_id)
+                n = len(self._picks)
+                self.lbl_status.setText(f"선택을 해제했습니다 — {n}장 고른 상태" if n else "선택을 모두 해제했습니다")
+                return
             self._select_from_multi(image_id)
             return
         before = list(self._picks)
@@ -6121,38 +6165,63 @@ class MainWindow(QMainWindow):
         self._show.direction, self._show.turn_after = was["direction"], True
         return True
 
+    PANO_IN_S = 9.0              # 파노라마 3D: from above the section to the retina, one move (seconds)
+
     def _intro_inside(self) -> None:
-        """The intro's end: the section closes as the eye turns to the front, then in through the cornea."""
+        """The intro's end (0.13.59: one unbroken move): the camera swings down from above the section,
+        which closes meanwhile, and goes on in through the pupil and the lens to the retina — the edges of
+        the picture dark through the pupil, a warm light through the lens (``EyeView.journey_play`` cine).
+        The field of view's rays fade instead of going out. A touch stops it where it is."""
         eye = self.eye3d
         eye.scan = None
         eye.scan_beam = 0.0
         self.scan_photo.set_scan(None)
+        if self._tab() != "3d" or eye.moving():
+            eye.section_axis = "v"
+            self._apply_fov_marks()
+            self._sync_from_eye()
+            return
+        started = time.perf_counter()
+        self._pano_going_in = True
 
-        def go_in():
+        def arrived():
+            self._pano_going_in = False
             eye.section_axis = "v"
             self._sync_from_eye()
-            if self._tab() == "3d" and not eye.moving():
-                eye.journey_play(1.0, done=lambda: self._pano_loop_after(started))   # (반복 재생: again)
+            self._pano_loop_after(started)                 # (반복 재생: again)
 
-        front = dict(eye.HOME, dist=eye.DIST0)
-        started = time.perf_counter()
+        if self.c_fov3d.isChecked():                       # (화각 표시 on: the marks stay)
+            self._apply_fov_marks()
+        else:
+            a0 = eye.fov_alpha
 
-        def go_in_untouched():               # (a touch on the way ends the tween: then no way in)
-            eye.section_axis = "v"
-            if eye._touched > started:
-                self._sync_from_eye()
-                return
-            go_in()
+            def fade(k: float) -> None:
+                eye.fov_alpha = a0 * (1.0 - k)
+                eye.update()
 
-        self._tween.go(front, 0.0, 0.0, duration=1.2, done=go_in_untouched)
+            self._pano_fade = motion.Tween(fade, 0.9, motion.ease_in_out, self._apply_fov_marks)
+            self._pano_fade.start()
+        eye.journey_play(1.0, done=arrived, duration=self.PANO_IN_S, cine=True)
+
+    def _pano_touched(self) -> None:
+        """The eye was touched: 반복 재생 ends with this round; the way in stops (the boxes follow the eye)."""
+        self._pano_touch_at = time.perf_counter()
+        if getattr(self, "_pano_going_in", False):
+            self._pano_going_in = False
+            QTimer.singleShot(400, self._pano_settled)     # (after the section has closed: EyeView._fade_veil)
+
+    def _pano_settled(self) -> None:
+        if self._tab() == "3d" and not self._show.playing and getattr(self, "_intro", None) is None:
+            if self.eye3d.half < 0.5:
+                self.eye3d.section_axis = "v"
+            self._sync_from_eye()
 
     def _on_scan_finished(self) -> None:
         """The presentation is over; the eye keeps turning until the user takes over (the 3D intro: it
         goes on into the eye)."""
         self._scan_buttons("▶ 슬릿 스캔")
         if self._end_intro3d():
-            self._apply_fov_marks()
-            self._intro_inside()
+            self._intro_inside()                 # (the field of view's rays fade on the way)
             return
         self._sync_from_eye()
 
@@ -6684,7 +6753,7 @@ class MainWindow(QMainWindow):
         self._pano3d = True
         if not getattr(self, "_pano_watch", False):       # (반복 재생 stops at a touch of the eye)
             self._pano_watch = True
-            self.eye3d.interacted.connect(lambda: setattr(self, "_pano_touch_at", time.perf_counter()))
+            self.eye3d.interacted.connect(self._pano_touched)
         self._sync_views()
         QTimer.singleShot(300, self._play_intro3d)
 
@@ -6721,9 +6790,29 @@ class MainWindow(QMainWindow):
         if (not self.settings.pano3d_loop or not self._pano_on() or self._show.playing
                 or getattr(self, "_pano_touch_at", 0.0) > started or not eye.isVisible()):
             return                               # touched, left, switched off: it stays where it is
-        eye.journey_leave()
-        eye.journey_end()
-        self._play_intro3d()
+        def again() -> None:                 # (in the dark: out of the eye, the round from its start)
+            if not self._pano_on() or getattr(self, "_pano_touch_at", 0.0) > started or self._show.playing:
+                self._pano_dark(1.0, 0.0, 0.4)
+                return
+            eye.journey_leave()
+            eye.journey_end()
+            self._play_intro3d()
+            if self._show.playing:
+                eye.dark = 1.0                   # (the show starts lit: dark again, then the light comes up)
+            self._pano_dark(1.0, 0.0, 0.7)
+
+        self._pano_dark(0.0, 1.0, 0.45, again)   # 0.13.59: through the dark instead of a jump out of the eye
+
+    def _pano_dark(self, d0: float, d1: float, seconds: float, done=None) -> None:
+        """The 3D eye's picture fades to black (1) or back (0)."""
+        eye = self.eye3d
+
+        def step(k: float) -> None:
+            eye.dark = d0 + (d1 - d0) * k
+            eye.update()
+
+        self._pano_dark_tween = motion.Tween(step, seconds, motion.ease_in_out, done)
+        self._pano_dark_tween.start()
 
     def _open_pair3d(self, ids: list[int] | None = None) -> bool:
         """여러 장 3D: each of the photos ``ids`` (default: Simple's two) on its own 3D eye — side by

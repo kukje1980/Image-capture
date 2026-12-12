@@ -981,6 +981,22 @@ void main() {
 }
 """
 
+# 파노라마 3D's way in (0.13.59): the edges of the picture darken (a tunnel through the pupil) and a warm
+# light blooms from the middle (through the lens, and once more on the retina). Premultiplied: the light
+# is added, the picture under it keeps 1 - alpha.
+VEIL_FRAG = """
+uniform float u_vig;      // 0 … 1: the dark edges
+uniform float u_glow;     // 0 … 1: the light
+uniform float u_aspect;
+varying vec2 v_p;
+void main() {
+    float r = length(vec2(v_p.x * u_aspect, v_p.y)) / length(vec2(u_aspect, 1.0));
+    float a = u_vig * smoothstep(0.22, 1.0, r);
+    float g = u_glow * (0.22 + 0.78 * exp(-5.0 * r * r));
+    gl_FragColor = vec4(vec3(1.0, 0.88, 0.70) * g, a);
+}
+"""
+
 # 깊이 막대 at 15 % or more (the 3D tab's 깊이: 100 − 0.15 × 130 = 80.5 → cut 0.805): the eye opened that deep
 # shows its inside unhidden — the lens (with its zonules), the iris and the cornea are left out
 FRONT_CLEAR_CUT = 0.805
@@ -1091,6 +1107,24 @@ def _ease(x: float) -> float:
 
 def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
+
+
+def _pchip(pts, x: float) -> float:
+    """A smooth curve through ``pts`` ((x, y), x rising) that never overshoots (monotone cubic,
+    Fritsch–Carlson), level at both ends: it starts and lands softly and has no corner at a point."""
+    if x <= pts[0][0]:
+        return pts[0][1]
+    if x >= pts[-1][0]:
+        return pts[-1][1]
+    d = [(y1 - y0) / (x1 - x0) for (x0, y0), (x1, y1) in zip(pts, pts[1:])]
+    m = [0.0] + [0.0 if a * b <= 0.0 else 2.0 * a * b / (a + b) for a, b in zip(d, d[1:])] + [0.0]
+    for i, ((x0, y0), (x1, y1)) in enumerate(zip(pts, pts[1:])):
+        if x <= x1:
+            h = x1 - x0
+            t = (x - x0) / h
+            return ((2 * t ** 3 - 3 * t * t + 1) * y0 + (t ** 3 - 2 * t * t + t) * h * m[i]
+                    + (-2 * t ** 3 + 3 * t * t) * y1 + (t ** 3 - t * t) * h * m[i + 1])
+    return pts[-1][1]
 
 
 def _smooth(e0: float, e1: float, x: float) -> float:
@@ -1245,6 +1279,12 @@ class EyeView(QOpenGLWidget):
         self._journey_from: dict | None = None
         self._journey_cut, self._journey_xray = 0.25, 0.0
         self._journey_tween = motion.Tween(lambda k: None, 0.0)
+        self._journey_cine = False     # 파노라마 3D's way in: one unbroken move, with the veil (journey_play)
+        self._journey_half = 0.0       # … the section it starts from (closes on the way)
+        self._journey_cut0 = 0.25      # … and the front opening it starts from
+        self.fx_vignette = 0.0         # 0 … 1: the edges of the picture dark (the veil)
+        self.fx_glow = 0.0             # 0 … 1: a warm light from the middle
+        self._fx_tween = motion.Tween(lambda k: None, 0.0)
         # 휠로 들어가기 (전안부 선택): the wheel walks the way in and back out; on the way a left drag looks
         # around from where one is and a left click brings that place to the middle
         self.walk = False
@@ -1662,7 +1702,7 @@ class EyeView(QOpenGLWidget):
         self._gaze_tween.stop()
         self._finish_enter()
         if self._journey_tween.running():      # 들어가며 보기 stops where it is
-            self._journey_tween.stop()
+            self._journey_halt()
             self.journeyChanged.emit(self.journey_j)
 
     def moving(self) -> bool:
@@ -1809,12 +1849,16 @@ class EyeView(QOpenGLWidget):
             self.walk_yaw = self.walk_pitch = 0.0
         self._journey_cut = self.cut if self.cut < 0.999 else 0.25
         self._journey_xray = self.xray
-        self.half = 0.0
+        self._journey_half, self._journey_cut0 = self.half, self.cut
+        if not self._journey_cine:                      # (파노라마 3D: the section closes on the way)
+            self.half = 0.0
 
     def journey_pose(self, j: float) -> dict:
         """The camera and the eye at ``j``: to the front of the closed eye coming nearer, then along the
         axis — the cornea, the chamber, the pupil, the lens (most of the time), the vitreous."""
         f, a = self._journey_from or dict(self.HOME), self.JOURNEY_FRONT
+        if self._journey_cine:
+            return self._cine_pose(j, f)
         out = {"mode": "inside" if j >= 1.0 else "outside",
                "cut": _lerp(self._journey_cut, 1.0, _ease(j / 0.12)), "xray": _lerp(self._journey_xray, 0.0, _ease(j / 0.12))}
         if j <= a:
@@ -1836,12 +1880,84 @@ class EyeView(QOpenGLWidget):
             out.update(yaw=0.0, pitch=0.0, dist=z, target=(0.0, 0.0, 0.0), out_fov=fov)
         return out
 
+    def _cine_pose(self, j: float, f: dict) -> dict:
+        """파노라마 3D's way in (0.13.59): the same way as ``journey_pose``'s, as one unbroken move — the
+        camera swings down from where it is (above the 가로 단면, which closes meanwhile) and goes on in
+        through the pupil without the stop before the cornea; it slows down in the lens and lands softly
+        at the retina. With the veil: the edges dark through the pupil, a warm light through the lens."""
+        a, end = self.JOURNEY_FRONT, self.in_depth
+        pts = [(0.0, float(f["dist"]))]
+        for x, z in ((a, 1.9), (a + 0.2 * (1.0 - a), 1.12), (a + 0.78 * (1.0 - a), max(0.45, end)), (1.0, end)):
+            if z < pts[-1][1] - 1e-3 or x >= 1.0:       # (only ever nearer; the end is the end)
+                pts.append((x, z))
+        z = _pchip(pts, j)
+        k = _ease(j / a)
+        dy = (0.0 - f["yaw"] + 180.0) % 360.0 - 180.0
+        fov = 38.0 + (80.0 - 38.0) * _ease((1.55 - z) / 0.5) + (self.FOV0 - 80.0) * _ease((0.6 - z) / 0.25)
+        vig = 0.8 * (1.0 - _smooth(0.95, 2.3, z)) * (1.0 - _ease((j - 0.70) / 0.26))
+        glow = 0.40 * math.exp(-((z - 0.64) / 0.15) ** 2) + 0.13 * _ease((j - 0.88) / 0.12)
+        return {"mode": "inside" if j >= 1.0 else "outside",
+                "cut": _lerp(self._journey_cut0, 1.0, _ease(j / 0.12)), "xray": _lerp(self._journey_xray, 0.0, _ease(j / 0.12)),
+                "half": _lerp(self._journey_half, 0.0, _ease(j / (0.6 * a))),
+                "yaw": (f["yaw"] + dy * k) % 360.0, "pitch": _lerp(f["pitch"], 0.0, k), "dist": z,
+                "target": tuple(float(x) * (1.0 - k) for x in f["target"]),
+                "out_fov": 38.0 if j <= a else fov, "veil": (vig, glow)}
+
+    def _fade_veil(self, duration: float = 0.35) -> None:
+        """The veil (and a section still closing) dies away from what it is now."""
+        v0, g0, h0 = self.fx_vignette, self.fx_glow, self.half if self.half < 0.999 else 0.0
+        self._fx_tween.stop()
+        if v0 <= 0.0 and g0 <= 0.0 and h0 <= 0.0:
+            return
+
+        def step(k: float) -> None:
+            self.fx_vignette, self.fx_glow = v0 * (1.0 - k), g0 * (1.0 - k)
+            if h0 > 0.0:
+                self.half = h0 * (1.0 - k)
+                if k >= 1.0:
+                    self.section_axis = "v"
+            self.update()
+
+        self._fx_tween = motion.Tween(step, duration, motion.ease_out)
+        self._fx_tween.start()
+
+    def _journey_halt(self) -> None:
+        """The way in stops where it is. 파노라마 3D's becomes the ordinary way at the same place (so the
+        wheel and the 위치 slider go on from there): the veil fades; before the cornea, still swinging
+        down, the way is forgotten and the section closes."""
+        self._journey_tween.stop()
+        if not self._journey_cine:
+            return
+        self._journey_cine = False
+        if self._journey_from is None:
+            self._fade_veil()
+            return
+        if self.mode == "inside" or self.journey_j >= 1.0:
+            self._journey_from = dict(self.HOME)
+        elif self.journey_j > self.JOURNEY_FRONT:       # on the axis: the same depth on the ordinary way
+            self._journey_from = dict(self.HOME)
+            lo, hi = self.JOURNEY_FRONT, 1.0
+            for _ in range(32):
+                mid = 0.5 * (lo + hi)
+                if self.journey_pose(mid)["dist"] > self.dist:
+                    lo = mid
+                else:
+                    hi = mid
+            self.journey_j = 0.5 * (lo + hi)
+        else:
+            self.journey_j = 0.0
+            self.journey_end()
+        self._fade_veil()
+
     def _journey_apply(self, j: float) -> None:
         self.journey_j = min(1.0, max(0.0, j))
         if self.journey_j <= 0.0:                       # back at the start: the way in goes straight again
             self.walk_yaw = self.walk_pitch = 0.0
         p = self.journey_pose(self.journey_j)
         self.cut, self.xray, self.out_fov = p["cut"], p["xray"], p["out_fov"]
+        if "veil" in p:                                 # (파노라마 3D's way in)
+            self.half = p["half"]
+            self.fx_vignette, self.fx_glow = p["veil"]
         self.yaw, self.pitch, self.dist = p["yaw"], p["pitch"], p["dist"]
         self.target = np.asarray(p["target"], np.float64)
         if p["mode"] == "inside":
@@ -1961,7 +2077,7 @@ class EyeView(QOpenGLWidget):
         feels: the next turn goes on)."""
         if abs(steps) < 1e-9:
             return
-        self._journey_tween.stop()
+        self._journey_halt()
         self._journey_begin()
         if self.mode == "inside":
             part = steps
@@ -2050,22 +2166,38 @@ class EyeView(QOpenGLWidget):
 
     def journey_scrub(self, j: float) -> None:
         """Be at ``j`` on the way in at once (the 위치 slider)."""
-        self._journey_tween.stop()
+        self._journey_halt()
         self._fling.stop()
         self._view_glide.stop()
         self._journey_begin()
         self._journey_apply(j)
 
-    def journey_play(self, to: float, done=None) -> None:
-        """Glide to ``to`` (1 in, 0 out), slowly enough to see where it passes."""
-        self._journey_tween.stop()
+    def journey_play(self, to: float, done=None, duration: float | None = None, cine: bool = False) -> None:
+        """Glide to ``to`` (1 in, 0 out), slowly enough to see where it passes. ``cine`` (파노라마 3D, the
+        way in from outside): one unbroken move from the view as it is — a section open closes on the
+        way — with the veil (``_cine_pose``); ``duration``: seconds for the whole way."""
+        self._journey_halt()
         self._fling.stop()
         self._zoom_glide.stop()
         self._view_glide.stop()
+        cine = bool(cine) and to >= 1.0 and self.mode == "outside"
+        if cine:
+            self._fx_tween.stop()
+            self.journey_end()                          # (from the view as it is, not from an older way)
+            self._journey_cine = True
         self._journey_begin()
         j0 = self.journey_j
+
+        def arrived() -> None:
+            if self._journey_cine:                      # there: the ordinary way from now on, the light dies away
+                self._journey_cine = False
+                self._journey_from = dict(self.HOME)
+                self._fade_veil(1.6)
+            if done is not None:
+                done()
+
         self._journey_tween = motion.Tween(lambda k: self._journey_apply(j0 + (to - j0) * k),
-                                           max(0.4, 7.5 * abs(to - j0)), lambda x: x, done)
+                                           max(0.4, (duration or 7.5) * abs(to - j0)), lambda x: x, arrived)
         self._journey_tween.start()
 
     def journey_running(self) -> bool:
@@ -2073,7 +2205,7 @@ class EyeView(QOpenGLWidget):
 
     def journey_end(self) -> None:
         """Back to the ordinary views: the way is forgotten (the eye stays as it is), the wheel zooms again."""
-        self._journey_tween.stop()
+        self._journey_halt()
         self._gaze_tween.stop()
         self._journey_from = None
         self.walk_yaw = self.walk_pitch = 0.0
@@ -2311,6 +2443,7 @@ class EyeView(QOpenGLWidget):
                 "simple_solid": self._program(_glsl(VERT), _glsl(SIMPLE_SOLID_FRAG)),
                 "blit": self._program(_glsl(BLIT_VERT), _glsl(BLIT_FRAG)),
                 "fade": self._program(_glsl(BG_VERT), _glsl(FADE_FRAG)),
+                "veil": self._program(_glsl(BG_VERT), _glsl(VEIL_FRAG)),
             }
             self._fbo = None
             for p in self._prog.values():
@@ -2738,6 +2871,21 @@ class EyeView(QOpenGLWidget):
         self._meshes["bg"].draw(gl)
         gl.glDisable(gl.GL_BLEND)
 
+    def _draw_veil(self, gl) -> None:
+        """The dark edges and the light of 파노라마 3D's way in (``fx_vignette``, ``fx_glow``)."""
+        if self.fx_vignette <= 0.002 and self.fx_glow <= 0.002:
+            return
+        p = self._prog["veil"]
+        vp = gl.glGetIntegerv(gl.GL_VIEWPORT)
+        gl.glUseProgram(p)
+        self._set(p, vig=float(min(1.0, max(0.0, self.fx_vignette))), glow=float(min(1.0, max(0.0, self.fx_glow))),
+                  aspect=float(vp[2]) / max(1.0, float(vp[3])))
+        gl.glDisable(gl.GL_DEPTH_TEST)
+        gl.glEnable(gl.GL_BLEND)
+        gl.glBlendFuncSeparate(gl.GL_ONE, gl.GL_ONE_MINUS_SRC_ALPHA, gl.GL_ZERO, gl.GL_ONE)
+        self._meshes["bg"].draw(gl)
+        gl.glDisable(gl.GL_BLEND)
+
     # -- drawn smaller while moving (slow computers) ------------------------------------
     def grabFramebuffer(self):
         self._force_full = True                     # a saved picture is always sharp
@@ -2826,6 +2974,7 @@ class EyeView(QOpenGLWidget):
                 mvp = self._paint_scene(self._fbo.width(), self._fbo.height())
             finally:
                 self._meshes.update(full)
+            self._draw_veil(gl)
             self._draw_dark(gl)
             gl.glFinish()
             self._note_render((time.perf_counter() - t0) * 1000.0, scale)
@@ -2843,6 +2992,7 @@ class EyeView(QOpenGLWidget):
             self._sharp.start(160)
         else:
             mvp = self._paint_scene(w, h)
+            self._draw_veil(gl)
             self._draw_dark(gl)
             if timed:
                 gl.glFinish()
@@ -3489,7 +3639,7 @@ class EyeView(QOpenGLWidget):
         if self.wheel_mode == "walk" and not self.walk and not ctrl and self.scan is None:
             self.set_walk(True)                           # 들어가기: the wheel itself picks the way in
         if self.walk and not (ctrl and not self.on_the_way()):   # (Ctrl+wheel at the start of the way: zoom)
-            self._journey_tween.stop()                    # 휠로 들어가기: forward in, back out
+            self._journey_halt()                          # 휠로 들어가기: forward in, back out
             self._gaze_tween.stop()
             self._walk_pos = e.position()
             self._walk_glide.add(steps)
@@ -3626,7 +3776,7 @@ class EyeView(QOpenGLWidget):
         elif k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
             steps = 2.0 if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal) else -2.0
             if self.walk:                                 # 휠로 들어가기: in / out
-                self._journey_tween.stop()
+                self._journey_halt()
                 self._walk_pos = None
                 self._walk_glide.add(steps)
             else:

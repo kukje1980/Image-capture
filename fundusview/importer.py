@@ -725,6 +725,13 @@ class Importer:
         exam_date, exam_time = row["exam_date"], row["exam_time"]
         if isinstance(derived_from, (list, tuple)) and len(derived_from) > 1:
             exam_date, exam_time = self._newest_exam(derived_from, (exam_date, exam_time))
+            # 재료 중 최신 시각만으로는 부족하다: 재료 이후에 찍은 사진이 있으면 합성본(스테레오·
+            # 디스크 2장 등)이 목록 '중간'에 끼어 보인다. 같은 검사일 전체의 가장 늦은 시각을 받으면
+            # 정렬(exam_time DESC, id DESC)에서 그 날짜 그룹의 맨 앞(최신)에 온다. 검사일 자체는
+            # 재료의 날짜를 유지 — 옛날 사진으로 만든 합성본이 오늘 날짜 그룹으로 튀지 않도록.
+            latest = self.db.latest_exam_time(row["patient_ref"], exam_date)
+            if latest and (exam_time or "") < latest:
+                exam_time = latest
         values = dict(
             patient_ref=row["patient_ref"], exam_date=exam_date, exam_time=exam_time,
             laterality=row["laterality"], modality=row["modality"], device=row["device"], profile=row["profile"],

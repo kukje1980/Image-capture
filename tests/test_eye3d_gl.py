@@ -506,6 +506,22 @@ def test_walking_in_sees_the_retina_through_the_pupil(eye):
         v.set_mode("outside")
 
 
+def test_pano3d_veil_darkens_the_edges_and_lights_the_middle(eye):
+    """0.13.59: the veil of 파노라마 3D's way in — ``fx_vignette`` darkens the corners and leaves the
+    middle, ``fx_glow`` brightens the middle; without them the picture is as it was."""
+    v, app, errors = eye
+    try:
+        px = _render(eye, mode="inside")
+        mid, corner = px(0.5, 0.5), px(0.03, 0.05)
+        px = _render(eye, mode="inside", fx_vignette=0.8)
+        assert sum(px(0.03, 0.05)) < 0.5 * sum(corner) and sum(px(0.5, 0.5)) >= sum(mid) - 6
+        px = _render(eye, mode="inside", fx_glow=0.4)
+        assert sum(px(0.5, 0.5)) > sum(mid) + 40 and not errors
+    finally:
+        v.fx_vignette = v.fx_glow = 0.0
+        v.set_mode("outside")
+
+
 def test_walking_in_by_the_wheel_looks_around(eye):
     """휠로 들어가기: with the anterior segment picked its ring goes over the picture (on screen; a saved
     picture is without it) and the next frames are drawn as before; on the way one looks around from where

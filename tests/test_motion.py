@@ -245,6 +245,72 @@ def test_3d_flick_wheel_and_view_glides(app, live, monkeypatch):
     assert min(yaw, 360.0 - yaw) < 1e-6 and abs(e.pitch) < 1e-6 and e.dist == pytest.approx(e.DIST0)
 
 
+def test_pano3d_goes_in_as_one_move_with_a_veil(app, live, monkeypatch):
+    """0.13.59 파노라마 3D's way in (``journey_play(cine=True)``): from above the 가로 단면 the camera swings
+    down while the section closes and goes on in without a stop — it only ever comes nearer, never in a
+    jump; the edges darken through the pupil and a light blooms through the lens, and both are gone at the
+    retina. A touch on the way stops it there and the veil dies away; the ordinary way in has no veil."""
+    e = _eye(app, monkeypatch)
+    e.set_pose(**e.section_pose("h"))
+    e.section_axis, e.half, e.cut = "h", 1.0, 1.0
+    told = []
+    e.journey_play(1.0, done=lambda: told.append(1), duration=9.0, cine=True)
+    assert e.journey_running() and e.half == 1.0 and e.cut == 1.0        # (nothing pops open or shut)
+    dist, speed, vig, glow = [e.dist], [], [], []
+    for _ in range(int(9.0 / 0.05) - 2):
+        live(0.05)
+        speed.append(dist[-1] - e.dist)
+        dist.append(e.dist)
+        vig.append(e.fx_vignette)
+        glow.append(e.fx_glow)
+        assert e.cut == 1.0 and e.dark == 0.0
+    assert e.mode == "outside" and all(v >= 0.0 for v in speed)           # ever nearer
+    moving = speed[4:-12]
+    assert min(moving) > 0.002                                          # no stop before the cornea
+    assert max(abs(a - b) for a, b in zip(speed, speed[1:])) < 0.012     # no corner, no jump
+    assert speed[-1] < 0.25 * max(speed)                                # it lands softly
+    assert max(vig) > 0.5 and max(glow) > 0.3 and vig[0] == 0.0 and glow[0] < 1e-6
+    assert e.half == 0.0 and abs(e.pitch) < 1e-6
+    live(0.3)
+    assert told == [1] and e.mode == "inside" and e.in_z == pytest.approx(e.in_depth)
+    assert not e.journey_running() and e.journey_on()                   # (the wheel walks back out from here)
+    live(2.0)
+    assert e.fx_vignette == 0.0 and e.fx_glow == 0.0                     # the light on the retina died away
+    e.journey_scrub(0.6)                                                # the 위치 slider afterwards: no veil
+    assert e.mode == "outside" and e.fx_vignette == 0.0 and e.fx_glow == 0.0 and e.half == 0.0
+    e.journey_end()
+    e.set_mode("outside")
+    # a touch in the pupil: it stops there (the same place on the ordinary way), the veil fades
+    e.set_pose(**e.section_pose("h"))
+    e.section_axis, e.half, e.cut = "h", 1.0, 1.0
+    e.journey_play(1.0, duration=9.0, cine=True)
+    live(4.6)
+    at = e.dist
+    assert e.fx_vignette > 0.3 and at < 1.3
+    e.stop_motion()
+    assert not e.journey_running() and e.dist == at and e.journey_on()
+    assert e.journey_pose(e.journey_j)["dist"] == pytest.approx(at, abs=1e-4)
+    live(0.6)
+    assert e.fx_vignette == 0.0 and e.fx_glow == 0.0
+    e.journey_end()
+    e.set_mode("outside")
+    # … and while still swinging down: the section closes, the way is forgotten
+    e.set_pose(**e.section_pose("h"))
+    e.section_axis, e.half, e.cut = "h", 1.0, 1.0
+    e.journey_play(1.0, duration=9.0, cine=True)
+    live(0.9)
+    assert 0.1 < e.half < 0.9
+    e.stop_motion()
+    live(0.6)
+    assert e.half == 0.0 and e.section_axis == "v" and not e.journey_on() and e.mode == "outside"
+    # the ordinary 들어가며 보기: as before, no veil
+    e.reset_view()
+    e.enter("inside")
+    live(4.0)
+    assert e.journey_running() and e.fx_vignette == 0.0 and e.fx_glow == 0.0
+    e.journey_end()
+
+
 def test_3d_enters_through_the_pupil_and_back(app, live, monkeypatch):
     """들어가며 보기: from the whole eye in through the cornea, the pupil and the lens to the retina —
     nothing goes dark; a touch stops it where it is; back out the same way."""
