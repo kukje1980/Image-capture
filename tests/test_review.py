@@ -453,7 +453,7 @@ def test_glaucoma_window_and_the_patient_lists_buttons(win):
     assert dlg is not None and why == "" and dlg.progress.has_image()
     assert dlg.tabs.currentWidget() is dlg.progress       # two exam days: 경과 비교 comes first
     dlg.close()
-    # (0.13.54) [Glaucoma] on Detail, other photos picked: the photo looked at, on 디스크 C/D · 3D
+    # (0.13.55) [Glaucoma] on Detail, other photos picked: the photo looked at, on 디스크 C/D · 3D
     w.open_large(ids["od2"])
     w._picks, w._default_picks = [ids["od3"], ids["od2"], ids["os2"]], []
     w._mark_picks()

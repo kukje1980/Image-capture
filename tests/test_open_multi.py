@@ -373,7 +373,7 @@ def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
         assert _item(w, picked[-1]).data(PICK_ROLE) == len(picked)
     assert w.current["id"] == od1 and "고정한 사진 5장" in w.multi.mode_text
     assert _pinned(w) == 5 and w.btn_clear_picks.isVisible()
-    assert not montage.isEnabled() and "섞여" in w.acts["montage"].toolTip()      # (0.13.54: OD and OS — off)
+    assert not montage.isEnabled() and "섞여" in w.acts["montage"].toolTip()      # (0.13.55: OD and OS — off)
     # its processing is that photo's own: the cells of the others stay as they were
     before = {c.image_id: c.view._rgb.copy() for c in w.multi.cells if c.isVisible() and c.image_id}
     w._on_action("chan:redfree")

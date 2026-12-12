@@ -875,7 +875,7 @@ def unproject(xy: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pi
     The ray through a pixel meets the sheet where ``u = flat - h(u) · depth_px · e``: one unknown, the height
     ``t`` there. Where a wall of the hollow is seen nearly edge-on the ray meets it more than once; the one
     seen is the highest (as :func:`render` takes the first along ``e``). So the ray is walked down from the
-    top in half-pixel steps to the first meeting, then that step is halved ``iters`` times (0.13.55: a
+    top in half-pixel steps to the first meeting, then that step is halved ``iters`` times (0.13.56: a
     fixed-point step went to another meeting there, or did not settle)."""
     xy = np.asarray(xy, np.float64).reshape(-1, 2)
     R, A, d, out_px, s, co, ct = _view(n, yaw_deg, pitch_deg, out_px, zoom)
@@ -920,7 +920,7 @@ def anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pi
 
 
 
-# -- 전체 안저 3D (0.13.55): the whole photographed field turned as one surface ------------------------
+# -- 전체 안저 3D (0.13.56): the whole photographed field turned as one surface ------------------------
 # The disc's own 3D shows 3.5 disc diameters. A wide-field photo (176°) shows nearly half the eye: seen
 # whole and turned, the retina is the inside of a bowl — the posterior pole deepest, the periphery towards
 # the viewer — with the disc's hollow where the photo has the disc, and the vessels over it. The bowl is
