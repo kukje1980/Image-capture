@@ -7,7 +7,8 @@
 // and the picture is copied onto that canvas. ``on`` hears what happens: view(mag), journey(j), walk(on),
 // where(text), scan(s, dim, dir), scanStart(), scanStopped(), scanFinished(), viewSync(view, value),
 // pinPlaced(x, y), pinPicked(i), pinMissed(), pinMenu(i, x, y), pinDelete(), pinHover(i), depthWheel(steps),
-// dblclick(), interacted(), restored().
+// dblclick(), interacted(), restored(), rdStroke(x, y), rdStrokeEnd(), rdTear(x, y), rdMissed(), rdPlayed(),
+// loupe(mag).
 import {
   PI, rad, deg, clamp, now, add, sub, mul, dot, cross, len, unit, lerp, m3v, m3T, perspective, lookAt, mul4, m4v,
   thetaMax, gfun, rhoOf, thetaOfRho, Camera, place, noPlacement, anatomicalDisc, cutPlaneZ, rimMeshes, nerveMesh,
@@ -25,6 +26,9 @@ const JOURNEY_Z = 0.35;             // where 들어가며 보기 ends: the insid
 const JOURNEY_FRONT = 0.32;         // … where it faces the cornea: from here on along the axis
 export const IN_DEPTH = [-0.4, 0.95];   // 내부 깊이 (0.13.53): the eye point from near the retina to just behind the pupil
 const WALK_STEP = 0.04;             // one wheel notch along the way (25 from the whole eye to the retina)
+const LOUPE = {mag: 3.0, size: 260};   // 돋보기 inside the eye (image_view.LOUPE: 배율 · 크기)
+// 망막박리 (추정) (0.13.60, detach.py · relief.sheet_meshes): the detached retina lifted off its bed
+export const RD = {MAX_LIFT: 0.42, TEAR_DEG: 3.2, SOFT: 0.62, PLAY_S: 4.5, N: 256, N_PLAYING: 144};
 // 슬릿 스캔 (slit_scan.SlitScanShow): down and up on 세로 단면 seen from the side, right and left (0.13.46) on
 // 가로 단면 seen from above — the eye cut along the photo's horizontal meridian with its 좌우 field of view;
 // 상하좌우: all four, one after another
@@ -93,6 +97,10 @@ function makeEye(box, on) {
     half: 0, xray: 0, scan: null, scanDim: 1, scanBeam: 1, fovSweep: 0, fovAlpha: 0, fovRing: 0, black: false,
     slitAxis: "v", scanSign: -1, sectionAxis: "v",   // (단면: along the vertical meridian, or the horizontal one)
     reliefOn: false, reliefAmount: 0.45 * 0.08, hmap: null, hmapTex: null, hmapVer: 0,   // 망막 높낮이
+    // 망막박리 (추정): on, its height (of RD.MAX_LIFT), 박리 진행 (0 … 1), the estimate {D, G, w, h, step} on the
+    // analysis grid and the tears (photo pixels), what the left button does ("paint" · "erase" · "tear")
+    rdOn: false, rdAmount: 0.55, rdGrow: 1, rdEst: null, rdTears: [], rdVer: 0, rdTool: null,
+    loupeImg: null,   // 돋보기: the photo as shown, {canvas, k}
     relief: 0, glass: 0.8, dark: 0, autoRotate: 0, outFov: 38, wheelMode: "zoom",
     fxVig: 0, fxGlow: 0,   // 파노라마 3D's way in: the dark edges through the pupil, the warm light of the lens
     yaw: 0, pitch: 0, dist: MD.dist0, target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: MD.fov0, inZ: JOURNEY_Z, inDepth: JOURNEY_Z,
@@ -911,7 +919,7 @@ function makeEye(box, on) {
     // within, the inside of the eye is drawn as when opened; from the cornea on, it is a clear shell
     const within = !inside && (len(campos) < 0.999 || len(sub(campos, [0, 0, K.CORNEA_CENTER_Z])) < K.CORNEA_R
       || (journey.from != null && journey.j > 0.27));
-    const sheet = reliefSheet();          // 망막 높낮이: the photographed field raised, the wall open there
+    const sheet = reliefSheet();          // 망막 높낮이 · 망막박리: the photographed field raised, the wall open there
     const mapping = mappingUniforms();
     // opened 15 % deep or more (깊이 막대): no lens, iris or cornea in front of the retina
     const frontClear = !(inside || half || within) && E.cut <= K.FRONT_CLEAR_CUT;
@@ -923,7 +931,12 @@ function makeEye(box, on) {
     const drawWall = extra => {
       const p = use("wall", {hole: sheet ? 0.995 : 0, ...extra, ...mapping});
       drawMesh(ms.wall);
-      if (sheet) { setU(p, {hole: 0}); drawMesh(sheet); }
+      if (!sheet) return;
+      setU(p, {hole: 0});
+      if (sheet.bed && [0, 1].includes(extra.side || 0)) {   // the bare bed under a detachment
+        setU(p, {has_tex: 0}); drawMesh(sheet.bed); setU(p, {has_tex: mapping.has_tex});
+      }
+      drawMesh(sheet.sheet);
     };
     const drawSclera = () => {
       use("sclera", {clip: closed || half ? K.LIMBUS_Z : Math.min(E.cut, K.LIMBUS_Z), disc: E.discDir || [0.37, 0.02, -0.93],
@@ -1232,41 +1245,130 @@ function makeEye(box, on) {
     }
     return s;
   }
-  function sheetMesh() {   // relief.sheet_mesh: over the image circle, raised by the heights, normals into the eye
-    const hm = E.hmap, n = 256, tmax = E.thetaMax(), M = E.placement.matrix, roll = rad(E.roll);
-    const [cx, cy, Rc] = E.marks[2], amount = E.reliefAmount, lutT = [];
+  // 망막박리 (추정): drawn in 자세히 with 박리 입체 on, a photo and an estimate for it (EyeView.rd_active)
+  const rdActive = () => E.detail === "detailed" && E.rdOn && E.rdAmount > 1e-4 && !!E.rdEst && !!E.tex;
+  const sheetOn = () => reliefSheetOn() || rdActive();
+  const growFactor = (g, grow) => { const t = clamp((grow * 1.3 - g) / 0.3, 0, 1); return t * t * (3 - 2 * t); };   // detach.grow_factor
+  let liftBuf = null;
+  // relief.sheet_meshes: the sheet over the image circle, raised by the heights (망막 높낮이) and, with a
+  // detachment, lifted off the wall and open at the tears; and the bed the retina came off (or null)
+  function sheetMeshes() {
+    const hm = reliefSheetOn() ? E.hmap : null, rd = rdActive() ? E.rdEst : null;
+    const n = rd && rdTween.running() ? RD.N_PLAYING : RD.N, tmax = E.thetaMax(), M = E.placement.matrix, roll = rad(E.roll);
+    const [cx, cy, Rc] = E.marks[2], amount = hm ? E.reliefAmount : 0, lutT = [];
+    let lift = null;
+    if (rd) {
+      if (!liftBuf || liftBuf.length !== rd.D.length) liftBuf = new Float32Array(rd.D.length);
+      for (let i = 0; i < rd.D.length; i++) liftBuf[i] = rd.D[i] * growFactor(rd.G[i], E.rdGrow);
+      lift = {H: liftBuf, w: rd.w, h: rd.h, step: rd.step, k: E.rdAmount * RD.MAX_LIFT,
+        tears: E.rdGrow > 0.02 ? E.rdTears : [], tearR: RD.TEAR_DEG * Rc / Math.max(deg(tmax), 1)};
+    }
     for (let k = 0; k <= 256; k++) lutT.push(thetaOfRho(k / 256, tmax, E.projection, E.viewpoint, E.radialC));
-    const pos = new Float32Array(n * n * 3), nrm = new Float32Array(n * n * 3), keep = new Uint8Array(n * n), dirs = new Float64Array(n * n * 3);
+    const nn2 = n * n, pos = new Float32Array(nn2 * 3), nrm = new Float32Array(nn2 * 3), keep = new Uint8Array(nn2);
+    const dirs = new Float32Array(nn2 * 3), up = new Float32Array(nn2), hole = new Uint8Array(nn2);
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const a = -1.03 + 2.06 * i / (n - 1), b = -1.03 + 2.06 * j / (n - 1), rr = Math.hypot(a, b), k = j * n + i;
       keep[k] = rr <= 1.03 ? 1 : 0;
       let th;
       if (rr <= 1) { const x = rr * 256, l = Math.min(255, Math.floor(x)); th = lerp(lutT[l], lutT[l + 1], x - l); } else th = tmax * rr;
       const ph = Math.atan2(b, a) - roll, q = [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), -Math.cos(th)];
-      const d = m3v(M, q), hgt = keep[k] ? sampleH(hm, (cx + a * Rc) / hm.step, (cy - b * Rc) / hm.step) : 0;
-      const radius = K.R_RET - amount * hgt;
+      const d = m3v(M, q), px = cx + a * Rc, py = cy - b * Rc;
+      const hgt = keep[k] && hm ? sampleH(hm, px / hm.step, py / hm.step) : 0;
+      if (lift && keep[k]) {
+        up[k] = lift.k * sampleH(lift, px / lift.step, py / lift.step);
+        for (const [tx, ty] of lift.tears) if (Math.hypot(px - tx, py - ty) < lift.tearR) hole[k] = 1;
+      }
+      const radius = K.R_RET - amount * hgt - up[k];
       for (let c = 0; c < 3; c++) { pos[k * 3 + c] = d[c] * radius; dirs[k * 3 + c] = d[c]; }
     }
     const at = (i, j) => { const k = (j * n + i) * 3; return [pos[k], pos[k + 1], pos[k + 2]]; };
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const du = sub(at(Math.min(i + 1, n - 1), j), at(Math.max(i - 1, 0), j)), dv = sub(at(i, Math.min(j + 1, n - 1)), at(i, Math.max(j - 1, 0)));
-      let nn = unit(cross(du, dv));
-      const k = (j * n + i) * 3;
-      if (nn[0] * -dirs[k] + nn[1] * -dirs[k + 1] + nn[2] * -dirs[k + 2] < 0) nn = mul(nn, -1);
-      nrm[k] = nn[0]; nrm[k + 1] = nn[1]; nrm[k + 2] = nn[2];
+      const k = j * n + i, md = [-dirs[k * 3], -dirs[k * 3 + 1], -dirs[k * 3 + 2]];
+      let nv = unit(cross(du, dv));
+      if (dot(nv, md) < 0) nv = mul(nv, -1);   // into the eye
+      if (lift) {   // the lifted retina lit gently: its normals turned back toward the sphere's
+        const t = clamp(up[k] / 0.02, 0, 1), soft = RD.SOFT * t * t * (3 - 2 * t);
+        if (soft > 0) nv = unit(add(mul(nv, 1 - soft), mul(md, soft)));
+      }
+      nrm[k * 3] = nv[0]; nrm[k * 3 + 1] = nv[1]; nrm[k * 3 + 2] = nv[2];
     }
-    const idx = [];
+    const sheetIdx = [], bedIdx = [];
     for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
-      const k = j * n + i;
-      if (keep[k] && keep[k + 1] && keep[k + n] && keep[k + n + 1]) idx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+      const k = j * n + i, q = [k, k + 1, k + n, k + n + 1];
+      if (!(keep[k] && keep[k + 1] && keep[k + n] && keep[k + n + 1])) continue;
+      const open = lift && (hole[k] || hole[k + 1] || hole[k + n] || hole[k + n + 1]);
+      if (!open) sheetIdx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+      if (lift && (open || q.some(v => up[v] > 0.004))) bedIdx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
     }
-    return {pos, nrm, idx: Uint32Array.from(idx), uv: null, lines: false};
+    const sheet = {pos, nrm, idx: Uint32Array.from(sheetIdx), uv: null, lines: false};
+    let bed = null;
+    if (bedIdx.length) {
+      const bp = new Float32Array(nn2 * 3), bn = new Float32Array(nn2 * 3), r = K.R_RET + 0.002;
+      for (let i = 0; i < nn2 * 3; i++) { bp[i] = dirs[i] * r; bn[i] = -dirs[i]; }
+      bed = {pos: bp, nrm: bn, idx: Uint32Array.from(bedIdx), uv: null, lines: false};
+    }
+    return {sheet, bed};
   }
-  function reliefSheet() {
-    if (!reliefSheetOn() || !E.marks[2]) return null;
-    const M = E.placement.matrix;
-    return dynamic("relief", [E.hmapVer, E.reliefAmount.toFixed(4), E.fov, E.fovType, E.projection, E.roll, E.viewpoint, E.radialC,
-      M.map(x => x.toFixed(6)).join()].join("|"), sheetMesh);
+  let sheetBuilt = {key: null, sheet: null, bed: null};
+  function reliefSheet() {   // {sheet, bed (or null)} as meshes — or null: the wall is drawn whole
+    if (!sheetOn() || !E.marks[2]) return null;
+    const M = E.placement.matrix, rd = rdActive();
+    const key = [E.hmapVer, reliefSheetOn() ? E.reliefAmount.toFixed(4) : 0, E.fov, E.fovType, E.projection, E.roll, E.viewpoint,
+      E.radialC, M.map(x => x.toFixed(6)).join(), rd ? [E.rdVer, E.rdAmount.toFixed(3), E.rdGrow.toFixed(4), rdTween.running()].join() : ""].join("|");
+    if (sheetBuilt.key !== key) sheetBuilt = {key, ...sheetMeshes()};
+    return {sheet: dynamic("relief", key, () => sheetBuilt.sheet), bed: dynamic("rd_bed", key, () => sheetBuilt.bed)};
+  }
+  // ▶ 박리 진행: the retina comes off from the tear (or from the far periphery) outwards, 4.5 s
+  const rdTween = new Tween(k => { E.rdGrow = k; redraw(); }, RD.PLAY_S, t => t, () => { E.rdGrow = 1; redraw(); fire("rdPlayed"); });
+  function rdStop() { if (rdTween.running()) rdTween.finish(); }
+  function rdBrush(px, py) {   // 범위 그리기 · 지우개: the brush on the photo's pixel under (px, py)
+    const p = photoPixelAt(px, py);
+    if (p) fire("rdStroke", p[0], p[1]); else fire("rdMissed");
+  }
+  const toolCursor = () => { canvas.style.cursor = E.rdTool || E.pinMode ? "crosshair" : ""; };
+
+  // -- 돋보기 (0.13.46): inside the eye, while the right button is held, the photo's own pixels round the
+  // place seen there, turned and mirrored as the view shows them; the wheel (held) sets its 배율
+  let loupeEl = null;
+  const loupeHere = () => (E.mode === "inside" || onTheWay()) && !!E.loupeImg && !!E.tex;
+  function hideLoupe() { if (loupeEl) loupeEl.style.display = "none"; }
+  function showLoupe(x, y) {
+    const img = E.loupeImg, d = 3;
+    const p0 = img ? photoPixelAt(x, y) : null, px = p0 && photoPixelAt(x + d, y), py = px && photoPixelAt(x, y + d);
+    if (!py) { hideLoupe(); return false; }
+    // photo = p0 + J · (screen offset); the loupe draws the photo with the inverse, times 배율
+    const j00 = (px[0] - p0[0]) / d, j01 = (py[0] - p0[0]) / d, j10 = (px[1] - p0[1]) / d, j11 = (py[1] - p0[1]) / d;
+    const det = j00 * j11 - j01 * j10;
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-9) { hideLoupe(); return false; }
+    const size = LOUPE.size, mag = LOUPE.mag, c = size / 2, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const m11 = j11 / det * mag, m21 = -j01 / det * mag, m12 = -j10 / det * mag, m22 = j00 / det * mag;
+    if (!loupeEl) {
+      loupeEl = document.createElement("canvas");
+      loupeEl.className = "e3-loupe";
+      loupeEl.setAttribute("aria-hidden", "true");
+      box.append(loupeEl);
+    }
+    const W = Math.round(size * dpr);
+    if (loupeEl.width !== W) { loupeEl.width = loupeEl.height = W; }
+    Object.assign(loupeEl.style, {width: size + "px", height: size + "px", left: Math.round(x - c) + "px", top: Math.round(y - c) + "px", display: "block"});
+    const g = loupeEl.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, size, size);
+    g.save();
+    g.beginPath(); g.arc(c, c, c - 1, 0, 2 * PI); g.clip();
+    g.fillStyle = "#111316"; g.fillRect(0, 0, size, size);
+    // loupe = c + inv · (photo − p0), the photo's pixels at k of their size in the picture kept for it
+    const k = img.k || 1;
+    g.transform(m11 / k, m12 / k, m21 / k, m22 / k, c - (m11 * p0[0] + m21 * p0[1]), c - (m12 * p0[0] + m22 * p0[1]));
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    g.drawImage(img.canvas, 0, 0);
+    g.restore();
+    g.lineWidth = 2; g.strokeStyle = "rgba(255,255,255,0.78)";
+    g.beginPath(); g.arc(c, c, c - 1, 0, 2 * PI); g.stroke();
+    g.lineWidth = 1; g.strokeStyle = "rgba(255,255,255,0.47)";
+    g.beginPath(); g.moveTo(c - 8, c); g.lineTo(c + 8, c); g.moveTo(c, c - 8); g.lineTo(c, c + 8); g.stroke();
+    return true;
   }
 
   // -- drawing: into the shared context, then onto this eye's canvas ---------------------------------
@@ -1317,6 +1419,8 @@ function makeEye(box, on) {
     if (pointers.size === 2) {   // two fingers: pinch to zoom, move to pan
       const [a, b] = [...pointers.values()];
       pinch = {d: Math.hypot(a[0] - b[0], a[1] - b[1]), c: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]};
+      if (E.dragKind === "rd") fire("rdStrokeEnd");
+      if (E.dragKind === "loupe") hideLoupe();
       E.drag = null; click = rclick = false; return;
     }
     E.drag = press = [x, y]; wheelHeld = false;
@@ -1324,6 +1428,11 @@ function makeEye(box, on) {
     click = e.button === 0 && !e.shiftKey && !busy;
     rclick = e.button === 2 && !busy;      // (a pin's menu or the start view, unless dragged)
     E.dragKind = e.button === 2 ? "zoom" : (e.button === 1 || e.shiftKey) ? "pan" : "rotate";
+    if (e.button === 2 && loupeHere() && pinAt(x, y) < 0) {   // 돋보기: inside the eye, while the right button is held
+      E.dragKind = "loupe"; rclick = false; showLoupe(x, y);
+    } else if (e.button === 0 && !e.shiftKey && !busy && (E.rdTool === "paint" || E.rdTool === "erase")) {
+      E.dragKind = "rd"; click = false; rdBrush(x, y);   // 범위 그리기 · 지우개: the brush, the eye stays put
+    }
     if (e.button === 1) e.preventDefault();
   });
   listen(canvas, "pointermove", e => {
@@ -1340,6 +1449,8 @@ function makeEye(box, on) {
       pinch = {d, c}; return;
     }
     if (!E.drag || wheelHeld) return;   // (held for the wheel's depth: the eye stays put)
+    if (E.dragKind === "loupe") { showLoupe(x, y); return; }   // 돋보기: it follows the mouse, the view stays put
+    if (E.dragKind === "rd") { rdBrush(x, y); return; }
     if (click || rclick) {   // still a click while it has not moved: the eye stays put
       if (Math.hypot(x - press[0], y - press[1]) <= CLICK_SLOP) return;
       click = rclick = false; E.drag = press;
@@ -1352,6 +1463,12 @@ function makeEye(box, on) {
   const up = e => {
     pointers.delete(e.pointerId);
     if (pinch) { if (pointers.size < 2) pinch = null; E.drag = null; return; }
+    if (E.dragKind === "rd" || E.dragKind === "loupe") {
+      const kind = E.dragKind;
+      E.drag = null; E.dragKind = "rotate"; click = rclick = false; wheelHeld = false;
+      if (kind === "rd") fire("rdStrokeEnd"); else hideLoupe();
+      redraw(); return;
+    }
     const was = E.drag; E.drag = null; E.touched = now();
     const [x, y] = offset(e);
     if (was && click && e.type === "pointerup") { click = false; clicked(x, y); redraw(); return; }
@@ -1371,7 +1488,10 @@ function makeEye(box, on) {
   listen(canvas, "pointercancel", up);
   listen(canvas, "pointerleave", () => { if (!pointers.size) setPinHover(-1); });
   function clicked(px, py) {   // a left click (no drag)
-    if (E.pinMode) {           // (also inside the eye, where a click else looks that way)
+    if (E.rdTool === "tear") {   // 열공 지정: a tear at the place clicked
+      const p = photoPixelAt(px, py);
+      if (p) fire("rdTear", p[0], p[1]); else fire("rdMissed");
+    } else if (E.pinMode) {           // (also inside the eye, where a click else looks that way)
       const i = pinAt(px, py);
       if (i >= 0) { fire("pinPicked", i); return; }   // on a pin: it goes (Ctrl+Z: back)
       const p = photoPixelAt(px, py);
@@ -1386,6 +1506,10 @@ function makeEye(box, on) {
     const steps = clamp(-px / 100, -6, 6), ctrl = e.ctrlKey, pos = offset(e);
     if (e.ctrlKey && Math.abs(e.deltaY) < 50 && !Number.isInteger(e.deltaY)) {   // a trackpad's pinch (Ctrl + fine wheel)
       zoomPos = pos; zoomGlide.add(clamp(-e.deltaY / 12, -6, 6)); return;
+    }
+    if (E.drag && E.dragKind === "loupe") {   // 돋보기 held: the wheel sets its 배율
+      LOUPE.mag = clamp(LOUPE.mag * 1.15 ** steps, 1.5, 10);
+      showLoupe(...pos); fire("loupe", LOUPE.mag); return;
     }
     // a button held down and the wheel turned: the depth of the cut (0.13.46) — no click, no drag after it
     if (E.drag && pointers.size === 1 && E.mode === "outside" && !journey.from) {
@@ -1465,7 +1589,23 @@ function makeEye(box, on) {
       replace(); redraw();
     },
     setPins(list) { E.pins = list || []; E.pinHover = -1; redraw(); },
-    setPinMode(v) { E.pinMode = !!v; E.pinHover = -1; canvas.style.cursor = v ? "crosshair" : ""; redraw(); },
+    setPinMode(v) { E.pinMode = !!v; E.pinHover = -1; toolCursor(); redraw(); },
+    // 망막박리 (추정): the estimate {D, G (Float32Array on the grid), w, h, step} or null, the tears (photo pixels)
+    setDetachment(est, tears = []) {
+      E.rdEst = est; E.rdTears = (tears || []).map(t => [+t[0], +t[1]]); E.rdVer++;
+      if (!est) rdStop();
+      redraw();
+    },
+    // 범위 그리기 ("paint") · 지우개 ("erase"): the left button drags a brush over the retina; 열공 지정
+    // ("tear"): a click marks a tear; null: the left button turns the eye again
+    setRdTool(tool) { E.rdTool = ["paint", "erase", "tear"].includes(tool) ? tool : null; toolCursor(); },
+    rdActive,
+    rdPlay() { if (rdActive()) rdTween.start(); },   // ▶ 박리 진행
+    rdStop,
+    rdPlaying() { return rdTween.running(); },
+    // 돋보기: the photo as shown ({canvas, k: its pixels per photo pixel}) — null: no loupe
+    setLoupeImage(img) { E.loupeImg = img || null; if (!img) hideLoupe(); },
+    loupeShown() { return !!loupeEl && loupeEl.style.display !== "none"; },
     setHeights,
     setDetail(d) { if (d !== E.detail) { E.detail = d; redraw(); } },
     set(values) { Object.assign(E, values); redraw(); },
@@ -1515,7 +1655,7 @@ function makeEye(box, on) {
     // PNG of what is on the canvas (화면 저장): drawn sharp first
     snapshot() { render(1); return canvas; },
     dispose() {
-      stopMotion(); show.stop(); setAutoRotate(0); vt.finish();
+      stopMotion(); show.stop(); setAutoRotate(0); vt.finish(); rdTween.stop(); loupeEl?.remove();
       ticker.remove(spin); ticker.remove(vt);
       for (const [t, type, fn, opts] of listeners) t.removeEventListener(type, fn, opts);
       resizeObs.disconnect();

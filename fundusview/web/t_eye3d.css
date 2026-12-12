@@ -122,3 +122,4 @@
 .e3-pop > .e3-card { background: transparent; }
 .e3-top button.open { outline: 2px solid var(--accent); outline-offset: -2px; }
 .e3-top .seg-ic .ic { width: 20px; height: 20px; }
+.e3-loupe { position: absolute; z-index: 2; display: none; pointer-events: none; border-radius: 50%; box-shadow: 0 6px 24px rgba(0,0,0,.55); }

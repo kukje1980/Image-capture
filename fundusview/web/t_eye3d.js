@@ -13,7 +13,7 @@
 // t_eye3d_ui.js.
 import { el, icon } from "./util.js";
 import { ToolWindow, loadCss, toolGet, toolPost, segmented, slider, check, download } from "./tools.js";
-import { createEye, SLIT, WALK_HINT, IN_DEPTH } from "./t_eye3d_eye.js";
+import { createEye, SLIT, WALK_HINT, IN_DEPTH, RD } from "./t_eye3d_eye.js";
 import { NoWebGL, NO_WEBGL, Camera, fitFov, deg, clamp, Tween, ease } from "./t_eye3d_gl.js";
 import { loadSettings, saveSetting, resetSettings, photoPixels, heights, FloatBar, PhotoCanvas } from "./t_eye3d_ui.js";
 
@@ -98,6 +98,7 @@ async function putPhoto(eye, m, {max = 4096, st = null} = {}) {
   const px = await photoPixels(m.id, {max, st});
   const W = m.width || px.w, H = m.height || px.h;
   eye.setTexture(px.rgba, px.w, px.h, W, H);
+  eye.setLoupeImage({canvas: px.canvas, k: px.w / W});   // 돋보기 inside the eye: the photo as shown
   return {canvas: px.canvas, k: px.w / W};
 }
 function eyeBadge(lat) {
@@ -124,6 +125,57 @@ function setChecked(box, v) { const i = box?.querySelector("input"); if (i) i.ch
 const fullscreenOf = () => document.fullscreenElement;
 const insideZ = v => IN_DEPTH[0] + (IN_DEPTH[1] - IN_DEPTH[0]) * v / 100;   // (main_window._inside_z)
 
+// -- 망막박리 (추정): what the server keeps and sends (detach.to_meta: the range as bits, deflated; the
+// height and 박리 진행's order as 16-bit numbers, deflated) --------------------------------------------------
+const RD_TIP = {
+  on: "사진에서 창백하게 들뜬 곳을 박리 범위로 잡고, 그곳의 망막을 추정한 높이만큼 들어 올립니다\n" +
+    "높이는 박리 경계에서의 거리 · 사진의 창백한 정도 · 주름으로 추정한 것입니다 (측정 아님)",
+  auto: "사진에서 창백하고 회색으로 들뜬 곳을 찾아 박리 범위로 잡습니다 (제안 — 틀리면 그리기 · 지우개로 고칩니다)",
+  paint: "3D 안구의 망막 위를 끌어 박리된 곳을 칠합니다 (안구를 열거나 내부에서)",
+  erase: "3D 안구의 망막 위를 끌어 박리가 아닌 곳을 지웁니다",
+  tear: "망막에서 열공(찢어진 곳)을 눌러 표시합니다 — 그곳에서 망막이 열리고 아래가 드러납니다 · 다시 누르면 지워집니다",
+  clear: "이 사진의 박리 범위와 열공을 모두 지웁니다",
+  height: "박리가 얼마나 높이 들떠 보일지 (추정한 모양을 이만큼 키웁니다 — 100 = 가장 높은 곳 약 5 mm)",
+  play: "열공(없으면 가장자리)에서부터 망막이 들떠 퍼지는 모습을 보여 줍니다",
+};
+const RD_SAY = {paint: "망막 위를 끌어 박리된 곳을 칠하세요", erase: "망막 위를 끌어 박리가 아닌 곳을 지우세요",
+  tear: "열공(찢어진 곳)을 누르세요 — 다시 누르면 지워집니다"};
+const RD_LIVE_MS = 120;               // painted: shown estimated a few times a second (main_window._rd_stroke)
+const b64Bytes = t => { const bin = atob(t), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return u8; };
+function bytesB64(u8) {
+  let t = "";
+  for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(t);
+}
+const flate = async (u8, how) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(how)).arrayBuffer());
+async function planeOf(b64) {   // 16-bit numbers (little-endian), deflated → 0…1
+  const u8 = await flate(b64Bytes(b64), new DecompressionStream("deflate"));
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), out = new Float32Array(u8.length >> 1);
+  for (let i = 0; i < out.length; i++) out[i] = dv.getUint16(i * 2, true) / 65535;
+  return out;
+}
+async function maskOf(b64, w, h) {   // np.packbits (the first bit the highest), deflated → 0 · 1 a cell
+  const m = new Uint8Array(w * h);
+  if (!b64) return m;
+  const bits = await flate(b64Bytes(b64), new DecompressionStream("deflate"));
+  for (let i = 0; i < m.length; i++) m[i] = (bits[i >> 3] >> (7 - (i & 7))) & 1;
+  return m;
+}
+async function maskB64(m) {   // "" when nothing is detached (nothing is kept)
+  if (!m || !m.some(v => v)) return "";
+  const bits = new Uint8Array((m.length + 7) >> 3);
+  for (let i = 0; i < m.length; i++) if (m[i]) bits[i >> 3] |= 0x80 >> (i & 7);
+  return bytesB64(await flate(bits, new CompressionStream("deflate")));
+}
+// detach.Info.text: what is said of the detachment (all of it estimated)
+export function rdText(info, amount, eyeMm = 12) {
+  const parts = [`범위 ${info.clock || "작음"}` + (info.hours ? ` (${info.hours}시간 · 안저의 ${Math.round(info.share * 100)} %)` : "")];
+  parts.push({off: "황반 떨어짐", on: "황반 붙음"}[info.macula] || "황반 위치 모름");
+  parts.push(`가장 높은 곳 약 ${(info.top * amount * RD.MAX_LIFT * eyeMm).toFixed(1)} mm`);
+  for (const [hour, mm] of info.tears) parts.push(`열공 ${hour}시` + (mm != null ? ` (황반에서 ${mm.toFixed(0)} mm)` : ""));
+  return parts.join(" · ") + " — 추정 · 참고용";
+}
+
 // -----------------------------------------------------------------------------------------------------
 // the 3D window of one photo (the viewer's 3D tab)
 // -----------------------------------------------------------------------------------------------------
@@ -132,6 +184,7 @@ class EyeWindow {
     this.ctx = ctx; this.id = id; this.sets = sets; this.s = sets.values;
     this.look = {nerve: true, muscles: false, grid: false, fov: true, side: false, adj: false, black: false};
     this.pinUndo = []; this.changed = false; this.marking = null; this.relKey = ""; this.spanKey = "";
+    this.rdNow = null; this.rdKey = ""; this.rdQueue = Promise.resolve(); this.rdBusy = false; this.rdLast = 0;
     this.xrayOn = false; this.pop = null; this.pops = {};
     const tw = this.tw = new ToolWindow({title: "3D 안구", full: true, cls: "e3", onClose: () => this.dispose()});
     tw.say("준비하는 중…");
@@ -154,11 +207,12 @@ class EyeWindow {
     this.bPin.classList.add("toggle");
     this.bPinMenu = el("button", {class: "e3-more", text: "▾", title: "병변 핀: 메모 · 지우기 · 골라 지우기 · 모두 지우기 · 되돌리기",
       onclick: e => this.pinMenu([e.clientX, e.clientY])});
+    this.bRd = pic("detach", "망막박리 (추정)", () => this.showPop("rd"));
     this.bScan = pic("slit_scan", "슬릿 스캔", () => this.scanClicked());
     this.bFull = pic("expand", "크게 보기", () => this.toggleFull());
     this.top = el("div", {class: "e3-top"}, this.segMode, this.segSide, this.bSpin, el("span", {class: "grow"}),
       this.bModel, this.bPhoto, this.bFit, this.bShow, this.bFov, this.bBars,
-      el("span", {class: "e3-pinbox"}, this.bPin, this.bPinMenu), this.bScan, this.bFull);
+      el("span", {class: "e3-pinbox"}, this.bPin, this.bPinMenu), this.bRd, this.bScan, this.bFull);
     // the eye, the flat photo beside it (두 장), the name chip, the bars
     this.whereEl = el("div", {class: "e3-where", hidden: true});
     this.view = el("div", {class: "e3-view"}, this.whereEl);
@@ -196,6 +250,7 @@ class EyeWindow {
     this.bars();
     this.buildPopups();
     applyLook(this.eye, this.s, this.look);
+    this.eye.set({rdOn: !!this.s.rd3d, rdAmount: (+this.s.rd_height3d || 55) / 100});
     applyMapping(this.eye, m, this.s, this.ui);
     this.eye.setSlitDir(this.s.slit_dir3d);
     this.eye.setFovMarks(this.look.fov);   // 화각 표시: on from the start (0.13.46)
@@ -216,6 +271,7 @@ class EyeWindow {
     this.flat();
     this.updateRelief();
     this.updateSpan();
+    this.updateRd();
   }
   // what the eye says
   handlers() {
@@ -235,6 +291,11 @@ class EyeWindow {
       pinMenu: (i, x, y) => this.onePinMenu(i, [x, y]),
       pinHover: i => { if (this.eye?.E.pinMode) this.tw.say(i >= 0 ? `핀 ${i + 1} — 누르면 지워집니다 · 오른쪽 클릭: 메모 · 지우기` : "망막을 누르면 핀이 꽂힙니다 · 핀을 다시 누르면 지워집니다"); },
       depthWheel: steps => this.depthWheel(steps),
+      rdStroke: (x, y) => this.rdBrush(x, y),
+      rdStrokeEnd: () => this.rdStrokeEnd(),
+      rdTear: (x, y) => this.rdTear(x, y),
+      rdMissed: () => this.where("사진이 있는 망막 안쪽에서 합니다 — 안구를 열거나 내부에서 누르세요", 2.0),
+      rdPlayed: () => { if (this.bRdPlay) this.bRdPlay.textContent = "▶ 박리 진행"; },
       dblclick: () => { this.tw.close(); return true; },     // (as the viewer: a double click goes back to Simple)
       restored: () => { this.loadPhoto().catch(e => this.tw.error(e)); },
     };
@@ -382,6 +443,24 @@ class EyeWindow {
       "켜면 깊이 막대 · 배율 막대를 끌어서 옮기고 더블클릭으로 가로 ↔ 세로로 바꿀 수 있습니다 (끄면 제자리에 고정)");
     this.movableChk.querySelector("input").disabled = s.bars_shown3d === false;
     this.popup("show", this.bShow, "표시", nerve, this.muscle, grid, adj, this.barsChk, this.movableChk);
+    // 망막박리 (추정) (0.13.60): 박리 입체, the range found or painted, the tears, the height, 박리 진행
+    this.rdChk = check("박리 입체", !!s.rd3d, v => this.setRd(v), RD_TIP.on);
+    this.bRdAuto = el("button", {text: "자동으로 찾기", title: RD_TIP.auto, onclick: () => this.rdAuto()});
+    this.rdTools = {};
+    for (const [key, label] of [["paint", "범위 그리기"], ["erase", "지우개"], ["tear", "열공 지정"]]) {
+      this.rdTools[key] = el("button", {class: "toggle", text: label, title: RD_TIP[key],
+        onclick: () => this.setRdTool(this.eye?.E.rdTool === key ? null : key)});
+    }
+    this.bRdClear = el("button", {text: "모두 지우기", title: RD_TIP.clear, onclick: () => this.rdClear()});
+    this.rdHeight = slider({label: "높이", min: 5, max: 100, value: +s.rd_height3d || 55,
+      onInput: v => { s.rd_height3d = v; eye.set({rdAmount: v / 100}); this.syncRd(); }, onChange: v => saveSetting("rd_height3d", v)});
+    this.rdHeight.title = RD_TIP.height;
+    this.bRdPlay = el("button", {text: "▶ 박리 진행", title: RD_TIP.play, onclick: () => this.rdPlay()});
+    this.lblRd = el("div", {class: "e3-note e3-rd-note"});
+    this.popup("rd", this.bRd, "망막박리 (추정)", this.rdChk,
+      el("div", {class: "e3-btns"}, this.bRdAuto, this.rdTools.paint, this.rdTools.erase),
+      el("div", {class: "e3-btns"}, this.rdTools.tear, this.bRdClear), this.rdHeight, this.bRdPlay, this.lblRd);
+    this.syncRd();
     // 슬릿 스캔
     this.slitNote = el("div", {class: "e3-note"});
     const segSlit = segmented(SLITS, s.slit_dir3d, v => { sv("slit_dir3d", v); this.slitText(); if (eye.setSlitDir(v)) this.toggleScan(); });
@@ -459,6 +538,7 @@ class EyeWindow {
     this.flat();
     this.updateRelief();
     this.updateSpan();
+    this.updateRd();
   }
   flat() {   // the photo to point at the marks on, and the one of 두 장, with its marks
     if (!this.photo || !this.m) return;
@@ -590,9 +670,137 @@ class EyeWindow {
     if (text) this.tw.say(text);
   }
 
+  // -- 망막박리 (추정): main_window._push_rd · _on_rd · _rd_auto · _rd_store · _rd_tear, detach.py on the server
+  rdQuery() {   // the photo on the analysis grid for the field and the marks the eye has, and 사진 맞춤
+    const [d3, f3] = marksFor3d(this.m, this.s.autofind3d !== false);
+    return {id: this.id, tmax: +deg(this.eye.E.thetaMax()).toFixed(2), disc: d3 ? d3.map(v => +v.toFixed(2)) : "",
+      fovea: f3 ? f3.map(v => +v.toFixed(2)) : "", fov_deg: this.ui.fov, fov_type: this.ui.fovType, projection: this.ui.projection,
+      roll: this.ui.roll};
+  }
+  async updateRd(force = false) {   // what is kept with the photo, estimated for the eye as it is (박리 입체 on)
+    if (!this.eye || this.tw.closed) return;
+    if (!this.s.rd3d || !this.photo) {
+      this.rdNow = null; this.rdKey = "";
+      this.eye.setDetachment(null); this.syncRd(); return;
+    }
+    const q = this.rdQuery(), key = JSON.stringify(q);
+    if (key === this.rdKey && !force) return;
+    this.rdKey = key;
+    try {
+      const r = await toolGet("eye3d", "rd", {...q, disc: q.disc ? q.disc.join(",") : "", fovea: q.fovea ? q.fovea.join(",") : ""});
+      if (this.tw.closed || key !== this.rdKey) return;
+      await this.takeRd(r, true);
+    } catch (e) { this.rdKey = ""; this.tw.error(e); }
+  }
+  async takeRd(r, withMask) {   // the server's answer: the grid, (the range,) the tears and the estimate
+    const g = {w: r.w, h: r.h, step: r.step, cx: r.cx, cy: r.cy, R: r.R, ppd: r.ppd};
+    const was = this.rdNow;
+    const mask = withMask || !was ? await maskOf(r.mask, r.w, r.h) : was.mask;
+    let est = null;
+    if (r.est) {
+      const [D, G] = await Promise.all([planeOf(r.est.D), planeOf(r.est.G)]);
+      est = {D, G, w: r.w, h: r.h, step: r.est.step, info: r.est.info};
+    }
+    if (this.tw.closed || !this.eye) return;
+    this.rdNow = {g, mask, tears: r.tears.map(t => [t[0], t[1]]), est, brush: r.brush, eyeMm: r.eye_mm};
+    this.eye.setDetachment(est, this.rdNow.tears);
+    this.syncRd();
+  }
+  rdEdit(op, extra = {}) {   // one change at a time, in order (the range as it is now goes with it)
+    const st = this.rdNow;
+    if (!st) return Promise.resolve(null);
+    const q = this.rdQuery(), maskP = maskB64(st.mask), tears = st.tears.map(t => t.slice());
+    const run = async () => toolPost("eye3d", "rd_edit", {...q, op, mask: await maskP, tears, ...extra});
+    const p = this.rdQueue.then(run, run);
+    this.rdQueue = p.catch(() => {});
+    return p;
+  }
+  syncRd() {
+    if (!this.rdChk) return;
+    const on = !!this.s.rd3d, st = this.rdNow, est = st?.est;
+    for (const b of [this.bRdAuto, this.bRdClear, this.rdHeight.input, ...Object.values(this.rdTools)]) b.disabled = !(on && st);
+    this.bRdPlay.disabled = !(on && est);
+    this.lblRd.textContent = !on ? "" : !st ? "사진이 없습니다" : !est ? "박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기"
+      : rdText(est.info, (+this.s.rd_height3d || 55) / 100, st.eyeMm);
+    this.lblRd.hidden = !on;
+  }
+  async setRd(on) {   // 박리 입체
+    on = !!on;
+    this.s.rd3d = on; saveSetting("rd3d", on);
+    setChecked(this.rdChk, on);
+    this.eye?.set({rdOn: on});
+    if (!on) { this.setRdTool(null); this.eye?.rdStop(); }
+    await this.updateRd();
+    if (on && this.rdNow && !this.rdNow.est) await this.rdAuto();   // nothing kept with this photo yet: looked for
+    if (on && this.eye && this.eye.E.detail !== "detailed") this.where("박리 입체는 자세히 보기에서 보입니다", 2.5);
+  }
+  async rdAuto() {   // 자동으로 찾기
+    if (!this.rdNow) return;
+    let r;
+    try { r = await this.tw.work("박리 범위를 찾는 중…", () => this.rdEdit("auto")); } catch (e) { this.tw.error(e); return; }
+    if (!r) return;
+    if (!r.found) {
+      this.where("박리로 보이는 곳을 찾지 못했습니다 — 범위 그리기로 망막 위에 직접 칠해 주세요", 3.0);
+      this.syncRd(); return;
+    }
+    await this.takeRd(r, true);
+    this.where("창백하게 들뜬 곳을 박리 범위로 잡았습니다 (추정) — 범위 그리기 · 지우개로 고칩니다", 3.0);
+  }
+  async rdClear() {   // 모두 지우기
+    if (!this.rdNow) return;
+    try { const r = await this.rdEdit("clear"); if (r) await this.takeRd(r, true); } catch (e) { this.tw.error(e); }
+  }
+  setRdTool(tool) {   // 범위 그리기 · 지우개 · 열공 지정 (one at a time; none: the left button turns the eye)
+    tool = RD_SAY[tool] ? tool : null;
+    for (const [key, b] of Object.entries(this.rdTools || {})) b.classList.toggle("on", key === tool);
+    if (tool && this.eye?.E.pinMode) this.setPinMode(false);
+    this.eye?.setRdTool(tool);
+    if (tool) { this.hidePop(); this.where(RD_SAY[tool], 2.5); }
+  }
+  rdBrush(x, y) {   // 범위 그리기 · 지우개: detach.brush on the grid, a round brush within the image circle
+    const st = this.rdNow, tool = this.eye?.E.rdTool;
+    if (!st || (tool !== "paint" && tool !== "erase")) return;
+    const g = st.g, gx = x / g.step, gy = y / g.step, r = st.brush * g.R, v = tool === "erase" ? 0 : 1;
+    for (let j = Math.max(0, Math.ceil(gy - r)); j <= Math.min(g.h - 1, Math.floor(gy + r)); j++) {
+      for (let i = Math.max(0, Math.ceil(gx - r)); i <= Math.min(g.w - 1, Math.floor(gx + r)); i++) {
+        if ((i - gx) ** 2 + (j - gy) ** 2 <= r * r && (i - g.cx) ** 2 + (j - g.cy) ** 2 <= g.R * g.R) st.mask[j * g.w + i] = v;
+      }
+    }
+    this.rdPainted = true;
+    const t = performance.now();
+    if (this.rdBusy || t - this.rdLast < RD_LIVE_MS) return;   // shown as it is painted, a few times a second
+    this.rdBusy = true; this.rdLast = t;
+    this.rdEdit("set", {store: false}).then(r => (r && this.eye?.E.rdTool ? this.takeRd(r, false) : null))
+      .catch(e => this.tw.error(e)).finally(() => { this.rdBusy = false; });
+  }
+  async rdStrokeEnd() {   // the stroke's end: kept with the photo, estimated anew
+    if (!this.rdNow || !this.rdPainted) return;
+    this.rdPainted = false;
+    try { const r = await this.rdEdit("set", {store: true}); if (r) await this.takeRd(r, false); } catch (e) { this.tw.error(e); }
+  }
+  async rdTear(x, y) {   // 열공 지정: a tear there — or, on a tear, that tear away
+    if (!this.rdNow) return;
+    let r;
+    try { r = await this.rdEdit("tear", {x, y}); } catch (e) { this.tw.error(e); return; }
+    if (!r) return;
+    await this.takeRd(r, false);
+    this.where(r.added ? "열공을 표시했습니다 — 박리 진행은 그곳에서 시작합니다" : "열공을 지웠습니다", 2.0);
+  }
+  rdPlay() {   // ▶ 박리 진행 · ■ 멈춤
+    const eye = this.eye;
+    if (!eye) return;
+    if (eye.rdPlaying()) { eye.rdStop(); return; }
+    if (!this.rdNow?.est) return;
+    this.hidePop();
+    this.bRdPlay.textContent = "■ 멈춤";
+    eye.rdPlay();
+    if (!eye.rdPlaying()) this.bRdPlay.textContent = "▶ 박리 진행";   // (already at its end, or not drawn: 간단히 보기)
+  }
+
   // -- 병변 핀 ------------------------------------------------------------------------------------------
   setPinMode(v) {
     if (!this.eye) return;
+    if (v && this.eye.E.rdTool) this.setRdTool(null);   // (one thing at a time under the left button)
     this.eye.setPinMode(v);
     this.bPin.classList.toggle("on", v);
     if (v) this.where("망막을 누르면 핀이 꽂힙니다 · 핀을 다시 누르면 지워집니다", 2.0);
