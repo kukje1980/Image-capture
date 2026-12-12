@@ -970,13 +970,26 @@ def eye_bowl(n: int, tmax: float, projection: str, viewpoint: float | None = Non
     return (bowl * np.clip((1.0 + 2.0 * ledge / half - r) * half / ledge, 0.0, 1.0)).astype(np.float32)
 
 
+def eye_radius_px(n: int, tmax: float, projection: str, viewpoint: float | None = None,
+                  radial_c: float | None = None) -> float:
+    """The eye's radius in texture pixels, as :func:`eye_bowl` has it (the photo's own scale at the pole)."""
+    from . import projection as proj
+
+    d = proj.DEFAULT_VIEWPOINT if viewpoint is None else viewpoint
+    c = proj.DEFAULT_RADIAL_C if radial_c is None else radial_c
+    t = tmax / 720.0
+    r = proj.rho(float(t), tmax, projection, d, c=c)
+    return n / 2.0 * (r / t if r > 0 else 1.0)
+
+
 def whole_surface(bowl: np.ndarray, disc_H: np.ndarray | None, disc_box, h_px: float,
-                  vessels: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+                  vessels: np.ndarray | None = None, lift: np.ndarray | None = None) -> tuple[np.ndarray, float]:
     """The whole field's surface for :func:`render`: ``(H, depth_px)`` (heights -1…1, ``depth_px`` texture
     pixels for 1) — the eye's ``bowl`` (texture pixels, :func:`eye_bowl`, any scale of it), the disc's
     shape ``disc_H`` (-1…1, the disc's own 3D) laid on the square ``disc_box`` = ``(x, y, side)`` of the
     texture with ``h_px`` pixels for its 1, and the ``vessels`` (0…1, the texture's size) as low ridges
-    round it (the disc's shape has its own)."""
+    round it (the disc's shape has its own). ``lift`` (texture pixels, the texture's size): a detached
+    retina's height over the wall, towards the viewer (망막박리 추정 — detach.py)."""
     n = bowl.shape[0]
     Z = bowl.astype(np.float32).copy()
     outside = np.ones((n, n), np.float32)
@@ -991,9 +1004,27 @@ def whole_surface(bowl: np.ndarray, disc_H: np.ndarray | None, disc_box, h_px: f
         outside -= cv2.warpAffine(inner, M, (n, n), flags=cv2.INTER_LINEAR, borderValue=0.0)
     if vessels is not None and h_px > 0.0:
         Z += h_px * WHOLE_VESSEL_H * vessels.astype(np.float32) * np.clip(outside, 0.0, 1.0)
+    if lift is not None:
+        Z += lift.astype(np.float32)
     Z -= 0.5 * float(bowl.max())                                # (turned about the bowl's middle: it stays in view)
     depth = max(float(np.abs(Z).max()), 1.0)
     return (Z / depth).astype(np.float32), depth
+
+
+def section_points(n: int, angle_deg: float, count: int | None = None) -> np.ndarray:
+    """The points (x, y — texture pixels) of the line across the whole field through its middle, ``angle_deg``
+    anticlockwise from the horizontal as the photo is seen: from one edge of the field to the other."""
+    count = count or n
+    c, half = (n - 1) / 2.0, n / 2.0 - 0.5 - WHOLE_TRIM * n / WHOLE_PX
+    t = np.linspace(-half, half, count)
+    a = math.radians(angle_deg)
+    return np.stack([c + t * math.cos(a), c - t * math.sin(a)], axis=1).astype(np.float32)
+
+
+def section_heights(Z: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    """``Z`` along the points of :func:`section_points`."""
+    return cv2.remap(Z.astype(np.float32), pts[None, :, 0].copy(), pts[None, :, 1].copy(), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_REPLICATE)[0]
 
 
 def whole_render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0, pitch_deg: float = 0.0,
