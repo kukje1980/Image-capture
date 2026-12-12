@@ -640,7 +640,7 @@ def _draw(name: str, g: _Glyph) -> None:
 
 # the buttons of 녹내장 분석 (glaucoma_dialog.py): drawn as the others, in the look "accent"
 _GLAUCOMA = ("view2d", "view3d", "view_whole", "autofit", "contour", "cup_contour", "bends", "rock", "anaglyph", "compare",
-             "flick", "front", "tilt", "nerve", "xray", "pulse", "follow", "sectors", "vfgrid", "fovea", "align",
+             "flick", "front", "tilt", "nerve", "xray", "pulse", "flash", "follow", "sectors", "vfgrid", "fovea", "align",
              "timeline", "swap", "depth_flip")
 
 
@@ -774,6 +774,15 @@ def _draw_glaucoma(name: str, g: _Glyph) -> None:
         p.drawPath(path)
         g.fill(g.hi(A_YELLOW))
         p.drawEllipse(QPointF(33, 37), 7, 7)
+    elif name == "flash":        # 빛 → 신호: light landing on the retina, the signal leaving along a strand
+        for dx in (-13, 0, 13):
+            g.line(22 + dx, 5, 22 + dx * 0.35, 24, g.hi(A_YELLOW), 3)
+        path = QPainterPath(QPointF(4, 42))
+        path.cubicTo(QPointF(20, 26), QPointF(40, 58), QPointF(60, 30))
+        g.stroke(w=3.5)
+        p.drawPath(path)
+        g.fill(g.hi(A_YELLOW))
+        p.drawEllipse(QPointF(22, 33), 7, 7)
     elif name == "follow":       # the grain read off the photo: three strands along it
         for dy in (-14, 0, 14):
             path = QPainterPath(QPointF(6, 34 + dy))

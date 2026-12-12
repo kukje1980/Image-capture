@@ -45,15 +45,15 @@ function barIcon(b, name, what, tip = "") {
   b.setAttribute("aria-label", what);
   return b;
 }
-const EYE_TIP = "드래그: 회전 · 휠: 커서 쪽으로 확대 · 배율 막대 · 자르는 깊이: 누른 채 휠 · 깊이 막대 · 오른쪽 드래그 · +/− · " +
-  "가운데/Shift+드래그: 이동 · 0: 처음 보기 · 더블클릭: 사진으로";
+// 0.13.57: no balloon over the eye itself (as the viewer's) — how to handle it is the 조작 card (KEYS)
+const EYE_TIP = "";
 const DEPTH_TIP = "깊이 막대 — 끌어서 안구를 자르는 깊이를 정합니다 (닫힘 = 닫힌 안구, 반대쪽으로 갈수록 깊게) · 막대 위에서 휠로도 조절";
 const ZOOM_TIP = "배율 막대 — 끌어서 확대 · 축소합니다 (화면 가운데를 중심으로) · 막대 위에서 휠로도 조절";
 // 조작 (the card's text, as the viewer's: [bold, plain] parts, a line each) — the wheel over the eye always
 // zooms (as the viewer's since 0.13.17: the depth is the 깊이 막대's, walking in 전안부 선택's)
 const KEYS = [
   [["드래그", " 회전 (놓으면 관성으로 더 돕니다) · "], ["휠", " 커서 쪽으로 확대 · "], ["배율 막대", " · "], ["깊이 막대", " 자르는 깊이 · "], ["오른쪽 드래그", " 확대"]],
-  [["Shift+드래그", " 또는 "], ["가운데 버튼", " 이동 · "], ["더블클릭", " 사진으로 · "], ["0", " 처음 보기 · "], ["←↑→↓ + −", ""]],
+  [["Shift+드래그", " 또는 "], ["가운데 버튼", " 이동 · "], ["더블클릭", " 사진으로 · "], ["오른쪽 클릭", " · "], ["0", " 처음 보기 · "], ["←↑→↓ + −", ""]],
   [["트랙패드", " · "], ["터치", " 두 손가락 벌리기·오므리기 확대 (끌면 이동) · 한 손가락 회전"]],
   [["전안부 선택", "(들어가며 보기)을 누른 동안: "], ["휠", " 각막부터 망막까지 들어가기·나오기 · "], ["왼쪽 드래그", " 둘러보기 · "], ["왼쪽 클릭", " 그곳을 가운데로 · "], ["Esc", " 해제"]],
 ];

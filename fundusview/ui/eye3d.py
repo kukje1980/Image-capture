@@ -3260,9 +3260,9 @@ class EyeView(QOpenGLWidget):
 
     # -- interaction -----------------------------------------------------------
     # left drag: rotate (inside: look around) · right drag up/down: zoom where the
-    # drag started · middle drag or Shift+left drag: move · wheel: as ``wheel_mode`` says — zoom at
-    # the cursor, the cut's depth (outside) or the way in; Ctrl+wheel zooms ·
-    # double click / 0: start view · + / -: zoom at the centre
+    # drag started · right click (not on a pin): start view · middle drag or Shift+left drag: move ·
+    # wheel: as ``wheel_mode`` says — zoom at the cursor, the cut's depth (outside) or the way in;
+    # Ctrl+wheel zooms · double click / 0: start view · + / -: zoom at the centre
     # 휠로 들어가기 (a click on the cornea while ``pick_walk``, or the wheel in the "walk" mode): the
     # wheel, a right drag and + / - walk in and out; on the way a left drag looks around, a left click
     # brings that place to the middle, Esc lets go
@@ -3463,10 +3463,13 @@ class EyeView(QOpenGLWidget):
         return True
 
     def _right_clicked(self, pos: QPointF) -> None:
-        """A right click (no drag): on a pin, that pin's menu (메모 · 지우기)."""
+        """A right click (no drag): on a pin, that pin's menu (메모 · 지우기); anywhere else the start view
+        (0.13.57 — as a double click and the 0 key: 처음 보기), so one click on the eye puts it back."""
         i = self.pin_at(pos)
         if i is not None:
             self.pinMenu.emit(i, self.mapToGlobal(pos.toPoint()))
+        else:
+            self.reset_view(animate=True)
 
     def leaveEvent(self, e):
         self._set_pin_hover(None)

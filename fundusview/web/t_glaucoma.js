@@ -412,8 +412,8 @@ class DiscTab {
     this.side = 0; this.full = null; this.res = null;
     this.mode = "2d";
     this.on = {contour: true, bends: true, auto: true, light: true, lines: true, ana: false, compare: false, flick: false,
-               nerve: false, rnfl: true, read: true, xray: true, pulse: true};
-    this.depth = 100; this.speed = 2; this.strands = 150;
+               nerve: false, rnfl: true, read: true, xray: false, pulse: true};   // (0.13.57: the photo opaque at first)
+    this.depth = 100; this.speed = 2; this.strands = 12;   // (0.13.57: 150 → 12 strands at first)
     this.yaw = -22; this.pitch = 14; this.t0 = now(); this.phase = 0;
     this.queue = Promise.resolve(); this.rseq = 0;
     this.H = new Map(); this.T = new Map(); this.nerve = new Map(); this.loading = new Set();

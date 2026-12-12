@@ -22,6 +22,7 @@ Both are rebuilt here with the same order. Every entry is a key handled by
 from __future__ import annotations
 
 import math
+import re
 from functools import lru_cache
 
 import numpy as np
@@ -33,6 +34,20 @@ from .. import imaging
 from . import icons, theme
 from .icons import icon as line_icon
 from .image_view import TOOL_HINTS
+
+# a key written in a tip — "(Ctrl+5)", "(S — 누를 때마다 누적)", "(PageUp · ←)", "(F11 — …)"; not "(Ctrl+Z: 되돌리기)"
+# (a key that explains another action) nor "(다시 누르면 컬러)"
+_KEY = r"(?:Ctrl\+[^\s():·]+|Shift\+[^\s():·]+|Alt\+[^\s():·]+|⌘[^\s():·]+|F\d{1,2}|PageUp|PageDown|Delete|Esc|Space|[A-Z]|[←→↑↓+−])"
+_KEYS_IN_TIP = re.compile(rf"\(({_KEY}(?:\s*·\s*{_KEY})*)(?:\s+—\s[^()]*)?\)")
+
+
+def short_tip(label: str, tip: str = "") -> str:
+    """The tooltip of a toolbar button (0.13.57): **its name and its key only** — "Detail (Ctrl+5)" — so a
+    balloon never covers the photo or the 3D eye with a paragraph. The long text (``tip``) is kept as the
+    button's What's This (Shift+F1) and in the 사용설명."""
+    m = _KEYS_IN_TIP.search(tip or "")
+    return f"{label} ({m.group(1).strip()})" if m else label
+
 
 # (key, label, tooltip, icon, VK-2 name) — every command; CMDBAR says which are on the command toolbar
 COMMANDS = (

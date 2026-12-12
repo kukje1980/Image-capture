@@ -173,7 +173,7 @@ def test_tab_with_one_photo(app):
     tab = dlg.disc                                                  # 디스크 C/D · 3D: one tab — 0.13.55: 3D first,
     assert tab.mode == "3d" and tab.views.key() == "3d" and tab.sw_auto.isChecked()     # rocking, the photo alone
     assert not any(sw.isChecked() for sw in (tab.sw_lines, tab.sw_contour, tab.sw_bends, tab.sw_nerve))
-    assert tab.s_strands.value() == 20 and not tab.panel_shown() and tab.panel.isHidden() and tab.badge() == ""
+    assert tab.s_strands.value() == 12 and not tab.panel_shown() and tab.panel.isHidden() and tab.badge() == ""
     assert not tab.card3d.isHidden() and tab.card_nerve.isHidden()  # (in the cards, out with [설정])
     assert tab.sources is None and tab.source == "a" and not tab._timer.isActive()
     assert tab.method == "hybrid" and "추정" in tab.status.text()   # (설정 → 일반: 하이브리드 at first)
@@ -921,6 +921,12 @@ def test_the_nerve_is_drawn_behind_the_sheet_and_shows_through_it():
     paths = disc3d.fibre_paths(disc, cup, H, 60.0)
     drawn = disc3d.fibres_on_texture(tex, paths)
     assert drawn.shape == tex.shape and not (drawn == tex).all()
+    # 0.13.57: a strand is a pale line in a dark rim — the picture gets both brighter and darker pixels
+    # along the strands, so they read on a pale or orange fundus too
+    d = drawn.astype(int).sum(axis=2) - tex.astype(int).sum(axis=2)
+    assert (d > 90).sum() > 500 and (d < -90).sum() > 500
+    changed = cv2.dilate((d != 0).astype(np.uint8), np.ones((3, 3), np.uint8))
+    assert ((d < -90) & (changed > 0)).sum() == (d < -90).sum()      # the dark is only beside the strands
     flat, deep = disc3d.pulses(paths, 2.0)
     assert len(flat) + len(deep) == len(paths) and len(disc3d.pulses(paths, 2.0, on_retina=False)[1]) == len(paths)
     behind = disc3d.fibres_behind(paths, disc, 60.0, dots=deep)
@@ -933,6 +939,38 @@ def test_the_nerve_is_drawn_behind_the_sheet_and_shows_through_it():
     assert not (glass[sheet] == plain[sheet]).all()
     front = disc3d.render(tex, H, 60.0, 0, 0, behind=behind)
     assert (front[60:-60, 60:-60] == disc3d.render(tex, H, 60.0, 0, 0)[60:-60, 60:-60]).all()        # from the front it is all behind the photo
+
+
+def test_light_then_one_wave_of_signals_down_every_strand():
+    """0.13.57 빛 → 신호: a round of WAVE_S seconds — first the light on the retina (no signal yet), then every
+    strand's signal at the same place on its way, a head with a fainter tail, out behind the disc by the end."""
+    tex = cv2.resize(_disc_picture(), (disc3d.TEX_PX, disc3d.TEX_PX))
+    H = disc3d.height_from_photo(tex, 1 / 3.5)
+    disc, cup = _outlines(disc3d.TEX_PX)
+    paths = [p for p in disc3d.fibre_paths(disc, cup, H, 60.0, count=24) if len(p["retina"]) > 4]
+    P = disc3d.WAVE_S
+    assert disc3d.light_wave(0.0) == (0.0, None) and disc3d.light_wave(0.05 * P)[0] > 0.4
+    flash, s = disc3d.light_wave(0.1 * P)
+    assert flash == pytest.approx(1.0) and s == pytest.approx(0.0)
+    assert disc3d.light_wave(0.5 * P) == (0.0, pytest.approx(0.4 / 0.85))
+    assert disc3d.light_wave(P + 0.05 * P) == disc3d.light_wave(0.05 * P)                  # it comes round
+    flat, deep, flash = disc3d.wave_pulses(paths, 0.05 * P)
+    assert len(flat) == len(deep) == 0 and flash > 0.4                                      # the light, no signal yet
+    assert (disc3d.lit(tex, flash).astype(int) - tex.astype(int)).mean() > 20 and disc3d.lit(tex, 0.0) is tex
+    flat, deep, flash = disc3d.wave_pulses(paths, 0.3 * P)                                  # on the retina, together
+    heads = flat[flat[:, 2] == 1.0]
+    assert flash == 0.0 and len(heads) == len(paths) and len(deep) == 0
+    assert len(flat) == len(paths) * (disc3d.WAVE_TAIL + 1) and (flat[:, 2] > 0).all() and (flat[:, 2] <= 1).all()
+    c = np.array(G.centre(disc))
+    far = np.array([np.hypot(*(p["retina"][0] - c)) for p in paths])
+    now = np.hypot(*(heads[:, :2] - c).T)
+    assert (now < far).all() and np.corrcoef(now, far)[0, 1] > 0.9                           # each the same way along
+    flat, deep, _ = disc3d.wave_pulses(paths, 0.98 * P)                                      # … and out behind
+    assert len(flat) == 0 and len(deep) == len(paths) * (disc3d.WAVE_TAIL + 1) and (deep[:, 2] < -30).all()
+    behind = disc3d.fibres_behind(paths, disc, 60.0, dots=deep)
+    pic = disc3d.render(tex, H, 60.0, -60, 10, behind=behind)
+    assert pic.shape[0] == disc3d.TEX_PX
+    assert len(disc3d.wave_pulses(paths, 0.3 * P, on_retina=False)[1]) == len(paths) * (disc3d.WAVE_TAIL + 1)
 
 
 def test_tab_shows_the_nerve_only_when_asked(app):
@@ -953,7 +991,8 @@ def test_tab_shows_the_nerve_only_when_asked(app):
     assert not tab._timer.isActive()
     tab.sw_nerve.setChecked(True)
     assert tab._timer.isActive() and not tab.nerve_rows.isHidden()  # (the signals move)
-    assert not tab.card_nerve.isHidden() and tab.s_strands.value() == 20
+    assert not tab.card_nerve.isHidden() and tab.s_strands.value() == 12
+    assert tab.sw_wave.isChecked() and not tab.sw_xray.isChecked()   # (0.13.57: 빛 → 신호 on, the photo opaque)
     paths, drawn, _disc = tab.fibres()
     assert paths and tab.temporal() == 0.0 and "가닥" in tab.lbl_nerve.text() and "시신경 다발" in tab.note()
     shown = tab.compose()

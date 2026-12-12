@@ -1031,6 +1031,7 @@ FIELD_MIN = 0.2          # the photo's stripes: less sure of their direction tha
 BUNDLE = 0.56            # the bundle's width against the disc's
 STRAND_RGB = (255, 242, 200)
 READ_RGB = (95, 240, 192)        # a stretch whose direction was read off the photo
+HALO_RGB = (34, 20, 12)          # 0.13.57: the dark rim under a strand and a signal — seen on a pale or orange fundus
 _GOLDEN = 0.6180339887
 
 
@@ -1196,21 +1197,25 @@ def read_share(paths: list) -> float:
 
 
 def fibres_on_texture(tex: np.ndarray, paths: list) -> np.ndarray:
-    """The photo with the strands over the retina drawn on it: faint far out, bright at the disc;
-    the stretches read off the photo in their own colour."""
+    """The photo with the strands over the retina drawn on it: fainter far out, bright at the disc;
+    the stretches read off the photo in their own colour. 0.13.57: each strand lies in a dark rim
+    (:data:`HALO_RGB`) a little wider than itself, and is a little wider and stronger than before — a
+    thin pale line on an orange fundus was hard to see; the rim makes it read on any background."""
     n = tex.shape[0]
     alpha = np.zeros((n, n), np.uint8)
+    halo = np.zeros((n, n), np.uint8)
     col = np.empty((n, n, 3), np.uint8)
     col[:] = STRAND_RGB
-    w = max(1, int(round(n / 520)))
+    w = max(2, int(round(n / 400)))
     for p in paths:
         pts = p["retina"]
         k = len(pts)
         if k < 2:
             continue
         q = np.round(pts * 8).astype(np.int32)
-        for lo, hi, a in ((0, k // 3 + 1, 70), (k // 3, 2 * k // 3 + 1, 130), (2 * k // 3, k, 205)):
+        for lo, hi, a in ((0, k // 3 + 1, 120), (k // 3, 2 * k // 3 + 1, 175), (2 * k // 3, k, 235)):
             if hi - lo >= 2:
+                cv2.polylines(halo, [q[lo:hi]], False, int(a * 0.7), w + 3, cv2.LINE_AA, shift=3)
                 cv2.polylines(alpha, [q[lo:hi]], False, a, w, cv2.LINE_AA, shift=3)
         run = []
         for i in range(k + 1):                                   # the stretches read off the photo
@@ -1219,10 +1224,14 @@ def fibres_on_texture(tex: np.ndarray, paths: list) -> np.ndarray:
                 continue
             if len(run) >= 3:
                 cv2.polylines(col, [np.int32(run)], False, READ_RGB, w + 2, cv2.LINE_8, shift=3)
-                cv2.polylines(alpha, [np.int32(run)], False, 215, w, cv2.LINE_AA, shift=3)
+                cv2.polylines(halo, [np.int32(run)], False, 165, w + 3, cv2.LINE_AA, shift=3)
+                cv2.polylines(alpha, [np.int32(run)], False, 235, w, cv2.LINE_AA, shift=3)
             run = []
+    out = tex.astype(np.float32)
+    h = (halo.astype(np.float32) / 255.0)[..., None]             # the rim first, the strand over it
+    out = out * (1.0 - h) + np.float32(HALO_RGB) * h
     a = (alpha.astype(np.float32) / 255.0)[..., None]
-    return (tex.astype(np.float32) * (1.0 - a) + col.astype(np.float32) * a).astype(np.uint8)
+    return (out * (1.0 - a) + col.astype(np.float32) * a).astype(np.uint8)
 
 
 def pulses(paths: list, t: float, on_retina: bool = True) -> tuple[np.ndarray, np.ndarray]:
@@ -1241,6 +1250,72 @@ def pulses(paths: list, t: float, on_retina: bool = True) -> tuple[np.ndarray, n
             j = min(max(i - head, 0), len(p["behind"]) - 2)
             deep.append(p["behind"][j] * (1 - f) + p["behind"][j + 1] * f)
     return np.float32(flat).reshape(-1, 2), np.float32(deep).reshape(-1, 3)
+
+
+WAVE_S = 5.0             # 빛 → 신호 (0.13.57): one round — the light on the retina, then the signal out the nerve
+WAVE_TAIL = 3            # fainter dots behind the head of a signal
+_LIT: dict = {}          # (the falloff of the light over the picture, by its side)
+
+
+def light_wave(t: float) -> tuple[float, float | None]:
+    """빛 → 신호 at time ``t`` (seconds): how bright the light on the retina is (0…1), and where the signal
+    is on its way — 0 far out on the retina … 1 the end of the nerve — or None before it has left.
+    A round (:data:`WAVE_S`): the light comes (0 … 0.1 of it), the signal leaves as it fades (0.1 … 0.3),
+    and is out of the nerve by 0.95; then it starts again."""
+    u = (t % WAVE_S) / WAVE_S
+    if u < 0.1:
+        flash = u / 0.1
+    elif u < 0.3:
+        flash = 1.0 - (u - 0.1) / 0.2
+    else:
+        flash = 0.0
+    s = None if u < 0.1 else min(1.0, (u - 0.1) / 0.85)
+    return flash * flash * (3.0 - 2.0 * flash), s
+
+
+def wave_pulses(paths: list, t: float, on_retina: bool = True) -> tuple[np.ndarray, np.ndarray, float]:
+    """빛 → 신호: the signals of every strand at time ``t`` — all at the same place on their way, a head
+    and :data:`WAVE_TAIL` fainter dots behind it — as (k, 3) x, y, weight on the retina and (j, 4) x, y, z,
+    weight behind the disc (weight 1 = a head, less behind it), and how bright the light on the retina
+    is (0…1). Without ``on_retina`` the way is the part behind the disc alone (as :func:`pulses`)."""
+    flash, s = light_wave(t)
+    flat, deep = [], []
+    if s is not None:
+        for p in paths:
+            retina = p["retina"] if on_retina else p["retina"][:0]
+            head, behind = len(retina), p["behind"]
+            total = head + len(behind)
+            if total < 2:
+                continue
+            for d in range(WAVE_TAIL + 1):
+                sd = s - 0.035 * d
+                if sd < 0.0:
+                    break
+                pos = sd * (total - 1)
+                i, f = int(pos), pos - int(pos)
+                k = 1.0 - d / (WAVE_TAIL + 1.0)
+                if i + 1 < head:
+                    x, y = retina[i] * (1 - f) + retina[i + 1] * f
+                    flat.append((x, y, k))
+                elif len(behind) >= 2:
+                    j = min(max(i - head, 0), len(behind) - 2)
+                    x, y, z = behind[j] * (1 - f) + behind[j + 1] * f
+                    deep.append((x, y, z, k))
+    return np.float32(flat).reshape(-1, 3), np.float32(deep).reshape(-1, 4), flash
+
+
+def lit(tex: np.ndarray, flash: float) -> np.ndarray:
+    """The photo under the light (빛 → 신호): brighter by ``flash`` (0…1), most in the middle of the picture."""
+    if flash <= 0.0:
+        return tex
+    n = tex.shape[0]
+    fall = _LIT.get(n)
+    if fall is None:
+        yy, xx = np.mgrid[0:n, 0:n]
+        r = np.hypot(xx - (n - 1) / 2.0, yy - (n - 1) / 2.0) / (n / 2.0)
+        fall = _LIT[n] = np.clip(1.15 - 0.6 * r, 0.3, 1.0).astype(np.float32)[..., None]
+    a = 0.5 * float(flash) * fall
+    return (tex.astype(np.float32) * (1.0 - a) + 255.0 * a).astype(np.uint8)
 
 
 def fibres_behind(paths: list, disc: dict, depth_px: float, n: int = TEX_PX, dots: np.ndarray | None = None) -> dict:
@@ -1269,7 +1344,7 @@ def _draw_behind(img: np.ndarray, behind: dict, R: np.ndarray, n: int, out_px: i
         if perspective > 0.0:                                   # (the camera of :func:`render`: nearer is larger)
             xy = xy * (perspective * n / np.maximum(perspective * n - near, 1e-6))[:, None]
         return co + s * xy, near
-    w = max(1, int(round(out_px / 520)))
+    w = max(2, int(round(out_px / 400)))                        # (0.13.57: as the strands on the retina)
     lines = []
     for p in behind.get("lines", ()):
         q, near = screen(p)
@@ -1281,11 +1356,17 @@ def _draw_behind(img: np.ndarray, behind: dict, R: np.ndarray, n: int, out_px: i
     for _, q in sorted(lines, key=lambda v: v[0]):
         k = len(q)
         qi = np.round(q * 8).astype(np.int32)
+        cv2.polylines(img, [qi], False, HALO_RGB, w + 3, cv2.LINE_AA, shift=3)    # its dark rim (seen through the sheet)
         for lo in range(0, k - 1, 4):
             t = (lo + 2) / (k - 1)
             c = [float(np.interp(t, stops, _FADE[:, ch])) for ch in range(3)]
             cv2.polylines(img, [qi[lo:lo + 5]], False, c, w, cv2.LINE_AA, shift=3)
     dots = behind.get("dots")
     if dots is not None and len(dots):
-        for x, y in np.round(screen(dots)[0] * 8).astype(np.int32):
-            cv2.circle(img, (int(x), int(y)), (w + 1) * 8, (255, 250, 215), -1, cv2.LINE_AA, shift=3)
+        dots = np.asarray(dots, np.float32)
+        weight = dots[:, 3] if dots.shape[1] > 3 else np.ones(len(dots), np.float32)   # (빛 → 신호: a head and its tail)
+        for (x, y), k in zip(np.round(screen(dots[:, :3])[0] * 8).astype(np.int32), weight):
+            r = (w + 1) * (0.55 + 0.45 * float(k))
+            cv2.circle(img, (int(x), int(y)), int(round((r + 2) * 8)), HALO_RGB, -1, cv2.LINE_AA, shift=3)
+            cv2.circle(img, (int(x), int(y)), int(round(r * 8)), tuple(int(c * (0.5 + 0.5 * float(k))) for c in (255, 250, 215)),
+                       -1, cv2.LINE_AA, shift=3)

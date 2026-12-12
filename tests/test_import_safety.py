@@ -201,3 +201,38 @@ def test_fovea_can_correct_only_automatic_eye_guess(storage, monkeypatch, known_
     stored = db.get_image(result.image_id)
     assert stored["laterality"] == expected
     assert json.loads(stored["meta_json"])["sources"]["laterality"] == source_name
+
+
+def test_a_picture_of_several_photos_takes_the_newest_exam_so_it_heads_the_list(storage):
+    """0.13.57: a 몽타주 (디스크 2장, 녹내장 분석 …) made of several photos used to take the reference photo's
+    exam date and time, so the list (exam order) put it between its sources; now it takes the newest of
+    them and comes first among those photos. An edited copy of one photo keeps that photo's date and time."""
+    imp, db, source = storage
+    ref = source["patient_ref"]
+
+    def shot(date, time, sha):
+        return db.insert_image(patient_ref=ref, exam_date=date, exam_time=time, laterality="OD", modality="color",
+                               file_path=source["file_path"], original_path=source["original_path"],
+                               sha256=sha, meta_json={})
+
+    db.update_image(source["id"], exam_time="10:01:00")
+    base = db.get_image(source["id"])
+    mid = shot("2026-11-22", "10:02:30", "b" * 64)
+    last = shot("2026-11-22", "10:04:10", "c" * 64)
+    later_day = shot("2026-11-23", None, "d" * 64)              # another exam, not in the montage
+    montage = db.get_image(imp.add_derived(base, pixels(90), "몽타주 3장", suffix="몽타주", modality="montage",
+                                           derived_from=[base["id"], mid, last]))
+    assert (montage["exam_date"], montage["exam_time"]) == ("2026-11-22", "10:04:10")
+    order = [r["id"] for r in db.images_for_patient(ref)]
+    assert order == [later_day, montage["id"], last, mid, base["id"]]
+    # a montage whose photos span two days: the newer day
+    two_days = db.get_image(imp.add_derived(base, pixels(91), "몽타주 2장", suffix="몽타주", modality="montage",
+                                            derived_from=[base["id"], later_day]))
+    assert (two_days["exam_date"], two_days["exam_time"]) == ("2026-11-23", None)
+    assert [r["id"] for r in db.images_for_patient(ref)][:2] == [two_days["id"], later_day]
+    # one photo edited: beside its original, as before
+    edited = db.get_image(imp.add_derived(base, pixels(92)))
+    assert (edited["exam_date"], edited["exam_time"]) == ("2026-11-22", "10:01:00")
+    # the caller's own date wins
+    dated = db.get_image(imp.add_derived(base, pixels(93), derived_from=[base["id"], last], exam_date="2026-12-01"))
+    assert (dated["exam_date"], dated["exam_time"]) == ("2026-12-01", "10:04:10")

@@ -1206,7 +1206,7 @@ function makeEye(box, on) {
     E.drag = press = [x, y]; wheelHeld = false;
     vel.reset(); vel.add(x, y);
     click = e.button === 0 && !e.shiftKey && !busy;
-    rclick = e.button === 2 && !busy;      // (a pin's menu, unless dragged)
+    rclick = e.button === 2 && !busy;      // (a pin's menu or the start view, unless dragged)
     E.dragKind = e.button === 2 ? "zoom" : (e.button === 1 || e.shiftKey) ? "pan" : "rotate";
     if (e.button === 1) e.preventDefault();
   });
@@ -1239,10 +1239,11 @@ function makeEye(box, on) {
     const was = E.drag; E.drag = null; E.touched = now();
     const [x, y] = offset(e);
     if (was && click && e.type === "pointerup") { click = false; clicked(x, y); redraw(); return; }
-    if (was && rclick && e.type === "pointerup") {
+    if (was && rclick && e.type === "pointerup") {   // a right click (no drag): a pin's menu, else the start view
       rclick = false;
       const i = pinAt(x, y);
       if (i >= 0) fire("pinMenu", i, e.clientX, e.clientY);
+      else resetView(true);
       redraw(); return;
     }
     click = rclick = false;
