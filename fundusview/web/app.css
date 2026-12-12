@@ -86,6 +86,7 @@ button.danger { color: var(--red); }
 
 #procbar { display: flex; gap: 1px; padding: 3px 6px; background: var(--bg); border-top: 1px solid var(--sep); overflow-x: auto; scrollbar-width: thin; }
 #procbar .tb { min-width: 54px; padding: 4px 3px; font-size: 11px; }
+#procbar .tb.has-menu { padding-right: 14px; }            /* (room for ▾: 박리 3D · 병변 핀 are not covered by it) */
 #procbar .ic { width: 20px; height: 20px; }
 #procbar .vsep { width: 1px; background: var(--sep); margin: 4px 4px; flex: none; }
 

@@ -986,6 +986,10 @@ const { chromium } = require('playwright');
     if (await page.$eval('#procbar', e => e.hidden)) await page.click('[data-key="tools"]');
     out.keys = await page.$$eval('#procbar .tb', t => t.map(x => x.dataset.key));
     out.button = await page.$eval('#procbar [data-key="rd3d"]', e => [e.textContent.replace('▾', '').trim(), e.title, !!e.querySelector('svg'), !!e.querySelector('.caret')]);
+    out.clear = await page.$$eval('#procbar .tb.has-menu', t => t.map(x => {      // (the name not under its ▾)
+      const a = x.querySelector('span').getBoundingClientRect(), k = x.querySelector('.caret').getBoundingClientRect();
+      return a.right <= k.left + 0.5;
+    }));
     await page.keyboard.press('Escape');
     step = 'no photo';
     await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
@@ -1042,7 +1046,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert keys[keys.index("wide_compare") + 1] == "rd3d"
     procbar = [x[0] for x in A.PROCBAR if x]
     assert procbar[procbar.index("wide_compare") + 1] == "rd3d"                 # (설정 → 화면 · 툴바: it can be taken off)
-    assert out["button"] == ["박리 3D", "박리 3D", True, True]
+    assert out["button"] == ["박리 3D", "박리 3D", True, True] and all(out["clear"]), out["clear"]
     assert out["none"] == "박리 3D — 사진을 먼저 고르세요"
     whole, eye = "전체 안저 입체 — 사진 전체를 돌려 보기 · 적청 안경 · 단면", "안구 모형 — 3D 안구 안에서 들뜬 망막"
     assert [m[:2] for m in out["menu"]] == [[whole, True], [eye, False]]
