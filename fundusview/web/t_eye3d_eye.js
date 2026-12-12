@@ -25,14 +25,17 @@ const JOURNEY_Z = 0.35;             // where 들어가며 보기 ends: the insid
 const JOURNEY_FRONT = 0.32;         // … where it faces the cornea: from here on along the axis
 export const IN_DEPTH = [-0.4, 0.95];   // 내부 깊이 (0.13.53): the eye point from near the retina to just behind the pupil
 const WALK_STEP = 0.04;             // one wheel notch along the way (25 from the whole eye to the retina)
-// 슬릿 스캔 (slit_scan.SlitScanShow): down and up on 세로 단면 seen from the side, right and left over the
-// retina of the eye opened at the front; 상하좌우: all four, one after another
+// 슬릿 스캔 (slit_scan.SlitScanShow): down and up on 세로 단면 seen from the side, right and left (0.13.46) on
+// 가로 단면 seen from above — the eye cut along the photo's horizontal meridian with its 좌우 field of view;
+// 상하좌우: all four, one after another
 export const SLIT = {
   down: {axis: "v", sign: -1, stage: "section", name: "위에서 아래로"},
   up: {axis: "v", sign: 1, stage: "section", name: "아래에서 위로"},
-  right: {axis: "h", sign: 1, stage: "front", name: "왼쪽에서 오른쪽으로"},
-  left: {axis: "h", sign: -1, stage: "front", name: "오른쪽에서 왼쪽으로"},
+  right: {axis: "h", sign: 1, stage: "hsection", name: "왼쪽에서 오른쪽으로"},
+  left: {axis: "h", sign: -1, stage: "hsection", name: "오른쪽에서 왼쪽으로"},
 };
+const SECTIONS = ["section", "hsection"];
+const sectionAxisOf = stage => (stage === "hsection" ? "h" : "v");
 const SLIT_ALL = ["down", "up", "right", "left"];
 const FRONT_CUT = 0.25;             // the front opening for the right/left passes
 export const WALK_HINT = "전안부 선택 — 휠을 앞으로 돌리면 각막부터 망막까지 들어갑니다";
@@ -67,7 +70,7 @@ function makeEye(box, on) {
     // view
     detail: "detailed", mode: "outside", cut: 0.25, showNerve: true, showMuscles: false, showGrid: false,
     half: 0, xray: 0, scan: null, scanDim: 1, scanBeam: 1, fovSweep: 0, fovAlpha: 0, fovRing: 0, black: false,
-    slitAxis: "v", scanSign: -1,
+    slitAxis: "v", scanSign: -1, sectionAxis: "v",   // (단면: along the vertical meridian, or the horizontal one)
     reliefOn: false, reliefAmount: 0.45 * 0.08, hmap: null, hmapTex: null, hmapVer: 0,   // 망막 높낮이
     relief: 0, glass: 0.8, dark: 0, autoRotate: 0, outFov: 38, wheelMode: "zoom",
     yaw: 0, pitch: 0, dist: MD.dist0, target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: MD.fov0, inZ: JOURNEY_Z, inDepth: JOURNEY_Z,
@@ -91,13 +94,14 @@ function makeEye(box, on) {
     E.discDir = pl.disc || anatomicalDisc(E.laterality);
   }
 
-  // 세로 단면 follows the photo's vertical meridian (up on the photo), turned with the photo's roll; the
-  // slit moves along the photo's vertical ('v') or horizontal ('h') axis
+  // 세로 단면 follows the photo's vertical meridian (up on the photo), 가로 단면 its horizontal one (right on
+  // the photo), turned with the photo's roll; the slit moves along the photo's vertical ('v') or horizontal ('h') axis
   const slitAngle = (axis = E.slitAxis) => (axis === "h" ? 0 : PI / 2);
-  const meridian = (axis = "v") => { const a = slitAngle(axis) - rad(E.roll); return [Math.cos(a), Math.sin(a), 0]; };
-  function halfPlane() {
-    let k = cross(meridian(), [0, 0, 1]);
-    if (E.discDir && Math.abs(dot(E.discDir, k)) > 1e-6) k = dot(E.discDir, k) > 0 ? k : mul(k, -1);
+  const meridian = (axis = E.sectionAxis) => { const a = slitAngle(axis) - rad(E.roll); return [Math.cos(a), Math.sin(a), 0]; };
+  function halfPlane(axis = E.sectionAxis) {   // the half with the disc stays; 가로 단면: the lower half (seen from above)
+    let k = cross(meridian(axis), [0, 0, 1]);
+    if (axis === "h") k = k[1] < 0 ? k : mul(k, -1);
+    else if (E.discDir && Math.abs(dot(E.discDir, k)) > 1e-6) k = dot(E.discDir, k) > 0 ? k : mul(k, -1);
     else if (E.laterality === "OS") k = mul(k, -1);
     return [k, 1.05 * (1 - clamp(E.half, 0, 1))];
   }
@@ -109,13 +113,17 @@ function makeEye(box, on) {
     d = unit(d);
     return {yaw: ((deg(Math.atan2(d[0], d[2])) % 360) + 360) % 360, pitch: deg(Math.asin(clamp(d[1], -1, 1))), dist, target: target.slice()};
   }
-  const sectionPose = () => poseFrom(mul(halfPlane()[0], -1), fit(3.6, 1.3), [0, 0, 0.12]);
-  const showcasePose = () => poseFrom(add(mul(halfPlane()[0], -0.70), [0, -0.25, 0.65]), fit(3.8, 1.2));
+  // the side view onto the section face (가로 단면: from above, the cornea at the bottom, image right = right)
+  const sectionPose = (axis = E.sectionAxis) => {
+    const k = halfPlane(axis)[0];
+    return poseFrom(axis === "h" ? add(mul(k, -1), [0, 0, 0.05]) : mul(k, -1), fit(3.6, 1.3), [0, 0, 0.12]);
+  };
+  const showcasePose = (axis = E.sectionAxis) => poseFrom(add(mul(halfPlane(axis)[0], -0.70), [0, -0.25, 0.65]), fit(3.8, 1.2));
   const tilted = () => E.placement.offsetDeg > 1e-6;
   const retinaRadius = () => (E.detail === "simple" ? 1 : K.R_RET);
 
   function meridianRows(n = 721) {   // along the meridian: angle, place on the photo along that axis (-1…1), inside the field
-    const tmax = E.thetaMax(), m = meridian(), M = E.placement.matrix, alpha = slitAngle("v");
+    const tmax = E.thetaMax(), m = meridian(), M = E.placement.matrix, alpha = slitAngle(E.sectionAxis);   // (가로 단면: the photo's column)
     const lut = []; for (let k = 0; k <= 256; k++) lut.push(rhoOf(k / 256 * tmax, tmax, E.projection, E.viewpoint, E.radialC));
     const ts = [], rows = [], inside = [];
     for (let i = 0; i < n; i++) {
@@ -599,6 +607,7 @@ function makeEye(box, on) {
   const show = {
     T_SIDE: 1.6, T_FOV: [1.6, 3.4], SCAN: 5.2, SCAN_ALL: 4.2, GAP: 0.6, SWITCH: 2.8, DONE: 0.5, TURN: 3.3, END_HALF: 0.62, SPIN_RATE: 14,
     timerOn: false, playing: false, showFov: false, xrayAfter: false, t0: 0, dir: "down", segs: [],
+    turnAfter: true,   // after the passes: turn to the showcase and spin (false: end on the last section — 파노라마 3D)
     passes() { return this.dir === "all" ? SLIT_ALL : [this.dir]; },
     start() {
       stopMotion();
@@ -606,7 +615,7 @@ function makeEye(box, on) {
       const passes = this.passes(), first = SLIT[passes[0]];
       Object.assign(E, {mode: "outside", dark: 0, outFov: 38});
       this.startPose = pose(); this.startHalf = E.half; this.startXray = E.xray; this.startCut = E.cut;
-      E.slitAxis = first.axis; E.scanSign = first.sign;
+      E.slitAxis = first.axis; E.scanSign = first.sign; E.sectionAxis = sectionAxisOf(first.stage);
       // the timeline: to the first stage, the field of view, the passes (a pause between two on one stage;
       // between 세로 단면 and the front opening the section closes as the front opens), the turn to the
       // showcase, the spin
@@ -621,9 +630,12 @@ function makeEye(box, on) {
       });
       this.segs = segs; this.last = SLIT[passes[passes.length - 1]];
       this.T_DONE = t + this.DONE; this.T_TURN = [this.T_DONE, this.T_DONE + this.TURN];
-      this.at = {section: {pose: sectionPose(), half: 1, cut: 1}, front: {pose: {...frontPose(), dist: fit(E.DIST0, 1.15)}, half: 0, cut: FRONT_CUT}};
-      this.end = this.last.stage === "section" ? {pose: showcasePose(), half: this.END_HALF, cut: 1, xray: 1}
-        : {pose: home(), half: 0, cut: FRONT_CUT, xray: 0};
+      this.at = {section: {pose: sectionPose("v"), half: 1, cut: 1}, hsection: {pose: sectionPose("h"), half: 1, cut: 1},
+        front: {pose: {...frontPose(), dist: fit(E.DIST0, 1.15)}, half: 0, cut: FRONT_CUT}};
+      const last = this.at[this.last.stage];
+      if (!this.turnAfter) this.end = {pose: last.pose, half: last.half, cut: last.cut, xray: 0};   // (ends on the last section, all scanned)
+      else if (SECTIONS.includes(this.last.stage)) this.end = {pose: showcasePose(sectionAxisOf(this.last.stage)), half: this.END_HALF, cut: 1, xray: 1};
+      else this.end = {pose: home(), half: 0, cut: FRONT_CUT, xray: 0};
       this.t0 = now(); this.playing = true; this.timerOn = true;
       this.apply(this.frame(0)); requestFrame();
     },
@@ -665,9 +677,11 @@ function makeEye(box, on) {
         }
         const A = this.at[g.from.stage], B = this.at[g.to.stage];
         if (g.kind === "gap") return F(B.pose, B.half, B.cut, 0, 1, 1 - ramp(t, g.t0, g.t0 + 0.3), 0, 1, 1, 0, "gap", g.from);
-        // switch: the section closes as the camera turns to the front and the front opens (or back)
+        // switch: the section closes as the camera turns to the front and the front opens (or back);
+        // 세로 → 가로 단면: closes, the camera turns from the side to above, opens across
         const {t0, t1} = g, mid = 0.5 * (t0 + t1), cur = t < mid ? g.from : g.to;
-        const half = A.half > B.half ? 1 - ramp(t, t0, t0 + 1.2) : ramp(t, t1 - 1.2, t1);
+        const half = A.half > 0.5 && B.half > 0.5 ? (t < mid ? 1 - ramp(t, t0, t0 + 1.0) : ramp(t, t1 - 1.0, t1))
+          : A.half > B.half ? 1 - ramp(t, t0, t0 + 1.2) : ramp(t, t1 - 1.2, t1);
         const cut = A.cut > B.cut ? lerp(A.cut, B.cut, ramp(t, t0 + 1.0, t1)) : lerp(A.cut, B.cut, ramp(t, t0, t1 - 1.0));
         const p = lerpPose(A.pose, B.pose, ramp(t, t0 + 0.2, t1 - 0.2));
         const sweep = t < mid ? 1 : ramp(t, t1 - 0.9, t1), alpha = t < mid ? 1 - ramp(t, t0, t0 + 0.6) : ramp(t, t1 - 0.9, t1 - 0.3);
@@ -685,16 +699,22 @@ function makeEye(box, on) {
     },
     apply(f) {
       Object.assign(E, {half: f.half, cut: f.cut, xray: f.xray, scan: f.scan, scanDim: f.dim, scanBeam: f.beam, fovSweep: f.sweep, fovAlpha: f.alpha,
-        fovRing: f.fring, slitAxis: f.axis, scanSign: f.sign});
+        fovRing: f.fring, slitAxis: f.axis, scanSign: f.sign, sectionAxis: sectionAxisOf(f.stage)});
       Object.assign(E, {yaw: f.pose.yaw, pitch: f.pose.pitch, dist: f.pose.dist, target: f.pose.target.slice()});
       fire("scan", f.scan, f.dim, scanDir(f.axis, f.sign));
-      if (this.playing) fire("where", ["fov", "scan", "gap", "switch"].includes(f.phase) ? `슬릿 — ${f.name}` + (f.stage === "section" ? " · 세로 단면" : " · 앞에서 본 망막") : "");
+      const where = {section: " · 세로 단면", hsection: " · 가로 단면"}[f.stage] || " · 앞에서 본 망막";
+      if (this.playing) fire("where", ["fov", "scan", "gap", "switch"].includes(f.phase) ? `슬릿 — ${f.name}${where}` : "");
       viewChanged();
     },
+    total() { return this.turnAfter ? this.T_TURN[1] : this.T_DONE; },
     tick() {
       const t = now() - this.t0;
       this.apply(this.frame(t));
-      if (this.playing && t >= this.T_TURN[1]) { this.playing = false; fire("where", ""); syncFromEye(); fire("scanFinished"); }
+      if (this.playing && t >= this.total()) {
+        this.playing = false;
+        if (!this.turnAfter) this.timerOn = false;   // (ends on the section: nothing goes on turning)
+        fire("where", ""); syncFromEye(); fire("scanFinished");
+      }
     },
   };
   function syncFromEye() {   // the controls where the eye was left (after the slit scan)
@@ -709,7 +729,7 @@ function makeEye(box, on) {
     if (E.mode !== "outside") setMode("outside");
     E.cut = 1;
     const first = SLIT[show.passes()[0]];
-    if (first.stage === "section") { E.cutValues.section = 0; syncView("section"); }
+    if (SECTIONS.includes(first.stage)) { E.cutValues.section = 0; syncView("section"); }   // 세로 · 가로 단면: no front cut
     else { E.cutValues.front = Math.round(FRONT_CUT * 100); syncView("front"); }
     setTimeout(() => show.start(), 30);
     return true;
@@ -1000,7 +1020,7 @@ function makeEye(box, on) {
         const family = getComputedStyle(canvas).fontFamily;
         ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
         for (const [text, size, dy, ow] of [[`${Math.round(deg(2 * E.thetaMax()))}°`, big, -smallPx * 0.75, Math.max(2, big / 9)],
-          ["안구 중심각", smallPx, big * 0.55, Math.max(1.5, smallPx / 5)]]) {
+          [E.sectionAxis === "h" ? "좌우 · 안구 중심각" : "안구 중심각", smallPx, big * 0.55, Math.max(1.5, smallPx / 5)]]) {
           ctx.font = `${size === big ? 700 : 500} ${size}px ${family}`;
           ctx.strokeStyle = `rgba(0,16,28,${la * 0.85})`; ctx.lineWidth = ow * 2; ctx.strokeText(text, anchor[0], anchor[1] + dy);
           ctx.fillStyle = rgba(FOV_COLOR, la); ctx.fillText(text, anchor[0], anchor[1] + dy);
