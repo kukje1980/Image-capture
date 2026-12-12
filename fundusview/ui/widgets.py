@@ -9,14 +9,67 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import (
-    QAbstractButton, QButtonGroup, QCheckBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea,
-    QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractButton, QApplication, QButtonGroup, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QLayout,
+    QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from . import motion, theme
+
+
+# -- a window of its own: as large as fits, and – □ ✕ on its title bar (0.13.59) ------------------------
+SCREEN_MARGIN = (40, 60)       # left free round a window put on the screen: its frame, the title bar, a little air
+TITLE_BAR = 32                 # (a window is put by its frame: room for the title bar above its contents)
+
+
+def fit_to_screen(window: QWidget, width: int, height: int, over: QWidget | None = None) -> None:
+    """Size ``window`` to ``width`` × ``height`` — or as much of it as fits on the screen of ``over`` (the window
+    it opens from; else its own screen) — and centre it over ``over``. A window larger than the screen hid its
+    bottom under the taskbar: 녹내장 분석 at 1280 × 880 on a laptop of 1920 × 1080 at 150 % (1280 × 672 free)
+    could neither be made smaller nor reach its [닫기]."""
+    screen = (over.screen() if over is not None else None) or window.screen() or QApplication.primaryScreen()
+    area = screen.availableGeometry()
+    if window.layout() is not None:
+        window.layout().activate()                    # (its minimum size known before it is sized)
+    window.resize(min(width, area.width() - SCREEN_MARGIN[0]), min(height, area.height() - SCREEN_MARGIN[1]))
+    w, h = window.width(), window.height()           # (never under the window's own minimum)
+    centre = over.frameGeometry().center() if over is not None and over.isVisible() else area.center()
+    x = min(max(area.left(), centre.x() - w // 2), area.right() - w)
+    y = min(max(area.top(), centre.y() - (h + TITLE_BAR) // 2), area.bottom() - h - TITLE_BAR)
+    window.move(max(area.left(), x), max(area.top(), y))
+
+
+class _MinimizeWithOwner(QObject):
+    """– on a dialog that opens over the main window puts the **whole program** on the taskbar: Windows hides
+    a window's dialogs with it and brings them back with it. Left alone, a dialog would shrink to a small bar of
+    its own at the bottom of the screen, the main window locked behind it (the dialog is modal)."""
+
+    def eventFilter(self, obj, e) -> bool:
+        if e.type() == QEvent.Type.WindowStateChange and obj.isMinimized():
+            parent = obj.parentWidget()
+            owner = parent.window() if parent is not None else None
+            if owner is not None and owner is not obj:
+                def instead():
+                    obj.setWindowState(obj.windowState() & ~Qt.WindowState.WindowMinimized)
+                    owner.showMinimized()
+                QTimer.singleShot(0, obj, instead)        # (not inside its own state change)
+        return False
+
+
+def window_controls(dialog: QDialog, width: int, height: int) -> None:
+    """A dialog that is a window of its own (0.13.59): **– □ ✕** on its title bar (Windows gives a dialog ✕
+    alone) — □ fills the screen and puts it back, a double click on the title bar too; its edges and the grip
+    in its corner make it smaller or larger; – puts the program away (``_MinimizeWithOwner``) — and it opens
+    as large as fits on the screen (``fit_to_screen``)."""
+    dialog.setWindowFlag(Qt.WindowType.WindowMinimizeButtonHint, True)
+    dialog.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+    dialog.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, True)
+    dialog.setSizeGripEnabled(True)
+    keeper = _MinimizeWithOwner(dialog)
+    dialog.installEventFilter(keeper)
+    fit_to_screen(dialog, width, height, over=dialog.parentWidget().window() if dialog.parentWidget() else None)
 
 
 @contextmanager

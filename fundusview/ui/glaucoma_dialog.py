@@ -34,7 +34,7 @@ from ..timeline import common_eye
 from . import theme
 from .icons import icon as _icon
 from .image_view import from_qimage, to_qimage
-from .widgets import RoundCorners, Segmented, card, segment
+from .widgets import RoundCorners, Segmented, card, segment, window_controls
 
 DISC_COLOR, CUP_COLOR = QColor(theme.GREEN), QColor(theme.YELLOW)
 NEED_PAIR = ("사진 두 장이 필요합니다.\n\n사진 목록에서 같은 눈의 사진 두 장을 차례로 클릭해 고른 뒤 (몽타주처럼)\n"
@@ -2536,7 +2536,9 @@ class GlaucomaDialog(QDialog):
         for b in (self.b_record, self.b_file, self.b_copy, self.b_close):
             btns.addWidget(b)
         root.addLayout(btns)
-        self.resize(1280, 880)
+        # (0.13.59) – □ ✕ on the title bar, edges that resize it, and 1280 × 880 only where that fits: on a
+        # laptop's screen it opened larger than the screen, its [닫기] under the taskbar, and could not be made smaller
+        window_controls(self, 1280, 880)
 
     def shown(self):
         """The current tab's picture (RGB) or None."""
