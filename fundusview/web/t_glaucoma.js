@@ -29,7 +29,10 @@ const DT_VIEWS = [["2d", "2D", "선 맞추기 — 초록 선은 디스크 경계
 const DT_LINES_TIP = "C/D 선 — 초록 선은 디스크 경계, 노란 선은 컵 경계. 켜면 2D · 3D 모두에서 점을 끌어 맞춥니다\n" +
                      "(가운데 표시나 선을 끌면 통째로 옮겨집니다) · 왼쪽 위에 수직 C/D";
 const DT_HANDLE = 5.5;          // a point of the lines on the turned surface (px of the screen)
-const DT_NERVE_STRANDS = 12, DT_NERVE_STEP = 6;    // 시신경 다발: strands at first, and the slider's steps (6 … 300)
+const DT_NERVE_STRANDS = 12, DT_NERVE_STEP = 6;
+// 전체 안저 3D · 망막박리 (추정) and 단면 (0.13.62): 박리 높이 at first, how much the lifted retina's slope lights the photo,
+// and the height of the side view under the turned field
+const RD_HEIGHT = 55, RD_SHADE = 0.24, SECTION_H = 260;    // 시신경 다발: strands at first, and the slider's steps (6 … 300)
 const EYES = [["", "눈 미상"], ["OD", "OD (우안)"], ["OS", "OS (좌안)"]];
 const DISC_FIELDS = [["near", "가깝게"], ["normal", "보통"], ["wide", "넓게"]];
 const DT_SOURCES = [["a", "사진 한 장", "보고 있는 사진 한 장의 밝기 · 혈관으로 모양을 추정"],
@@ -208,24 +211,24 @@ export function rotation(yaw, pitch) {
 // (전체 안저 3D: the surface is the eye's bowl and the disc's shape, each by its slider — u_cb · a_h + u_cr · a_h2 —
 //  in texture pixels, and the picture is cut at the field's edge, u_clip pixels from the middle)
 const VS = `#version 300 es
-in vec2 a_xy; in float a_h; in vec3 a_g; in float a_h2; in vec2 a_g2;
-uniform mat3 u_R; uniform float u_depth, u_n, u_pn, u_zoom, u_whole, u_cb, u_cr, u_off; uniform vec2 u_zc;
-out vec2 v_uv; out float v_h; out vec3 v_g; out vec2 v_s;
+in vec2 a_xy; in float a_h; in vec3 a_g; in float a_h2; in vec2 a_g2; in float a_h3; in vec2 a_g3; in float a_r;
+uniform mat3 u_R; uniform float u_depth, u_n, u_pn, u_zoom, u_whole, u_cb, u_cr, u_cl, u_off; uniform vec2 u_zc;
+out vec2 v_uv; out float v_h; out vec3 v_g; out vec2 v_s; out float v_r;
 void main() {
   float ct = (u_n - 1.0) * 0.5;
-  float z = u_whole > 0.5 ? u_cb * a_h + u_cr * a_h2 - u_off : a_h * u_depth;
+  float z = u_whole > 0.5 ? u_cb * a_h + u_cr * a_h2 + u_cl * a_h3 - u_off : a_h * u_depth;
   vec3 q = u_R * vec3(a_xy - ct, z);
   vec2 p = q.xy;
   if (u_pn > 0.0) p *= u_pn / max(u_pn - dot(u_zc, q.xy), 1e-6);
   gl_Position = vec4(2.0 * u_zoom * p.x / u_n, -2.0 * u_zoom * p.y / u_n, clamp(-q.z / (4.0 * u_n), -1.0, 1.0), 1.0);
-  v_uv = (a_xy + 0.5) / u_n; v_h = a_h; v_g = a_g;
-  v_s = u_whole > 0.5 ? u_cb * a_g.xy + u_cr * a_g2 : a_g.xy * u_depth;
+  v_uv = (a_xy + 0.5) / u_n; v_h = a_h; v_g = a_g; v_r = a_r;
+  v_s = u_whole > 0.5 ? u_cb * a_g.xy + u_cr * a_g2 + u_cl * a_g3 : a_g.xy * u_depth;
 }`;
 // shade(): a slope turned to the viewer a touch lighter (SHADE 0.8, within 0.75…1.14), lines of equal height
 const FS = `#version 300 es
 precision highp float;
-in vec2 v_uv; in float v_h; in vec3 v_g; in vec2 v_s;
-uniform sampler2D u_tex; uniform float u_depth, u_light, u_contours, u_alpha, u_gray, u_n, u_whole, u_clip; uniform vec3 u_v;
+in vec2 v_uv; in float v_h; in vec3 v_g; in vec2 v_s; in float v_r;
+uniform sampler2D u_tex; uniform float u_depth, u_light, u_contours, u_alpha, u_gray, u_n, u_whole, u_clip, u_cl; uniform vec3 u_v;
 out vec4 o;
 void main() {
   if (u_clip > 0.0) {
@@ -233,6 +236,7 @@ void main() {
     if (dot(r, r) > u_clip * u_clip) discard;
   }
   vec3 c = texture(u_tex, v_uv).rgb * 255.0;
+  if (u_cl > 0.0) c = clamp(c * (1.0 + ${RD_SHADE.toFixed(2)} * tanh(1.6 * u_cl * v_r / sqrt(2.0))), 0.0, 255.0);   // (the lifted retina's slope)
   if (u_light > 0.0 && (u_whole > 0.5 || u_depth > 0.0)) {
     float gx = v_s.x, gy = v_s.y;
     float turn = -(gx * u_v.x + gy * u_v.y) / (u_v.z * sqrt(gx * gx + gy * gy + 1.0));
@@ -271,11 +275,12 @@ function blur(H, m, sigma) {
 }
 // the surface as a grid of the heights: where each lies on the photo, its height, its slope (smoothed, as
 // shade() reads it) and the steepness the lines of equal height are drawn by — per texture pixel
-// (H2: a second surface on the same grid — 전체 안저 3D's relief over the bowl: its heights and smoothed slope)
-export function surfaceMesh(H, m, n, H2 = null) {
+// (H2: a second surface on the same grid — 전체 안저 3D's relief over the bowl: its heights and smoothed slope; H3: a
+//  third, a detached retina's lift, and R3 the slope the photo is lit along for it — per pixel of lift)
+export function surfaceMesh(H, m, n, H2 = null, H3 = null, R3 = null) {
   const step = (n - 1) / (m - 1);
   const sigma = Math.max(0.8, n / 256) / step;
-  const B = blur(H, m, sigma), B2 = H2 ? blur(H2, m, sigma) : null;
+  const B = blur(H, m, sigma), B2 = H2 ? blur(H2, m, sigma) : null, B3 = H3 ? blur(H3, m, sigma) : null;
   const at = i => i < 0 ? -i : i >= m ? 2 * m - 2 - i : i;
   const sobel = (Z, x, y) => {
     const v = (dx, dy) => Z[at(y + dy) * m + at(x + dx)];
@@ -284,11 +289,14 @@ export function surfaceMesh(H, m, n, H2 = null) {
   };
   const xy = new Float32Array(m * m * 2), h = new Float32Array(m * m), g = new Float32Array(m * m * 3);
   const h2 = new Float32Array(m * m), g2 = new Float32Array(m * m * 2);
+  const h3 = H3 ? Float32Array.from(H3) : new Float32Array(m * m), g3 = new Float32Array(m * m * 2);
+  const r3 = R3 ? Float32Array.from(R3) : new Float32Array(m * m);
   for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) {
     const i = y * m + x, [bx, by] = sobel(B, x, y), [hx, hy] = sobel(H, x, y);
     xy[2 * i] = x * step; xy[2 * i + 1] = y * step; h[i] = H[i];
     g[3 * i] = bx; g[3 * i + 1] = by; g[3 * i + 2] = Math.hypot(hx, hy);
     if (H2) { const [cx, cy] = sobel(B2, x, y); h2[i] = H2[i]; g2[2 * i] = cx; g2[2 * i + 1] = cy; }
+    if (H3) { const [cx, cy] = sobel(B3, x, y); g3[2 * i] = cx; g3[2 * i + 1] = cy; }
   }
   const idx = new Uint32Array((m - 1) * (m - 1) * 6);
   let k = 0;
@@ -296,7 +304,7 @@ export function surfaceMesh(H, m, n, H2 = null) {
     const a = y * m + x, b = a + 1, c = a + m, d = c + 1;
     idx.set([a, b, c, b, d, c], k); k += 6;
   }
-  return {xy, h, g, h2, g2, idx};
+  return {xy, h, g, h2, g2, h3, g3, r3, idx};
 }
 
 class Surface {
@@ -322,16 +330,17 @@ class Surface {
     } catch (e) { console.error(e); this.gl = null; return; }
     this.u = {};
     for (const name of ["u_R", "u_depth", "u_n", "u_pn", "u_zoom", "u_zc", "u_tex", "u_light", "u_contours", "u_alpha", "u_gray", "u_v",
-                        "u_whole", "u_cb", "u_cr", "u_off", "u_clip"]) {
+                        "u_whole", "u_cb", "u_cr", "u_cl", "u_off", "u_clip"]) {
       this.u[name] = gl.getUniformLocation(this.p, name);
     }
     this.a = {xy: gl.getAttribLocation(this.p, "a_xy"), h: gl.getAttribLocation(this.p, "a_h"), g: gl.getAttribLocation(this.p, "a_g"),
-              h2: gl.getAttribLocation(this.p, "a_h2"), g2: gl.getAttribLocation(this.p, "a_g2")};
+              h2: gl.getAttribLocation(this.p, "a_h2"), g2: gl.getAttribLocation(this.p, "a_g2"),
+              h3: gl.getAttribLocation(this.p, "a_h3"), g3: gl.getAttribLocation(this.p, "a_g3"), r: gl.getAttribLocation(this.p, "a_r")};
   }
-  mesh(key, H, m, n, H2 = null) {
+  mesh(key, H, m, n, H2 = null, H3 = null, R3 = null) {
     let v = this.meshes.get(key);
     if (v) return v;
-    const gl = this.gl, d = surfaceMesh(H, m, n, H2), vao = gl.createVertexArray();
+    const gl = this.gl, d = surfaceMesh(H, m, n, H2, H3, R3), vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const buf = (data, loc, size) => {
       const b = gl.createBuffer();
@@ -339,7 +348,8 @@ class Surface {
       gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
       return b;
     };
-    const bufs = [buf(d.xy, this.a.xy, 2), buf(d.h, this.a.h, 1), buf(d.g, this.a.g, 3), buf(d.h2, this.a.h2, 1), buf(d.g2, this.a.g2, 2)];
+    const bufs = [buf(d.xy, this.a.xy, 2), buf(d.h, this.a.h, 1), buf(d.g, this.a.g, 3), buf(d.h2, this.a.h2, 1), buf(d.g2, this.a.g2, 2),
+                  buf(d.h3, this.a.h3, 1), buf(d.g3, this.a.g3, 2), buf(d.r3, this.a.r, 1)];
     const ib = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d.idx, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
@@ -399,7 +409,7 @@ class Surface {
     gl.uniform3f(this.u.u_v, v[0], v[1], v[2]);
     const w = o.whole;                                           // 전체 안저 3D: the bowl and the relief, cut at the field's edge
     gl.uniform1f(this.u.u_whole, w ? 1 : 0); gl.uniform1f(this.u.u_cb, w ? w.cb : 0); gl.uniform1f(this.u.u_cr, w ? w.cr : 0);
-    gl.uniform1f(this.u.u_off, w ? w.off : 0); gl.uniform1f(this.u.u_clip, w ? w.clip : 0);
+    gl.uniform1f(this.u.u_off, w ? w.off : 0); gl.uniform1f(this.u.u_clip, w ? w.clip : 0); gl.uniform1f(this.u.u_cl, w && w.cl ? w.cl : 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(this.u.u_tex, 0);
     gl.colorMask(...(o.mask || [true, true, true, true]));
     gl.bindVertexArray(mesh.vao);
@@ -493,6 +503,50 @@ export function pulses(paths, t, onRetina = true) {
   }
   return [flat, deep];
 }
+// 빛 → 신호 (0.13.57, disc3d.light_wave · wave_pulses · lit): every WAVE_S seconds the light comes on the retina, and as it
+// fades one signal leaves down every strand at once — a head and WAVE_TAIL fainter dots behind it
+export const WAVE_S = 5, WAVE_TAIL = 3, HALO = [34, 20, 12];
+export function lightWave(t) {
+  const u = (((t % WAVE_S) + WAVE_S) % WAVE_S) / WAVE_S;
+  const f = u < 0.1 ? u / 0.1 : u < 0.3 ? 1 - (u - 0.1) / 0.2 : 0;
+  return [f * f * (3 - 2 * f), u < 0.1 ? null : Math.min(1, (u - 0.1) / 0.85)];
+}
+export function wavePulses(paths, t, onRetina = true) {
+  const [flash, s] = lightWave(t), flat = [], deep = [];
+  if (s !== null) {
+    for (const p of paths) {
+      const head = onRetina ? p.retina.length : 0, behind = p.behind, total = head + behind.length;
+      if (total < 2) continue;
+      for (let d = 0; d <= WAVE_TAIL; d++) {
+        const sd = s - 0.035 * d;
+        if (sd < 0) break;
+        const pos = sd * (total - 1), i = Math.floor(pos), f = pos - i, k = 1 - d / (WAVE_TAIL + 1);
+        if (i + 1 < head) {
+          const a = p.retina[i], b = p.retina[i + 1];
+          flat.push([a[0] * (1 - f) + b[0] * f, a[1] * (1 - f) + b[1] * f, k]);
+        } else if (behind.length >= 2) {
+          const j = Math.min(Math.max(i - head, 0), behind.length - 2), a = behind[j], b = behind[j + 1];
+          deep.push([...[0, 1, 2].map(c => a[c] * (1 - f) + b[c] * f), k]);
+        }
+      }
+    }
+  }
+  return [flat, deep, flash];
+}
+// the photo under the light: brighter by `flash`, most in the middle (disc3d.lit: a = 0.5 · flash · clip(1.15 − 0.6 r, 0.3, 1))
+function lit(g, n, flash) {
+  if (flash <= 0) return;
+  const R = n / 2 * (0.85 / 0.6), c = (n - 1) / 2 + 0.5, grad = g.createRadialGradient(c, c, 0, c, c, R);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.25 / (0.85 / 0.6), "rgba(255,255,255,1)");
+  grad.addColorStop(1, "rgba(255,255,255,0.3)");
+  g.save(); g.globalAlpha = 0.5 * flash; g.fillStyle = grad; g.fillRect(0, 0, n, n); g.restore();
+}
+// a signal's dot with its dark rim (0.13.57): a head (k 1) or a fainter dot of its tail
+function signalDot(g, x, y, r, rim, k, col = c => `rgb(${c.map(Math.round).join(",")})`) {
+  g.fillStyle = col(HALO); g.beginPath(); g.arc(x, y, r + rim, 0, TAU); g.fill();
+  g.fillStyle = col([255, 250, 215].map(v => v * (0.5 + 0.5 * k))); g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+}
 
 // =====================================================================================================
 // 디스크 C/D · 3D
@@ -512,12 +566,14 @@ class DiscTab {
     //  depth and the bends are off until asked for, the cards on the right hidden until 설정)
     this.mode = "3d";
     this.on = {contour: false, bends: false, auto: true, light: true, lines: false, ana: false, compare: false, flick: false,
-               nerve: false, rnfl: true, read: true, xray: false, pulse: true, panel: false};   // (0.13.57: the photo opaque at first)
+               nerve: false, rnfl: true, read: true, xray: false, pulse: true, wave: true, panel: false,
+               rd: !!this.photo.rd, section: false};      // (망막박리: on at first where the photo keeps one drawn on the 3D tab)   // (0.13.57: the photo opaque at first)
     this.depth = 100; this.curve = 100; this.speed = 2; this.strands = DT_NERVE_STRANDS;
     this.yaw = -22; this.pitch = 14; this.t0 = now(); this.phase = 0; this.shown = [this.yaw, this.pitch];
     this.queue = Promise.resolve(); this.rseq = 0;
-    this.H = new Map(); this.T = new Map(); this.nerve = new Map(); this.loading = new Set();
+    this.H = new Map(); this.T = new Map(); this.nerve = new Map(); this.loading = new Map();
     this.W = new Map(); this.WI = new Map(); this.WT = new Map();          // 전체 안저 3D: the surface's parts · where the lines lie · the field
+    this.WR = new Map(); this.rdHeight = RD_HEIGHT; this.sectionAngle = 0; this.sectionSet = false;   // … 망막박리 · 단면
     this.build(box);
     this.ready = this.start();
   }
@@ -560,10 +616,16 @@ class DiscTab {
     this.chNerve = tool("nerve", "시신경 다발", "망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습 — 설명용 그림 (3D).\n" +
                         "림이 얇은 방향은 가닥이 줄어듭니다. 섬유 수나 두께를 잰 것이 아닙니다 · 가닥 수는 [설정]에서", false,
                         v => { this.on.nerve = v; this.restart(); });
+    this.chRd = tool("detach", "망막박리", "망막박리 (추정) — 사진에서 창백하게 들뜬 곳의 망막을 들어 올려 보여 줍니다 " +
+                     "(전체 안저 3D · 적청 안경에서도).\n높이는 측정이 아니라 추정입니다 · 범위와 열공은 3D 탭의 " +
+                     "[망막박리 (추정)]에서 그린 것을 씁니다(없으면 자동으로 찾음)", this.on.rd, v => { this.on.rd = v; this.rdToggled(); });
+    this.chSection = tool("profile", "단면", "단면 (전체 안저 3D) — 사진 가운데를 지나는 선으로 자른 옆모습을 사진 아래에 " +
+                          "그립니다: 안구 벽과 그 위의 망막, 박리된 곳은 벽에서 떨어져 보입니다.\n자르는 방향은 [설정]의 " +
+                          "[단면 방향] 막대로 · 높이는 추정입니다", false, v => { this.on.section = v; this.sectionToggled(); });
     this.chPanel = tool("settings", "설정", "오른쪽에 설정과 수치 (C/D · 모양 · 3D · 림) 보이기 / 숨기기", false, v => this.showPanel(v));
     const gap = () => el("div", {class: "gl-gap"});
     this.strip.append(this.cViews, gap(), this.chAuto, this.chLight, gap(), this.chLines, this.chContour, this.chBends, gap(),
-                      this.chNerve, el("div", {class: "grow"}), this.chPanel);
+                      this.chNerve, this.chRd, this.chSection, el("div", {class: "grow"}), this.chPanel);
 
     // 보기 · 눈 · 범위
     this.cEyes = choice(EYES, this.st.eye, e => this.setEye(e));
@@ -599,7 +661,14 @@ class DiscTab {
     this.sSpeed = slider({label: "깜빡임 속도", min: 1, max: 6, step: 1, value: 2, format: v => `${fix(v, 0)} Hz`, onInput: v => { this.speed = v; }});
     const bFront = button("정면", () => this.setView(0, 0), {title: "돌리기 전의 사진 그대로"});
     const bTilt = button("비스듬히", () => this.setView(-22, 14), {title: "비스듬히 기울여서"});
-    this.card3d = card("3D", sDepth, this.sCurve, chips(3, this.chAna, this.chCompare, this.chFlick), this.sSpeed, pairRow(bFront, bTilt));
+    this.sRd = slider({label: "박리 높이 (추정)", min: 5, max: 100, step: 5, value: RD_HEIGHT, format: v => fix(v, 0),
+                       onInput: v => { this.rdHeight = v; this.syncHint(); this.draw3d(); }});
+    this.sRd.title = "망막박리 (추정): 들뜬 망막의 높이 — 100: 가장 높은 곳 약 5 mm. 측정값이 아닙니다";
+    this.sSection = slider({label: "단면 방향", min: 0, max: 175, step: 5, value: 0, format: v => `${fix(v, 0)}°`,
+                            onInput: v => { this.sectionAngle = v; this.draw3d(); }});
+    this.sSection.title = "단면: 사진 가운데를 지나 자르는 선의 방향 — 0°: 가로 · 90°: 세로";
+    this.card3d = card("3D", sDepth, this.sCurve, this.sRd, this.sSection, chips(3, this.chAna, this.chCompare, this.chFlick),
+                       this.sSpeed, pairRow(bFront, bTilt));
     side.append(this.card3d);
     // the nerve behind the disc: a picture to explain with (off until asked for — [시신경 다발] in the column; its
     // card, with the options, is shown while it is on)
@@ -611,7 +680,9 @@ class DiscTab {
       chips(4, sub("망막 섬유", "망막 위의 신경섬유 가닥", "rnfl"),
             sub("결 따르기", "사진에 신경섬유층의 결이 보이는 곳은 가닥이 그 방향을 따릅니다 (초록빛 구간)", "read"),
             sub("비쳐 보기", "망막(사진)을 반투명하게 — 뒤쪽 다발이 비쳐 보입니다 · 끄면 사진은 불투명", "xray", false),
-            sub("신호", "가닥을 따라 가는 신호 (끄면 선만)", "pulse")),
+            sub("신호", "가닥을 따라 가는 신호 (끄면 선만)", "pulse"),
+            sub("빛 → 신호", "빛이 망막에 닿아 번쩍인 뒤, 그 신호가 모든 가닥을 따라 한꺼번에 유두로 모여 시신경으로 나갑니다 " +
+                "(5초마다 반복) · 끄면 가닥마다 제각기 흐르는 신호", "wave")),
       sStrands, this.lblNerve);
     this.cardNerve = card("시신경 다발", this.nerveRows);
     side.append(this.cardNerve);
@@ -662,7 +733,7 @@ class DiscTab {
   syncHint() {
     const warn = !this.photo.disc_found && !this.on.panel ? this.warn.textContent : "";
     const flat = this.mode === "whole" ? (this.WI.get(this.wiKey()) || {}).flat || "" : "";
-    const text = [warn, flat].filter(Boolean).join(" · ");
+    const text = [warn, flat, this.rdText()].filter(Boolean).join(" · ");
     this.hint.textContent = text;
     this.hint.title = this.warn.title;
     show(this.hint, !!text);
@@ -783,6 +854,8 @@ class DiscTab {
     this.chFlick.disabled = whole;
     show(this.sCurve, whole);
     this.sCurve.input.disabled = whole && !!(this.WI.get(this.wiKey()) || {}).flat;
+    this.chRd.disabled = this.chSection.disabled = !whole;                   // (망막박리 · 단면: the whole field's own)
+    show(this.sRd, whole && this.on.rd); show(this.sSection, whole && this.on.section);
     show(this.pane.el, !three); show(this.view3d, three);
     this.drag = null; this.turn = null;
     this.syncHint();
@@ -1018,10 +1091,12 @@ class DiscTab {
   async need() {
     const tasks = [];
     const get = (map, key, make) => {
-      const lk = (map === this.W ? "W" : map === this.WI ? "WI" : map === this.WT ? "WT" : "") + key;
-      if (map.has(key) || this.loading.has(lk)) return;
-      this.loading.add(lk);
-      tasks.push(make().then(v => map.set(key, v), e => { map.set(key, null); this.host.error(e); }).finally(() => this.loading.delete(lk)));
+      const lk = (map === this.W ? "W" : map === this.WI ? "WI" : map === this.WT ? "WT" : map === this.WR ? "WR" : "") + key;
+      if (map.has(key)) return;
+      if (this.loading.has(lk)) { tasks.push(this.loading.get(lk)); return; }     // (one in flight: waited for, not asked again)
+      const job = make().then(v => { map.set(key, v); }, e => { map.set(key, null); this.host.error(e); }).finally(() => this.loading.delete(lk));
+      this.loading.set(lk, job);
+      tasks.push(job);
     };
     if (this.mode === "whole") {
       const q = {ids: this.ids, source: this.st.source, method: this.st.method, stereo_method: this.st.stereo_method, flip: this.st.flip ? 1 : 0};
@@ -1032,6 +1107,13 @@ class DiscTab {
       });
       get(this.WI, this.wiKey(), () => toolPost("glaucoma", "disc_whole", this.body()));
       get(this.WT, "tex", () => loadBitmap(toolUrl("glaucoma", "disc_whole_tex", {ids: [this.ids[0]]})));
+      if (this.on.rd) {                                          // 망막박리 (추정): the lift, the slope it lights the photo along
+        get(this.WR, "rd", async () => {
+          const r = await toolGet("glaucoma", "disc_whole_rd", {ids: [this.ids[0]]}, {raw: true});
+          const all = new Float32Array(await r.arrayBuffer()), m = +r.headers.get("X-Size");
+          return {lift: all.subarray(0, m * m), shade: all.subarray(m * m), m, ...JSON.parse(r.headers.get("X-Info"))};
+        });
+      }
       if (tasks.length) await Promise.all(tasks);
       return tasks.length;
     }
@@ -1067,9 +1149,16 @@ class DiscTab {
     const g = c.getContext("2d");
     g.clearRect(0, 0, n, n);
     g.drawImage(base, 0, 0, n, n);
-    if (nerve && this.on.pulse && this.on.rnfl) {
-      g.fillStyle = "rgb(255,250,215)";
-      for (const [x, y] of pulses(nerve.paths, t)[0]) { g.beginPath(); g.arc(x + 0.5, y + 0.5, 2.5, 0, TAU); g.fill(); }
+    if (nerve && this.on.pulse) {                                 // (DiscTab._texture3d)
+      let flat = [];
+      if (this.on.wave) {                                        // 빛 → 신호: the light, then one wave down every strand
+        const w = wavePulses(nerve.paths, t, this.on.rnfl);
+        lit(g, n, w[2]);
+        flat = w[0];
+      } else if (this.on.rnfl) {                                 // signals of their own, each strand's where it is
+        flat = pulses(nerve.paths, t)[0].map(([x, y]) => [x, y, 1]);
+      }
+      for (const [x, y, k] of flat) signalDot(g, x + 0.5, y + 0.5, 3.25 * (0.55 + 0.45 * k), 1.75, k);
     }
     const k = n / this.side, sh = (n - 1) / 2 - this.side / 2 * k, T = (x, y) => [x * k + sh + 0.5, y * k + sh + 0.5];
     const line = (pts, col) => {
@@ -1095,7 +1184,7 @@ class DiscTab {
     return c;
   }
   outSize() {
-    if (this.mode === "whole") return [this.info.whole_px, this.info.whole_px];
+    if (this.mode === "whole") return [this.info.whole_px, this.info.whole_px + (this.on.section ? SECTION_H : 0)];
     const k = this.comparing() ? this.family().length : 1;
     return k > 1 ? [k * S3_COMPARE_PX + (k - 1) * S3_GAP, S3_COMPARE_PX] : [this.TEX, this.TEX];
   }
@@ -1139,7 +1228,7 @@ class DiscTab {
       const size = views.length > 1 ? Math.round(S3_COMPARE_PX * q) : W, x = views.length > 1 ? Math.round(v * (S3_COMPARE_PX + S3_GAP) * q) : 0;
       const d = data[v], mesh = S.mesh(this.hKey(of), d.H, d.m, this.TEX);
       const texKey = [this.tKey(i), of, this.on.lines, this.on.bends, this.flickering(), JSON.stringify([this.disc, this.cup]), this.rseq,
-                      nerveOn ? this.nKey(i) : "", nerveOn && this.pulsing() && this.on.rnfl ? t : ""].join("|");
+                      nerveOn ? this.nKey(i) : "", nerveOn && this.pulsing() && (this.on.rnfl || this.on.wave) ? t : ""].join("|");
       const tex = S.texture(v, texKey, () => this.texture(i, of, t));
       const o = {depth: this.depthPx(), n: this.TEX, P: this.info.view_dist, light: this.on.light ? 1 : 0, contours: this.on.contour, alpha};
       if (this.on.ana) {                                           // the two eyes, 2 × 3° apart: red · cyan
@@ -1204,18 +1293,119 @@ class DiscTab {
   }
 
   // -- 전체 안저 3D: the whole photographed field turned, the disc's hollow in it ---------------------------------
-  wholeZ(d) {                                                    // the surface as the sliders have it (texture px)
-    const key = `${this.wKey()}|${d.m}|${this.depth}|${this.curve}`;
-    if (this.wz && this.wz.key === key) return this.wz.z;
+  wholeZ(d, wall = false) {                                      // the surface as the sliders have it (texture px)
+    const rd = wall ? null : this.rdShown(), cl = rd ? this.rdPx(rd) : 0;
+    const key = `${this.wKey()}|${d.m}|${this.depth}|${this.curve}|${cl}`;
+    const cache = wall ? "wzWall" : "wz";
+    if (this[cache] && this[cache].key === key) return this[cache].z;
     const cb = this.curve / 100, cr = this.depth / 100, off = 0.5 * cb * d.top, Z = new Float32Array(d.m * d.m);
-    for (let i = 0; i < Z.length; i++) Z[i] = cb * d.bowl[i] + cr * d.rel[i] - off;
+    for (let i = 0; i < Z.length; i++) Z[i] = cb * d.bowl[i] + cr * d.rel[i] - off + (cl ? cl * rd.lift[i] : 0);
     const z = heightOn(Z, d.m, this.info.whole_px);
-    this.wz = {key, z};
+    this[cache] = {key, z};
     return z;
+  }
+  // -- 망막박리 (추정) on the whole field (DiscTab._rd_*): what was had of it, when it is on and found ---------------
+  rdShown() {
+    const r = this.mode === "whole" && this.on.rd ? this.WR.get("rd") : null;
+    return r && r.found && r.peak ? r : null;
+  }
+  rdPx(r) { return this.rdHeight / 100 * r.info.max_lift * r.eye_px; }       // (texture px for a lift of 1)
+  rdText() {                                                      // DiscTab._rd_text — detach.Info.text
+    const r = this.mode === "whole" && this.on.rd ? this.WR.get("rd") : null;
+    if (!r) return "";
+    if (!r.found) return "망막박리: 박리로 보이는 곳을 찾지 못했습니다 — 3D 탭의 [망막박리 (추정)]에서 범위를 그려 주세요";
+    const i = r.info, parts = [`범위 ${i.clock || "작음"}` + (i.hours ? ` (${i.hours}시간 · 안저의 ${Math.round(i.share * 100)} %)` : "")];
+    parts.push({off: "황반 떨어짐", on: "황반 붙음"}[i.macula] || "황반 위치 모름");
+    parts.push(`가장 높은 곳 약 ${(i.top * this.rdHeight / 100 * i.max_lift * i.eye_mm).toFixed(1)} mm`);
+    for (const [hour, mm] of i.tears) parts.push(`열공 ${hour}시` + (mm !== null ? ` (황반에서 ${mm.toFixed(0)} mm)` : ""));
+    return "망막박리 " + parts.join(" · ") + " — 추정 · 참고용";
+  }
+  rdToggled() {
+    show(this.sRd, this.mode === "whole" && this.on.rd);
+    this.syncHint();
+    this.draw3d();                                                // (the lift is fetched for the picture, then the words)
+  }
+  // -- 단면 (0.13.62): the whole field cut along a line through its middle, seen from the side -----------------------
+  async sectionToggled() {
+    if (this.on.section && !this.sectionSet) {
+      this.sectionSet = true;
+      if (this.on.rd) await this.need();
+      const r = this.rdShown();
+      if (r) {                                                    // (through where the retina stands highest at first)
+        const [x, y] = r.peak, c = (this.info.whole_px - 1) / 2;
+        const a = ((Math.atan2(-(y - c), x - c) * 180 / Math.PI) % 180 + 180) % 180;
+        this.sectionAngle = Math.min(175, Math.round(a / 5) * 5 % 180);
+        this.sSection.set(this.sectionAngle);
+      }
+    }
+    show(this.sSection, this.mode === "whole" && this.on.section);
+    this.fitStage();
+  }
+  // disc3d.section_points: the line across the field through its middle, `angle` anticlockwise from the horizontal
+  sectionPoints(angle, count) {
+    const n = this.info.whole_px, c = (n - 1) / 2, half = n / 2 - 0.5 - this.info.whole_trim * n / this.info.whole_px;
+    const a = angle * Math.PI / 180, pts = [];
+    for (let i = 0; i < count; i++) { const t = -half + 2 * half * i / (count - 1); pts.push([c + t * Math.cos(a), c - t * Math.sin(a)]); }
+    return pts;
+  }
+  // DiscTab.section: the retina and the wall under it along the line (texture px towards the viewer), x along it
+  section(d) {
+    let pts = this.sectionPoints(this.sectionAngle, this.info.whole_px);
+    if (pts[0][0] > pts[pts.length - 1][0]) pts = pts.reverse();
+    const top = this.wholeZ(d), under = this.wholeZ(d, true), r = this.WR.get("rd");
+    const retina = pts.map(([x, y]) => top(x, y));
+    return {x: pts.map(([x, y]) => Math.hypot(x - pts[0][0], y - pts[0][1])), retina,
+            wall: pts.map(([x, y], i) => Math.min(under(x, y), retina[i])), mm: r ? r.mm : (this.WI.get(this.wiKey()) || {}).mm};
+  }
+  // DiscTab.section_picture: the wall, the retina over it (orange where it is off the wall, the space under it
+  // filled), the viewer's side up — at (x0, y0) of g, `width` × `height`, q canvas px a pixel
+  drawSection(g, x0, y0, width, height, q, d) {
+    g.save();
+    g.translate(x0, y0); g.scale(q, q);
+    g.fillStyle = "rgb(15,18,21)"; g.fillRect(0, 0, width, height);
+    const s = this.section(d), x = s.x, top = s.retina, wall = s.wall, last = x[x.length - 1];
+    const zmin = Math.min(...wall), zmax = Math.max(Math.max(...top), Math.max(...wall)), m = 34;
+    const k = Math.min((width - 2 * m) / Math.max(last, 1), (height - 2 * m) / Math.max(zmax - zmin, 1));
+    const ox = (width - k * last) / 2, oy = m + (height - 2 * m + k * (zmax - zmin)) / 2;
+    const at = (a, z) => [ox + k * a, oy - k * (z - zmin)];
+    const path = (lo, hi, zs, close = false) => {
+      g.beginPath();
+      for (let i = lo; i < hi; i++) { const [X, Y] = at(x[i], zs[i]); if (i === lo) g.moveTo(X, Y); else g.lineTo(X, Y); }
+      if (close) for (let i = hi - 1; i >= lo; i--) { const [X, Y] = at(x[i], wall[i]); g.lineTo(X, Y); }
+    };
+    const off = top.map((v, i) => v - wall[i] > 0.75), any = off.some(Boolean);
+    g.lineJoin = "round"; g.lineCap = "round";
+    if (any) { path(0, x.length, top, true); g.closePath(); g.fillStyle = "rgba(70,120,170,0.588)"; g.fill(); }
+    path(0, x.length, wall); g.strokeStyle = "#8d99a4"; g.lineWidth = 3; g.stroke();
+    path(0, x.length, top); g.strokeStyle = "#e8e2d8"; g.lineWidth = 2; g.stroke();
+    if (any) {                                                    // the detached stretches, in orange over it
+      g.strokeStyle = ORANGE; g.lineWidth = 3;
+      for (let i = 0; i < x.length;) {
+        if (!off[i]) { i++; continue; }
+        let j = i;
+        while (j + 1 < x.length && off[j + 1]) j++;
+        path(Math.max(i - 1, 0), Math.min(j + 2, x.length), top); g.stroke();
+        i = j + 1;
+      }
+    }
+    g.font = "13px system-ui, sans-serif"; g.fillStyle = "#c9d1d9"; g.textBaseline = "middle"; g.textAlign = "left";
+    let text = `단면 ${fix(this.sectionAngle, 0)}°  ·  위: 눈 안쪽(보는 쪽)  ·  회색: 안구 벽  ·  흰색: 망막`;
+    if (any) {
+      const gap = Math.max(...top.map((v, i) => v - wall[i]));
+      text += "  ·  주황: 떨어진 망막" + (s.mm ? ` (가장 높은 곳 약 ${(gap * s.mm).toFixed(1)} mm — 추정)` : " (추정)");
+    }
+    g.fillText(text, 10, 16, width - 20);
+    if (s.mm) {                                                   // 5 mm, at the picture's own scale
+      const w5 = 5 / s.mm * k, y = height - 12;
+      g.strokeStyle = "#c9d1d9"; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(width - 16 - w5, y); g.lineTo(width - 16, y); g.stroke();
+      g.textAlign = "center"; g.fillText("5 mm", width - 16 - w5 / 2, y - 11);
+    }
+    g.restore();
   }
   drawWhole() {
     const d = this.W.get(this.wKey()), info = this.WI.get(this.wiKey()), tex0 = this.WT.get("tex");
-    if (d === undefined || info === undefined || tex0 === undefined) {
+    if (d === undefined || info === undefined || tex0 === undefined || (this.on.rd && this.WR.get("rd") === undefined)) {
       if (!this.waiting) {
         this.waiting = true;
         show(this.wait3d, !this.drawnWhole);
@@ -1230,15 +1420,19 @@ class DiscTab {
     if (!d || !info || !tex0) return;
     this.drawnWhole = true;
     const n = this.info.whole_px, q = this.quality(), W = Math.round(n * q);
+    const Hh = W + (this.on.section ? Math.round(SECTION_H * q) : 0);   // (단면: the side view under the field)
     const [yaw, pitch] = this.angles();
     this.shown = [yaw, pitch];
-    const S = this.surface, mesh = S.mesh(`whole|${this.wKey()}`, d.bowl, d.m, n, d.rel);
+    const rd = this.rdShown(), S = this.surface;
+    const mesh = rd ? S.mesh(`whole|${this.wKey()}|rd`, d.bowl, d.m, n, d.rel, rd.lift, rd.shade) : S.mesh(`whole|${this.wKey()}`, d.bowl, d.m, n, d.rel);
     const inTex = this.on.lines && this.on.ana;                  // (for red–cyan glasses the lines are on the field itself)
-    const tex = S.texture("whole", inTex ? `lines|${JSON.stringify([this.disc, this.cup, info.to])}` : "bare", () => this.textureWhole(tex0, info, inTex));
+    const sec = this.on.section ? this.sectionAngle : null;
+    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec]), () => this.textureWhole(tex0, info, inTex, sec));
     const cb = this.curve / 100;
     const o = {depth: 1, n, P: this.info.view_dist, light: this.on.light ? 1 : 0, contours: false, alpha: 1,
-               whole: {cb, cr: this.depth / 100, off: 0.5 * cb * d.top, clip: n / 2 - 0.5 - this.info.whole_trim * n / this.info.whole_px}};
-    S.begin(W, W, [0, 0, 0, 1]);
+               whole: {cb, cr: this.depth / 100, cl: rd ? this.rdPx(rd) : 0, off: 0.5 * cb * d.top,
+                       clip: n / 2 - 0.5 - this.info.whole_trim * n / this.info.whole_px}};
+    S.begin(W, Hh, [0, 0, 0, 1]);
     if (this.on.ana) {
       S.draw(0, 0, W, mesh, tex, {...o, R: rotation(yaw - 3, pitch), gray: true, mask: [true, false, false, true]});
       S.clearDepth();
@@ -1246,18 +1440,27 @@ class DiscTab {
     } else {
       S.draw(0, 0, W, mesh, tex, {...o, R: rotation(yaw, pitch)});
     }
-    this.drawBehind(null, yaw, pitch, 0, W, W);
+    this.drawBehind(null, yaw, pitch, 0, W, Hh);
     const c = this.front3d;
-    if (c.width !== W || c.height !== W) { c.width = W; c.height = W; }
+    if (c.width !== W || c.height !== Hh) { c.width = W; c.height = Hh; }
     const g = c.getContext("2d");
-    g.clearRect(0, 0, W, W);
+    g.clearRect(0, 0, W, Hh);
     if (this.on.lines && !this.on.ana) this.wholeLines(g, q, d, info, yaw, pitch);
+    if (this.on.section) this.drawSection(g, 0, W, n, SECTION_H, q, d);
     this.nerveText(null);
   }
-  textureWhole(img, info, lines) {
+  textureWhole(img, info, lines, section = null) {
     const n = this.info.whole_px, c = this.wholeCanvas || (this.wholeCanvas = el("canvas", {width: n, height: n}));
     const g = c.getContext("2d");
     g.drawImage(img, 0, 0, n, n);
+    if (section !== null) {                                       // (DiscTab._section_texture: the line it is cut along)
+      const [a, b] = this.sectionPoints(section, 2);
+      g.save(); g.lineCap = "round";
+      for (const [col, w] of [["rgb(20,20,20)", 4], ["#ffffff", 2]]) {
+        g.beginPath(); g.moveTo(a[0] + 0.5, a[1] + 0.5); g.lineTo(b[0] + 0.5, b[1] + 0.5); g.strokeStyle = col; g.lineWidth = w; g.stroke();
+      }
+      g.restore();
+    }
     if (lines) {
       const [k, sx, sy] = info.to;
       for (const [key, col] of [["disc", GREEN], ["cup", YELLOW]]) {
@@ -1295,10 +1498,11 @@ class DiscTab {
     g.globalCompositeOperation = "source-over";
     g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
     if (!nerve) return;
-    const lw = Math.max(1, Math.round(W / 520));
+    const lw = Math.max(2, Math.round(W / 400));                   // (0.13.57: as the strands on the retina)
     const eyes = this.on.ana ? [[yaw - 3, [1, 0, 0]], [yaw + 3, [0, 1, 1]]] : [[yaw, null]];
     if (this.on.ana) g.globalCompositeOperation = "lighter";
-    const deep = this.on.pulse ? pulses(nerve.paths, t, this.on.rnfl)[1] : [];
+    const deep = !this.on.pulse ? [] : this.on.wave ? wavePulses(nerve.paths, t, this.on.rnfl)[1]
+      : pulses(nerve.paths, t, this.on.rnfl)[1].map(d => [...d, 1]);
     for (const [y0, tint] of eyes) {
       const at = behindScreen(rotation(y0, pitch), this.TEX, W, this.info.view_dist);
       const col = c3 => {
@@ -1310,9 +1514,12 @@ class DiscTab {
       g.beginPath(); nerve.ring.forEach((p, j) => { const [X, Y] = at(p); if (j) g.lineTo(X, Y); else g.moveTo(X, Y); }); g.closePath(); g.stroke();
       const lines = nerve.paths.map(p => { const q = p.behind.map(at); return [q.reduce((s, v) => s + v[2], 0) / (q.length || 1), q]; });
       lines.sort((a, b) => a[0] - b[0]);
-      g.lineWidth = lw; g.lineCap = "round";
+      g.lineCap = "round"; g.lineJoin = "round";
       for (const [, q] of lines) {
         const k = q.length;
+        g.lineWidth = lw + 3; g.strokeStyle = col(HALO);           // its dark rim (seen through the sheet)
+        g.beginPath(); q.forEach(([X, Y], j) => { if (j) g.lineTo(X, Y); else g.moveTo(X, Y); }); g.stroke();
+        g.lineWidth = lw;
         for (let lo = 0; lo < k - 1; lo += 4) {
           g.strokeStyle = col(fade((lo + 2) / (k - 1)));
           g.beginPath();
@@ -1320,8 +1527,7 @@ class DiscTab {
           g.stroke();
         }
       }
-      g.fillStyle = col([255, 250, 215]);
-      for (const d of deep) { const [X, Y] = at(d); g.beginPath(); g.arc(X, Y, lw + 1, 0, TAU); g.fill(); }
+      for (const d of deep) { const [X, Y] = at(d); signalDot(g, X, Y, (lw + 1) * (0.55 + 0.45 * d[3]), 2, d[3], col); }
     }
     g.globalCompositeOperation = "source-over";
   }
@@ -1409,20 +1615,22 @@ class DiscTab {
     const [yaw, pitch] = this.angles(), t = now() - this.t0;
     if (this.mode === "whole") {
       return this.body({whole: true, yaw, pitch, depth: this.depth, curve: this.curve, light: this.on.light, lines: this.on.lines,
-                        anaglyph: this.on.ana});
+                        anaglyph: this.on.ana, rd: this.on.rd ? this.rdHeight : null, section: this.on.section ? this.sectionAngle : null});
     }
     return this.body({yaw, pitch, depth: this.depth, light: this.on.light, contours: this.on.contour, lines: this.on.lines,
       bends: this.on.bends, anaglyph: this.on.ana, compare: this.comparing(), phase: this.flickering() ? this.phase : null,
-      nerve: this.nerveShown() ? {strands: this.strands, read: this.on.read, rnfl: this.on.rnfl, xray: this.on.xray, pulse: this.on.pulse, t} : null});
+      nerve: this.nerveShown() ? {strands: this.strands, read: this.on.read, rnfl: this.on.rnfl, xray: this.on.xray, pulse: this.on.pulse, wave: this.on.wave, t} : null});
   }
   serverFrame() {
     if (this.framing) { this.frameAgain = true; return; }
     this.framing = true;
-    toolPost("glaucoma", "disc_render", this.renderParams(), {raw: true}).then(blobBitmap).then(bmp => {
-      const c = this.flat3d;
-      c.width = bmp.width; c.height = bmp.height;
+    toolPost("glaucoma", "disc_render", this.renderParams(), {raw: true}).then(blobBitmap).then(async bmp => {
+      const c = this.flat3d, below = this.mode === "whole" && this.on.section;
+      if (below) await this.need();
+      c.width = bmp.width; c.height = bmp.height + (below ? SECTION_H : 0);
       const g = c.getContext("2d");
       g.drawImage(bmp, 0, 0);
+      if (below) this.drawSection(g, 0, bmp.height, bmp.width, SECTION_H, 1, this.W.get(this.wKey()));
       this.labelsOn(g, 1);
       show(this.wait3d, false);
     }).catch(e => this.host.error(e)).finally(() => {
@@ -1433,7 +1641,15 @@ class DiscTab {
   labelsOn(g, q) { if (this.comparing()) this.labels(g, q); }
   async render3d() {
     const r = await toolPost("glaucoma", "disc_render", {...this.renderParams(), png: true}, {raw: true});
-    const bmp = await blobBitmap(r), c = canvasWith(bmp);
+    const bmp = await blobBitmap(r);
+    if (this.mode === "whole" && this.on.section) {               // (단면 under the field, drawn here: the page writes its words)
+      await this.need();
+      const c = el("canvas", {width: bmp.width, height: bmp.height + SECTION_H}), g = c.getContext("2d");
+      g.drawImage(bmp, 0, 0);
+      this.drawSection(g, 0, bmp.height, bmp.width, SECTION_H, 1, this.W.get(this.wKey()));
+      return c;
+    }
+    const c = canvasWith(bmp);
     this.labelsOn(c.getContext("2d"), 1);
     return c;
   }
@@ -1444,7 +1660,7 @@ class DiscTab {
   }
   noteText() {
     const n = (this.res && this.res.notes) || {};
-    if (this.mode === "whole") return n.whole;
+    if (this.mode === "whole") return this.rdShown() ? n.whole_rd : n.whole;
     if (this.mode !== "3d") return n["2d"] || "녹내장 분석 — C/D";
     if (this.comparing()) return n["3d_compare"];
     return this.on.nerve ? n["3d_nerve"] : n["3d"];

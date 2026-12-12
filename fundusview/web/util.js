@@ -138,6 +138,8 @@ const I = {
   contour: `<ellipse cx="12" cy="12.4" rx="9.8" ry="8.6"/><ellipse cx="12" cy="12.4" rx="6.8" ry="6" stroke="${P.blue}"/><ellipse cx="12" cy="12.4" rx="3.8" ry="3.4" stroke="${P.blue}"/>`,
   bends: `<path d="M2.3 4.5l9 6 2.2 10.5" stroke="${P.red}" stroke-width="2"/><circle cx="11.3" cy="10.5" r="4.1" stroke="#3fe0ff"/>`,
   nerve: `<path d="M2.3 3c3.4.9 6 3.4 9.7 8.3M2.3 12c3.4 0 6 0 9.7-.7M2.3 21c3.4-2.6 6-5.1 9.7-9.7M21.7 3c-3.4.9-6 3.4-9.7 8.3M21.7 21c-3.4-2.6-6-5.1-9.7-9.7M12 1.5c0 4 0 6.5 0 9.8" stroke="${P.green}"/><path d="M12 11.3v11.2" stroke-width="2.6"/><circle cx="12" cy="11.3" r="3.2"/>`,
+  detach: `<circle cx="12" cy="12" r="9"/><path d="M4.9 7.5C11.3 8.3 12.8 15 7.9 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
+  profile: `<path d="M3 6C3.8 23.3 20.3 23.3 21 6"/><path d="M4.1 9.8C8.3 11.3 9.8 16.5 13.5 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
   anaglyph: '<rect x="2.3" y="8.3" width="9" height="7.5" rx="2.6" fill="#ff5a50" fill-opacity=".75"/><rect x="12.8" y="8.3" width="9" height="7.5" rx="2.6" fill="#46d2e6" fill-opacity=".75"/><path d="M11.3 11.3h1.5M2.3 11.3L.8 8.3M21.7 11.3l1.5-3"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
 };

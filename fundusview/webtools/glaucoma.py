@@ -43,7 +43,7 @@ import numpy as np
 from PIL import Image
 
 from . import Reply, action
-from .. import disc3d, discpair, imaging, measure, relief, webapi
+from .. import detach, disc3d, discpair, imaging, measure, relief, webapi
 from .. import glaucoma as G
 from ..edits import EditError
 from ..models import MODALITY_LABELS
@@ -79,6 +79,8 @@ BEND_INNER = (255, 92, 200)
 DISC_RGB, CUP_RGB = (0x30, 0xD1, 0x58), (0xFF, 0xD6, 0x0A)       # theme.GREEN · theme.YELLOW
 WHOLE_MESH = 512         # 전체 안저 3D: the side of the surface the page turns (the viewer solves it on disc3d.SOLVE_PX)
 WHOLE_LINE = (2, 1)      # … the C/D lines over its picture: cv2's widths nearest the viewer's pens (3.4 · 1.7 px)
+RD_SHADE = 0.24          # 망막박리 on the whole field (glaucoma_dialog.RD_SHADE): the lifted retina's slope lights the photo
+RD_HEIGHT = 55           # … 박리 높이 (추정) at first
 WD_KINDS = ["RNFL 결손", "디스크 출혈", "기타"]
 WD_LOOKS = ("green", "redfree", "color")
 WD_NAMES = {"green": "그린 필터", "redfree": "레드프리", "color": "컬러"}
@@ -108,6 +110,7 @@ class Photo:
     key: tuple = ()
     size: tuple[int, int] = (0, 0)        # (width, height)
     geometry: object | None = field(default=None, repr=False)    # measure.Geometry (전체 안저 3D)
+    meta: dict | None = field(default=None, repr=False)          # the photo's meta_json (its detachment kept in "rd")
     _rgb: np.ndarray | None = field(default=None, repr=False)
 
     @property
@@ -157,6 +160,15 @@ def _disc_source(row, size: tuple[int, int], pixels: Callable[[], np.ndarray]):
     return disc, geo, when, caption, found
 
 
+def _row_meta(row) -> dict:
+    """main_window._row_meta: a photo's ``meta_json`` as a dict ({} when it has none or it cannot be read)."""
+    try:
+        meta = json.loads(row["meta_json"] or "{}")
+    except (TypeError, ValueError, KeyError, IndexError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
 def make_photo(req, row) -> Photo:
     """main_window._glaucoma_photo. The size is the row's (the pixels' at import) — read from the file only
     when the row does not have it."""
@@ -177,7 +189,8 @@ def make_photo(req, row) -> Photo:
     key = (row["id"], version(row), webapi.WebService._file_key(path))
     return Photo(row["id"], pixels, eye_of(row), (float(disc[0]), float(disc[1])),
                  float(discpair.disc_diameter_px(geo, disc, size)), fovea, found == "saved", when, caption,
-                 scale_known=bool(geo is not None and geo.r > 0 and geo.fov_deg), key=key, size=size, geometry=geo)
+                 scale_known=bool(geo is not None and geo.r > 0 and geo.fov_deg), key=key, size=size, geometry=geo,
+                 meta=_row_meta(row))
 
 
 def _analysable(row) -> None:
@@ -637,7 +650,7 @@ class DiscCore:
         return f" (두 사진 평균 {v['mean']:.2f})"
 
     def note(self, three: bool = False, comparing: bool = False, nerve: bool = False,
-             by: dict | None = None, whole: bool = False) -> str:
+             by: dict | None = None, whole: bool = False, rd: bool = False) -> str:
         """DiscTab.note: the line the saved picture is kept with (``whole``: 전체 안저 3D)."""
         m = self.metrics()
         if not three and not whole:
@@ -649,7 +662,7 @@ class DiscCore:
             fov = self.whole_fov()
             kind = "2장 스테레오" if stereo else f"1장 추정 · {S3_METHOD_NAMES[self.method]}"
             return (f"녹내장 분석 — 전체 안저 3D ({f'{fov:g}° · ' if fov else ''}유두 {kind})"
-                    + (f" · 수직 C/D {m['vertical']:.2f}" if m else ""))
+                    + (f" · 수직 C/D {m['vertical']:.2f}" if m else "") + (" · 망막박리 높이 추정 표시" if rd else ""))
         if comparing:
             v = by if by is not None else self.by_method()
             return ("녹내장 분석 — 유두 3D " + ("(2장 스테레오 · 둘 나란히)" if stereo else "(1장 추정 · 셋 나란히)")
@@ -697,16 +710,29 @@ class DiscCore:
         return paths, drawn, disc
 
     def texture3d(self, i: int = 0, method: str | None = None, *, lines: bool = True, bends: bool = True,
-                  nerve=None, pulse_t: float | None = None, rnfl: bool = True) -> np.ndarray:
+                  nerve=None, pulse_t: float | None = None, rnfl: bool = True, wave: bool = True) -> np.ndarray:
         """DiscTab._texture3d: the photo to lay on the surface with the lines (the ones fitted, or ``method``'s
-        own line of equal depth), the bends, and the nerve's strands and signals when shown."""
+        own line of equal depth), the bends, and the nerve's strands and signals when shown (``wave``: 빛 → 신호)."""
         tex = _texs(self.photos, self._factor())[i if i < len(self.photos) else 0]
         if nerve:
             tex = nerve[1]
-            if pulse_t is not None and rnfl:
-                tex = tex.copy()
-                for x, y in disc3d.pulses(nerve[0], pulse_t)[0]:
-                    cv2.circle(tex, (int(round(x * 8)), int(round(y * 8))), 20, (255, 250, 215), -1, cv2.LINE_AA, shift=3)
+            if pulse_t is not None:
+                if wave:                                   # 빛 → 신호: the light, then one wave down every strand
+                    flat, _deep, flash = disc3d.wave_pulses(nerve[0], pulse_t, rnfl)
+                    tex = disc3d.lit(tex, flash)
+                elif rnfl:                                 # signals of their own, each strand's where it is
+                    heads = disc3d.pulses(nerve[0], pulse_t)[0]
+                    flat = np.c_[heads, np.ones(len(heads), np.float32)]
+                else:
+                    flat = np.zeros((0, 3), np.float32)
+                if len(flat):
+                    tex = tex.copy()
+                for x, y, k in flat:                       # (0.13.57: a dark rim — seen on the fundus)
+                    c = (int(round(x * 8)), int(round(y * 8)))
+                    r = 26 * (0.55 + 0.45 * float(k))
+                    cv2.circle(tex, c, int(round(r + 14)), disc3d.HALO_RGB, -1, cv2.LINE_AA, shift=3)
+                    cv2.circle(tex, c, int(round(r)), tuple(int(v * (0.5 + 0.5 * float(k))) for v in (255, 250, 215)),
+                               -1, cv2.LINE_AA, shift=3)
         drawn = []
         if lines and self.disc is not None:
             cup = G.curve(self.cup) if method is None else self.cup_line(method)
@@ -730,7 +756,8 @@ class DiscCore:
                 contours: bool = True, lines: bool = True, bends: bool = True, anaglyph: bool = False,
                 compare: bool = False, phase: int | None = None, nerve: dict | None = None) -> np.ndarray | None:
         """DiscTab.compose: the surface as turned (``yaw`` · ``pitch``), as the viewer draws it. ``phase``: the
-        photo laid on it while the two flick (깜빡임: 0 ①, 1 ②; None: not flicking). ``nerve``: {strands, read, rnfl, xray, pulse, t} when shown."""
+        photo laid on it while the two flick (깜빡임: 0 ①, 1 ②; None: not flicking). ``nerve``: {strands, read, rnfl, xray, pulse,
+        wave, t} when shown."""
         H = self.heights() if self.img is not None else None
         if H is None:
             return None
@@ -753,10 +780,11 @@ class DiscCore:
             fib = self.fibres(i, int(nerve.get("strands", 150)), depth, bool(nerve.get("read", True)),
                               bool(nerve.get("rnfl", True)))
         t = float(nerve.get("t", 0.0)) if nerve and nerve.get("pulse") else None
-        tex = self.texture3d(i, lines=lines, bends=bends, nerve=fib, pulse_t=t,
-                             rnfl=bool(nerve.get("rnfl", True)) if nerve else True)
+        rnfl, wave = (bool(nerve.get("rnfl", True)), bool(nerve.get("wave", True))) if nerve else (True, True)
+        tex = self.texture3d(i, lines=lines, bends=bends, nerve=fib, pulse_t=t, rnfl=rnfl, wave=wave)
         if fib:
-            dots = disc3d.pulses(fib[0], t, bool(nerve.get("rnfl", True)))[1] if t is not None else None
+            dots = (None if t is None else disc3d.wave_pulses(fib[0], t, rnfl)[1] if wave
+                    else disc3d.pulses(fib[0], t, rnfl)[1])
             kw.update(behind=disc3d.fibres_behind(fib[0], fib[2], depth_px, disc3d.TEX_PX, dots),
                       sheet_alpha=0.62 if nerve.get("xray", True) else 1.0)
         return draw(tex, H, depth_px, yaw, pitch, **kw)
@@ -797,8 +825,115 @@ class DiscCore:
             my = ((q + 0.5) / k - 0.5 + y0 + 0.5) / step - 0.5
             vt = cv2.remap(v, np.repeat(mx[None, :], n, 0), np.repeat(my[:, None], n, 1), cv2.INTER_LINEAR,
                            borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
-            return {"tex": tex, "k": k, "x0": x0, "y0": y0, "bowl": bowl, "vessels": vt}
+            eye_px = (n / 2.0 / math.radians(45.0) if flat else       # (flat: as a 90° field would have it)
+                      disc3d.eye_radius_px(n, geo.tmax, geo.projection, geo.viewpoint, geo.radial_c))
+            return {"tex": tex, "k": k, "x0": x0, "y0": y0, "bowl": bowl, "vessels": vt, "eye_px": eye_px}
         return _cached(("whole", ph.key), make)
+
+    # -- 망막박리 (추정) on the whole field (DiscTab._rd_*, 0.13.62): the retina lifted where the photo shows it detached
+    def whole_rd(self) -> tuple:
+        """DiscTab._rd_found: ``(estimate or None, lift 0…1 on the whole field's texture or None)`` — the range and
+        the tears kept with the photo (drawn on the 3D tab), else what the photo suggests. A tear: the retina down
+        on the wall there."""
+        ph = self.photo
+
+        def make():
+            b = self.whole_base()
+            circle, geo = self.whole_circle()
+            tmax = math.degrees(geo.tmax) if self.whole_fov() else 45.0
+            g = detach.grid(ph.rgb, circle, tmax, ph.disc if ph.disc_found else None, ph.fovea)
+            mask, tears = detach.from_meta(ph.meta or {}, g.shape)
+            if mask is None:
+                mask, tears = detach.suggest(g), []
+            est = detach.estimate(mask, g, tears) if mask is not None else None
+            lift = None
+            if est is not None:
+                D = est.D.astype(np.float32).copy()
+                yy, xx = np.mgrid[0:D.shape[0], 0:D.shape[1]].astype(np.float32)
+                rad = detach.TEAR_DEG * g.ppd
+                for tx, ty in tears:
+                    d = np.hypot(xx - tx / g.step, yy - ty / g.step)
+                    D *= np.clip((d - 0.6 * rad) / max(0.8 * rad, 1e-3), 0.0, 1.0)
+                n, k = b["tex"].shape[0], b["k"]
+                q = np.arange(n, dtype=np.float32)               # the texture's pixels → the photo's → the grid's
+                mx = ((q + 0.5) / k - 0.5 + b["x0"] + 0.5) / est.step - 0.5
+                my = ((q + 0.5) / k - 0.5 + b["y0"] + 0.5) / est.step - 0.5
+                lift = cv2.remap(D, np.repeat(mx[None, :], n, 0), np.repeat(my[:, None], n, 1), cv2.INTER_LINEAR,
+                                 borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+            return est, lift
+        return _cached(("whole_rd", ph.key), make)
+
+    def rd_saved(self) -> bool:
+        """The photo keeps a detachment drawn on the 3D tab (망막박리 is on at first then)."""
+        return isinstance((self.photo.meta or {}).get("rd"), dict)
+
+    def rd_px(self, height: float) -> float:
+        """Texture pixels for a lift of 1 at 박리 높이 ``height`` (100 = the highest place about 5 mm)."""
+        return height / 100.0 * detach.MAX_LIFT * self.whole_base()["eye_px"]
+
+    def rd_shade_unit(self) -> np.ndarray | None:
+        """The slope the photo is lit along (DiscTab._rd_texture) for a lift of one texture pixel: the shade at
+        박리 높이 h is ``1 + RD_SHADE · tanh(1.6 · rd_px(h) · this / √2)`` (blurring and the slope are linear)."""
+        lift = self.whole_rd()[1]
+        if lift is None:
+            return None
+
+        def make():
+            z = cv2.GaussianBlur(lift, (0, 0), 2.0)
+            gy, gx = np.gradient(z)
+            return (gx + gy).astype(np.float32)
+        return _cached(("whole_rd_shade", self.photo.key), make)
+
+    def rd_texture(self, tex: np.ndarray, height: float) -> np.ndarray:
+        """DiscTab._rd_texture: the photo lit along the lifted retina's own slopes (from the upper left, whichever
+        way the field is turned) — the rise is seen from the front too."""
+        lift = self.whole_rd()[1]
+        if lift is None:
+            return tex
+        z = cv2.GaussianBlur(lift * self.rd_px(height), (0, 0), 2.0)
+        gy, gx = np.gradient(z)
+        shade = (1.0 + RD_SHADE * np.tanh(1.6 * (gx + gy) / math.sqrt(2.0)))[..., None]
+        return np.clip(tex.astype(np.float32) * shade, 0, 255).astype(np.uint8)
+
+    def rd_json(self) -> dict:
+        """What the page says of the detachment (detach.Info — its text made there at 박리 높이), and where the
+        retina stands highest (단면 goes through it at first)."""
+        est, lift = self.whole_rd()
+        b = self.whole_base()
+        out = {"found": est is not None, "saved": self.rd_saved(), "eye_px": b["eye_px"],
+               "mm": detach.EYE_RADIUS_MM / b["eye_px"] if self.whole_fov() else None, "peak": None, "info": None}
+        if est is not None:
+            i = est.info
+            out["info"] = {"hours": i.hours, "clock": i.clock, "macula": i.macula, "top": float(i.top),
+                           "share": float(i.share), "tears": [[int(h), None if mm is None else float(mm)] for h, mm in i.tears],
+                           "max_lift": detach.MAX_LIFT, "eye_mm": detach.EYE_RADIUS_MM}
+        if lift is not None and float(lift.max()) > 0.0:
+            y, x = np.unravel_index(int(np.argmax(lift)), lift.shape)
+            out["peak"] = [int(x), int(y)]
+        return out
+
+    def rd_text(self, height: float) -> str:
+        """DiscTab._rd_text (with 망막박리 on)."""
+        est = self.whole_rd()[0]
+        if est is None:
+            return "망막박리: 박리로 보이는 곳을 찾지 못했습니다 — 3D 탭의 [망막박리 (추정)]에서 범위를 그려 주세요"
+        return "망막박리 " + est.info.text(height / 100.0)
+
+    def section(self, angle: float, depth: float = 100.0, curve: float = 100.0, rd: float | None = None) -> dict:
+        """DiscTab.section: the whole field along the line of 단면 — ``retina`` and ``wall`` (texture pixels towards
+        the viewer; they part where the retina is detached), ``x`` (texture pixels along the line), ``mm`` (a
+        texture pixel in mm at the eye's 12 mm radius; None: the field's angle is not known)."""
+        H, depth_px = self.whole_heights(depth, curve, rd)
+        b = self.whole_base()
+        wall = self.whole_heights(depth, curve)
+        pts = disc3d.section_points(b["tex"].shape[0], angle)
+        if pts[0, 0] > pts[-1, 0]:                               # (the photo's left on the left)
+            pts = pts[::-1].copy()
+        retina = disc3d.section_heights(H * depth_px, pts)
+        under = disc3d.section_heights(wall[0] * wall[1], pts)
+        x = np.hypot(pts[:, 0] - pts[0, 0], pts[:, 1] - pts[0, 1])
+        return {"x": x, "retina": retina, "wall": np.minimum(under, retina),
+                "mm": detach.EYE_RADIUS_MM / b["eye_px"] if self.whole_fov() else None}
 
     def whole_box(self, factor: float) -> tuple[float, float, float]:
         b, ph = self.whole_base(), self.photo
@@ -810,13 +945,16 @@ class DiscCore:
         b = self.whole_base()
         return depth / 100.0 * disc3d.DEPTH_DD * self.photo.disc_px * b["k"] * disc3d.WHOLE_RELIEF
 
-    def whole_heights(self, depth: float = 100.0, curve: float = 100.0) -> tuple[np.ndarray, float]:
+    def whole_heights(self, depth: float = 100.0, curve: float = 100.0,
+                      rd: float | None = None) -> tuple[np.ndarray, float]:
         """DiscTab.whole_heights: the whole field's surface ``(H, depth_px)`` at 깊이 과장 ``depth`` and 안구 곡면
-        ``curve`` (%)."""
+        ``curve`` (%) — with the detached retina lifted at 박리 높이 ``rd`` (None: 망막박리 off)."""
         found = self._surface(factor=DT_EST_FIELD)
         b = self.whole_base()
+        lift = self.whole_rd()[1] if rd is not None else None
         return disc3d.whole_surface(b["bowl"] * (curve / 100.0), found[0] if found else None,
-                                    self.whole_box(DT_EST_FIELD), self._whole_h_px(depth), b["vessels"])
+                                    self.whole_box(DT_EST_FIELD), self._whole_h_px(depth), b["vessels"],
+                                    None if lift is None else lift * self.rd_px(rd))
 
     def whole_parts(self, m: int = disc3d.WHOLE_PX) -> tuple[np.ndarray, np.ndarray, float]:
         """What the page turns (``m``² of the texture): the bowl at 100 % (texture pixels), the disc's shape and the
@@ -844,9 +982,18 @@ class DiscCore:
         s = side / float(self.side)
         return s, x + 0.5 * s - 0.5, y + 0.5 * s - 0.5
 
-    def texture_whole(self, lines: bool = False) -> np.ndarray:
-        """The whole field to lay on its surface — the C/D lines on it for red–cyan glasses (``lines``)."""
+    def texture_whole(self, lines: bool = False, rd: float | None = None, section: float | None = None) -> np.ndarray:
+        """The whole field to lay on its surface — lit along a detachment's slopes (``rd``: 박리 높이), the line of
+        단면 on it (``section``: its direction), the C/D lines on it for red–cyan glasses (``lines``)."""
         tex = self.whole_base()["tex"]
+        if rd is not None:
+            tex = self.rd_texture(tex, rd)
+        if section is not None:                          # (DiscTab._section_texture)
+            tex = tex.copy()
+            pts = disc3d.section_points(tex.shape[0], section, 2)
+            a, b = (tuple(int(round(v * 8)) for v in p) for p in pts)
+            cv2.line(tex, a, b, (20, 20, 20), 4, cv2.LINE_AA, shift=3)
+            cv2.line(tex, a, b, (255, 255, 255), 2, cv2.LINE_AA, shift=3)
         if not lines or self.disc is None:
             return tex
         tex = tex.copy()
@@ -858,13 +1005,15 @@ class DiscCore:
         return tex
 
     def compose_whole(self, yaw: float, pitch: float, *, depth: float = 100.0, curve: float = 100.0,
-                      light: bool = True, lines: bool = True, anaglyph: bool = False) -> np.ndarray:
+                      light: bool = True, lines: bool = True, anaglyph: bool = False, rd: float | None = None,
+                      section: float | None = None) -> np.ndarray:
         """DiscTab._compose_whole with ``_whole_lines`` over it (the picture 전체 saves): the C/D lines where the
-        turned field shows them, thin and even (in the texture for red–cyan glasses)."""
-        H, depth_px = self.whole_heights(depth, curve)
+        turned field shows them, thin and even (in the texture for red–cyan glasses); the detached retina lifted at
+        박리 높이 ``rd`` and the line of 단면 (``section``) on the field — the page draws 단면 itself under it."""
+        H, depth_px = self.whole_heights(depth, curve, rd)
         draw = disc3d.whole_anaglyph if anaglyph else disc3d.whole_render
-        out = draw(self.texture_whole(lines and anaglyph), H, depth_px, yaw, pitch, light=1.0 if light else 0.0,
-                   perspective=disc3d.VIEW_DIST)
+        out = draw(self.texture_whole(lines and anaglyph, rd, section), H, depth_px, yaw, pitch,
+                   light=1.0 if light else 0.0, perspective=disc3d.VIEW_DIST)
         if lines and not anaglyph and self.disc is not None:
             out = np.ascontiguousarray(out)
             k, sx, sy = self.to_whole()
@@ -950,7 +1099,8 @@ def disc(req):
             out["bends"] = _bends_json(*core.bends())
             out["family_bends"] = {k: _bends_json(*core.bends(k)) for k, _, _ in core.family()}
             out["notes"] = {"2d": core.note(), "3d": core.note(True), "3d_nerve": core.note(True, nerve=True),
-                            "3d_compare": core.note(True, comparing=True, by=core._by), "whole": core.note(whole=True)}
+                            "3d_compare": core.note(True, comparing=True, by=core._by), "whole": core.note(whole=True),
+                            "whole_rd": core.note(whole=True, rd=True)}
         return out
 
 
@@ -1028,10 +1178,13 @@ def disc_render(req):
         nerve = req.get("nerve")
         phase = req.get("phase")
         if req.bool("whole"):                            # 전체 안저 3D
+            rd, section = req.get("rd"), req.get("section")
             out = core.compose_whole(req.float("yaw", -22.0), req.float("pitch", 14.0),
                                      depth=req.float("depth", 100.0), curve=min(100.0, max(0.0, req.float("curve", 100.0))),
                                      light=req.bool("light", True), lines=req.bool("lines", True),
-                                     anaglyph=req.bool("anaglyph"))
+                                     anaglyph=req.bool("anaglyph"),
+                                     rd=None if rd in (None, "") else min(100.0, max(5.0, float(rd))),
+                                     section=None if section in (None, "") else float(section) % 180.0)
             return Reply.png(out) if req.bool("png") else Reply.jpeg(out, 92)
         out = core.compose(req.float("yaw", -22.0), req.float("pitch", 14.0), depth=req.float("depth", 100.0),
                            light=req.bool("light", True), contours=req.bool("contours", True),
@@ -1050,8 +1203,9 @@ def disc_whole(req):
     field's angle (``fov``; None: not known) and why it is shown flat (``flat``; None: it is not)."""
     with req.work():
         core = _disc_core(req)
-        return {"to": [float(v) for v in core.to_whole()], "fov": core.whole_fov(), "flat": core.whole_flat(),
-                "n": disc3d.WHOLE_PX}
+        fov = core.whole_fov()
+        return {"to": [float(v) for v in core.to_whole()], "fov": fov, "flat": core.whole_flat(), "n": disc3d.WHOLE_PX,
+                "mm": detach.EYE_RADIUS_MM / core.whole_base()["eye_px"] if fov else None}     # (단면: mm a texture pixel)
 
 
 @action("glaucoma", "disc_whole_tex")
@@ -1060,6 +1214,25 @@ def disc_whole_tex(req):
     with req.work():
         photo = _photos(req, n=1)[0]
         return Reply.jpeg(DiscCore(photo).whole_base()["tex"], TEX_JPEG)
+
+
+@action("glaucoma", "disc_whole_rd")
+def disc_whole_rd(req):
+    """전체 안저 3D · 망막박리 (추정): the lift (0…1) of the detached retina and the slope the photo is lit along for a
+    lift of one texture pixel (``DiscCore.rd_shade_unit``), float32 m × m each (m in X-Size; zeros when none is
+    found), and what is said of it in X-Info (JSON: ``DiscCore.rd_json``)."""
+    with req.work():
+        core = DiscCore(_photos(req, n=1)[0])
+        m = min(disc3d.WHOLE_PX, max(64, req.int("px", WHOLE_MESH)))
+        lift, shade = core.whole_rd()[1], core.rd_shade_unit()
+        if lift is None:
+            lift = shade = np.zeros((m, m), np.float32)
+        elif m != disc3d.WHOLE_PX:
+            lift = cv2.resize(lift, (m, m), interpolation=cv2.INTER_AREA)
+            shade = cv2.resize(shade, (m, m), interpolation=cv2.INTER_AREA)
+        data = np.ascontiguousarray(lift, "<f4").tobytes() + np.ascontiguousarray(shade, "<f4").tobytes()
+        return Reply(data, "application/octet-stream",
+                     {"X-Size": str(m), "X-Info": json.dumps(core.rd_json(), ensure_ascii=True)})
 
 
 @action("glaucoma", "disc_whole_heights")
@@ -1106,6 +1279,7 @@ def _photo_json(ph: Photo, row) -> dict:
     k = G.fit_scale((h, w))
     return {"id": ph.image_id, "eye": ph.eye, "day": ph.day, "when": ph.when, "caption": ph.caption,
             "disc_found": ph.disc_found, "scale_known": ph.scale_known, "version": version(row),
+            "rd": isinstance((ph.meta or {}).get("rd"), dict),          # (망막박리 drawn on the 3D tab: on at first)
             "exam_date": row["exam_date"],
             "wide": {"w": max(1, round(w * k)) if k < 1 else w, "h": max(1, round(h * k)) if k < 1 else h,
                      "disc": [ph.disc[0] * k, ph.disc[1] * k] if ph.disc_found else None,
