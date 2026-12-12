@@ -669,6 +669,7 @@ class StereoTab(_PairTab):
 # lines lie on the disc turned as a surface (3D) — one shape, one choice of how it is estimated, one C/D.
 DT_GRAB = 14.0           # a point is taken from this near (screen px)
 DT_CUP_DOT = 6.0         # … the cup's centre dot, inside the disc's centre ring, from this near
+SECTION_H = 260          # 단면: the picture's height under the turned field (px)
 RD_SHADE = 0.24          # 망막박리 on the whole field: how much the lifted retina's slope lights or darkens the photo
 DT_LINE = 7.0            # … and an outline's line from this near: the whole outline moves
 DT_TURN = 6.0            # a point keeps this many degrees from its neighbours (the line does not cross itself)
@@ -820,6 +821,7 @@ class DiscTab(_Tab):
         self._surfaces: dict = {}         # (field, source, method, flipped) → (heights, what is known of them)
         self._whole: dict | None = None   # 전체 안저 3D: the whole field cut square, the eye's bowl, the vessels
         self._whole_H: tuple | None = None    # … (what it was made of, heights, depth_px)
+        self._whole_wall: np.ndarray | None = None    # … the surface without a detachment's lift (texture px)
         self._rd_tex: tuple | None = None  # … (높이, the photo lit along the lift's slopes)
         self._rd: tuple | None = None     # 망막박리 (추정): (detach.Estimate or None, the lift 0…1 on the texture)
         self._whole_shown: tuple | None = None    # … the surface the picture on the screen was drawn on
@@ -858,6 +860,10 @@ class DiscTab(_Tab):
                            "[망막박리 (추정)]에서 그린 것을 씁니다(없으면 자동으로 찾음)",
                            checked=photo is not None and isinstance((photo.meta or {}).get("rd"), dict))
         self.sw_rd.toggled.connect(self._rd_toggled)
+        self.sw_section = _Chip("profile", "단면", "단면 (전체 안저 3D) — 사진 가운데를 지나는 선으로 자른 옆모습을 사진 아래에 "
+                                "그립니다: 안구 벽과 그 위의 망막, 박리된 곳은 벽에서 떨어져 보입니다.\n자르는 방향은 [설정]의 "
+                                "[단면 방향] 막대로 · 높이는 추정입니다")
+        self.sw_section.toggled.connect(self._section_toggled)
         self.sw_panel = _Chip("settings", "설정", "오른쪽에 설정과 수치 (C/D · 모양 · 3D · 림) 보이기 / 숨기기")
         self.sw_light.toggled.connect(lambda _on: self._draw())
         for sw in (self.sw_lines, self.sw_contour, self.sw_bends):
@@ -868,7 +874,7 @@ class DiscTab(_Tab):
         lay.setContentsMargins(0, 0, 4, 0)
         lay.setSpacing(4)
         for group in ((self.views,), (self.sw_auto, self.sw_light), (self.sw_lines, self.sw_contour, self.sw_bends),
-                      (self.sw_nerve, self.sw_rd)):
+                      (self.sw_nerve, self.sw_rd, self.sw_section)):
             for w in group:
                 lay.addWidget(w)
             lay.addSpacing(10)
@@ -933,6 +939,10 @@ class DiscTab(_Tab):
         self.s_rd = _Slider("박리 높이 (추정)", 5, 100, 55, 5, lambda v: f"{v:.0f}")
         self.s_rd.setToolTip("망막박리 (추정): 들뜬 망막의 높이 — 100: 가장 높은 곳 약 5 mm. 측정값이 아닙니다")
         self.s_rd.changed.connect(lambda _v: (self._sync_hint(), self._draw()))
+        self.s_section = _Slider("단면 방향", 0, 175, 0, 5, lambda v: f"{v:.0f}°")
+        self.s_section.setToolTip("단면: 사진 가운데를 지나 자르는 선의 방향 — 0°: 가로 · 90°: 세로")
+        self.s_section.changed.connect(lambda _v: self._draw())
+        self._section_set = False                          # (the direction: through the detachment's top at first)
         self.sw_ana = _Chip("anaglyph", "적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
         self.sw_compare = _Chip("compare", "나란히", "")
         self.sw_compare.toggled.connect(lambda _on: self._changed())
@@ -946,7 +956,7 @@ class DiscTab(_Tab):
         self.b_tilt = _button("비스듬히", icon="tilt", tip="비스듬히 기울여서")
         self.b_front.clicked.connect(lambda: self.set_view(0.0, 0.0))
         self.b_tilt.clicked.connect(lambda: self.set_view(-22.0, 14.0))
-        self.card3d = card("3D", self.s_depth, self.s_curve, self.s_rd, _chips(self.sw_ana, self.sw_compare, self.sw_flick),
+        self.card3d = card("3D", self.s_depth, self.s_curve, self.s_rd, self.s_section, _chips(self.sw_ana, self.sw_compare, self.sw_flick),
                            self.speed, _pair_row(self.b_front, self.b_tilt), lines=False)
         self.side.addWidget(self.card3d)
         # the nerve behind the disc: a picture to explain with (off until asked for — [시신경 다발] in the column;
@@ -1444,6 +1454,8 @@ class DiscTab(_Tab):
         self.s_curve.setEnabled(not whole or self._whole_flat() is None)
         self.sw_rd.setEnabled(whole)                             # (망막박리: the whole field's own)
         self.s_rd.setVisible(whole and self.sw_rd.isChecked())
+        self.sw_section.setEnabled(whole)
+        self.s_section.setVisible(whole and self.sw_section.isChecked())
         self.view.overlay = self._whole_lines if whole else self._labels if three else self._overlay
         self._drag = None
         self.view.unsetCursor()
@@ -1992,6 +2004,10 @@ class DiscTab(_Tab):
             H, depth = disc3d.whole_surface(b["bowl"] * (self.s_curve.value() / 100.0),
                                             found[0] if found else None, self._whole_box(DT_EST_FIELD), h_px,
                                             b["vessels"], lift)
+            base = (H, depth) if lift is None else disc3d.whole_surface(
+                b["bowl"] * (self.s_curve.value() / 100.0), found[0] if found else None,
+                self._whole_box(DT_EST_FIELD), h_px, b["vessels"])
+            self._whole_wall = base[0] * base[1]             # (the wall under a lifted retina: 단면)
             self._whole_H = (key, H, depth, found)            # (``found`` kept: its id stays its own)
         return self._whole_H[1], self._whole_H[2]
 
@@ -2005,7 +2021,7 @@ class DiscTab(_Tab):
     def _texture_whole(self) -> np.ndarray:
         """The whole field to lay on its surface — with the C/D lines on it while they are shown for red–cyan
         glasses (else they are drawn over the picture: ``_whole_lines``)."""
-        tex = self._rd_texture(self._whole_base()["tex"])
+        tex = self._section_texture(self._rd_texture(self._whole_base()["tex"]))
         if not self.sw_lines.isChecked() or self.disc is None or self.img is None or not self.sw_ana.isChecked():
             return tex
         tex = tex.copy()
@@ -2044,8 +2060,105 @@ class DiscTab(_Tab):
         yaw, pitch = self._angles()
         self._shown, self._whole_shown = (yaw, pitch), found
         draw = disc3d.whole_anaglyph if self.sw_ana.isChecked() else disc3d.whole_render
-        return draw(self._texture_whole(), found[0], found[1], yaw, pitch,
-                    light=1.0 if self.sw_light.isChecked() else 0.0, perspective=disc3d.VIEW_DIST)
+        img = draw(self._texture_whole(), found[0], found[1], yaw, pitch,
+                   light=1.0 if self.sw_light.isChecked() else 0.0, perspective=disc3d.VIEW_DIST)
+        if self.sw_section.isChecked():
+            img = np.vstack([img, self.section_picture(img.shape[1])])
+        return img
+
+    # -- 단면 (0.13.61): the whole field cut along a line through its middle, seen from the side ------------
+    def _section_toggled(self, on: bool) -> None:
+        if on and not self._section_set and self.photo is not None:
+            self._section_set = True
+            lift = self._rd_lift()
+            if lift is not None and float(lift.max()) > 0.0:     # through where the retina stands highest
+                y, x = np.unravel_index(int(np.argmax(lift)), lift.shape)
+                c = (lift.shape[0] - 1) / 2.0
+                a = math.degrees(math.atan2(-(y - c), x - c)) % 180.0
+                self.s_section.set(min(175, int(round(a / 5.0)) * 5 % 180))
+        self.s_section.setVisible(self.mode == "whole" and on)
+        self._draw()
+
+    def _section_texture(self, tex: np.ndarray) -> np.ndarray:
+        """The photo with the line it is cut along on it (단면 on)."""
+        if not self.sw_section.isChecked():
+            return tex
+        tex = tex.copy()
+        pts = disc3d.section_points(tex.shape[0], self.s_section.value(), 2)
+        a, b = (tuple(int(round(v * 8)) for v in p) for p in pts)
+        cv2.line(tex, a, b, (20, 20, 20), 4, cv2.LINE_AA, shift=3)
+        cv2.line(tex, a, b, (255, 255, 255), 2, cv2.LINE_AA, shift=3)
+        return tex
+
+    def section(self) -> dict | None:
+        """The whole field along the line of 단면: ``retina`` and ``wall`` (texture pixels towards the viewer —
+        they part where the retina is detached), ``x`` (texture pixels along the line), ``mm`` (a texture
+        pixel in mm at the eye's 12 mm radius; None: the field's angle is not known)."""
+        found = self.whole_heights()
+        if found is None:
+            return None
+        b = self._whole_base()
+        pts = disc3d.section_points(b["tex"].shape[0], self.s_section.value())
+        if pts[0, 0] > pts[-1, 0]:                               # (the photo's left on the left)
+            pts = pts[::-1].copy()
+        retina = disc3d.section_heights(found[0] * found[1], pts)
+        wall = disc3d.section_heights(self._whole_wall, pts)
+        x = np.hypot(pts[:, 0] - pts[0, 0], pts[:, 1] - pts[0, 1])
+        return {"x": x, "retina": retina, "wall": np.minimum(wall, retina),
+                "mm": detach.EYE_RADIUS_MM / b["eye_px"] if b["fov"] else None}
+
+    def section_picture(self, width: int, height: int = SECTION_H) -> np.ndarray:
+        """단면 as a picture ``width`` wide: the wall, the retina over it (in orange where it is off the wall, the
+        space under it filled), the viewer's side up, as long as it is deep (one scale both ways)."""
+        s = self.section()
+        img = QImage(width, height, QImage.Format.Format_RGB888)
+        img.fill(QColor(15, 18, 21))
+        if s is None:
+            return from_qimage(img)
+        x, top, wall = s["x"], s["retina"], s["wall"]
+        zmin, zmax = float(wall.min()), float(max(top.max(), wall.max()))
+        m = 34.0
+        k = min((width - 2 * m) / max(float(x[-1]), 1.0), (height - 2 * m) / max(zmax - zmin, 1.0))
+        x0 = (width - k * float(x[-1])) / 2.0
+        y0 = m + (height - 2 * m + k * (zmax - zmin)) / 2.0      # (the deepest place's row)
+        at = lambda xs, zs: [QPointF(x0 + k * float(a), y0 - k * (float(z) - zmin)) for a, z in zip(xs, zs)]
+        p = QPainter(img)
+        p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
+        off = (top - wall) > 0.75                                # (lifted: more than a pixel off the wall)
+        if off.any():
+            fluid = QPolygonF(at(x, top) + at(x[::-1], wall[::-1]))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(70, 120, 170, 150))
+            p.drawPolygon(fluid)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor("#8d99a4"), 3.0))
+        p.drawPolyline(QPolygonF(at(x, wall)))
+        p.setPen(QPen(QColor("#e8e2d8"), 2.0))
+        p.drawPolyline(QPolygonF(at(x, top)))
+        if off.any():                                            # the detached stretches, in orange over it
+            p.setPen(QPen(QColor(theme.ORANGE), 3.0))
+            idx = np.flatnonzero(off)
+            for run in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1):
+                lo, hi = max(int(run[0]) - 1, 0), min(int(run[-1]) + 2, len(x))
+                p.drawPolyline(QPolygonF(at(x[lo:hi], top[lo:hi])))
+        f = QFont()
+        f.setPixelSize(13)
+        p.setFont(f)
+        p.setPen(QColor("#c9d1d9"))
+        text = f"단면 {self.s_section.value():.0f}°  ·  위: 눈 안쪽(보는 쪽)  ·  회색: 안구 벽  ·  흰색: 망막"
+        if off.any():
+            mm = s["mm"]
+            gap = float((top - wall).max())
+            text += "  ·  주황: 떨어진 망막" + (f" (가장 높은 곳 약 {gap * mm:.1f} mm — 추정)" if mm else " (추정)")
+        p.drawText(QRectF(10, 4, width - 20, 24), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+        if s["mm"]:                                              # 5 mm, at the picture's own scale
+            w5 = 5.0 / s["mm"] * k
+            y = height - 12.0
+            p.setPen(QPen(QColor("#c9d1d9"), 2.0))
+            p.drawLine(QPointF(width - 16 - w5, y), QPointF(width - 16, y))
+            p.drawText(QRectF(width - 16 - w5, y - 20, w5, 18), Qt.AlignmentFlag.AlignCenter, "5 mm")
+        p.end()
+        return from_qimage(img)
 
     def _labels(self, p: QPainter) -> None:
         """나란히 비교: each view's name and vertical C/D over it (the one chosen in orange)."""

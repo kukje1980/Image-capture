@@ -1011,6 +1011,22 @@ def whole_surface(bowl: np.ndarray, disc_H: np.ndarray | None, disc_box, h_px: f
     return (Z / depth).astype(np.float32), depth
 
 
+def section_points(n: int, angle_deg: float, count: int | None = None) -> np.ndarray:
+    """The points (x, y — texture pixels) of the line across the whole field through its middle, ``angle_deg``
+    anticlockwise from the horizontal as the photo is seen: from one edge of the field to the other."""
+    count = count or n
+    c, half = (n - 1) / 2.0, n / 2.0 - 0.5 - WHOLE_TRIM * n / WHOLE_PX
+    t = np.linspace(-half, half, count)
+    a = math.radians(angle_deg)
+    return np.stack([c + t * math.cos(a), c - t * math.sin(a)], axis=1).astype(np.float32)
+
+
+def section_heights(Z: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    """``Z`` along the points of :func:`section_points`."""
+    return cv2.remap(Z.astype(np.float32), pts[None, :, 0].copy(), pts[None, :, 1].copy(), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_REPLICATE)[0]
+
+
 def whole_render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0, pitch_deg: float = 0.0,
                  out_px: int | None = None, zoom: float = 0.86, background=(0, 0, 0), perspective: float = 0.0,
                  **kw) -> np.ndarray:

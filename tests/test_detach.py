@@ -269,6 +269,24 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app):
     glasses = tab.compose()
     assert np.abs(glasses[..., 0].astype(int) - glasses[..., 2].astype(int)).mean() > 1.0
     tab.sw_ana.setChecked(False)
+
+    # 단면: the field cut through its middle under the picture — the retina off the wall where it is detached
+    assert tab.sw_section.isEnabled() and not tab.s_section.isVisibleTo(tab.panel)
+    tab.s_rd.set(55)
+    square = tab.compose()
+    tab.sw_section.setChecked(True)
+    assert tab.s_section.isVisibleTo(tab.panel) and 95 <= tab.s_section.value() <= 175   # through the top: up and temporal
+    cut = tab.compose()
+    assert cut.shape == (square.shape[0] + 260, square.shape[1], 3)
+    sec = tab.section()
+    gap = sec["retina"] - sec["wall"]
+    half = len(gap) // 2
+    assert gap.min() >= 0 and gap[:half].max() > 0.5 * top and gap[half + 20:].max() < 1.0   # the photo's left: lifted
+    assert gap.max() * sec["mm"] == pytest.approx(gap.max() / b["eye_px"] * 12.0)
+    tab.s_section.set(0)                                                  # the horizontal: below the detachment
+    assert (tab.section()["retina"] - tab.section()["wall"]).max() < gap.max()
+    tab.sw_section.setChecked(False)
+    assert tab.compose().shape == square.shape
     tab.sw_rd.setChecked(False)
     assert np.allclose(tab.whole_heights()[0] * tab.whole_heights()[1], Z0) and tab.hint.text() == ""
     assert "망막박리" not in tab.note()

@@ -180,7 +180,7 @@ def test_tab_with_one_photo(app):
     # the column of picture buttons left of the picture: 2D · 3D, 흔들기 · 입체 조명, C/D 선 · 등고선 · 꺾임 점,
     # 시신경 다발 — and 설정 at its foot
     column = [b.text() for b in tab.strip.widget().findChildren(type(tab.sw_auto)) if b.objectName() == "chip"]
-    assert column == ["2D", "3D", "전체", "흔들기", "입체 조명", "C/D 선", "등고선", "꺾임 점", "시신경 다발", "망막박리", "설정"]
+    assert column == ["2D", "3D", "전체", "흔들기", "입체 조명", "C/D 선", "등고선", "꺾임 점", "시신경 다발", "망막박리", "단면", "설정"]
     assert tab.strip.x() < tab.view.x()
     # nothing written round the picture: the explanations are in the buttons' tips, the switches are icons
     assert tab.hint.isHidden() and tab.status.isHidden() and "점을 끌어" in tab.views.buttons[0].toolTip()
