@@ -31,7 +31,7 @@ from .disease_view import DiseaseExplainPanel
 from .image_view import ImageView, to_qimage
 from .sample_bar import DiseaseBar
 from .sample_marks import SampleMarks
-from .widgets import Segmented, segment
+from .widgets import Segmented, segment, window_controls
 
 THUMB = QSize(132, 100)
 PATH_ROLE = Qt.ItemDataRole.UserRole
@@ -76,8 +76,7 @@ class SampleCompareDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("sampleCompare")
         self.setWindowTitle("질환 샘플과 비교")
-        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
-        self.resize(1440, 880)
+        window_controls(self, 1440, 880)  # (0.13.63) – □ ✕ · no larger than the screen
         self.setAcceptDrops(True)
         self.lib = library
         self._take_current = take_current

@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from .. import discpair
 from . import theme
+from .widgets import window_controls
 from .image_view import from_qimage, to_qimage
 
 TITLE = "시신경 유두 사진 (Optic Disc Photographs)"
@@ -93,7 +94,7 @@ class _Preview(QLabel):
 
         RoundCorners(self)    # round corners, as every pane of a photo
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumSize(860, 560)
+        self.setMinimumSize(640, 420)       # (0.13.63: was 860 × 560 — with the rest, taller than a laptop's screen)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setStyleSheet("background:#0c0c0d; border-radius: 10px")
         self.setCursor(Qt.CursorShape.CrossCursor)
@@ -156,6 +157,7 @@ class DiscPairDialog(QDialog):
         self.preview.clickedAt.connect(self._on_click)
         self.hint = QLabel("유두 중심이 맞지 않으면 사진에서 유두 중심을 클릭하세요 — 그곳을 중심으로 다시 자릅니다")
         self.hint.setStyleSheet(f"color:{theme.TEXT3}")
+        self.hint.setWordWrap(True)
         self.warn = QLabel("")
         self.warn.setStyleSheet(f"color:{theme.ORANGE}; font-weight:600")
         self.warn.setWordWrap(True)
@@ -197,7 +199,7 @@ class DiscPairDialog(QDialog):
         lay.addWidget(self.warn)
         lay.addLayout(opts)
         lay.addLayout(btns)
-        self.resize(1180, 860)
+        window_controls(self, 1180, 860)  # (0.13.63) – □ ✕ · no larger than the screen
         self.rerender()
 
     # -- sheet ------------------------------------------------------------------------

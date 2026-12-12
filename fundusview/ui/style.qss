@@ -236,6 +236,20 @@ QLabel#examThumb { background: @BLACK@; border-radius: 6px; }
 QLabel#pill { background: @FILL@; color: @TEXT2@; border-radius: 8px; padding: 1px 8px; font-size: 11px;
     font-weight: 600; }
 QDialog#patientWindow { background: @BG@; }
+/* the patient list's buttons (0.13.62): a picture with its name under it (patient_list.action_button) */
+QToolButton#listAction { background: @FILL@; color: @TEXT@; border: 0; border-radius: 10px;
+    padding: 7px 10px 6px 10px; font-size: 12px; font-weight: 600; min-width: 64px; }
+QToolButton#listAction:hover { background: @FILL2@; }
+QToolButton#listAction:pressed { background: @CARD@; color: @TEXT2@; }
+QToolButton#listAction:disabled { background: #252527; color: @TEXT4@; }
+QToolButton#listAction[primary="true"] { background: @ACCENT@; color: #ffffff; }
+QToolButton#listAction[primary="true"]:hover { background: @ACCENT_HI@; }
+QToolButton#listAction[primary="true"]:pressed { background: @ACCENT_LO@; color: #d6e8ff; }
+QToolButton#listAction[primary="true"]:disabled { background: #1d3a5c; color: #7d93ab; }
+QToolButton#listHead { background: transparent; color: @TEXT2@; border: 0; border-radius: 10px;
+    padding: 5px 8px 4px 8px; font-size: 12px; font-weight: 600; min-width: 64px; }
+QToolButton#listHead:hover { background: @CARD@; color: @TEXT@; }
+QToolButton#listHead:pressed { background: @FILL@; }
 QTableWidget#patientTable::item, QTableWidget#examTable::item { padding: 4px 6px; }
 QTableWidget#patientTable QHeaderView::section, QTableWidget#examTable QHeaderView::section { padding: 6px 6px; }
 QPushButton#back { background: transparent; color: @ACCENT_HI@; padding: 5px 10px; font-weight: 600; }

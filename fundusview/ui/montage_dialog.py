@@ -27,15 +27,16 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, \
     QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QSizePolicy, QSlider, QSplitter, QTabWidget,
-    QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGroupBox,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider,
+    QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import imaging
 from .. import montage as mt
 from .. import projection as proj
 from . import theme
+from .widgets import window_controls
 from .image_view import ImageView, to_qimage
 
 NUMBERS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯"
@@ -514,7 +515,7 @@ class PointPairDialog(QDialog):
         lay.addWidget(self.hint)
         lay.addWidget(QLabel("휠: 확대·축소 · 오른쪽 드래그: 이동 · 오른쪽 더블클릭: 전체 보기"))
         lay.addLayout(btns)
-        self.resize(1180, 680)
+        window_controls(self, 1180, 680)  # (0.13.63) – □ ✕ · no larger than the screen
         self._anchor_changed()
 
     @property
@@ -597,7 +598,6 @@ class MontageDialog(QDialog):
         super().__init__(parent)
         self._relief3d, self._surface3d = bool(relief3d), bool(surface3d)   # 망막 입체, as in the main window
         self.setWindowTitle("몽타주 — 여러 장을 한 장으로")
-        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.sources = list(sources)
         self.file_stem = file_stem
         self._save_record = save_record
@@ -765,9 +765,17 @@ class MontageDialog(QDialog):
         side.addWidget(self.b_flat)
         side.addWidget(g_view)
         side.addWidget(g_out)
-        side_w = QWidget()
-        side_w.setLayout(side)
-        side_w.setFixedWidth(318)
+        side_in = QWidget()
+        side_in.setLayout(side)
+        side_in.setFixedWidth(318)
+        # (0.13.63) the panel scrolls on a short (laptop) screen instead of pushing the window past it
+        side_w = QScrollArea()
+        side_w.setObjectName("sidePanel")
+        side_w.setWidget(side_in)
+        side_w.setWidgetResizable(True)
+        side_w.setFrameShape(QFrame.Shape.NoFrame)
+        side_w.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side_w.setFixedWidth(318 + side_w.verticalScrollBar().sizeHint().width())
 
         # -- views -------------------------------------------------------------------------
         self.canvas = MontageCanvas()
@@ -783,6 +791,7 @@ class MontageDialog(QDialog):
         hint = QLabel("드래그: 사진 옮기기 · Ctrl/오른쪽 드래그: 돌리기 · 빈 곳 드래그: 화면 이동 · 휠: 확대 · "
                       "방향키: 0.1° (Shift 1°) · [ ]: 돌리기 · Tab: 다음 사진")
         hint.setStyleSheet(f"color:{theme.TEXT3}; padding:3px 6px")
+        hint.setWordWrap(True)          # (0.13.63: one line of it made the window wider than a laptop's screen)
         self.lbl_hover = QLabel("")
         self.lbl_hover.setMinimumWidth(130)
         self.lbl_hover.setStyleSheet(f"color:{theme.TEXT2}; padding:3px 6px")
@@ -828,7 +837,7 @@ class MontageDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.addLayout(split, 1)
         lay.addLayout(btns)
-        self.resize(1360, 880)
+        window_controls(self, 1360, 880)  # (0.13.63) – □ ✕ · no larger than the screen
 
         # -- start ----------------------------------------------------------------------------
         if definition:

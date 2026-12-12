@@ -191,8 +191,9 @@ def test_the_editor_back_photo_opaque_drag_turn_and_save(app, tmp_path):
         assert dlg.places[1].y == pytest.approx(30 / c.scale, abs=1e-6) and dlg.places[0].x == 0.0
         # right-drag (or Ctrl+drag) turns it about its centre: a quarter turn of the mouse = 90°
         px_, py_ = c.to_screen(dlg.places[1].x, dlg.places[1].y)
-        a = QPoint(int(px_) + 80, int(py_))
-        b = QPoint(int(px_), int(py_) - 80)
+        arm = int(0.5 * c.scale)              # (half a photo: on it however large the window opened on this screen)
+        a = QPoint(int(px_) + arm, int(py_))
+        b = QPoint(int(px_), int(py_) - arm)
         QTest.mousePress(c, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, a)
         QTest.mouseMove(c, b)
         QTest.mouseRelease(c, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, b)
