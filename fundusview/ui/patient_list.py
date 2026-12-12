@@ -11,7 +11,12 @@ photos. This window is laid out the same way, from top to bottom:
   way; 정렬 [환자 ID순 · 최근 방문순 · 이름순] does the usual ones in one click (0.13.52). ★ 미분류 (photos without a patient ID) stays on top. Under it the selected patient's 검사 목록:
   one row per exam day, newest first — the selected row is the current exam. No patient information
   panel beside them (the table has it) and no photos: they are seen in the main window.
-* [정보 수정] · [환자 삭제] · [사진 가져오기] · [전체 보기] · [3D] · [사진 보기] · [닫기].
+* [정보 수정] · [환자 합치기] · [환자 삭제] · [사진 가져오기] … [전체 보기] · [3D] · [사진 보기] · [닫기].
+
+(0.13.58) Every button of the window — 환자 입력 · 워크리스트 at the top, the row at the bottom — is a picture
+with its name under it (``action_button``), large enough to read from across the room, and the window
+has no words of explanation of its own: no hint in the search boxes, no line of instructions under the
+table, a balloon with the name and the key only (the long text is What's This, Shift+F1).
 
 One click on a patient selects it (here and in the main window) and shows its exams; a double
 click, Enter or [사진 보기] opens its photos in the main window and puts this window away —
@@ -37,7 +42,7 @@ from PySide6.QtCore import QDate, QEvent, QItemSelection, QItemSelectionModel, Q
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QDateEdit, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMenu, QPushButton, QSizePolicy, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem,
+    QLineEdit, QMenu, QPushButton, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
     QVBoxLayout, QWidget,
 )
 
@@ -46,6 +51,7 @@ from .. import review
 from ..db import Database
 from . import motion, theme
 from .icons import icon as line_icon
+from .toolbars import short_tip
 from .widgets import Segmented, filling, segment
 
 UNASSIGNED = -1
@@ -57,11 +63,13 @@ COL_ID, COL_NAME, COL_SEX, COL_BIRTH, COL_AGE, COL_LAST, COL_EXAMS, COL_IMAGES =
 NUMERIC = (COL_AGE, COL_EXAMS, COL_IMAGES)
 NEWEST_FIRST = (COL_LAST, COL_EXAMS, COL_IMAGES)     # the first click on these sorts the largest first
 # 정렬 단추 (0.13.52): the orders asked for most, one click each (the column titles sort too)
-SORTS = (("id", "환자 ID순", (COL_ID, True), "환자 ID 순서 (작은 번호부터)"),
-         ("visit", "최근 방문순", (COL_LAST, False), "가장 최근에 검사(방문)한 환자부터"),
-         ("name", "이름순", (COL_NAME, True), "이름 가나다 순서"))
+SORTS = (("id", "환자 ID순", (COL_ID, True)),
+         ("visit", "최근 방문순", (COL_LAST, False)),
+         ("name", "이름순", (COL_NAME, True)))
 EXAM_COLUMNS = ("검사일", "눈", "사진", "촬영")
 SELECT_DELAY_MS = 150      # stepping through the table with the keys: the patient follows once it pauses
+ACTION_ICON_PX = 32        # the pictures of the buttons at the bottom (0.13.58): read from across the room
+HEAD_ICON_PX = 28          # … and of 환자 입력 · 워크리스트 at the top
 
 EMPTY_LIBRARY = (
     "<b style='font-size:15px'>아직 환자가 없습니다</b><br><br>"
@@ -70,10 +78,9 @@ EMPTY_LIBRARY = (
     "파일에서 환자 ID·이름을 읽어 여기에 환자가 나타납니다.<br><br>"
     "아래 <b>[사진 가져오기]</b>로 파일을 고르거나, 이 창에 파일·폴더를 끌어다 놓아도 됩니다.")
 EMPTY_MATCH = "조건에 맞는 환자가 없습니다"
-NO_PATIENT = "환자를 선택하세요\n\n환자를 누르면 그 환자의 검사 목록이 여기에 나옵니다."
-NO_PHOTOS = ("아직 가져온 사진이 없습니다.\n\n아래 [사진 가져오기]로 이 환자의 사진 파일을 넣거나,\n"
-             "감시 폴더에 사진이 들어오기를 기다리세요.")
-UNASSIGNED_INFO = "환자 ID를 찾지 못한 사진 — 사진을 열어 사진 정보 수정 · 환자 지정으로 환자를 지정하세요"
+NO_PATIENT = "환자를 선택하세요"
+NO_PHOTOS = "아직 가져온 사진이 없습니다"
+UNASSIGNED_INFO = "환자 ID를 찾지 못한 사진"
 
 
 def age_on(birth: str | None, on: str | None = None) -> int | None:
@@ -94,6 +101,26 @@ def _natural(text: str) -> tuple:
 def _exam_eyes(rows) -> str:
     eyes = {r["laterality"] for r in rows}
     return " · ".join(e for e in ("OD", "OS", "OU") if e in eyes) or "—"
+
+
+def action_button(icon: str, text: str, tip: str = "", primary: bool = False, flat: bool = False) -> QToolButton:
+    """A button of this window (0.13.58): its picture above its name. The balloon has the name and the key
+    only (``short_tip``: "환자 입력 (Ctrl+N)"); what it does is the What's This (Shift+F1). ``primary``: the
+    accent colour (사진 보기); ``flat``: no fill until the mouse is on it (the two at the top)."""
+    b = QToolButton()
+    b.setObjectName("listHead" if flat else "listAction")
+    b.setText(text)
+    b.setIcon(line_icon(icon, style="accent"))       # (as 녹내장 분석's: colour on the part that says what it is)
+    px = HEAD_ICON_PX if flat else ACTION_ICON_PX
+    b.setIconSize(QSize(px, px))
+    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    b.setToolTip(short_tip(text, tip))
+    if tip:
+        b.setWhatsThis(tip)
+    if primary:
+        b.setProperty("primary", True)
+    return b
 
 
 class PatientListWindow(QDialog):
@@ -148,18 +175,20 @@ class PatientListWindow(QDialog):
         self.lbl_count.setObjectName("caption")
         head.addWidget(self.lbl_count)
         head.addStretch(1)
-        self.btn_input = QPushButton("환자 입력")
-        self.btn_input.setObjectName("plain")
-        self.btn_input.setToolTip("환자 정보를 직접 입력 (Ctrl+N) — 환자 ID · 이름 · 생년월일 · 성별을 적어 새 환자를 등록하고 엽니다")
+        self.btn_input = action_button(
+            "patient_add", "환자 입력", "환자 정보를 직접 입력 (Ctrl+N) — 환자 ID · 이름 · 생년월일 · 성별을 적어 "
+                                        "새 환자를 등록하고 엽니다", flat=True)
         self.btn_input.clicked.connect(self.inputRequested.emit)
         head.addWidget(self.btn_input)
-        self.btn_worklist = QPushButton("워크리스트")
-        self.btn_worklist.setObjectName("plain")
-        self.btn_worklist.setToolTip("워크리스트 서버의 오늘 예약 환자 (Ctrl+L) — 두 번 누르면 그 환자를 엽니다\n"
-                                     "서버는 설정 → DICOM 에서 정합니다")
+        self.btn_worklist = action_button(
+            "worklist", "워크리스트", "워크리스트 서버의 오늘 예약 환자 (Ctrl+L) — 두 번 누르면 그 환자를 엽니다\n"
+                                      "서버는 설정 → DICOM 에서 정합니다", flat=True)
         self.btn_worklist.clicked.connect(self.worklistRequested.emit)
         head.addWidget(self.btn_worklist)
         root.addLayout(head)
+        # the keys of the two, here as in the main window (whose shortcuts stay in its own window)
+        for seq, signal in (("Ctrl+N", self.inputRequested), ("Ctrl+L", self.worklistRequested)):
+            QShortcut(QKeySequence(seq), self).activated.connect(signal.emit)
         cond = QFrame()
         cond.setObjectName("card")
         cl = QGridLayout(cond)
@@ -168,15 +197,13 @@ class PatientListWindow(QDialog):
         cl.setVerticalSpacing(6)
         self._search_timer = QTimer(self, singleShot=True, timeout=self.refresh)
         self.f_id, self.f_name, self.f_birth = QLineEdit(), QLineEdit(), QLineEdit()
-        for c, (label, edit, hint) in enumerate((("환자 ID", self.f_id, "환자 ID (일부만 적어도 됨)"),
-                                                 ("이름", self.f_name, "이름 · 초성 (예: ㅎㄱㄷ)"),
-                                                 ("생년월일", self.f_birth, "예: 1958-03-12 · 1958 · 0312"))):
-            # (0.13.52) large boxes, the label above each: read from across the room
+        for c, (label, edit) in enumerate((("환자 ID", self.f_id), ("이름", self.f_name), ("생년월일", self.f_birth))):
+            # (0.13.52) large boxes, the label above each: read from across the room — (0.13.58) and nothing
+            # written in them ("일부만 적어도 됨" …): the label says what goes in
             lab = QLabel(label)
             lab.setObjectName("searchKey")
             cl.addWidget(lab, 0, c)
             edit.setObjectName("bigSearch")
-            edit.setPlaceholderText(hint)
             edit.setClearButtonEnabled(True)
             edit.setMinimumWidth(160)
             edit.setMinimumHeight(44)
@@ -186,7 +213,7 @@ class PatientListWindow(QDialog):
             cl.setColumnStretch(c, 1)
         self.btn_clear = QPushButton("지우기")
         self.btn_clear.setObjectName("plain")
-        self.btn_clear.setToolTip("검색 조건을 모두 지우고 전체 환자를 봅니다")
+        self.btn_clear.setWhatsThis("검색 조건을 모두 지우고 전체 환자를 봅니다")
         self.btn_clear.clicked.connect(self.clear_search)
         self.btn_clear.setMinimumHeight(44)
         cl.addWidget(self.btn_clear, 1, 3)
@@ -196,7 +223,7 @@ class PatientListWindow(QDialog):
         lab = QLabel("검사일")
         lab.setObjectName("searchKey")
         line.addWidget(lab)
-        self.period_buttons = {k: segment(label, "이 기간에 검사(촬영)한 환자") for k, label in PERIODS}
+        self.period_buttons = {k: segment(label) for k, label in PERIODS}
         self.period_buttons["all"].setChecked(True)
         seg = Segmented(list(self.period_buttons.values()))
         seg.setFixedWidth(300)
@@ -226,10 +253,10 @@ class PatientListWindow(QDialog):
         lab = QLabel("정렬")
         lab.setObjectName("searchKey")
         line.addWidget(lab)
-        self.sort_buttons = {k: segment(label, tip) for k, label, _o, tip in SORTS}
+        self.sort_buttons = {k: segment(label) for k, label, _o in SORTS}
         self.sort_seg = Segmented(list(self.sort_buttons.values()))
         self.sort_seg.setFixedWidth(300)
-        for k, _l, order, _t in SORTS:
+        for k, _l, order in SORTS:
             self.sort_buttons[k].clicked.connect(lambda _c=False, o=order: self.sort_by(*o))
         line.addWidget(self.sort_seg)
         cl.addLayout(line, 2, 0, 1, 4)
@@ -269,7 +296,7 @@ class PatientListWindow(QDialog):
         hdr.setSectionResizeMode(len(COLUMNS), QHeaderView.ResizeMode.Stretch)
         hdr.setSectionsClickable(True)
         hdr.setSortIndicatorShown(True)
-        hdr.setToolTip("제목을 누르면 그 열로 정렬 (한 번 더 누르면 반대로)")
+        hdr.setWhatsThis("제목을 누르면 그 열로 정렬 (한 번 더 누르면 반대로)")
         hdr.sectionClicked.connect(self._on_header)
         self.table.itemSelectionChanged.connect(self._on_row_selected)
         self.table.viewport().installEventFilter(self)
@@ -312,7 +339,7 @@ class PatientListWindow(QDialog):
         self.exams.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.exams.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.exams.setShowGrid(False)
-        self.exams.setToolTip("검사(촬영한 날)를 고르면 [사진 보기] · [3D]가 그 검사의 사진을 엽니다 — 두 번 누르면 엽니다")
+        self.exams.setWhatsThis("검사(촬영한 날)를 고르면 [사진 보기] · [3D]가 그 검사의 사진을 엽니다 — 두 번 누르면 엽니다")
         ehdr = self.exams.horizontalHeader()
         ehdr.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         for col in range(len(EXAM_COLUMNS) - 1):
@@ -336,48 +363,40 @@ class PatientListWindow(QDialog):
         self.left.setSizes([440, 170])
         root.addWidget(self.left, 1)
 
-        # -- buttons ---------------------------------------------------------------------------
+        # -- buttons (0.13.58: pictures with their names — no line of instructions beside them) ----
         row = QHBoxLayout()
         row.setSpacing(8)
-        hint = QLabel("한 번 누르기: 선택 · Shift / Ctrl+누르기: 여러 명 선택 · 두 번 누르기 / Enter: 사진 보기 · "
-                      "[전체 보기]: 고른 환자의 사진 모두 · Esc: 닫기")
-        hint.setObjectName("caption")
-        hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)     # cut, not a wider window
-        row.addWidget(hint, 1)
-        self.btn_edit = QPushButton("정보 수정")
-        self.btn_edit.setToolTip("환자 ID · 이름 · 생년월일 · 성별 · 메모 고치기")
+        self.btn_edit = action_button("patient_edit", "정보 수정", "환자 ID · 이름 · 생년월일 · 성별 · 메모 고치기")
         self.btn_edit.clicked.connect(self.editRequested.emit)
-        self.btn_delete = QPushButton("환자 삭제")
-        self.btn_delete.setObjectName("plain")
-        self.btn_delete.setToolTip("이 환자를 목록에서 지웁니다 — 사진은 ★ 미분류로 남길지, 함께 지울지(휴지통) 고릅니다")
-        self.btn_delete.clicked.connect(self.deleteRequested.emit)
-        self.btn_merge = QPushButton("환자 합치기")
-        self.btn_merge.setObjectName("plain")
-        self.btn_merge.setToolTip("같은 사람이 두 번 등록되었을 때 — 이 환자와 다른 환자를 하나로 합칩니다")
+        self.btn_merge = action_button("patient_merge", "환자 합치기",
+                                       "같은 사람이 두 번 등록되었을 때 — 이 환자와 다른 환자를 하나로 합칩니다")
         self.btn_merge.clicked.connect(self.mergeRequested.emit)
-        self.btn_import = QPushButton("사진 가져오기")
-        self.btn_import.setToolTip("사진 파일을 골라 가져옵니다 — 사진에서 읽은 환자 정보를 먼저 보여 주고,\n"
-                                   "환자 정보가 없는 사진은 그 자리에서 환자를 지정할 수 있습니다\n"
-                                   "(이 창에 파일·폴더를 끌어다 놓아도 됩니다)")
+        self.btn_delete = action_button("patient_delete", "환자 삭제",
+                                        "이 환자를 목록에서 지웁니다 — 사진은 ★ 미분류로 남길지, 함께 지울지(휴지통) 고릅니다")
+        self.btn_delete.clicked.connect(self.deleteRequested.emit)
+        self.btn_import = action_button("import", "사진 가져오기",
+                                        "사진 파일을 골라 가져옵니다 — 사진에서 읽은 환자 정보를 먼저 보여 주고,\n"
+                                        "환자 정보가 없는 사진은 그 자리에서 환자를 지정할 수 있습니다\n"
+                                        "(이 창에 파일·폴더를 끌어다 놓아도 됩니다)")
         self.btn_import.clicked.connect(self.importRequested.emit)
-        self.btn_all = QPushButton(line_icon("multi9"), "전체 보기")
-        self.btn_all.setIconSize(QSize(18, 18))
-        self.btn_all.setToolTip("고른 환자의 사진을 모두 한 창에 봅니다\n"
-                                "여러 명 고르기: Shift+클릭(사이의 환자 모두) · Ctrl+클릭(한 명씩 더하기 · 빼기) · Ctrl+A(모두)")
+        self.btn_all = action_button("multi9", "전체 보기",
+                                     "고른 환자의 사진을 모두 한 창에 봅니다\n"
+                                     "여러 명 고르기: Shift+클릭(사이의 환자 모두) · Ctrl+클릭(한 명씩 더하기 · 빼기) · "
+                                     "Ctrl+A(모두)")
         self.btn_all.clicked.connect(self._request_all)
-        self.btn_3d = QPushButton("3D")
-        self.btn_3d.setToolTip("선택한 검사의 사진을 3D 안구 모형으로 엽니다")
+        self.btn_3d = action_button("eye3d", "3D", "선택한 검사의 사진을 3D 안구 모형으로 엽니다")
         self.btn_3d.clicked.connect(lambda: self._request("3d"))
-        self.btn_open = QPushButton("사진 보기")
-        self.btn_open.setObjectName("primary")
-        self.btn_open.setToolTip("이 환자의 사진을 주 화면에 엽니다 (두 번 누르기 · Enter) — 고른 검사의 최신 OD | OS 두 장,\n"
-                                 "설정 → 일반 → 환자를 열면 이 Multi(VK-2 방식)이면 사진 16장")
+        self.btn_open = action_button("simple", "사진 보기",
+                                      "이 환자의 사진을 주 화면에 엽니다 (두 번 누르기 · Enter) — 고른 검사의 최신 OD | OS 두 장,\n"
+                                      "설정 → 일반 → 환자를 열면 이 Multi(VK-2 방식)이면 사진 16장", primary=True)
         self.btn_open.clicked.connect(lambda: self._request("multi"))
-        self.btn_close = QPushButton("닫기")
-        self.btn_close.setToolTip("환자 목록 창을 닫습니다 — 다시 열기: 환자 목록 (Ctrl+0)")
+        self.btn_close = action_button("close", "닫기", "환자 목록 창을 닫습니다 (Esc) — 다시 열기: 환자 목록 (Ctrl+0)")
         self.btn_close.clicked.connect(self.hide)
-        for b in (self.btn_edit, self.btn_merge, self.btn_delete, self.btn_import, self.btn_all, self.btn_3d,
-                  self.btn_open, self.btn_close):
+        # what is done to the patient · bringing photos in, then (to the right) the ways of looking, and 닫기
+        for b in (self.btn_edit, self.btn_merge, self.btn_delete, self.btn_import):
+            row.addWidget(b)
+        row.addStretch(1)
+        for b in (self.btn_all, self.btn_3d, self.btn_open, self.btn_close):
             row.addWidget(b)
         root.addLayout(row)
         for b in self.findChildren(QPushButton):     # Enter belongs to the table (open), not to a button
@@ -488,7 +507,6 @@ class PatientListWindow(QDialog):
         for i, (ref, name) in enumerate(people[:10]):
             b = QPushButton(name or "(이름 없음)")
             b.setObjectName("plain")
-            b.setToolTip("이 환자를 엽니다")
             b.clicked.connect(lambda _c=False, r=ref: self.patientSelected.emit(r))
             self._recent_lay.insertWidget(1 + i, b)
             self.recent_buttons.append(b)
@@ -576,7 +594,7 @@ class PatientListWindow(QDialog):
 
     def sort_name(self) -> str | None:
         """Which 정렬 단추 the order is ("id" · "visit" · "name"), None for another column."""
-        return next((k for k, _l, order, _t in SORTS if order == self._sort), None)
+        return next((k for k, _l, order in SORTS if order == self._sort), None)
 
     def _sync_sort_buttons(self) -> None:
         on = self.sort_name()

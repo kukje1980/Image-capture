@@ -60,6 +60,7 @@ TILE_OF = {
     "negative": "slate", "auto": "slate", "original": "orange",
     "copy": "sky", "save": "blue", "record": "green", "edit": "orange", "folder": "sky", "import": "green",
     "watch_on": "green", "watch_off": "red", "patient_add": "green", "patient_move": "sky", "star": "amber",
+    "patient_edit": "orange", "patient_merge": "sky", "patient_delete": "red", "worklist": "blue", "close": "gray",
 }
 
 # -- the looks (보기 → 아이콘 모양) -------------------------------------------------------------
@@ -86,12 +87,13 @@ A_PINK = "#ff5c8a"         # 병변 핀 (as the arrows on the photo and the eye)
 # what kind of command a glyph is (the rest: "image") …
 GROUP_OF = {
     **dict.fromkeys(("log", "search", "prev", "next", "print", "settings", "undo", "copy", "save", "record", "edit",
-                     "folder", "import", "patient_add", "patient_move", "star"), "nav"),
+                     "folder", "import", "patient_add", "patient_move", "star", "patient_edit", "patient_merge",
+                     "worklist", "close"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
     **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "view_one", "view_two", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
-    **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
+    **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop", "patient_delete"), "danger"),
 }
 # … and the colour of each kind: the tile of "flat"
 GROUPS = {
@@ -460,6 +462,46 @@ def _draw(name: str, g: _Glyph) -> None:
         body.cubicTo(QPointF(5, 38), QPointF(39, 38), QPointF(39, 56))
         p.drawPath(body)
         g.arrow(QPointF(38, 22), QPointF(59, 22), g.hi(A_BLUE), head=9, w=4.5)
+    elif name in ("patient_edit", "patient_delete"):   # 환자 목록 (0.13.58): 정보 수정 · 환자 삭제
+        g.stroke()
+        p.drawEllipse(QPointF(24, 20), 11, 11)
+        body = QPainterPath(QPointF(5, 56))
+        body.cubicTo(QPointF(5, 38), QPointF(43, 38), QPointF(43, 56))
+        p.drawPath(body)
+        if name == "patient_delete":          # a person and a minus (as patient_add's plus)
+            g.line(40, 21, 59, 21, g.hi(A_RED), 5.5)
+        else:                                  # a person and a pencil writing beside them
+            p.translate(48, 34)
+            p.rotate(32)
+            g.stroke(w=3.5)
+            p.setBrush(QBrush(_with_alpha(ink, 70)))
+            p.drawRoundedRect(QRectF(-5.5, -19, 11, 23), 2.5, 2.5)
+            g.fill(g.hi(A_YELLOW))
+            p.setPen(g.pen(g.hi(A_YELLOW), w=3))
+            p.drawPolygon(QPolygonF([QPointF(-5.5, 4), QPointF(5.5, 4), QPointF(0, 15)]))
+    elif name == "patient_merge":   # 환자 합치기 (0.13.58): two people, made one
+        for cx in (17.0, 47.0):
+            g.stroke(w=4)
+            p.drawEllipse(QPointF(cx, 14), 8, 8)
+            body = QPainterPath(QPointF(cx - 13, 38))
+            body.cubicTo(QPointF(cx - 13, 24), QPointF(cx + 13, 24), QPointF(cx + 13, 38))
+            p.drawPath(body)
+        blue = g.hi(A_BLUE)
+        g.line(17, 42, 32, 49, blue, 4.5)
+        g.line(47, 42, 32, 49, blue, 4.5)
+        g.arrow(QPointF(32, 48), QPointF(32, 62), blue, head=10, w=4.5)
+    elif name == "worklist":  # 워크리스트 (0.13.58): the day's orders on a clipboard
+        g.stroke(w=4)
+        p.drawRoundedRect(QRectF(9, 10, 46, 50), 6, 6)
+        g.fill()                                   # the clip, over the top of the board
+        p.drawRoundedRect(QRectF(20, 4, 24, 12), 4, 4)
+        for i, y in enumerate((28, 39, 50)):
+            g.fill(g.hi(A_BLUE) if i == 0 else ink)
+            p.drawEllipse(QPointF(19, y), 3.4, 3.4)
+            g.line(28, y, 46, y, w=4)
+    elif name == "close":     # 닫기 (0.13.58): a cross
+        g.line(15, 15, 49, 49, w=6.5)
+        g.line(49, 15, 15, 49, w=6.5)
     elif name == "star":      # ★ 즐겨찾기 (0.13.51)
         pts = []
         for i in range(10):
