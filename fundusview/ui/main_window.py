@@ -3953,9 +3953,11 @@ class MainWindow(QMainWindow):
             self._click_3d(image_id)
             return
         if self._tab() != "multi":
-            # 보고 있는(이미 선택된) 사진을 다시 클릭: 고른 번호가 있으면 해제 — Simple 밖(Detail·분석
-            # 화면)에서는 다시 클릭해도 번호가 남아 뺄 수 없던 문제. 사진은 그대로 보이고 번호만 빠진다.
-            if self.current is not None and self.current["id"] == image_id and image_id in self._picks:
+            # 보고 있는(이미 선택된) 사진을 다시 클릭: 손으로 골라 번호가 붙은 사진이면 해제 —
+            # Simple 밖(Detail·분석 화면)에서는 다시 클릭해도 번호가 남아 뺄 수 없던 문제.
+            # (Simple 이 알아서 보여 준 최신 OD|OS 는 손으로 고른 게 아니므로 기존 동작 유지)
+            if (self.current is not None and self.current["id"] == image_id
+                    and self._own_picks() and image_id in self._picks):
                 self._toggle_pick(image_id)
                 n = len(self._picks)
                 self.lbl_status.setText(f"선택을 해제했습니다 — {n}장 고른 상태" if n else "선택을 모두 해제했습니다")
