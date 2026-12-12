@@ -350,6 +350,15 @@ class _PatientLabel(ElidedLabel):
     minimumSizeHint = sizeHint
 
 
+def _row_meta(row) -> dict:
+    """A photo's ``meta_json`` as a dict ({} when it has none or it cannot be read)."""
+    try:
+        meta = json.loads(row["meta_json"] or "{}")
+    except (TypeError, ValueError, KeyError, IndexError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, db: Database):
         super().__init__()
@@ -7534,7 +7543,7 @@ class MainWindow(QMainWindow):
                      discpair.disc_diameter_px(src.geometry, src.disc, (rgb.shape[1], rgb.shape[0])),
                      fovea, src.found == "saved", src.when, src.caption,
                      scale_known=bool(src.geometry is not None and src.geometry.r > 0 and src.geometry.fov_deg),
-                     geometry=src.geometry)
+                     geometry=src.geometry, meta=_row_meta(row))
 
     def _glaucoma_series(self, first, eye: str | None, also=()) -> list:
         """시간별 비교: the photos of ``first``'s patient that show the optic disc of the same eye

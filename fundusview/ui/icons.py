@@ -52,7 +52,7 @@ TILE_OF = {
     "print": "slate", "settings": "gray", "exit": "red", "explain": "purple", "explain_pins": "pink", "explain_wide": "amber",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
     "zoom": "blue",
-    "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink", "detach": "orange",
+    "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink", "detach": "orange", "profile": "orange",
     "histogram": "purple", "equalize": "purple", "denoise": "teal",
     "undo": "gray", "annot_clear": "red",
     "red": "red", "green": "green", "blue": "blue", "redfree": "mint", "color": "gray",
@@ -89,7 +89,7 @@ GROUP_OF = {
                      "folder", "import", "patient_add", "patient_move", "star"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
     **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "view_one", "view_two", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
-    **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin", "detach"), "measure"),
+    **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin", "detach", "profile"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
 }
@@ -319,6 +319,15 @@ def _draw(name: str, g: _Glyph) -> None:
         path.cubicTo(QPointF(30, 22), QPointF(34, 40), QPointF(21, 51))
         g.stroke(g.hi(A_RETINA), w=5)
         p.drawPath(path)
+    elif name == "profile":   # 단면: the eye's wall cut through (a bowl), the retina in colour over it
+        g.stroke(w=4.5)
+        bowl = QPainterPath(QPointF(8, 16))
+        bowl.cubicTo(QPointF(10, 62), QPointF(54, 62), QPointF(56, 16))
+        p.drawPath(bowl)
+        up = QPainterPath(QPointF(11, 26))
+        up.cubicTo(QPointF(22, 30), QPointF(26, 44), QPointF(36, 51))
+        g.stroke(g.hi(A_RETINA), w=5)
+        p.drawPath(up)
     elif name == "angle":
         g.line(10, 54, 56, 54)
         g.line(10, 54, 46, 12)

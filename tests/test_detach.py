@@ -212,3 +212,103 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path):
         assert not eye.rd_on and eye.rd_tool is None and w._rd_now is None and w.lbl_rd.text() == ""
     finally:
         w.close()
+
+
+def _whole_photo(detached: bool, meta=None):
+    from fundusview import discpair, measure
+    from fundusview.ui.glaucoma_dialog import Photo
+
+    rgb = _photo(detached)
+    geo = measure.Geometry(*CIRCLE, fov_deg=176, fov_type="internal", projection="radial")
+    disc = (722.0, 434.0)
+    return Photo(1, rgb, "OD", disc, discpair.disc_diameter_px(geo, disc, SIZE), (590.0, 440.0), True,
+                 "2026-12-12 10:00:00", "176°", True, geo, meta)
+
+
+@pytest.fixture(scope="module")
+def app():
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def test_the_whole_field_3d_lifts_the_detached_retina(app):
+    """0.13.61 — 녹내장 분석 → 전체 (전체 안저 3D): [망막박리] lifts the detached part towards the viewer, with the
+    range kept with the photo (else the one the photo suggests); the red–cyan picture shows it too."""
+    from fundusview import disc3d
+    from fundusview.ui.glaucoma_dialog import GlaucomaDialog
+
+    dlg = GlaucomaDialog(_whole_photo(True))
+    tab = dlg.disc
+    assert not tab.sw_rd.isChecked() and not tab.sw_rd.isEnabled()         # nothing kept: off · 전체 only
+    tab.set_mode("whole")
+    tab.set_view(0, 0)
+    assert tab.sw_rd.isEnabled() and not tab.s_rd.isVisibleTo(tab.panel)
+    H0, d0 = tab.whole_heights()
+    Z0, plain = H0 * d0, tab.compose()
+    tab.sw_rd.setChecked(True)
+    assert tab.s_rd.isVisibleTo(tab.panel) and tab.s_rd.value() == 55
+    H1, d1 = tab.whole_heights()
+    up = H1 * d1 - Z0
+    b = tab._whole_base()
+    n = b["tex"].shape[0]
+    top = 0.55 * detach.MAX_LIFT * b["eye_px"]
+    assert up.min() > -1e-3 and 0.5 * top < up.max() <= top + 1e-3         # towards the viewer, at most 높이
+    at = lambda fx, fy: up[int(n / 2 + fy * n / 2), int(n / 2 + fx * n / 2)]
+    assert at(-0.5, -0.5) > 0.3 * top and at(0.5, 0.5) == pytest.approx(0.0, abs=1e-3)
+    assert at(0.0, 0.0) == pytest.approx(0.0, abs=1e-3)                    # the macula is on
+    text = tab.hint.text()
+    assert text.startswith("망막박리 범위 ") and "황반 붙음" in text and text.endswith("추정 · 참고용")
+    assert "망막박리 높이 추정 표시" in tab.note()
+    lifted = tab.compose()
+    assert lifted.shape == plain.shape and np.abs(lifted.astype(int) - plain.astype(int)).mean() > 0.5
+    tab.s_rd.set(100)
+    assert (tab.whole_heights()[0] * tab.whole_heights()[1] - Z0).max() == pytest.approx(
+        up.max() * 100 / 55, rel=1e-3)
+    tab.sw_ana.setChecked(True)
+    glasses = tab.compose()
+    assert np.abs(glasses[..., 0].astype(int) - glasses[..., 2].astype(int)).mean() > 1.0
+    tab.sw_ana.setChecked(False)
+
+    # 단면: the field cut through its middle under the picture — the retina off the wall where it is detached
+    assert tab.sw_section.isEnabled() and not tab.s_section.isVisibleTo(tab.panel)
+    tab.s_rd.set(55)
+    square = tab.compose()
+    tab.sw_section.setChecked(True)
+    assert tab.s_section.isVisibleTo(tab.panel) and 95 <= tab.s_section.value() <= 175   # through the top: up and temporal
+    cut = tab.compose()
+    assert cut.shape == (square.shape[0] + 260, square.shape[1], 3)
+    sec = tab.section()
+    gap = sec["retina"] - sec["wall"]
+    half = len(gap) // 2
+    assert gap.min() >= 0 and gap[:half].max() > 0.5 * top and gap[half + 20:].max() < 1.0   # the photo's left: lifted
+    assert gap.max() * sec["mm"] == pytest.approx(gap.max() / b["eye_px"] * 12.0)
+    tab.s_section.set(0)                                                  # the horizontal: below the detachment
+    assert (tab.section()["retina"] - tab.section()["wall"]).max() < gap.max()
+    tab.sw_section.setChecked(False)
+    assert tab.compose().shape == square.shape
+    tab.sw_rd.setChecked(False)
+    assert np.allclose(tab.whole_heights()[0] * tab.whole_heights()[1], Z0) and tab.hint.text() == ""
+    assert "망막박리" not in tab.note()
+
+    # the range and a tear kept with the photo (drawn on the 3D tab): on from the start, the tear down on the wall
+    g = _grid(_photo(True))
+    meta = detach.to_meta({}, detach.suggest(g), [TEAR])
+    dlg2 = GlaucomaDialog(_whole_photo(True, meta))
+    kept = dlg2.disc
+    assert kept.sw_rd.isChecked()
+    kept.set_mode("whole")
+    est, lift = kept._rd_found()
+    assert "열공" in kept.hint.text() and len(est.info.tears) == 1
+    k = kept._whole_base()
+    tx = int(round((TEAR[0] - k["x0"]) * k["k"])); ty = int(round((TEAR[1] - k["y0"]) * k["k"]))
+    assert lift[ty, tx] == pytest.approx(0.0, abs=1e-3) and lift[ty - 60:ty + 60, tx - 60:tx + 60].max() > 0.2
+
+    # a normal photo: nothing found — said so, the surface as it was
+    dlg3 = GlaucomaDialog(_whole_photo(False))
+    none = dlg3.disc
+    none.set_mode("whole")
+    Zn = none.whole_heights()[0].copy()
+    none.sw_rd.setChecked(True)
+    assert "찾지 못했습니다" in none.hint.text() and np.allclose(none.whole_heights()[0], Zn)
+    assert disc3d.eye_radius_px(768, math.radians(TMAX), "equidistant") == pytest.approx(384 / math.radians(TMAX), rel=0.01)
