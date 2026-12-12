@@ -2536,7 +2536,7 @@ class GlaucomaDialog(QDialog):
         for b in (self.b_record, self.b_file, self.b_copy, self.b_close):
             btns.addWidget(b)
         root.addLayout(btns)
-        # (0.13.59) – □ ✕ on the title bar, edges that resize it, and 1280 × 880 only where that fits: on a
+        # (0.13.60) – □ ✕ on the title bar, edges that resize it, and 1280 × 880 only where that fits: on a
         # laptop's screen it opened larger than the screen, its [닫기] under the taskbar, and could not be made smaller
         window_controls(self, 1280, 880)
 

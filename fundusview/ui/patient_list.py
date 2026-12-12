@@ -13,7 +13,7 @@ photos. This window is laid out the same way, from top to bottom:
   panel beside them (the table has it) and no photos: they are seen in the main window.
 * [정보 수정] · [환자 합치기] · [환자 삭제] · [사진 가져오기] … [전체 보기] · [3D] · [사진 보기] · [닫기].
 
-(0.13.58) Every button of the window — 환자 입력 · 워크리스트 at the top, the row at the bottom — is a picture
+(0.13.59) Every button of the window — 환자 입력 · 워크리스트 at the top, the row at the bottom — is a picture
 with its name under it (``action_button``), large enough to read from across the room, and the window
 has no words of explanation of its own: no hint in the search boxes, no line of instructions under the
 table, a balloon with the name and the key only (the long text is What's This, Shift+F1).
@@ -68,7 +68,7 @@ SORTS = (("id", "환자 ID순", (COL_ID, True)),
          ("name", "이름순", (COL_NAME, True)))
 EXAM_COLUMNS = ("검사일", "눈", "사진", "촬영")
 SELECT_DELAY_MS = 150      # stepping through the table with the keys: the patient follows once it pauses
-ACTION_ICON_PX = 32        # the pictures of the buttons at the bottom (0.13.58): read from across the room
+ACTION_ICON_PX = 32        # the pictures of the buttons at the bottom (0.13.59): read from across the room
 HEAD_ICON_PX = 28          # … and of 환자 입력 · 워크리스트 at the top
 
 EMPTY_LIBRARY = (
@@ -104,7 +104,7 @@ def _exam_eyes(rows) -> str:
 
 
 def action_button(icon: str, text: str, tip: str = "", primary: bool = False, flat: bool = False) -> QToolButton:
-    """A button of this window (0.13.58): its picture above its name. The balloon has the name and the key
+    """A button of this window (0.13.59): its picture above its name. The balloon has the name and the key
     only (``short_tip``: "환자 입력 (Ctrl+N)"); what it does is the What's This (Shift+F1). ``primary``: the
     accent colour (사진 보기); ``flat``: no fill until the mouse is on it (the two at the top)."""
     b = QToolButton()
@@ -198,7 +198,7 @@ class PatientListWindow(QDialog):
         self._search_timer = QTimer(self, singleShot=True, timeout=self.refresh)
         self.f_id, self.f_name, self.f_birth = QLineEdit(), QLineEdit(), QLineEdit()
         for c, (label, edit) in enumerate((("환자 ID", self.f_id), ("이름", self.f_name), ("생년월일", self.f_birth))):
-            # (0.13.52) large boxes, the label above each: read from across the room — (0.13.58) and nothing
+            # (0.13.52) large boxes, the label above each: read from across the room — (0.13.59) and nothing
             # written in them ("일부만 적어도 됨" …): the label says what goes in
             lab = QLabel(label)
             lab.setObjectName("searchKey")
@@ -363,7 +363,7 @@ class PatientListWindow(QDialog):
         self.left.setSizes([440, 170])
         root.addWidget(self.left, 1)
 
-        # -- buttons (0.13.58: pictures with their names — no line of instructions beside them) ----
+        # -- buttons (0.13.59: pictures with their names — no line of instructions beside them) ----
         row = QHBoxLayout()
         row.setSpacing(8)
         self.btn_edit = action_button("patient_edit", "정보 수정", "환자 ID · 이름 · 생년월일 · 성별 · 메모 고치기")

@@ -515,7 +515,7 @@ class PointPairDialog(QDialog):
         lay.addWidget(self.hint)
         lay.addWidget(QLabel("휠: 확대·축소 · 오른쪽 드래그: 이동 · 오른쪽 더블클릭: 전체 보기"))
         lay.addLayout(btns)
-        window_controls(self, 1180, 680)  # (0.13.59) – □ ✕ · no larger than the screen
+        window_controls(self, 1180, 680)  # (0.13.60) – □ ✕ · no larger than the screen
         self._anchor_changed()
 
     @property
@@ -768,7 +768,7 @@ class MontageDialog(QDialog):
         side_in = QWidget()
         side_in.setLayout(side)
         side_in.setFixedWidth(318)
-        # (0.13.59) the panel scrolls on a short (laptop) screen instead of pushing the window past it
+        # (0.13.60) the panel scrolls on a short (laptop) screen instead of pushing the window past it
         side_w = QScrollArea()
         side_w.setObjectName("sidePanel")
         side_w.setWidget(side_in)
@@ -791,7 +791,7 @@ class MontageDialog(QDialog):
         hint = QLabel("드래그: 사진 옮기기 · Ctrl/오른쪽 드래그: 돌리기 · 빈 곳 드래그: 화면 이동 · 휠: 확대 · "
                       "방향키: 0.1° (Shift 1°) · [ ]: 돌리기 · Tab: 다음 사진")
         hint.setStyleSheet(f"color:{theme.TEXT3}; padding:3px 6px")
-        hint.setWordWrap(True)          # (0.13.59: one line of it made the window wider than a laptop's screen)
+        hint.setWordWrap(True)          # (0.13.60: one line of it made the window wider than a laptop's screen)
         self.lbl_hover = QLabel("")
         self.lbl_hover.setMinimumWidth(130)
         self.lbl_hover.setStyleSheet(f"color:{theme.TEXT2}; padding:3px 6px")
@@ -837,7 +837,7 @@ class MontageDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.addLayout(split, 1)
         lay.addLayout(btns)
-        window_controls(self, 1360, 880)  # (0.13.59) – □ ✕ · no larger than the screen
+        window_controls(self, 1360, 880)  # (0.13.60) – □ ✕ · no larger than the screen
 
         # -- start ----------------------------------------------------------------------------
         if definition:

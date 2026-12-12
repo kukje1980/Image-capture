@@ -76,7 +76,7 @@ class SampleCompareDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("sampleCompare")
         self.setWindowTitle("질환 샘플과 비교")
-        window_controls(self, 1440, 880)  # (0.13.59) – □ ✕ · no larger than the screen
+        window_controls(self, 1440, 880)  # (0.13.60) – □ ✕ · no larger than the screen
         self.setAcceptDrops(True)
         self.lib = library
         self._take_current = take_current
