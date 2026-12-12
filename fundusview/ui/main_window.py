@@ -1052,6 +1052,8 @@ class MainWindow(QMainWindow):
         for key, text, tip, fn in (
                 ("min", "—", "최소화 — 작업 표시줄로 내립니다 (다시 누르면 화면 전체로)", self.showMinimized),
                 ("window", "❐", "창으로 (F11 — 다시 누르면 화면 전체)", lambda: self.set_full_screen(False)),
+                ("small", "❏", "작은 창으로 — 화면 일부만 차지하는 창이 됩니다 (F11: 다시 화면 전체)",
+                 lambda: self._to_small_window()),
                 ("close", "✕", "프로그램 종료", lambda: self._on_action("exit"))):
             b = QToolButton(self.win_btns)
             b.setObjectName(f"win_{key}")
@@ -2936,6 +2938,22 @@ class MainWindow(QMainWindow):
             else:
                 self.showNormal()
         self._sync_full_screen()
+
+    def _to_small_window(self) -> None:
+        """작은 창 (❏ — 화면 전체일 때 메뉴 줄의 ✕ 옆): 화면 전체에서 곧장 보통 크기의 창으로.
+        ❐(창으로)는 최대화 창으로 돌아가 여전히 화면을 다 채우므로, 화면 일부만 차지하는
+        창을 바로 원할 때 쓴다 — 화면의 80% (최대 1600×960) 크기로 가운데에 놓는다."""
+        self._full_from = "normal"
+        self.set_full_screen(False)
+        if self.isMaximized():
+            self.showNormal()
+        g = self.screen().availableGeometry()
+        # 전체 화면 geometry 가 남아 그대로 화면을 다 덮거나, 반대로 너무 작게 복원되는 경우 정돈
+        if self.width() >= g.width() - 8 or self.width() < 900 or self.height() < 600:
+            w = min(1600, int(g.width() * 0.8))
+            h = min(960, int(g.height() * 0.8))
+            self.resize(w, h)
+            self.move(g.x() + (g.width() - w) // 2, g.y() + (g.height() - h) // 2)
 
     def _sync_full_screen(self) -> None:
         """보기 → 화면 전체 checked, and the window's own 최소화 · 창으로 · 닫기 in the menu bar's row, while the
