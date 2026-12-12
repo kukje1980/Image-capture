@@ -61,7 +61,7 @@ const S = {
   // the server's 설정 → 일반 · 화면 · 툴바, as the viewer on it follows them: [Multi] · 16장 보기 at all, what a
   // patient opens on (Simple / 16장 보기) and its photo list (최근 검사일 / 전체), the 영상 처리 buttons taken
   // off, what is written on the photos of the list (날짜 · 종류)
-  cfg: {multi_view: false, open_view: "odos", open_book: "latest", hidden_tools: [], thumb_date: true, thumb_kind: false},
+  cfg: {multi_view: false, open_view: "odos", open_book: "all", hidden_tools: [], thumb_date: true, thumb_kind: false},
 };
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;

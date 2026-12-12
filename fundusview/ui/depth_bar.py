@@ -49,6 +49,7 @@ class FloatBar(QWidget):
         self.slider = slider
         self.checkable = checkable
         self.checked = False
+        self.shown = True        # 막대 보기 (0.13.53): off — not on the eye at all, whatever the slider
         self.movable = self.MOVABLE
         self.orient = self.ORIENT
         self.max_text, self.min_text = "", ""
@@ -68,6 +69,13 @@ class FloatBar(QWidget):
         eye.installEventFilter(self)                   # resized → placed again
         self._place()
         self.setVisible(slider.isEnabled())
+
+    def set_shown(self, on: bool) -> None:
+        """막대 보기 (0.13.53): on the eye (while its slider may be used) or not at all."""
+        self.shown = bool(on)
+        self.setVisible(self.shown and self.slider.isEnabled())
+        if self.isVisible():
+            self.raise_()
 
     # -- the value ---------------------------------------------------------------------------------
     def fraction(self) -> float:
@@ -189,7 +197,7 @@ class FloatBar(QWidget):
 
     def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
         if obj is self.slider and ev.type() == QEvent.Type.EnabledChange:
-            self.setVisible(self.slider.isEnabled())
+            self.setVisible(self.shown and self.slider.isEnabled())
             if self.isVisible():
                 self.raise_()
         elif obj is self.parentWidget() and ev.type() == QEvent.Type.Resize:
@@ -399,11 +407,16 @@ class DepthBar(FloatBar):
         return self.min_text
 
     def text(self) -> str:
-        return "닫힘" if self.slider.value() >= self.slider.maximum() else f"{round(100 * self.fraction())}%"
+        return self.max_text if self.slider.value() >= self.slider.maximum() else f"{round(100 * self.fraction())}%"
 
     def set_bottom(self, text: str) -> None:
         """What the deep end is called: 깊게 (앞쪽 절개) or 절반 (세로 단면)."""
         self.min_text = text
+        self.update()
+
+    def set_ends(self, top: str, bottom: str) -> None:
+        """Both ends' names: 닫힘 · 깊게 (외부) or 동공 · 망막 (내부, 0.13.53)."""
+        self.max_text, self.min_text = top, bottom
         self.update()
 
 

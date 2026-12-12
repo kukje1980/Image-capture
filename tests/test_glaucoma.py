@@ -828,8 +828,18 @@ def test_two_photos_picked_by_plain_clicks_are_the_stereo_pair(app, tmp_path, mo
 
         def pick(*rows):                                            # as plain clicks on the photo list do
             w.clear_picks()
-            for r in rows:
-                w._toggle_pick(r["id"])
+            want = [r["id"] for r in rows]                          # (0.13.53: Simple's pair numbered already:
+            for i in want:                                          #  clicks on the others, on those out of order)
+                if i not in w._picks:
+                    w._toggle_pick(i, add_to_shown=True)
+            keep = []
+            for i in list(w._picks):
+                if want[len(keep):len(keep) + 1] == [i]:
+                    keep.append(i)
+                else:
+                    w._toggle_pick(i)
+            for i in want[len(keep):]:
+                w._toggle_pick(i, add_to_shown=True)
             w._select_from_multi(rows[0]["id"])
             app.processEvents()
             assert w._picks == [r["id"] for r in rows] and w._own_picks() and w.compare is None

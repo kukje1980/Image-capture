@@ -48,7 +48,8 @@ def window(app, tmp_path, many_dir, import_and_wait):
 
     s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
                  watch_folders=[WatchFolder(path=str(many_dir))], watch_on_startup=False,
-                 open_view="grid", ui_version=MainWindow.UI_VERSION)      # (환자를 열면: 16장 보기)
+                 open_view="grid", open_book="latest",
+                 ui_version=MainWindow.UI_VERSION)      # (최신 검사 · 환자를 열면: 16장 보기)
     db = Database(tmp_path / "lib" / "fundus.db")
     w = MainWindow(s, db)
     w.resize(1600, 960)
