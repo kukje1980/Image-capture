@@ -1,6 +1,6 @@
 """사진 관리 on the web page (webtools/manage.py — the viewer's main_window and ui/manage_dialogs.py): 삭제 into
 지운 사진 (휴지통) and back, 다른 환자로 옮기기, 환자 합치기, 환자 삭제, 환자 입력, ★ 즐겨찾기, 작업 기록 of each
-change, 내보내기, 모의 AF and 광각 비교 — and a photo number given to a new photo after a 삭제 never showing the
+change, 내보내기 and 모의 AF — and a photo number given to a new photo after a 삭제 never showing the
 old picture in the browser (the page's pictures are asked again, and told "the same" by their tag)."""
 import io
 import json
@@ -203,7 +203,7 @@ def test_pseudo_af_of_a_colour_photo_only(library):
     db, web, _, _ = library
     row = _color(db)
     assert _call(web, "af_check", "GET", query={"id": [str(row["id"])]})[0] == {"ok": True, "text": ""}
-    jpeg, size, _ = web.render(row["id"], "af", [], 256)
+    jpeg, _size, _ = web.render(row["id"], "af", [], 256)
     af = np.asarray(Image.open(io.BytesIO(jpeg)).convert("RGB")).astype(int)
     plain = np.asarray(Image.open(io.BytesIO(web.render(row["id"], "rgb", [], 256)[0])).convert("RGB")).astype(int)
     assert af.shape == plain.shape and np.abs(af - plain).mean() > 10           # another picture
@@ -218,23 +218,10 @@ def test_pseudo_af_of_a_colour_photo_only(library):
         web.render(grey["id"], "af", [], 256)
 
 
-def test_the_45_degree_field_on_a_wide_photo(library):
-    db, web, _, _ = library
-    row = _color(db)
-    got = _call(web, "wide", "GET", query={"id": [str(row["id"])]})[0]
-    if got["pts"] is None:
-        assert got["text"] == "광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)"
-        db.update_image(row["id"], fov_deg=200.0, fov_type="internal")       # (a wide-field camera's)
-        got = _call(web, "wide", "GET", query={"id": [str(row["id"])]})[0]
-    assert len(got["pts"]) > 20 and got["text"].startswith("광각 비교 — ") and got["text"].endswith("(다시 누르면 끝)")
-    xs = [p[0] for p in got["pts"]]
-    assert 0 < min(xs) < max(xs) < row["width"]
-
-
 # -- over the network: the pictures never come back under a number given again ----------------------------
 @pytest.fixture
 def served(library):
-    db, web, settings, importer = library
+    db, _web, settings, importer = library
     server = share.ShareServer(db, settings, importer, port=0)
     server.start()
     base = f"http://127.0.0.1:{server.port}"
@@ -320,6 +307,12 @@ const { chromium } = require('playwright');
     out.thumbs = best[1];
     out.tips = await page.$$eval('#cmdbar .tb', t => Object.fromEntries(t.map(x => [x.dataset.key, x.title])));
     out.afShown = await page.$eval('#procbar .tb[data-key="chan:af"]', e => !e.hidden);
+    // 광각 비교 on the photo (explain/wide): the words of the viewer's status line, the button lit
+    await page.click('#procbar .tb[data-key="wide_compare"]');
+    await page.waitForFunction(() => document.querySelector('#stMsg').textContent.startsWith('광각 비교 — '));
+    out.wide = [await msg(), await page.$eval('#procbar .tb[data-key="wide_compare"]', e => e.classList.contains('on'))];
+    await page.click('#procbar .tb[data-key="wide_compare"]');
+    out.wideOff = await page.$eval('#procbar .tb[data-key="wide_compare"]', e => e.classList.contains('on'));
     // the photo list's menu, in the viewer's order
     await (await page.$$('#rows .th'))[0].click({button: 'right'});
     out.menu = await page.$$eval('#menu > button', t => t.map(x => x.textContent));
@@ -361,7 +354,7 @@ def _browser():
     node = shutil.which("node")
     if node is None:
         return None
-    ok = subprocess.run([node, "-e", "require('playwright')"], capture_output=True, timeout=60)
+    ok = subprocess.run([node, "-e", "require('playwright')"], capture_output=True, timeout=60, check=False)
     return node if ok.returncode == 0 else None
 
 
@@ -379,7 +372,8 @@ def test_the_page_manages_photos_as_the_viewer(served, tmp_path):
     db, _, base, _ = served
     script = tmp_path / "page.js"
     script.write_text(PAGE, encoding="utf-8")
-    out = subprocess.run([node, str(script), base], capture_output=True, text=True, timeout=300, cwd=str(tmp_path))
+    out = subprocess.run([node, str(script), base], capture_output=True, text=True, timeout=300, cwd=str(tmp_path),
+                         check=False)
     assert out.returncode == 0, out.stderr
     got = json.loads(out.stdout.strip().splitlines()[-1])
     assert not got["errors"], got["errors"]
@@ -389,12 +383,19 @@ def test_the_page_manages_photos_as_the_viewer(served, tmp_path):
     assert got["thumbs"] >= 3
     assert got["tips"]["list"] == "환자 목록 (Ctrl+0)" and got["tips"]["input"] == "환자 입력 (Ctrl+N)"
     assert got["tips"]["explain"] == "설명 (F5)" and not got["afShown"]           # (모의 AF: when 설정 says so)
+    text, lit = got["wide"]
+    if lit:                                                 # (a wide-field photo)
+        assert text.endswith("(다시 누르면 끝)") and "45°" in text
+    else:
+        assert text == "광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)"
+    assert not got["wideOff"]
     assert got["menu"][:7] == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
                                "전체 선택 해제"]
     n = got["thumbs"]
     assert got["picked"].startswith(f"{n}장 골랐습니다")
-    assert got["dialogs"] == [f"고른 사진 {n}장을 지울까요?\n지운 사진은 설정 ▾ → 지운 사진 (휴지통)에서 복원할 수 있습니다.\n"
-                              "(원본 파일과 라이브러리 사본은 지우지 않습니다)"]
+    asked = (f"고른 사진 {n}장을 지울까요?\n지운 사진은 설정 ▾ → 지운 사진 (휴지통)에서 복원할 수 있습니다.\n"
+             "(원본 파일과 라이브러리 사본은 지우지 않습니다)")
+    assert got["dialogs"] == [asked]
     assert got["deleted"].startswith(f"{n}장을 지웠습니다") and got["left"] == 0
     assert got["undone"] == f"{n}장을 되돌렸습니다" and db.count_trash() == 0
     assert got["book"][0] == "모두 고르기" and got["book"][-1] == f"삭제 — {n}장…"

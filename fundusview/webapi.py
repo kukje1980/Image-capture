@@ -224,26 +224,6 @@ class WebService:
         why = af_refusal(row, self.load(row))
         return {"ok": not why, "text": why or ""}
 
-    def wide(self, image_id: int) -> dict:
-        """광각 비교 on the photo (main_window.toggle_wide_compare, 0.13.43): the field of an ordinary 45° camera —
-        its outline in the photo's pixels and the photo's round field — for a wide-field photo; else the words
-        the viewer's status line says (``{"pts": None, "text": …}``)."""
-        from . import fieldcompare as FC
-
-        row = self._row(image_id)
-        cam = photos.camera(row)
-        pts = None
-        if FC.worth_showing(cam):
-            circle, disc, fovea = photos.marks_of(row)
-            centre = FC.aim(cam, disc=disc, fovea=fovea)
-            pts = FC.outline(cam, centre) if centre is not None else None
-        if pts is None:
-            return {"pts": None, "text": "광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)"}
-        return {"pts": [[round(float(x), 2), round(float(y), 2)] for x, y in pts],
-                "circle": None if circle is None else [float(v) for v in circle],
-                "width": row["width"], "height": row["height"],
-                "text": f"광각 비교 — {FC.sentence(cam)} (다시 누르면 끝)"}
-
     def forget(self, image_ids) -> None:
         """Everything kept of photos that are gone (삭제 · 휴지통): their number may be given to the next photo
         imported — main_window._forget_photo."""

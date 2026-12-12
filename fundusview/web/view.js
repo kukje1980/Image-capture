@@ -50,11 +50,6 @@ export function drawAfLabel(ctx, w, h) {
   ctx.restore();
 }
 
-// 광각 비교 (ui/field_overlay.py): a shade on the photo with a hole of the 45° outline's shape, the hole growing
-// from that field out to the whole photo; the outline stays as a yellow line
-const FIELD_HOLD = 0.6, FIELD_WIDEN = 2.0;
-const easeInOut = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
-
 export function newState() {
   return {channel: "rgb", ops: [], bright: 0, contrast: 100, gamma: 100, invert: false, auto: false,
           levels: [0, 255], rot: 0, flip: false};
@@ -230,7 +225,7 @@ export class PhotoView {
     this.bmp = null; this.raw = null; this.loadedKey = ""; this.loadedMax = -1; this.autoWin = null;
     this.gen = 0; this.tool = "pan"; this.annots = []; this.work = null; this.showMarks = false; this.rois = null;
     this.cd = null; this.profile = null;      // C/D 비: the cup drawn, waiting for its disc · 회색조: the row shown
-    this.hoverLoupe = false;
+    this.hoverLoupe = false; this.overlay = null;   // (광각 비교: drawn over the photo)
     this.followers = []; this.loupe = null; this.pointers = new Map();
     this._bind();
     new ResizeObserver(() => this._resized()).observe(this.el);
@@ -242,7 +237,7 @@ export class PhotoView {
     this.info = info;
     if (st) this.st = st;
     if (changed) {
-      this.clearField();
+      if (this.overlay) this.setOverlay(null);
       this.annots = []; this.work = null; this.cd = null; this.profile = null;
       this.loadedKey = ""; this.loadedMax = -1; this.raw = null; this.bmp = null;
       this.autoWin = null;
@@ -394,7 +389,7 @@ export class PhotoView {
       ctx.imageSmoothingQuality = this.s * dpr() * kx > 1.5 ? "low" : "high";
       ctx.drawImage(this.src, 0, 0);
       ctx.setTransform(r, 0, 0, r, 0, 0);
-      if (this.field) this._paintField();
+      if (this.overlay) this.overlay.paint(ctx, (x, y) => this.toScreen(x, y));
       drawMarks(ctx, (x, y) => this.toScreen(x, y), 1, this);
       if (this.profile) this._paintProfile();
       if (this.loupe) this._paintLoupe();
@@ -456,62 +451,12 @@ export class PhotoView {
     return true;
   }
   // -- 광각 비교 ----------------------------------------------------------------------------------------
-  // showField({pts, circle}): the 45° outline (the photo's own pixels) — the field alone for a moment, then it opens
-  // out to the whole photo; the yellow line stays until clearField() (the button again, another photo)
-  showField(f) {
-    this.clearField();
-    const pts = (f?.pts || []).map(p => [+p[0], +p[1]]);
-    if (pts.length < 3 || !this.W) return false;
-    const n = pts.length, centre = [pts.reduce((a, p) => a + p[0], 0) / n, pts.reduce((a, p) => a + p[1], 0) / n];
-    const corners = [[0, 0], [this.W, 0], [this.W, this.H], [0, this.H]];
-    let far = Math.max(...corners.map(c => Math.hypot(c[0] - centre[0], c[1] - centre[1])));
-    if (f.circle) far = Math.min(far, Math.hypot(f.circle[0] - centre[0], f.circle[1] - centre[1]) + f.circle[2]);
-    const near = Math.min(...pts.map(p => Math.hypot(p[0] - centre[0], p[1] - centre[1])));
-    this.field = {pts, centre, reach: Math.max(1, 1.05 * far / Math.max(near, 1)), open: 0};
-    const t0 = performance.now(), total = FIELD_HOLD + FIELD_WIDEN, field = this.field;
-    const tick = now => {
-      if (this.field !== field) return;
-      const t = (now - t0) / 1000;
-      field.open = easeInOut((t - FIELD_HOLD) / FIELD_WIDEN);
-      this.paint();
-      if (t < total) field.raf = requestAnimationFrame(tick);
-    };
-    field.raf = requestAnimationFrame(tick);
+  // setOverlay(o): something drawn over the photo, under the marks — o.paint(ctx, toScreen) (t_explain_paint.js
+  // fieldOpener: the 45° field alone, then opening out; its yellow line stays); null: gone (o.stop() called)
+  setOverlay(o) {
+    if (this.overlay && this.overlay !== o) this.overlay.stop?.();
+    this.overlay = o || null;
     this.paint();
-    return true;
-  }
-  clearField() {
-    if (!this.field) return;
-    cancelAnimationFrame(this.field.raf);
-    this.field = null;
-    this.paint();
-  }
-  _paintField() {
-    const {pts, centre, reach, open} = this.field, ctx = this.ctx;
-    const scr = pts.map(p => this.toScreen(p[0], p[1]));
-    if (open < 1) {                                   // the shade with its hole (even steps to the eye: it doubles, doubles…)
-      const k = reach ** open;
-      ctx.save();
-      ctx.beginPath();
-      [[0, 0], [this.W, 0], [this.W, this.H], [0, this.H]].forEach((c, i) => { const q = this.toScreen(c[0], c[1]); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); });
-      ctx.closePath();
-      ctx.clip();                                     // (nothing of it outside the photo)
-      ctx.beginPath();
-      ctx.rect(-1e5, -1e5, 2e5, 2e5);
-      pts.forEach((p, i) => {
-        const q = this.toScreen(centre[0] + (p[0] - centre[0]) * k, centre[1] + (p[1] - centre[1]) * k);
-        i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]);
-      });
-      ctx.closePath();
-      ctx.fillStyle = "rgba(0,0,0,0.72)";             // (as fieldcompare.picture: 0.28 of the light left)
-      ctx.fill("evenodd");
-      ctx.restore();
-    }
-    ctx.beginPath();
-    scr.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]));
-    ctx.closePath();
-    ctx.strokeStyle = "rgb(255,220,0)"; ctx.lineWidth = 3;
-    ctx.stroke();
   }
 
   _paintLoupe() {

@@ -4,7 +4,7 @@
 * 다른 환자로 옮기기 · 환자 합치기 · 환자 삭제 (사진은 미분류로 / 사진도 함께 지우기) · 환자 입력
 * ★ 즐겨찾기, 작업 기록 (every change above is written there, with the computer that asked)
 * 내보내기 (설정 → 일반 → 내보내기: 형식 · 파일 이름 — the browser downloads the file, several in a zip)
-* 모의 AF (can it be made of the photo?) and 광각 비교 (the 45° field on a wide-field photo)
+* 모의 AF (can it be made of the photo?) — 광각 비교 is explain/wide (webtools/explain.py)
 
 The words are the viewer's; what is asked before a change (사진 삭제 · 옮길까요 …) is asked by the page.
 """
@@ -352,14 +352,9 @@ def _save(rgb, fh, key: str) -> None:
         img.save(fh, exportphoto.FORMATS[key][1])
 
 
-# -- 모의 AF · 광각 비교 --------------------------------------------------------------------------------------
+# -- 모의 AF --------------------------------------------------------------------------------------------
 @action("manage", "af_check")
 def af_check(req):
     """[모의 AF]: can it be made of the photo ``id``? (a colour fundus photo only — else the reason)."""
     return req.web.af_check(req.int("id"))
 
-
-@action("manage", "wide")
-def wide(req):
-    """광각 비교 on the photo ``id``: the 45° field's outline (or the words when it is not a wide-field photo)."""
-    return req.web.wide(req.int("id"))

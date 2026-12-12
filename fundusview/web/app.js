@@ -6,7 +6,7 @@
 import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS, setTip, shortTip } from "./util.js";
 import { PhotoView, Closeup, newState, copyState, sameState, turn, orientation, drawMarks, tableOf, toneIsIdentity,
   LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel } from "./view.js";
-import { openTool, windowOpen, tabOf, toolGet, toolPost } from "./tools.js";
+import { openTool, windowOpen, tabOf, toolGet, toolPost, toolUrl } from "./tools.js";
 
 // =====================================================================================================
 // the server
@@ -593,21 +593,28 @@ async function toggleWide() {
   const id = S.current;
   if (!id) { say("설명할 사진을 먼저 고르세요"); return; }
   let r;
-  try { r = await toolGet("manage", "wide", {id}); } catch (e) { return fail(e); }
-  if (!r.pts) { say(r.text); return; }
-  if (S.current !== id) return;
+  try {
+    const res = await fetch(toolUrl("explain", "wide", {id}), {credentials: "same-origin"});
+    if (res.status === 404) { say("광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)"); return; }
+    if (!res.ok) throw new Error(`서버 오류 ${res.status}`);
+    r = await res.json();
+  } catch (e) { return fail(e); }
+  const {fieldOpener} = await import("./t_explain_paint.js");
+  if (S.current !== id || S.wide !== null) return;
   if (S.mode === "grid") { S.mode = "detail"; await render(); }
   const v = activeView();
-  if (!v || v.info?.id !== id) return;
+  if (!v || v.info?.id !== id || !v.W) return;
+  const fx = fieldOpener(r.pts, r.circle, v.W, v.H, () => v.paint());
   S.wide = id; S.wideMode = S.mode;
-  v.showField(r);
-  say(r.text);
+  v.setOverlay(fx);
+  fx.play();
+  say(`광각 비교 — ${r.sentence} (다시 누르면 끝)`);
   syncBars();
 }
 function endWide() {
   if (S.wide === null) return;
   S.wide = null; S.wideMode = null;
-  for (const v of allViews()) v.clearField();
+  for (const v of allViews()) if (v.overlay) v.setOverlay(null);
   syncBars();
 }
 
