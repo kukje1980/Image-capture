@@ -41,35 +41,59 @@ def fit_to_screen(window: QWidget, width: int, height: int, over: QWidget | None
     window.move(max(area.left(), x), max(area.top(), y))
 
 
-class _MinimizeWithOwner(QObject):
-    """– on a dialog that opens over the main window puts the **whole program** on the taskbar: Windows hides
-    a window's dialogs with it and brings them back with it. Left alone, a dialog would shrink to a small bar of
-    its own at the bottom of the screen, the main window locked behind it (the dialog is modal)."""
+def _owner(window: QWidget) -> QWidget | None:
+    """The window ``window`` opens over (its parent's window), None for one on its own."""
+    parent = window.parentWidget()
+    owner = parent.window() if parent is not None else None
+    return owner if owner is not window else None
+
+
+class _WindowKeeper(QObject):
+    """What ``window_controls`` keeps an eye on.
+
+    * – on a **modal** dialog (opened with ``exec``) puts the **whole program** on the taskbar: Windows hides a
+      window's dialogs with it and brings them back with it. Left alone, the dialog would shrink to a small bar
+      of its own at the bottom of the screen, the main window locked behind it. A dialog that is not modal
+      (질환 샘플과 비교) goes down on its own: the main window stays usable.
+    * The first time it is shown, a window whose contents grew larger than its screen after it was sized
+      (``window_controls`` is called where the window had its fixed size, sometimes before its contents are
+      made) is fitted again, so its bottom never hides under the taskbar."""
+
+    def __init__(self, parent: QWidget, width: int, height: int):
+        super().__init__(parent)
+        self._asked = (width, height)
+        self._shown = False
 
     def eventFilter(self, obj, e) -> bool:
-        if e.type() == QEvent.Type.WindowStateChange and obj.isMinimized():
-            parent = obj.parentWidget()
-            owner = parent.window() if parent is not None else None
-            if owner is not None and owner is not obj:
+        t = e.type()
+        if t == QEvent.Type.WindowStateChange and obj.isMinimized() and obj.isModal():
+            owner = _owner(obj)
+            if owner is not None:
                 def instead():
                     obj.setWindowState(obj.windowState() & ~Qt.WindowState.WindowMinimized)
                     owner.showMinimized()
                 QTimer.singleShot(0, obj, instead)        # (not inside its own state change)
+        elif t == QEvent.Type.Show and not self._shown:
+            self._shown = True
+            screen = obj.screen() or QApplication.primaryScreen()
+            area = screen.availableGeometry()
+            if obj.width() > area.width() or obj.height() + TITLE_BAR > area.height() \
+                    or obj.x() + obj.width() > area.right() + 1 or obj.y() + obj.height() + TITLE_BAR > area.bottom() + 1:
+                fit_to_screen(obj, *self._asked, over=_owner(obj))
         return False
 
 
 def window_controls(dialog: QDialog, width: int, height: int) -> None:
     """A dialog that is a window of its own (0.13.59): **– □ ✕** on its title bar (Windows gives a dialog ✕
     alone) — □ fills the screen and puts it back, a double click on the title bar too; its edges and the grip
-    in its corner make it smaller or larger; – puts the program away (``_MinimizeWithOwner``) — and it opens
-    as large as fits on the screen (``fit_to_screen``)."""
+    in its corner make it smaller or larger; – on a modal one puts the program away (``_WindowKeeper``) — and
+    it opens as large as fits on the screen, ``width`` × ``height`` where that fits (``fit_to_screen``)."""
     dialog.setWindowFlag(Qt.WindowType.WindowMinimizeButtonHint, True)
     dialog.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
     dialog.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, True)
     dialog.setSizeGripEnabled(True)
-    keeper = _MinimizeWithOwner(dialog)
-    dialog.installEventFilter(keeper)
-    fit_to_screen(dialog, width, height, over=dialog.parentWidget().window() if dialog.parentWidget() else None)
+    dialog.installEventFilter(_WindowKeeper(dialog, width, height))
+    fit_to_screen(dialog, width, height, over=_owner(dialog))
 
 
 @contextmanager

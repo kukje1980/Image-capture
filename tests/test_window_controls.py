@@ -1,5 +1,5 @@
-"""0.13.59: 녹내장 분석 can be made smaller — – □ ✕ on its title bar, edges that resize it, and it opens no larger
-than the screen (on a laptop at 150 % its [닫기] was under the taskbar)."""
+"""0.13.59: 녹내장 분석 and the other large windows can be made smaller — – □ ✕ on their title bars, edges that
+resize them, and they open no larger than the screen (on a laptop at 150 % 녹내장 분석's [닫기] was under the taskbar)."""
 import pytest
 
 
@@ -70,7 +70,12 @@ def test_glaucoma_window_has_minimise_maximise_and_resizes(app):
         dlg.showNormal()
         app.processEvents()
         assert not dlg.isMaximized()
-        # –: the whole program goes to the taskbar (the dialog comes back with it), no bar of its own
+        # –: the whole program goes to the taskbar (the dialog comes back with it), no bar of its own — it is
+        # modal, as ``exec`` makes it
+        dlg.hide()
+        dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
+        dlg.show()
+        app.processEvents()
         dlg.showMinimized()
         for _ in range(3):
             app.processEvents()
@@ -98,4 +103,153 @@ def test_glaucoma_window_without_a_parent_still_minimises(app):
     finally:
         dlg.close()
         dlg.deleteLater()
+        app.processEvents()
+
+
+def _has_controls(dlg) -> None:
+    from PySide6.QtCore import Qt
+
+    from fundusview.ui.widgets import SCREEN_MARGIN
+
+    for hint in (Qt.WindowType.WindowMinimizeButtonHint, Qt.WindowType.WindowMaximizeButtonHint,
+                 Qt.WindowType.WindowCloseButtonHint):
+        assert dlg.windowFlags() & hint, (type(dlg).__name__, hint)
+    assert dlg.isSizeGripEnabled(), type(dlg).__name__
+    area = dlg.screen().availableGeometry()
+    assert dlg.height() <= max(area.height() - SCREEN_MARGIN[1], dlg.minimumHeight()), type(dlg).__name__
+    assert dlg.width() <= max(area.width() - SCREEN_MARGIN[0], dlg.minimumWidth()), type(dlg).__name__
+
+
+def test_the_other_large_windows_have_them_too(app, tmp_path):
+    """몽타주 · 점 맞추기 · 변화 지도 · 질환 샘플과 비교 (and 디스크 2장 · 시야 시뮬레이션 · 환자용 요약 · 수동 합치기,
+    made the same way) opened at up to 1440 × 900 — larger than a laptop's screen."""
+    from pathlib import Path
+
+    from fundusview import samples as samples_mod
+    from fundusview.ui.montage_dialog import MontageDialog, PointPairDialog
+    from fundusview.ui.patient_views import ChangeDialog, Shot
+    from fundusview.ui.sample_compare import SampleCompareDialog
+    from test_montage_gui import _sources
+
+    lib = samples_mod.SampleLibrary(tmp_path / "samples")
+    lib.install_builtin(Path(samples_mod.__file__).with_name("sample_photos"))
+    montage = MontageDialog(_sources(), auto=False)
+    made = [montage, PointPairDialog(montage.shots, 1, [0], montage),
+            ChangeDialog(Shot(1, "2026-01-02", "", lambda: None), [Shot(2, "2026-01-01", "", lambda: None)]),
+            SampleCompareDialog(lib)]
+    try:
+        for dlg in made:
+            _has_controls(dlg)
+    finally:
+        for dlg in reversed(made):
+            dlg.deleteLater()
+        app.processEvents()
+
+
+def test_a_window_that_is_not_modal_goes_down_on_its_own(app, tmp_path):
+    """질환 샘플과 비교 is no modal dialog: – puts it alone on the taskbar, the main window stays as it was."""
+    from pathlib import Path
+
+    from PySide6.QtWidgets import QMainWindow
+
+    from fundusview import samples as samples_mod
+    from fundusview.ui.sample_compare import SampleCompareDialog
+
+    lib = samples_mod.SampleLibrary(tmp_path / "samples")
+    lib.install_builtin(Path(samples_mod.__file__).with_name("sample_photos"))
+    main = QMainWindow()
+    main.show()
+    dlg = SampleCompareDialog(lib, main)
+    try:
+        dlg.show()
+        app.processEvents()
+        assert not dlg.isModal()
+        dlg.showMinimized()
+        for _ in range(3):
+            app.processEvents()
+        assert dlg.isMinimized() and not main.isMinimized()
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        main.close()
+        main.deleteLater()
+        app.processEvents()
+
+
+def test_a_window_whose_contents_grew_is_fitted_again_when_shown(app):
+    """Sized before its contents were made (patient_views · sample_compare): if they need more than the screen
+    left it, the first show puts it back on the screen."""
+    from PySide6.QtWidgets import QDialog, QVBoxLayout, QWidget
+
+    from fundusview.ui.widgets import TITLE_BAR, window_controls
+
+    area = app.primaryScreen().availableGeometry()
+    dlg = QDialog()
+    window_controls(dlg, 4000, 4000)
+    dlg.move(area.right() - 50, area.bottom() - 50)               # (as if its contents had pushed it off)
+    QVBoxLayout(dlg).addWidget(QWidget())
+    try:
+        dlg.show()
+        app.processEvents()
+        assert dlg.x() + dlg.width() <= area.right() + 1 and dlg.y() + dlg.height() + TITLE_BAR <= area.bottom() + 1
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+        app.processEvents()
+
+
+# a 15.6" laptop at 150 %: 1920 × 1080 → 1280 × 720, less the taskbar (48)
+LAPTOP = (1280, 672)
+
+
+def _fits_a_laptop(dlg) -> None:
+    from fundusview.ui.widgets import TITLE_BAR
+
+    dlg.layout().activate()
+    least = dlg.minimumSizeHint().expandedTo(dlg.minimumSize())
+    name = type(dlg).__name__
+    assert least.width() <= LAPTOP[0] - 16, (name, least.width())
+    assert least.height() + TITLE_BAR <= LAPTOP[1], (name, least.height())
+
+
+def test_every_large_window_can_be_as_small_as_a_laptops_screen(app, tmp_path):
+    """Opening no larger than the screen is not enough if the window cannot be that small: 몽타주 needed
+    955 px of height (its side panel — it scrolls now) and 1336 of width (its one-line hint — it wraps now),
+    디스크 2장 664 px of height (its preview's minimum)."""
+    from pathlib import Path
+
+    from fundusview import discpair, imaging, measure
+    from fundusview import samples as samples_mod
+    from fundusview.demo import synth_fundus
+    from fundusview.ui.disc_pair import DiscPairDialog
+    from fundusview.ui.flat_montage_dialog import FlatMontageDialog
+    from fundusview.ui.glaucoma_dialog import GlaucomaDialog
+    from fundusview.ui.montage_dialog import MontageDialog, PointPairDialog
+    from fundusview.ui.patient_views import ChangeDialog, Shot
+    from fundusview.ui.sample_compare import SampleCompareDialog
+    from test_montage_gui import _sources
+
+    lib = samples_mod.SampleLibrary(tmp_path / "samples")
+    lib.install_builtin(Path(samples_mod.__file__).with_name("sample_photos"))
+    discs = []
+    for eye in ("OD", "OS"):
+        circle = (200, 200, 190)
+        rgb = synth_fundus(eye=eye, fov_deg=45, fov_type="external", projection="perspective", size=(400, 400),
+                           circle=circle, seed=4)
+        geo = measure.Geometry(*circle, fov_deg=45, fov_type="external", projection="perspective")
+        disc = imaging.detect_disc(rgb, circle) or (130.0 if eye == "OS" else 270.0, 200.0, 20.0)
+        discs.append(discpair.DiscSource(1 + len(discs), rgb, disc[:2], geo, eye))
+    montage = MontageDialog(_sources(), auto=False)
+    made = [montage, PointPairDialog(montage.shots, 1, [0], montage),
+            FlatMontageDialog(montage.sources[:2]),
+            GlaucomaDialog(_photo(), title_line="t"),
+            DiscPairDialog(discs, patient_line="p", footer="f", file_stem="s"),
+            ChangeDialog(Shot(1, "2026-01-02", "", lambda: None), [Shot(2, "2026-01-01", "", lambda: None)]),
+            SampleCompareDialog(lib)]
+    try:
+        for dlg in made:
+            _fits_a_laptop(dlg)
+    finally:
+        for dlg in reversed(made):
+            dlg.deleteLater()
         app.processEvents()
