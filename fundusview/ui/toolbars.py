@@ -24,6 +24,7 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 
+import cv2
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
@@ -113,6 +114,10 @@ PROCESSING = (
     None,
     ("chan:redfree", "Red-free", "레드프리 (R) — 녹색 + RNFL 강화 0.9: 신경섬유층·혈관·출혈 "
                                  "(녹내장 분석 → 그린 필터 탭의 레드프리와 같음 · 다시 누르면 컬러)", "fundus:redfree", "—"),
+    # 0.13.55: 모의 자가형광 (a trial) — on the toolbar only when 설정 → 화면 · 툴바 → 모의 자가형광 단추 is on
+    ("chan:af", "모의 AF", "모의 자가형광 (시험) — 컬러 안저 사진을 자가형광(AF) 사진처럼: 리포푸신 형광과 황반 색소 · 피 · "
+                         "멜라닌의 흡수로 계산한 그림 (다시 누르면 컬러)\n실제 AF 사진이 아닙니다 — 컬러에 보이지 않는 변화는 "
+                         "나오지 않습니다. 판독 · 진단에 쓰지 마세요. 사진에 「모의 AF」가 적혀 나옵니다", "fundus:af", "—"),
     ("auto", "자동대비", "밝기 범위 자동 맞춤 (A)", "fundus:auto", "—"),
     ("histogram", "히스토그램", "히스토그램·레벨 조정", "histogram", "—"),
     ("rot_cw", "회전", "오른쪽으로 90° — ▾ 로 왼쪽 · 상하반전 · 좌우반전", "rot_cw", "—"),
@@ -132,6 +137,8 @@ MENU_HIDDEN = ("tool:cd_length", "tool:zoom", "samples", "wide_compare")   # (th
 MEASURE = ("tool:length", "tool:angle", "tool:pin", "tool:text", "annot_undo")
 # 0.13.36: one key each for the processing used most (not while typing in a box)
 LETTER_KEYS = {"chan:redfree": "R", "auto": "A", "op:sharpen": "S", "negative": "N", "original": "O"}
+# 0.13.55: buttons that have an option of their own in 설정 → 화면 · 툴바 (not among the buttons to tick there)
+OPTIONAL = {"chan:af": "pseudo_af"}
 # the image processing toolbar, left to right
 PROCBAR = tuple(spec for spec in PROCESSING if spec is None or spec[0] not in PROCBAR_HIDDEN)
 
@@ -201,6 +208,10 @@ def _effect(name: str) -> np.ndarray:
         return imaging.adjust(rgb, invert=True)
     if name == "auto":
         return imaging.adjust(rgb, auto=True)
+    if name == "af":                  # 모의 AF: of the sample at twice its size (~0.05 s, once at start)
+        from .. import pseudo_af
+        big = cv2.resize(rgb, (2 * rgb.shape[1], 2 * rgb.shape[0]), interpolation=cv2.INTER_CUBIC)
+        return imaging.shrink(pseudo_af.pseudo_af(big, grain=0.0), 0.5, like=rgb)
     return rgb
 
 

@@ -68,7 +68,7 @@ from ..profiles import get_profile, set_lens_curves
 from ..review import EYES, eye_series
 from ..extract.reticam_meta import reticam_size
 from ..samples import SampleLibrary
-from .. import edits, emrlink, errlog, exportphoto, share
+from .. import edits, emrlink, errlog, exportphoto, pseudo_af, share
 from . import emr
 from ..watcher import ImportService
 from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDialog, source_label
@@ -83,7 +83,7 @@ from .eye3d import EyeView
 from .pair3d import MAX_EYES as MAX_3D, Pair3D
 from .histogram import HistogramDialog
 from . import motion, theme
-from .image_view import TOOL_HINTS, TOOLS, ImageView, from_qimage
+from .image_view import TOOL_HINTS, TOOLS, ImageView, from_qimage, to_qimage
 from ..montage import span_text as mt_span_text
 from .montage_dialog import MontageDialog, MontageSource, confirm_sources
 from .edge_nav import EdgeNav
@@ -98,7 +98,7 @@ from .landmarks_view import LandmarkPhoto
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
 from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SECOND_COLOR, SECOND_ROLE, SHOWN, STAR_ROLE, EyeRail,
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
-from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, PROCBAR, PROCESSING,
+from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, OPTIONAL, PROCBAR, PROCESSING,
                        FitToolBar, GammaPopup, SliderPopup, icon_for)
 from .widgets import ElidedLabel, FitScrollWidth, Segmented, Switch, card, segment
 from .widgets import row as setting_row
@@ -135,6 +135,35 @@ ALL_DATES = "*"                              # 날짜 책갈피 "전체": the ph
 NO_DATE = ""                                 # … "날짜 없음": the photos without an exam date
 PEEK_GROW_S = 0.14                           # 미리 보기: the photos of the list take this long to grow (the Dock)
 OV_ZOOM = 4.0                                # 확대 화면: 사진 전체 폭의 1/4 을 칸에 (×4)
+
+
+def af_labelled(rgb: np.ndarray) -> np.ndarray:
+    """A 모의 AF picture with what it is written in its top-left corner (``pseudo_af.LABEL``) — in its
+    pixels, so a picture saved, copied or printed from the screen says it too: it is never taken for an
+    autofluorescence photo."""
+    h, w = rgb.shape[:2]
+    img = to_qimage(rgb)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+    f = QFont()
+    f.setBold(True)
+    f.setPixelSize(max(10, round(0.022 * max(w, h))))
+    p.setFont(f)
+    tw = p.fontMetrics().horizontalAdvance(pseudo_af.LABEL)
+    if tw > 0.9 * w:                                  # (a narrow picture: smaller letters)
+        f.setPixelSize(max(8, int(f.pixelSize() * 0.9 * w / tw)))
+        p.setFont(f)
+        tw = p.fontMetrics().horizontalAdvance(pseudo_af.LABEL)
+    pad = max(3, f.pixelSize() // 3)
+    box = QRectF(pad, pad, tw + 2 * pad, p.fontMetrics().height() + pad)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(0, 0, 0, 180))
+    p.drawRoundedRect(box, pad, pad)
+    p.setPen(QColor(255, 214, 10))
+    p.drawText(box, Qt.AlignmentFlag.AlignCenter, pseudo_af.LABEL)
+    p.end()
+    return from_qimage(img)
 
 
 def gl_available() -> bool:
@@ -4087,12 +4116,19 @@ class MainWindow(QMainWindow):
                             gamma=st.get("gamma", 100) / 100.0, invert=st.get("invert", False),
                             auto=st.get("auto", False), levels=tuple(st.get("levels", (0, 255))))
 
-    def _prepared(self, key: tuple, rgb: np.ndarray, ops, channel: str) -> np.ndarray:
+    def _prepared(self, key: tuple, rgb: np.ndarray, ops, channel: str, row=None) -> np.ndarray:
         """``rgb`` with the processing steps ``ops`` and through the channel filter ``channel`` — kept
         under ``key`` (which photo, which part of it, at which size) for the next adjustments: 감마 · 대비 ·
         밝기 only re-map the tones of this, so a drag on them does not run Red-free's filter (or 선명하게 …)
-        over the photo again at every step (a 25-megapixel photo: ~1.5 s each time, before 0.13.28)."""
+        over the photo again at every step (a 25-megapixel photo: ~1.5 s each time, before 0.13.28).
+        ``row``: the photo ``rgb`` is (or is reduced from) — 모의 AF is worked out with its camera, disc and
+        fovea; a photo it cannot be made of (not a colour photo) stays as it is."""
         ops = tuple(ops)
+        if channel == "af":
+            if row is None or not pseudo_af.can_make(rgb, row["modality"]):
+                channel = "rgb"
+            else:
+                key = key + self._af_key(row)    # (the disc or the macula marked again: worked out again)
         if not ops and channel == "rgb":
             return rgb
         k = (key, ops, channel)
@@ -4101,12 +4137,50 @@ class MainWindow(QMainWindow):
             self._prepared_cache.move_to_end(k)
             return out
         rgb = np.ascontiguousarray(rgb)
-        out = imaging.channel_image(imaging.apply_ops(rgb, ops) if ops else rgb, channel)
+        src = imaging.apply_ops(rgb, ops) if ops else rgb
+        out = self._pseudo_af(row, src) if channel == "af" else imaging.channel_image(src, channel)
         self._prepared_cache[k] = out
         size = sum(a.nbytes for a in self._prepared_cache.values())
         while size > PREPARED_KEEP and len(self._prepared_cache) > 1:
             size -= self._prepared_cache.popitem(last=False)[1].nbytes
         return out
+
+    def _af_key(self, row) -> tuple:
+        """What a photo's 모의 AF is worked out with: its camera and its marks (as on screen now)."""
+        cam = self._photo_camera(row)
+        _, disc, fovea = self._marks_of(row)
+        return (None if cam is None else (cam.cx, cam.cy, cam.r, cam.fov_deg, cam.fov_type, cam.projection),
+                disc, fovea, row["laterality"], self._by_hand(row, "disc"))
+
+    def _pseudo_af(self, row, rgb: np.ndarray) -> np.ndarray:
+        """모의 AF of the photo ``row`` — ``rgb`` is it (with its processing steps) or it reduced — with
+        what it is written on it (``af_labelled``)."""
+        cam = self._photo_camera(row)
+        _, disc, fovea = self._marks_of(row)
+        size = (row["width"], row["height"]) if row["width"] and row["height"] else None
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            out = pseudo_af.for_photo(rgb, cam, disc, fovea, size, laterality=row["laterality"],
+                                      sure=self._by_hand(row, "disc"))
+        finally:
+            QApplication.restoreOverrideCursor()
+        return af_labelled(out)
+
+    def _af_off(self) -> None:
+        """설정 → 모의 자가형광 단추 turned off: no photo stays a 모의 AF (nor comes back as one with Ctrl+Z)."""
+        def plain(st: dict) -> None:
+            if st.get("channel") == "af":
+                st["channel"] = "rgb"
+
+        for saved in self._per_photo.values():
+            plain(saved.get("state", {}))
+            for st in saved.get("history") or ():
+                plain(st)
+        for st in self._history:
+            plain(st)
+        if self._channel == "af":
+            self._channel = "rgb"
+            self._apply_adjust()
 
     def _photo_state(self, image_id: int) -> dict:
         """Processing of a picked photo: live for the one on screen, saved for the others."""
@@ -4886,7 +4960,8 @@ class MainWindow(QMainWindow):
     def _adjusted(self, rgb: np.ndarray) -> np.ndarray:
         """Any picture (the disc of 디스크 쌍 …) with the channel filter and tones on screen now."""
         st = self._snapshot()
-        return self._toned(imaging.channel_image(rgb, st["channel"]), st)
+        channel = "rgb" if st["channel"] == "af" else st["channel"]   # (모의 AF: the photo on screen only)
+        return self._toned(imaging.channel_image(rgb, channel), st)
 
     def _processed(self, row, rgb: np.ndarray | None = None, ops=None) -> np.ndarray | None:
         """Photo with the processing stack applied (cached per image + stack)."""
@@ -4913,7 +4988,7 @@ class MainWindow(QMainWindow):
         if rgb is None:
             return None
         st = self._snapshot()
-        src = self._prepared(("whole", row["id"], rgb.shape, tuple(self._ops)), rgb, (), st["channel"])
+        src = self._prepared(("whole", row["id"], rgb.shape, tuple(self._ops)), rgb, (), st["channel"], row)
         return self._toned(src, st)
 
     def _schedule_adjust(self, *_):
@@ -5010,7 +5085,21 @@ class MainWindow(QMainWindow):
     # the 처리됨 chip's short names (the buttons' own)
     SHORT_OPS = {"sharpen_light": "선명 (약)", "sharpen": "선명", "sharpen_strong": "선명 (강)", "enhance": "향상",
                  "denoise": "노이즈 감소", "equalize": "평활화", "denoise_avg": "노이즈 감소 (평균)"}
-    SHORT_CHANNELS = {"red": "R 필터", "green": "G 필터", "blue": "B 필터", "redfree": "Red-free"}
+    SHORT_CHANNELS = {"red": "R 필터", "green": "G 필터", "blue": "B 필터", "redfree": "Red-free", "af": "모의 AF"}
+    CHANNEL_LABELS = {**imaging.CHANNEL_LABELS, "af": "모의 자가형광 (시험)"}
+
+    def _af_possible(self) -> bool:
+        """모의 AF can be made of the photo on screen (a colour fundus photo) — else the status line says why."""
+        row = self.current
+        rgb = self._load(row) if row is not None else None
+        if rgb is None:
+            self.lbl_status.setText("모의 AF: 보고 있는 사진이 없습니다")
+            return False
+        if not pseudo_af.can_make(rgb, row["modality"]):
+            kind = MODALITY_LABELS.get(row["modality"] or "", "") or "흑백 사진"
+            self.lbl_status.setText(f"모의 AF는 컬러 안저 사진에서만 만듭니다 — 이 사진은 {kind}입니다")
+            return False
+        return True
 
     def _processing_steps(self, short: bool = False) -> list[str]:
         """What is applied to the photo on screen, in order (선명하게 → Red-free … → 감마 1.20 …); [] = the
@@ -5027,7 +5116,7 @@ class MainWindow(QMainWindow):
         else:
             steps = [imaging.OP_LABELS.get(o, o) for o in self._ops]
         if self._channel != "rgb":
-            steps.append((self.SHORT_CHANNELS if short else imaging.CHANNEL_LABELS)[self._channel])
+            steps.append((self.SHORT_CHANNELS if short else self.CHANNEL_LABELS)[self._channel])
         steps += [label for on, label in ((self._auto, "자동 대비"), (self._invert, "네거티브"),
                                           (self.s_gamma.value() != 100, f"감마 {self.s_gamma.value() / 100:.2f}"),
                                           (self.s_contrast.value() != 100, f"대비 {self.s_contrast.value()}%"),
@@ -5039,7 +5128,7 @@ class MainWindow(QMainWindow):
     def _sync_palette(self) -> None:
         """Light up the toolbar buttons whose effect is on the photo (VK-2 pushed state)."""
         A = self.acts
-        for ch in ("red", "green", "blue", "redfree"):
+        for ch in ("red", "green", "blue", "redfree", "af"):
             A[f"chan:{ch}"].setChecked(self._channel == ch)
         A["auto"].setChecked(self._auto)
         A["negative"].setChecked(self._invert)
@@ -5084,9 +5173,15 @@ class MainWindow(QMainWindow):
             ch = key[5:]
             if checked is False and ch == self._channel:  # clicked the lit filter again
                 ch = "rgb"
+            if ch == "af" and not self._af_possible():
+                self._sync_palette()                       # (the button goes out again)
+                return
             self._push_history()
             self._channel = ch
             self._apply_adjust()
+            if ch == "af":
+                self.lbl_status.setText(keys("모의 AF — 컬러 사진에서 계산한 그림입니다 (실제 자가형광 사진이 아님 · 판독용 아님) "
+                                             "· 다시 누르면 컬러 (Ctrl+Z)"))
         elif key.startswith("op:"):
             self._push_history()
             op = key[3:]
@@ -5366,6 +5461,10 @@ class MainWindow(QMainWindow):
             self.lbl_status.setText(f"저장했습니다: {path}")
 
     def _save_view_record(self) -> None:
+        if self._channel == "af":             # (it would be a photo of the patient's record among the real ones)
+            self.lbl_status.setText("모의 AF는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 "
+                                    "(사진에 「모의 AF」가 적혀 나갑니다)")
+            return
         img = self._rendered()
         if img is None:
             return
@@ -5450,7 +5549,7 @@ class MainWindow(QMainWindow):
         small = self._small_photo(row, side)
         if small is None:
             return None
-        src = self._prepared(("small", row["id"], side), small, st.get("ops", []), st.get("channel", "rgb"))
+        src = self._prepared(("small", row["id"], side), small, st.get("ops", []), st.get("channel", "rgb"), row)
         return self._toned(src, st)
 
     def _fill_multi(self, target: MultiView | None = None) -> None:
@@ -6563,6 +6662,10 @@ class MainWindow(QMainWindow):
         for spec in PROCBAR:
             if spec is not None:
                 self.acts[spec[0]].setVisible(spec[0] not in hidden)
+        for key, option in OPTIONAL.items():  # (0.13.55: 모의 AF — only when 설정 → 화면 · 툴바 says so)
+            self.acts[key].setVisible(bool(getattr(self.settings, option, False)))
+        if not self.settings.pseudo_af:
+            self._af_off()
 
     def _sync_grid_bar(self) -> None:
         """16장 보기's line: how many photos, which of them are on screen, the page buttons."""
