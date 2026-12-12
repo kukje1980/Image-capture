@@ -350,6 +350,15 @@ class _PatientLabel(ElidedLabel):
     minimumSizeHint = sizeHint
 
 
+def _row_meta(row) -> dict:
+    """A photo's ``meta_json`` as a dict ({} when it has none or it cannot be read)."""
+    try:
+        meta = json.loads(row["meta_json"] or "{}")
+    except (TypeError, ValueError, KeyError, IndexError):
+        return {}
+    return meta if isinstance(meta, dict) else {}
+
+
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, db: Database):
         super().__init__()
@@ -7527,14 +7536,6 @@ class MainWindow(QMainWindow):
                                                  (row["circle_cx"], row["circle_cy"], row["circle_r"]))
         return None
 
-    @staticmethod
-    def _row_meta(row) -> dict:
-        try:
-            meta = json.loads(row["meta_json"] or "{}")
-        except (TypeError, ValueError, KeyError, IndexError):
-            return {}
-        return meta if isinstance(meta, dict) else {}
-
     def _glaucoma_photo(self, row, rgb: np.ndarray) -> Photo:
         src = self._disc_source(row, rgb)
         fovea = (row["fovea_x"], row["fovea_y"]) if row["fovea_x"] is not None else None
@@ -7542,7 +7543,7 @@ class MainWindow(QMainWindow):
                      discpair.disc_diameter_px(src.geometry, src.disc, (rgb.shape[1], rgb.shape[0])),
                      fovea, src.found == "saved", src.when, src.caption,
                      scale_known=bool(src.geometry is not None and src.geometry.r > 0 and src.geometry.fov_deg),
-                     geometry=src.geometry, meta=self._row_meta(row))
+                     geometry=src.geometry, meta=_row_meta(row))
 
     def _glaucoma_series(self, first, eye: str | None, also=()) -> list:
         """시간별 비교: the photos of ``first``'s patient that show the optic disc of the same eye
