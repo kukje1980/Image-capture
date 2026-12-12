@@ -1,0 +1,214 @@
+"""망막박리 (추정, detach.py): the detached part of a photo, its estimated height, the lifted relief sheet,
+and the 3D tab's controls."""
+import json
+import math
+
+import numpy as np
+import pytest
+
+from fundusview import demo, detach, placement, relief
+from fundusview import projection as proj
+
+SIZE, CIRCLE = (1180, 886), (590.0, 443.0, 443.0 * 0.97)
+TMAX = math.degrees(proj.theta_max(176.0, "internal"))
+TEAR = (CIRCLE[0] - 0.36 * CIRCLE[2], CIRCLE[1] - 0.60 * CIRCLE[2])     # where paint_detachment puts it
+
+
+def _photo(detached: bool):
+    rgb = demo.synth_fundus(eye="OD", fov_deg=176.0, fov_type="internal", projection="radial", size=SIZE, seed=21,
+                            tint=(0.82, 0.45, 0.24), circle=CIRCLE)
+    return demo.paint_detachment(rgb, CIRCLE) if detached else rgb
+
+
+def _grid(rgb):
+    return detach.grid(rgb, CIRCLE, TMAX, disc=(722.0, 434.0), fovea=(590.0, 440.0))
+
+
+def test_the_pale_part_is_suggested_and_a_normal_photo_has_none():
+    assert detach.suggest(_grid(_photo(False))) is None
+    g = _grid(_photo(True))
+    mask = detach.suggest(g)
+    assert mask is not None and set(np.unique(mask)) <= {0.0, 1.0}
+    share = mask[g.inside()].mean()
+    assert 0.15 < share < 0.40
+    h, w = mask.shape
+    assert mask[int(g.cy - 0.6 * g.R), int(g.cx - 0.6 * g.R)] == 1.0        # up and temporal: detached
+    assert mask[int(g.cy + 0.5 * g.R), int(g.cx + 0.5 * g.R)] == 0.0        # down and nasal: attached
+    assert mask[int(g.fovea[1]), int(g.fovea[0])] == 0.0                    # the macula is on
+
+
+def test_the_height_rises_from_the_edge_and_is_said_as_an_estimate():
+    g = _grid(_photo(True))
+    mask = detach.suggest(g)
+    cam = placement.Camera(*CIRCLE, 176.0, "internal", "radial")
+    est = detach.estimate(mask, g, [TEAR], cam)
+    D = est.D
+    assert D.shape == mask.shape and 0.3 < D.max() <= 1.0 and D.min() >= 0.0
+    assert D[(mask < 0.5) & g.inside(0.8)].max() < 0.12                      # only where it is detached (blurred edge)
+    import cv2
+    away = cv2.distanceTransform(np.where(g.inside() & (mask < 0.5), 0, 1).astype(np.uint8), cv2.DIST_L2, 3) / g.ppd
+    det = (mask > 0.5) & g.inside(0.85)
+    edge, deep = D[det & (away < 3.0)].mean(), D[det & (away > 15.0)].mean()   # degrees from the attached retina
+    assert deep > 2.0 * edge and deep > 0.4
+    assert D[int(g.cy - 0.70 * g.R), int(g.cx - 0.69 * g.R)] < 0.25 * D.max()   # held at the ora
+    assert est.G.min() >= 0.0 and est.G.max() <= 1.0
+    ty, tx = int(TEAR[1] / g.step), int(TEAR[0] / g.step)
+    assert est.G[ty, tx] < 0.05                                             # 박리 진행 starts at the tear
+    assert detach.grow_factor(est.G, 0.0).max() == 0.0 and detach.grow_factor(est.G, 1.0)[mask > 0.5].min() == 1.0
+    info = est.info
+    assert info.macula == "on" and 3 <= info.hours <= 5 and "시" in info.clock
+    assert info.tears and info.tears[0][0] in (10, 11) and 8 < info.tears[0][1] < 16
+    said = info.text(0.55)
+    assert "황반 붙음" in said and "mm" in said and "열공" in said and said.endswith("추정 · 참고용")
+    # the macula under it: said so
+    detach.brush(mask, g, 590.0, 440.0)
+    assert detach.estimate(mask, g).info.macula == "off"
+    assert detach.estimate(np.zeros_like(mask), g) is None
+
+
+def test_brush_tears_and_what_is_kept_with_the_photo():
+    g = _grid(_photo(False))
+    mask = np.zeros(g.shape, np.float32)
+    detach.brush(mask, g, 300.0, 300.0)
+    n = int(mask.sum())
+    assert n > 50 and mask[int(300 / g.step), int(300 / g.step)] == 1.0
+    detach.brush(mask, g, 5.0, 5.0)                                         # outside the image circle: nothing
+    assert int(mask.sum()) == n
+    tears = []
+    assert detach.toggle_tear(tears, 300.0, 300.0, CIRCLE, TMAX) and len(tears) == 1
+    assert not detach.toggle_tear(tears, 304.0, 302.0, CIRCLE, TMAX) and tears == []    # on it: away
+    tears = [(300.0, 300.0)]
+    meta = detach.to_meta({"pins": [1]}, mask, tears)
+    assert meta["pins"] == [1] and json.loads(json.dumps(meta)) == meta
+    back, t2 = detach.from_meta(meta, g.shape)
+    assert np.array_equal(back, mask) and t2 == [(300.0, 300.0)]
+    assert detach.from_meta(meta, (10, 10)) == (None, [])                    # another grid: not this photo's
+    assert detach.from_meta({"rd": {"w": 1}}, g.shape) == (None, [])
+    detach.brush(mask, g, 300.0, 300.0, erase=True)
+    assert "rd" not in detach.to_meta(meta, mask, [])
+
+
+def test_the_relief_sheet_is_lifted_off_its_bed_and_open_at_the_tear():
+    g = _grid(_photo(True))
+    mask = detach.suggest(g)
+    est = detach.estimate(mask, g, [TEAR])
+    cam = placement.Camera(*CIRCLE, 176.0, "internal", "radial")
+    H = np.zeros(g.shape, np.float32)
+    flat, none = relief.sheet_meshes(H, g.step, CIRCLE, cam, np.eye(3), 0.0, 0.9, 96)
+    assert none is None
+    lift = relief.Lift(est.D, est.step, 0.55 * detach.MAX_LIFT, (TEAR,), detach.TEAR_DEG * CIRCLE[2] / TMAX)
+    (pos, nrm, idx), bed = relief.sheet_meshes(H, g.step, CIRCLE, cam, np.eye(3), 0.0, 0.9, 96, lift)
+    r = np.linalg.norm(pos, axis=1)
+    assert r.max() <= 0.9 + 1e-5 and r.min() < 0.9 - 0.3 * 0.55 * detach.MAX_LIFT    # lifted into the eye
+    assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-4)
+    assert len(idx) < len(flat[2])                                          # open at the tear
+    assert bed is not None and np.allclose(np.linalg.norm(bed[0], axis=1), 0.902, atol=1e-4) and len(bed[2]) > 0
+    assert len(bed[2]) < len(flat[2])                                       # only under the lifted part
+    assert relief.sheet_mesh(H, g.step, CIRCLE, cam, np.eye(3), 0.0, 0.9, 96)[0].shape == flat[0].shape
+
+
+pytest.importorskip("PySide6")
+
+
+def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path):
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.demo import write_demo_folder
+    from fundusview.ui import icons
+    from fundusview.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    assert not icons.icon("detach", style="accent").isNull()
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_on_startup=False, auto_detect=False)
+    assert s.rd3d is False and s.rd_height3d == 55
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        w.resize(1500, 950)
+        w.show()
+        folder = tmp_path / "demo"
+        write_demo_folder(folder)
+        w.service.import_paths([str(folder / "RetiCam")])
+
+        def both_eyes_in() -> bool:
+            return any({r["laterality"] for r in db.images_for_patient(p["id"]) if r["circle_r"] and r["disc_x"]
+                        is not None} >= {"OD", "OS"} for p in db.list_patients())
+
+        t = time.time()
+        while time.time() - t < 60 and not both_eyes_in():
+            app.processEvents()
+            time.sleep(0.02)
+        for _ in range(100):
+            app.processEvents()
+            time.sleep(0.01)
+        ref = db.list_patients()[0]["id"]
+        w._select_patient_ref(ref)
+        w.patient_list.hide()
+        row = next(r for r in db.images_for_patient(ref) if r["circle_r"] and r["disc_x"] is not None)
+        w.open_large(row["id"])
+        w._update_3d()
+        app.processEvents()
+        eye = w.eye3d
+        # off at first: nothing is drawn, the tools wait
+        assert not w.c_rd3d.isChecked() and not eye.rd_on and not w.rd_tools["paint"].isEnabled()
+        assert w.pop_rd3d is not None and w.b_rd3d.toolTip() == "망막박리 (추정)"
+        w.c_rd3d.setChecked(True)
+        app.processEvents()
+        assert s.rd3d and eye.rd_on and w.rd_tools["paint"].isEnabled()
+        assert w._rd_now is not None and w._rd_now["est"] is None            # a normal photo: nothing found
+        assert "범위가 없습니다" in w.lbl_rd.text() and not w.b_rd_play.isEnabled()
+        assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"] or "{}")
+        # 범위 그리기: the brush dragged over the retina (the eye's own signals)
+        w.rd_tools["paint"].setChecked(True)
+        assert eye.rd_tool == "paint" and not w.rd_tools["erase"].isChecked()
+        cx, cy, r = row["circle_cx"], row["circle_cy"], row["circle_r"]
+        for k in range(12):
+            eye.rdStroke.emit(cx - (0.75 - 0.03 * k) * r, cy - 0.45 * r)
+            eye.rdStroke.emit(cx - (0.75 - 0.03 * k) * r, cy - 0.30 * r)
+        eye.rdStrokeEnd.emit()
+        kept = json.loads(db.get_image(row["id"])["meta_json"])["rd"]
+        assert kept["w"] > 0 and kept["mask"] and kept["tears"] == []
+        est = w._rd_now["est"]
+        assert est is not None and est.D.max() > 0.1 and eye._rd is est
+        assert "추정 · 참고용" in w.lbl_rd.text() and "황반 붙음" in w.lbl_rd.text() and w.b_rd_play.isEnabled()
+        assert eye.detail != "detailed" or eye.rd_active() or eye._tex is None
+        # 높이: only how high it is shown
+        before = w.lbl_rd.text()
+        w.s_rd_height.setValue(100)
+        assert eye.rd_amount == 1.0 and s.rd_height3d == 100 and w.lbl_rd.text() != before
+        # 열공 지정: a click on the retina; again on it: away
+        w.rd_tools["tear"].setChecked(True)
+        assert eye.rd_tool == "tear" and not w.rd_tools["paint"].isChecked()
+        eye.rdTear.emit(cx - 0.6 * r, cy - 0.4 * r)
+        assert len(json.loads(db.get_image(row["id"])["meta_json"])["rd"]["tears"]) == 1 and "열공" in w.lbl_rd.text()
+        assert len(eye._rd_tears) == 1
+        # 병변 핀 and the detachment's tools: one at a time
+        w.b_pin3d.setChecked(True)
+        assert eye.rd_tool is None and not w.rd_tools["tear"].isChecked()
+        w.rd_tools["erase"].setChecked(True)
+        assert not w.b_pin3d.isChecked() and eye.rd_tool == "erase"
+        # another photo has none; back: it is there again
+        other = next(r for r in db.images_for_patient(ref) if r["id"] != row["id"] and r["circle_r"])
+        w.open_large(other["id"])
+        w._update_3d()
+        app.processEvents()
+        assert w._rd_now["id"] == other["id"] and w._rd_now["est"] is None and eye._rd is None
+        w.open_large(row["id"])
+        w._update_3d()
+        app.processEvents()
+        assert w._rd_now["id"] == row["id"] and w._rd_now["est"] is not None and len(w._rd_now["tears"]) == 1
+        # ▶ 박리 진행 (animations end at once in the tests): at its end, whole again
+        w.b_rd_play.click()
+        assert eye.rd_grow == 1.0 and w.b_rd_play.text() == "▶ 박리 진행"
+        # 모두 지우기 · off
+        w.b_rd_clear.click()
+        assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"]) and eye._rd is None
+        w.c_rd3d.setChecked(False)
+        assert not eye.rd_on and eye.rd_tool is None and w._rd_now is None and w.lbl_rd.text() == ""
+    finally:
+        w.close()

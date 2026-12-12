@@ -150,6 +150,36 @@ def synth_fundus(*, eye: str = "OD", fov_deg: float = 135.0, fov_type: str = "in
     return out.clip(0, 255).astype(np.uint8)
 
 
+def paint_detachment(rgb: np.ndarray, circle) -> np.ndarray:
+    """A made-up retinal detachment painted on a demo photo (a right eye): the upper temporal retina
+    pale and grey with rippling folds, the macula still on, a horseshoe tear near its upper edge —
+    what 망막박리 (추정, detach.py) is tried on."""
+    import cv2
+    cx, cy, R = circle
+    h, w = rgb.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    u, v = (xx - cx) / R, (yy - cy) / R
+    far = (-0.80, -0.74)
+    d = np.hypot(u - far[0], v - far[1])
+    ang = np.arctan2(v - far[1], u - far[0])
+    radius = 0.90 + 0.035 * np.sin(ang * 7.0)
+    m = np.clip((radius - d) / 0.04, 0.0, 1.0) * (np.hypot(u, v) <= 1.0)
+    m = cv2.GaussianBlur(m.astype(np.float32), (0, 0), 0.008 * R)
+    out = rgb.astype(np.float32)
+    deep = np.clip((radius - d) / 0.5, 0.0, 1.0)                       # paler where it stands higher
+    k = (m * (0.34 + 0.30 * deep))[..., None]
+    out = out * (1.0 - k) + np.array([206.0, 198.0, 188.0], np.float32) * k
+    folds = np.sin(d * 46.0 + 2.2 * np.sin(ang * 5.0)) * np.sin(ang * 3.0 + d * 9.0)
+    out += (m * (0.25 + 0.75 * deep) * 20.0 * folds)[..., None]
+    t = (-0.36, -0.60)                                                  # the tear: bare, red; a pale flap edge
+    e = np.hypot((u - t[0]) / 0.060, (v - t[1]) / 0.042)
+    hole = cv2.GaussianBlur(np.clip((1.0 - e) / 0.25, 0.0, 1.0).astype(np.float32), (0, 0), 0.003 * R)[..., None]
+    out = out * (1.0 - 0.85 * hole) + np.array([150.0, 52.0, 30.0], np.float32) * 0.85 * hole
+    rim = np.exp(-((e - 1.08) / 0.10) ** 2) * (v < t[1] + 0.02)
+    out += (rim * 46.0)[..., None]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
 def gaze_rotation(right: float, up: float, roll: float = 0.0) -> np.ndarray:
     """Rotation of a camera turned ``right`` / ``up`` (degrees) from the fovea, then rolled about its axis
     (camera frame → eye; the eye looks along −z, +x is to the right on the photo)."""

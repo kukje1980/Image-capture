@@ -68,7 +68,7 @@ from ..profiles import get_profile, set_lens_curves
 from ..review import EYES, eye_series
 from ..extract.reticam_meta import reticam_size
 from ..samples import SampleLibrary
-from .. import edits, emrlink, errlog, exportphoto, pseudo_af, share
+from .. import detach, edits, emrlink, errlog, exportphoto, pseudo_af, share
 from . import emr
 from ..watcher import ImportService
 from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDialog, source_label
@@ -1596,6 +1596,54 @@ class MainWindow(QMainWindow):
             "보입니다 · 핀을 다시 누르면 지워집니다 (Ctrl+Z: 되돌리기) · 핀을 오른쪽 클릭: 메모 · 지우기 · ▾: 골라 지우기 · "
             "모두 지우기"))
         self.b_pin3d.toggled.connect(self._set_pin_mode3d)
+        # -- 망막박리 (추정, detach.py): the detached retina lifted by an estimated height --------------
+        self._rd_now: dict | None = None          # the photo on screen: its grid, camera, mask, tears, estimate
+        self.b_rd3d = QPushButton()
+        self._bar_icon(self.b_rd3d, "detach", "망막박리 (추정)",
+                       "사진에서 박리된 범위를 잡고 그곳의 망막을 추정한 높이만큼 들어 올려 보여 줍니다 — 사진 한 장에는 "
+                       "높이가 없으므로 설명을 위한 추정입니다 (자세히 보기)")
+        self.c_rd3d = Switch("박리 입체")
+        self.c_rd3d.setToolTip("사진에서 창백하게 들뜬 곳을 박리 범위로 잡고, 그곳의 망막을 추정한 높이만큼 들어 올립니다\n"
+                               "높이는 박리 경계에서의 거리 · 사진의 창백한 정도 · 주름으로 추정한 것입니다 (측정 아님)")
+        self.c_rd3d.setChecked(bool(self.settings.rd3d))
+        self.c_rd3d.toggled.connect(self._on_rd)
+        self.b_rd_auto = QPushButton("자동으로 찾기")
+        self.b_rd_auto.setToolTip("사진에서 창백하고 회색으로 들뜬 곳을 찾아 박리 범위로 잡습니다 (제안 — 틀리면 그리기 · 지우개로 고칩니다)")
+        self.b_rd_auto.clicked.connect(lambda: self._rd_auto())
+        self.rd_tools: dict[str, QPushButton] = {}
+        for key, label, tip in (("paint", "범위 그리기", "3D 안구의 망막 위를 끌어 박리된 곳을 칠합니다 (안구를 열거나 내부에서)"),
+                                ("erase", "지우개", "3D 안구의 망막 위를 끌어 박리가 아닌 곳을 지웁니다"),
+                                ("tear", "열공 지정", "망막에서 열공(찢어진 곳)을 눌러 표시합니다 — 그곳에서 망막이 열리고 아래가 "
+                                                  "드러납니다 · 다시 누르면 지워집니다")):
+            b = QPushButton(label)
+            b.setObjectName("toggle")
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.toggled.connect(lambda on, key=key: self._set_rd_tool(key if on else None))
+            self.rd_tools[key] = b
+        self.b_rd_clear = QPushButton("모두 지우기")
+        self.b_rd_clear.setToolTip("이 사진의 박리 범위와 열공을 모두 지웁니다")
+        self.b_rd_clear.clicked.connect(self._rd_clear)
+        self.s_rd_height = QSlider(Qt.Orientation.Horizontal)
+        self.s_rd_height.setRange(5, 100)
+        self.s_rd_height.setValue(int(self.settings.rd_height3d))
+        self.s_rd_height.setMinimumWidth(120)
+        self.s_rd_height.setToolTip("박리가 얼마나 높이 들떠 보일지 (추정한 모양을 이만큼 키웁니다 — 100 = 가장 높은 곳 약 5 mm)")
+        self.s_rd_height.valueChanged.connect(self._on_rd_height)
+        self.b_rd_play = QPushButton("▶ 박리 진행")
+        self.b_rd_play.setToolTip("열공(없으면 가장자리)에서부터 망막이 들떠 퍼지는 모습을 보여 줍니다")
+        self.b_rd_play.clicked.connect(self._rd_play)
+        self.lbl_rd = QLabel("")
+        self.lbl_rd.setWordWrap(True)
+        self.lbl_rd.setObjectName("hint")
+        self.eye3d.rd_on = bool(self.settings.rd3d)
+        self.eye3d.rd_amount = self.settings.rd_height3d / 100.0
+        self.eye3d.rdStroke.connect(self._rd_stroke)
+        self.eye3d.rdStrokeEnd.connect(self._rd_stroke_end)
+        self.eye3d.rdTear.connect(self._rd_tear)
+        self.eye3d.rdMissed.connect(lambda: self._where.say("사진이 있는 망막 안쪽에서 합니다 — 안구를 열거나 내부에서 "
+                                                            "누르세요", hold=2.0))
+        self.eye3d.rdPlayed.connect(lambda: self.b_rd_play.setText("▶ 박리 진행"))
         self.b_pin_menu3d = QPushButton("▾")
         self.b_pin_menu3d.setObjectName("pinMenu3d")
         self.b_pin_menu3d.setStyleSheet("padding: 6px 8px;")
@@ -1673,6 +1721,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.b_bars3d)
         top.addWidget(self.b_pin3d)
         top.addWidget(self.b_pin_menu3d)
+        top.addWidget(self.b_rd3d)
         top.addWidget(self.b_scan)
         top.addWidget(self.b_full3d)
         top.addWidget(self.b_inspector)
@@ -1870,6 +1919,16 @@ class MainWindow(QMainWindow):
                                        setting_row("화각 기준", self.c_fovtype), setting_row("투영", self.c_proj),
                                        setting_row("회전", self.sp_roll), self.b_fit_fov, b_save_map)
         self.b_scan2.clicked.connect(self.pop_scan3d.hide)
+        rd_range, rd_tear = QWidget(), QWidget()
+        for box, buttons in ((rd_range, (self.b_rd_auto, self.rd_tools["paint"], self.rd_tools["erase"])),
+                             (rd_tear, (self.rd_tools["tear"], self.b_rd_clear))):
+            bl2 = QHBoxLayout(box)
+            bl2.setContentsMargins(0, 0, 0, 0)
+            for b in buttons:
+                bl2.addWidget(b, 1)
+        self.pop_rd3d = self._popup3d(self.b_rd3d, "망막박리 (추정)", self.c_rd3d, rd_range, rd_tear,
+                                      setting_row("높이", self.s_rd_height), self.b_rd_play, self.lbl_rd)
+        self._sync_rd()
         self.pop_model3d = self._popup3d(self.b_model3d, "안구 모형", self.seg_detail)
         self.pop_photo3d = self._popup3d(self.b_photo3d, "사진", self.lbl_photo3d, fix_row, self.photo3d,
                                          self.lbl_mark3d)
@@ -4701,6 +4760,8 @@ class MainWindow(QMainWindow):
             view.set_overlays(None, None, None)
         self.eye3d.set_image(None)
         self.eye3d.set_pins([])
+        self._rd_now = None
+        self.eye3d.set_detachment(None)
         self.eye3d.set_landmarks(None, None, None, None)
         self.eye3d.field_from_cover = False
         self.scan_photo.set_image(None)
@@ -4954,8 +5015,161 @@ class MainWindow(QMainWindow):
             where = f" · {shown[index][2]}" if index < len(shown) else ""
             self._where.say(f"핀 {index + 1}{where} — 누르면 지워집니다 · 오른쪽 클릭: 메모 · 지우기", hold=2.4)
 
+    # -- 망막박리 (추정) ---------------------------------------------------------------------------
+    def _push_rd(self) -> None:
+        """The detachment of the photo on screen on the 3D eye: its range and tears are kept with the
+        photo (``meta_json["rd"]``), the height is estimated from them and the photo (detach.py)."""
+        row = self.current
+        got = None
+        if row is not None and self.c_rd3d.isChecked() and not self._3d_dirty:
+            got = self.eye3d.detach_grid()
+        if got is None:
+            self._rd_now = None
+            self.eye3d.set_detachment(None)
+            self._sync_rd()
+            return
+        g, cam = got
+        try:
+            meta = json.loads(row["meta_json"] or "{}")
+        except (TypeError, ValueError):
+            meta = {}
+        mask, tears = detach.from_meta(meta, g.shape)
+        self._rd_now = {"id": row["id"], "grid": g, "camera": cam, "est": None, "tears": list(tears),
+                        "mask": mask if mask is not None else np.zeros(g.shape, np.float32)}
+        self._rd_estimate()
+
+    def _rd_estimate(self) -> None:
+        st = self._rd_now
+        if st is None:
+            return
+        st["est"] = detach.estimate(st["mask"], st["grid"], st["tears"], st["camera"])
+        self.eye3d.set_detachment(st["est"], st["tears"])
+        self._sync_rd()
+
+    def _rd_store(self) -> None:
+        """Keep the range and the tears with the photo, and estimate the height anew."""
+        st = self._rd_now
+        if st is None:
+            return
+        fresh = self.db.get_image(st["id"])
+        if fresh is not None:
+            try:
+                old = json.loads(fresh["meta_json"] or "{}")
+            except (TypeError, ValueError):
+                old = {}
+            self.db.update_image(st["id"], meta_json=detach.to_meta(old, st["mask"], st["tears"]))
+            if self.current is not None and self.current["id"] == st["id"]:
+                self.current = self.db.get_image(st["id"])
+        self._rd_estimate()
+
+    def _sync_rd(self) -> None:
+        on, st = self.c_rd3d.isChecked(), self._rd_now
+        for w in (self.b_rd_auto, self.b_rd_clear, self.s_rd_height, *self.rd_tools.values()):
+            w.setEnabled(on and st is not None)
+        est = st["est"] if st is not None else None
+        self.b_rd_play.setEnabled(on and est is not None)
+        if not on:
+            self.lbl_rd.setText("")
+        elif st is None:
+            self.lbl_rd.setText("사진이 없습니다")
+        elif est is None:
+            self.lbl_rd.setText("박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기")
+        else:
+            self.lbl_rd.setText(est.info.text(self.eye3d.rd_amount))
+
+    def _on_rd(self, on: bool) -> None:
+        self.settings.rd3d = bool(on)
+        self.eye3d.rd_on = bool(on)
+        if not on:
+            self._set_rd_tool(None)
+            self.eye3d.rd_stop()
+        self._push_rd()
+        if on and self._rd_now is not None and self._rd_now["est"] is None:
+            self._rd_auto()                   # nothing kept with this photo yet: looked for
+        if on and self.eye3d.detail != "detailed":
+            self._where.say("박리 입체는 자세히 보기에서 보입니다", hold=2.5)
+        self.eye3d.update()
+
+    def _on_rd_height(self, v: int) -> None:
+        self.settings.rd_height3d = int(v)
+        self.eye3d.rd_amount = v / 100.0
+        self._sync_rd()
+        self.eye3d.update()
+
+    def _rd_auto(self) -> None:
+        st = self._rd_now
+        if st is None:
+            return
+        mask = detach.suggest(st["grid"])
+        if mask is None:
+            self._where.say("박리로 보이는 곳을 찾지 못했습니다 — 범위 그리기로 망막 위에 직접 칠해 주세요", hold=3.0)
+            self._sync_rd()
+            return
+        st["mask"], st["tears"] = mask, []
+        self._rd_store()
+        self._where.say("창백하게 들뜬 곳을 박리 범위로 잡았습니다 (추정) — 범위 그리기 · 지우개로 고칩니다", hold=3.0)
+
+    def _rd_clear(self) -> None:
+        st = self._rd_now
+        if st is None:
+            return
+        st["mask"], st["tears"] = np.zeros(st["grid"].shape, np.float32), []
+        self._rd_store()
+
+    def _set_rd_tool(self, tool: str | None) -> None:
+        for key, b in self.rd_tools.items():
+            if b.isChecked() != (key == tool):
+                b.blockSignals(True)
+                b.setChecked(key == tool)
+                b.blockSignals(False)
+        if tool and self.b_pin3d.isChecked():
+            self.b_pin3d.setChecked(False)    # (one thing at a time under the left button)
+        self.eye3d.rd_tool = tool
+        say = {"paint": "망막 위를 끌어 박리된 곳을 칠하세요", "erase": "망막 위를 끌어 박리가 아닌 곳을 지우세요",
+               "tear": "열공(찢어진 곳)을 누르세요 — 다시 누르면 지워집니다"}.get(tool)
+        if say:
+            self.pop_rd3d.hide()
+            self._where.say(say, hold=2.5)
+
+    def _rd_stroke(self, x: float, y: float) -> None:
+        st = self._rd_now
+        if st is None or self.eye3d.rd_tool not in ("paint", "erase"):
+            return
+        detach.brush(st["mask"], st["grid"], x, y, erase=self.eye3d.rd_tool == "erase")
+        now = time.perf_counter()
+        if now - getattr(self, "_rd_drawn", 0.0) > 0.12:      # shown as it is painted, a few times a second
+            self._rd_estimate()
+            self._rd_drawn = time.perf_counter()
+
+    def _rd_stroke_end(self) -> None:
+        if self._rd_now is not None:
+            self._rd_store()
+
+    def _rd_tear(self, x: float, y: float) -> None:
+        st = self._rd_now
+        if st is None:
+            return
+        g = st["grid"]
+        added = detach.toggle_tear(st["tears"], x, y, (g.cx * g.step, g.cy * g.step, g.R * g.step), g.R / g.ppd)
+        self._rd_store()
+        self._where.say("열공을 표시했습니다 — 박리 진행은 그곳에서 시작합니다" if added else "열공을 지웠습니다", hold=2.0)
+
+    def _rd_play(self) -> None:
+        if self.eye3d.rd_playing():
+            self.eye3d.rd_stop()
+            return
+        if self._rd_now is None or self._rd_now["est"] is None:
+            return
+        self.pop_rd3d.hide()
+        self.b_rd_play.setText("■ 멈춤")
+        self.eye3d.rd_play()
+        if not self.eye3d.rd_playing():       # (already at its end, or not drawn: 간단히 보기)
+            self.b_rd_play.setText("▶ 박리 진행")
+
     def _set_pin_mode3d(self, on: bool) -> None:
         self.eye3d.pin_mode = bool(on)
+        if on and self.eye3d.rd_tool:
+            self._set_rd_tool(None)
         if on:
             self._where.say("망막을 누르면 핀이 꽂힙니다 · 핀을 다시 누르면 지워집니다", hold=2.0)
 
@@ -5722,6 +5936,7 @@ class MainWindow(QMainWindow):
                 radial_c=prof.radial_c) if circle and (row["modality"] not in ("montage", "disc", "glaucoma")
                                                       or self._montage_definition(row)) else None
         self._push_pins()
+        self._push_rd()
         self.lbl_3d.setText(self._placement_text())
         both = row is not None and row["disc_x"] is not None and row["fovea_x"] is not None
         self.b_fit_fov.setEnabled(bool(both))
@@ -6671,6 +6886,7 @@ class MainWindow(QMainWindow):
         self.scan_photo.set_image(tex, alpha, circle)
         self.photo3d.set_photo(tex, alpha)
         self._refresh_photo3d()
+        self._push_rd()
 
     def grab_3d(self) -> QImage:
         """The 3D view as on the screen: with 사진 나란히 the eye and the photo side by side.

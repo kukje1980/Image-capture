@@ -52,7 +52,7 @@ TILE_OF = {
     "print": "slate", "settings": "gray", "exit": "red", "explain": "purple", "explain_pins": "pink", "explain_wide": "amber",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
     "zoom": "blue",
-    "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink",
+    "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink", "detach": "orange",
     "histogram": "purple", "equalize": "purple", "denoise": "teal",
     "undo": "gray", "annot_clear": "red",
     "red": "red", "green": "green", "blue": "blue", "redfree": "mint", "color": "gray",
@@ -89,7 +89,7 @@ GROUP_OF = {
                      "folder", "import", "patient_add", "patient_move", "star"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
     **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "view_one", "view_two", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
-    **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
+    **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin", "detach"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop"), "danger"),
 }
@@ -312,6 +312,13 @@ def _draw(name: str, g: _Glyph) -> None:
         g.fill(g.hi(A_PINK))
         p.drawEllipse(QPointF(15, 49), 6.5, 6.5)
         g.arrow(QPointF(54, 10), QPointF(23, 41), ink, head=17, w=5)
+    elif name == "detach":    # 망막박리: the retina (in colour) lifted off the eye's wall
+        g.stroke(w=4.5)
+        p.drawArc(QRectF(8, 8, 48, 48), 0, 360 * 16)
+        path = QPainterPath(QPointF(13, 20))
+        path.cubicTo(QPointF(30, 22), QPointF(34, 40), QPointF(21, 51))
+        g.stroke(g.hi(A_RETINA), w=5)
+        p.drawPath(path)
     elif name == "angle":
         g.line(10, 54, 56, 54)
         g.line(10, 54, 46, 12)

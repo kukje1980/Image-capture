@@ -77,6 +77,7 @@ from PySide6.QtWidgets import QLabel
 
 from .. import placement
 from .. import projection as proj
+from .. import detach
 from .. import relief as rl
 from ..config import config_dir
 from . import eye_model as em
@@ -1157,6 +1158,11 @@ class _Spin(motion._Anim):
         return e.auto_rotate != 0.0
 
 
+def detach_n(playing: bool) -> int:
+    """The relief sheet's fineness: coarser while 박리 진행 plays (it is rebuilt every frame)."""
+    return 144 if playing else rl.SHEET_N
+
+
 class EyeView(QOpenGLWidget):
     """Interactive 3D eyeball with the fundus photo on its retina."""
 
@@ -1172,6 +1178,11 @@ class EyeView(QOpenGLWidget):
     pinMissed = Signal()               # … a click where the photo is not
     pinPicked = Signal(int)            # … a click on a pin (its index): take it away · Delete: the last one
     pinMenu = Signal(int, QPoint)      # a right click (no drag) on a pin: its index, where (global) — 메모 · 지우기
+    rdStroke = Signal(float, float)    # 망막박리 (``rd_tool`` "paint" · "erase"): the brush on the photo's pixel, as it is dragged
+    rdStrokeEnd = Signal()             # … the button let go
+    rdTear = Signal(float, float)      # … (``rd_tool`` "tear"): a click on the photo's retina
+    rdMissed = Signal()                # … a stroke or a click where the photo is not
+    rdPlayed = Signal()                # 박리 진행 has come to its end (or was stopped)
     pinHovered = Signal(int)           # ``pin_mode``: the pin under the mouse now (-1: none)
 
     DETAILS = ("simple", "detailed")
@@ -1248,6 +1259,14 @@ class EyeView(QOpenGLWidget):
         self.relief_on = False         # 망막 높낮이: the photographed retina raised by its relief (relief.py);
                                        # off = the photo as taken, smooth on the retina
         self.relief_amount = 0.036     # … the height of +1 (eye radii)
+        self.rd_on = False             # 망막박리 (추정, detach.py): the detached retina lifted off its bed
+        self.rd_amount = 0.55          # … its height, of detach.MAX_LIFT
+        self.rd_grow = 1.0             # … 박리 진행: how far it has come (0 … 1)
+        self._rd: detach.Estimate | None = None
+        self._rd_tears: tuple = ()
+        self._rd_ver = 0
+        self._rd_tool: str | None = None           # "paint" · "erase" · "tear": what the left button does
+        self._rd_tween = motion.Tween(self._rd_grow_to, 4.5, lambda t: t, self._rd_done)
         self.dark = 0.0                # 0 … 1: the picture fades to black (the simple model's way in)
         self.auto_rotate = 0.0         # 자동 회전, degrees / s (0 = off)
         self.yaw, self.pitch, self.dist = self.HOME["yaw"], self.HOME["pitch"], self.DIST0
@@ -1327,6 +1346,7 @@ class EyeView(QOpenGLWidget):
         self._hmap_ver = 0
         self._hmap_dirty = False
         self._hmap_tex = None
+        self._sheet_built: tuple = (None, None, None)
         warm_up_textures()
 
     # -- public API ----------------------------------------------------------
@@ -1513,23 +1533,106 @@ class EyeView(QOpenGLWidget):
         self._hmap_dirty = True
 
     def relief_sheet_on(self) -> bool:
-        """The relief sheet is drawn: 자세히, 망막 높낮이 on, a photo and its heights."""
+        """The relief sheet is drawn for the relief: 자세히, 망막 높낮이 on, a photo and its heights."""
         return (self.detail == "detailed" and self.relief_on and self.relief_amount > 1e-4
                 and self._hmap is not None and self._tex is not None)
 
+    def sheet_on(self) -> bool:
+        """The relief sheet is drawn: for the relief, or for a detachment lifted off the wall."""
+        return self.relief_sheet_on() or self.rd_active()
+
     def _relief_sheet(self):
-        if not self.relief_sheet_on():
+        """(the sheet, the bed under a detachment or None) — or None: the wall is drawn whole."""
+        if not self.sheet_on():
             return None
         H, step = self._hmap
         cam = self.photo_camera(self._relief_circle)
-        key = (self._hmap_ver, round(self.relief_amount, 4), self.fov_deg, self.fov_type, self.projection,
-               self.viewpoint, self.radial_c, self.roll_deg, self.placement.matrix.round(6).tobytes())
+        amount = self.relief_amount if self.relief_sheet_on() else 0.0
+        rd = self._rd if self.rd_active() else None
+        playing = self._rd_tween.running()
+        key = (self._hmap_ver, round(amount, 4), self.fov_deg, self.fov_type, self.projection,
+               self.viewpoint, self.radial_c, self.roll_deg, self.placement.matrix.round(6).tobytes(),
+               None if rd is None else (self._rd_ver, round(self.rd_amount, 3), round(self.rd_grow, 4), playing))
+        if self._sheet_built[0] != key:
+            lift = None
+            if rd is not None:
+                circle = self._relief_circle
+                lift = rl.Lift(rd.D * detach.grow_factor(rd.G, self.rd_grow), rd.step, self.rd_amount * detach.MAX_LIFT,
+                               self._rd_tears if self.rd_grow > 0.02 else (),
+                               detach.TEAR_DEG * circle[2] / max(math.degrees(self.theta_max), 1.0), detach.SOFT)
+            sheet, bed = rl.sheet_meshes(H, step, self._relief_circle, cam, self.placement.matrix, amount, em.R_RET,
+                                         detach_n(playing), lift)
+            self._sheet_built = (key, sheet, bed)
+        _, sheet, bed = self._sheet_built
+        return (self._dynamic("relief", key, lambda: em.MeshData(*sheet)),
+                self._dynamic("rd_bed", key, lambda: None if bed is None else em.MeshData(*bed)))
 
-        def build():
-            pos, nrm, idx = rl.sheet_mesh(H, step, self._relief_circle, cam, self.placement.matrix,
-                                          self.relief_amount, em.R_RET)
-            return em.MeshData(pos, nrm, idx)
-        return self._dynamic("relief", key, build)
+    # -- 망막박리 (추정) ----------------------------------------------------------------
+    def set_detachment(self, est: "detach.Estimate | None", tears=()) -> None:
+        """The detachment of the photo on the eye (None: none): its heights and its tears (photo pixels)."""
+        self._rd = est
+        self._rd_tears = tuple((float(x), float(y)) for x, y in tears)
+        self._rd_ver += 1
+        if est is None:
+            self.rd_stop()
+        self.update()
+
+    def detach_grid(self):
+        """(the photo on the analysis grid, its camera) for detach.py — None without a photo."""
+        rgb, circle = self._relief_rgb, self._relief_circle
+        if rgb is None or circle is None or not circle[2]:
+            return None
+        disc_px, fovea_px, _ = self._marks
+        return (detach.grid(rgb, circle, math.degrees(self.theta_max), disc_px, fovea_px),
+                self.photo_camera(circle))
+
+    def rd_active(self) -> bool:
+        """A detachment is drawn: 자세히, 박리 입체 on, a photo and an estimate for it."""
+        return (self.detail == "detailed" and self.rd_on and self.rd_amount > 1e-4 and self._rd is not None
+                and self._hmap is not None and self._tex is not None)
+
+    @property
+    def rd_tool(self) -> str | None:
+        return self._rd_tool
+
+    @rd_tool.setter
+    def rd_tool(self, tool: str | None) -> None:
+        """범위 그리기 ("paint") · 지우개 ("erase"): the left button drags a brush over the retina;
+        열공 지정 ("tear"): a click marks a tear. None: the left button turns the eye again."""
+        self._rd_tool = tool if tool in ("paint", "erase", "tear") else None
+        if self._rd_tool:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        elif not self._pin_mode:
+            self.unsetCursor()
+
+    def rd_play(self) -> None:
+        """▶ 박리 진행: the retina comes off from the tear (or from the far periphery) outwards."""
+        if self.rd_active():
+            self._rd_tween.start()
+
+    def rd_stop(self) -> None:
+        if self._rd_tween.running():
+            self._rd_tween.stop()
+            self._rd_done()
+
+    def rd_playing(self) -> bool:
+        return self._rd_tween.running()
+
+    def _rd_grow_to(self, k: float) -> None:
+        self.rd_grow = float(k)
+        self.update()
+
+    def _rd_done(self) -> None:
+        self.rd_grow = 1.0
+        self.update()
+        self.rdPlayed.emit()
+
+    def _rd_brush(self, pos: QPointF) -> None:
+        px = self.photo_pixel_at(pos)
+        if px is None:
+            self.rdMissed.emit()
+        else:
+            self.rdStroke.emit(*px)
 
     def set_detail(self, detail: str) -> None:
         """간단히 ("simple") or 자세히 ("detailed")."""
@@ -2038,7 +2141,13 @@ class EyeView(QOpenGLWidget):
         """A left click (no drag): on the way, that place comes to the middle; at the start of the way,
         the anterior segment is picked (휠로 들어가기, while ``pick_walk``) — a click anywhere else lets
         it go."""
-        if self.pin_mode:                      # (also inside the eye, where a click else looks that way)
+        if self._rd_tool == "tear":            # 열공 지정: a tear at the place clicked
+            px = self.photo_pixel_at(pos)
+            if px is None:
+                self.rdMissed.emit()
+            else:
+                self.rdTear.emit(*px)
+        elif self.pin_mode:                    # (also inside the eye, where a click else looks that way)
             i = self.pin_at(pos)
             if i is not None:                  # on a pin: it goes (the window keeps it for Ctrl+Z)
                 self.pinPicked.emit(i)
@@ -2986,7 +3095,11 @@ class EyeView(QOpenGLWidget):
             self._meshes["wall"].draw(gl)
             if sheet is not None:
                 self._set(p, hole=0.0)
-                sheet.draw(gl)
+                if sheet[1] is not None and extra.get("side", 0) in (0, 1):   # the bare bed under a detachment
+                    self._set(p, has_tex=0)
+                    sheet[1].draw(gl)
+                    self._set(p, has_tex=mapping["has_tex"])
+                sheet[0].draw(gl)
 
         def draw_sclera():
             use("sclera", clip=float(em.LIMBUS_Z if closed or half else min(self.cut, em.LIMBUS_Z)),
@@ -3441,10 +3554,18 @@ class EyeView(QOpenGLWidget):
             self._drag_kind = "zoom"
         elif e.button() == Qt.MouseButton.MiddleButton or shift:
             self._drag_kind = "pan"
+        elif self._rd_tool in ("paint", "erase") and e.button() == Qt.MouseButton.LeftButton and not busy:
+            self._drag_kind = "rd"                        # 범위 그리기 · 지우개: the brush, the eye stays put
+            self._click = False
+            self._rd_brush(e.position())
         else:
             self._drag_kind = "rotate"
 
     def mouseReleaseEvent(self, e):
+        if self._drag_kind == "rd":
+            self._drag, self._drag_kind = None, "rotate"
+            self.rdStrokeEnd.emit()
+            return
         if self._drag_kind == "loupe":
             self._loupe.hide()
             self._drag_kind = "rotate"
@@ -3470,6 +3591,9 @@ class EyeView(QOpenGLWidget):
             return                                        # (held for the wheel's depth: the eye stays put)
         if self._drag_kind == "loupe":
             self.show_loupe(e.position())                 # 돋보기: it follows the mouse, the view stays put
+            return
+        if self._drag_kind == "rd":
+            self._rd_brush(e.position())
             return
         if self._click or self._rclick:
             moved = e.position() - self._press

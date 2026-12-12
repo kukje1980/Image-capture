@@ -176,6 +176,8 @@ DEVICES = {   # as profiles.py describes these cameras
 PHOTOS = (   # key, label, eye, device, fov, synth arguments
     ("reticam_od", "RetiCam 176° · 우안", "OD", "reticam", 176.0,
      dict(fov_type="internal", projection="radial", size=(1180, 886), seed=21, tint=(0.82, 0.45, 0.24))),
+    ("reticam_rd", "RetiCam 176° · 우안 · 망막박리 (가상)", "OD", "reticam", 176.0,
+     dict(fov_type="internal", projection="radial", size=(1180, 886), seed=21, tint=(0.82, 0.45, 0.24), rd=True)),
     ("cam45_center", "45° 황반 중심 · 우안", "OD", "camera45", 45.0,
      dict(fov_type="external", projection="perspective", size=(900, 900), seed=31)),
     ("cam45_nasal", "45° 코쪽 · 우안", "OD", "camera45", 45.0,
@@ -194,10 +196,13 @@ def photos() -> list[dict]:
     for key, label, eye, device, fov, kw in PHOTOS:
         kw = dict(kw)
         size = kw.pop("size")
+        rd = kw.pop("rd", False)
         circle = None
         if device == "reticam":           # the device's frame: a 4:3 picture, the circle a little inside it
             circle = (size[0] / 2.0, size[1] / 2.0, size[1] / 2.0 * 0.97)
         rgb = demo.synth_fundus(eye=eye, fov_deg=fov, size=size, circle=circle, **kw)
+        if rd:
+            rgb = demo.paint_detachment(rgb, circle)
         if device == "camera45" and fov >= 45:   # a 4:3 frame, the circle cut at the top and bottom
             h = size[0] * 3 // 4
             top = (size[0] - h) // 2
