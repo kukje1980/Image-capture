@@ -683,6 +683,22 @@ class Importer:
             meta_json=meta_dict,
         )
 
+    def _newest_exam(self, image_ids, fallback: tuple) -> tuple:
+        """``(exam_date, exam_time)`` of the newest of the photos ``image_ids`` — the list's own order
+        (date, then time; a missing one counts as the oldest) — or ``fallback`` when none is found."""
+        best = None
+        for i in image_ids:
+            try:
+                r = self.db.get_image(int(i))
+            except (TypeError, ValueError):
+                r = None
+            if r is None:
+                continue
+            key = (r["exam_date"] or "", r["exam_time"] or "")
+            if best is None or key > best[0]:
+                best = (key, (r["exam_date"], r["exam_time"]))
+        return best[1] if best is not None else fallback
+
     def add_derived(self, row, rgb, note: str = "편집 영상", *, suffix: str = "편집", derived_from=None,
                     **fields) -> int:
         """Store an edited copy (VK-2 "Save Edited Image") next to ``row`` in the
@@ -702,8 +718,15 @@ class Importer:
         meta = json.loads(row["meta_json"] or "{}")
         meta["derived_from"] = row["id"] if derived_from is None else derived_from
         h, w = rgb.shape[:2]
+        # 0.13.57: a picture made of several photos (몽타주 · 디스크 2장 · 녹내장 분석 …) takes the exam date and
+        # time of the NEWEST of them, not of the reference photo — the list is in exam order (newest first,
+        # the newest id first among equals), so it comes up at the head of those photos instead of between
+        # them. (An edited copy of one photo stays beside its original, as before.)
+        exam_date, exam_time = row["exam_date"], row["exam_time"]
+        if isinstance(derived_from, (list, tuple)) and len(derived_from) > 1:
+            exam_date, exam_time = self._newest_exam(derived_from, (exam_date, exam_time))
         values = dict(
-            patient_ref=row["patient_ref"], exam_date=row["exam_date"], exam_time=row["exam_time"],
+            patient_ref=row["patient_ref"], exam_date=exam_date, exam_time=exam_time,
             laterality=row["laterality"], modality=row["modality"], device=row["device"], profile=row["profile"],
             fov_deg=row["fov_deg"], fov_type=row["fov_type"], projection=row["projection"],
             width=w, height=h, circle_cx=circle[0], circle_cy=circle[1], circle_r=circle[2],

@@ -22,6 +22,7 @@ Both are rebuilt here with the same order. Every entry is a key handled by
 from __future__ import annotations
 
 import math
+import re
 from functools import lru_cache
 
 import cv2
@@ -34,6 +35,20 @@ from .. import imaging
 from . import icons, theme
 from .icons import icon as line_icon
 from .image_view import TOOL_HINTS
+
+# a key written in a tip — "(Ctrl+5)", "(S — 누를 때마다 누적)", "(PageUp · ←)", "(F11 — …)"; not "(Ctrl+Z: 되돌리기)"
+# (a key that explains another action) nor "(다시 누르면 컬러)"
+_KEY = r"(?:Ctrl\+[^\s():·]+|Shift\+[^\s():·]+|Alt\+[^\s():·]+|⌘[^\s():·]+|F\d{1,2}|PageUp|PageDown|Delete|Esc|Space|[A-Z]|[←→↑↓+−])"
+_KEYS_IN_TIP = re.compile(rf"\(({_KEY}(?:\s*·\s*{_KEY})*)(?:\s+—\s[^()]*)?\)")
+
+
+def short_tip(label: str, tip: str = "") -> str:
+    """The tooltip of a toolbar button (0.13.57): **its name and its key only** — "Detail (Ctrl+5)" — so a
+    balloon never covers the photo or the 3D eye with a paragraph. The long text (``tip``) is kept as the
+    button's What's This (Shift+F1) and in the 사용설명."""
+    m = _KEYS_IN_TIP.search(tip or "")
+    return f"{label} ({m.group(1).strip()})" if m else label
+
 
 # (key, label, tooltip, icon, VK-2 name) — every command; CMDBAR says which are on the command toolbar
 COMMANDS = (
@@ -114,7 +129,7 @@ PROCESSING = (
     None,
     ("chan:redfree", "Red-free", "레드프리 (R) — 녹색 + RNFL 강화 0.9: 신경섬유층·혈관·출혈 "
                                  "(녹내장 분석 → 그린 필터 탭의 레드프리와 같음 · 다시 누르면 컬러)", "fundus:redfree", "—"),
-    # 0.13.57: 모의 자가형광 (a trial) — on the toolbar only when 설정 → 화면 · 툴바 → 모의 자가형광 단추 is on
+    # 0.13.58: 모의 자가형광 (a trial) — on the toolbar only when 설정 → 화면 · 툴바 → 모의 자가형광 단추 is on
     ("chan:af", "모의 AF", "모의 자가형광 (시험) — 컬러 안저 사진을 자가형광(AF) 사진처럼: 리포푸신 형광과 황반 색소 · 피 · "
                          "멜라닌의 흡수로 계산한 그림 (다시 누르면 컬러)\n실제 AF 사진이 아닙니다 — 컬러에 보이지 않는 변화는 "
                          "나오지 않습니다. 판독 · 진단에 쓰지 마세요. 사진에 「모의 AF」가 적혀 나옵니다", "fundus:af", "—"),
@@ -137,7 +152,7 @@ MENU_HIDDEN = ("tool:cd_length", "tool:zoom", "samples", "wide_compare")   # (th
 MEASURE = ("tool:length", "tool:angle", "tool:pin", "tool:text", "annot_undo")
 # 0.13.36: one key each for the processing used most (not while typing in a box)
 LETTER_KEYS = {"chan:redfree": "R", "auto": "A", "op:sharpen": "S", "negative": "N", "original": "O"}
-# 0.13.57: buttons that have an option of their own in 설정 → 화면 · 툴바 (not among the buttons to tick there)
+# 0.13.58: buttons that have an option of their own in 설정 → 화면 · 툴바 (not among the buttons to tick there)
 OPTIONAL = {"chan:af": "pseudo_af"}
 # the image processing toolbar, left to right
 PROCBAR = tuple(spec for spec in PROCESSING if spec is None or spec[0] not in PROCBAR_HIDDEN)

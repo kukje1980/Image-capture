@@ -1,4 +1,4 @@
-"""설정 → 화면 · 툴바 → 모의 자가형광(AF) 단추 (0.13.57, a trial): off at first — no button; on — [모의 AF] on the
+"""설정 → 화면 · 툴바 → 모의 자가형광(AF) 단추 (0.13.58, a trial): off at first — no button; on — [모의 AF] on the
 영상 처리 toolbar beside Red-free, a grey 모의 AF of a colour photo with what it is written on it."""
 import os
 

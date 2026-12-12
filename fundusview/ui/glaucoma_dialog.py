@@ -687,7 +687,8 @@ DT_LINES_TIP = ("C/D 선 — 초록 선은 디스크 경계, 노란 선은 컵 �
                 "(가운데 표시나 선을 끌면 통째로 옮겨집니다) · 왼쪽 위에 수직 C/D")
 DT_STRIP_W = 84          # the column of picture buttons left of the picture
 DT_HANDLE = 5.5          # a point of the lines on the screen (px)
-DT_NERVE_STRANDS = 20    # 시신경 다발: strands at first (설명용 — a few, each one seen)
+DT_NERVE_STRANDS = 12    # 시신경 다발: strands at first (설명용 — a few, each one seen; 0.13.57: 20 → 12)
+DT_NERVE_STEP = 6        # … and the slider's steps (6 … 300)
 # with a second photo of the same eye: the shape from the photo shown, or from the parallax of the two
 DT_SOURCES = (("a", "사진 한 장", "보고 있는 사진 한 장의 밝기 · 혈관으로 모양을 추정"),
               ("stereo", "2장 스테레오", "같은 날 찍은 두 사진의 시차로 깊이 계산"))
@@ -941,19 +942,25 @@ class DiscTab(_Tab):
         self.sw_rnfl = _Chip("nerve", "망막 섬유", "망막 위의 신경섬유 가닥", checked=True)
         self.sw_read = _Chip("follow", "결 따르기", "사진에 신경섬유층의 결이 보이는 곳은 가닥이 그 방향을 따릅니다 (초록빛 구간)",
                              checked=True)
-        self.sw_xray = _Chip("xray", "비쳐 보기", "망막을 반투명하게 — 뒤쪽 다발이 비쳐 보입니다", checked=True)
-        self.sw_pulse = _Chip("pulse", "신호", "가닥을 따라 흐르는 신호", checked=True)
-        self.s_strands = _Slider("가닥 수", DT_NERVE_STRANDS, disc3d.FIBRE_MAX, DT_NERVE_STRANDS, 10, lambda v: f"{v:.0f}")
+        # (0.13.57: the photo is opaque at first — 비쳐 보기 makes it translucent; the signals come as one
+        #  wave after a flash of light unless 빛 → 신호 is off, when they flow on their own)
+        self.sw_xray = _Chip("xray", "비쳐 보기", "망막(사진)을 반투명하게 — 뒤쪽 다발이 비쳐 보입니다 · 끄면 사진은 불투명",
+                             checked=False)
+        self.sw_pulse = _Chip("pulse", "신호", "가닥을 따라 가는 신호 (끄면 선만)", checked=True)
+        self.sw_wave = _Chip("flash", "빛 → 신호", "빛이 망막에 닿아 번쩍인 뒤, 그 신호가 모든 가닥을 따라 한꺼번에 유두로 모여 "
+                             "시신경으로 나갑니다 (5초마다 반복) · 끄면 가닥마다 제각기 흐르는 신호", checked=True)
+        self.s_strands = _Slider("가닥 수", DT_NERVE_STEP, disc3d.FIBRE_MAX, DT_NERVE_STRANDS, DT_NERVE_STEP,
+                                 lambda v: f"{v:.0f}")
         self.lbl_nerve = _note()
         self.lbl_nerve.setTextFormat(Qt.TextFormat.RichText)
         self.nerve_rows = QWidget()                        # (shown with the option)
         rows = QVBoxLayout(self.nerve_rows)
         rows.setContentsMargins(0, 0, 0, 0)
         rows.setSpacing(6)
-        for w in (_chips(self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse, cols=4), self.s_strands,
+        for w in (_chips(self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse, self.sw_wave, cols=3), self.s_strands,
                   self.lbl_nerve):
             rows.addWidget(w)
-        for sw in (self.sw_nerve, self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse):
+        for sw in (self.sw_nerve, self.sw_rnfl, self.sw_read, self.sw_xray, self.sw_pulse, self.sw_wave):
             sw.toggled.connect(lambda _on: self._restart())
         self.s_strands.changed.connect(lambda _v: self._draw())
         self.card_nerve = card("시신경 다발", self.nerve_rows, lines=False)
@@ -1768,10 +1775,24 @@ class DiscTab(_Tab):
         nerve = self.fibres()
         if nerve:
             tex = nerve[1]
-            if self.sw_pulse.isChecked() and self.sw_rnfl.isChecked():
-                tex = tex.copy()
-                for x, y in disc3d.pulses(nerve[0], time.monotonic() - self._t0)[0]:
-                    cv2.circle(tex, (int(round(x * 8)), int(round(y * 8))), 20, (255, 250, 215), -1, cv2.LINE_AA, shift=3)
+            if self.sw_pulse.isChecked():
+                t = time.monotonic() - self._t0
+                if self.sw_wave.isChecked():               # 빛 → 신호: the light, then one wave down every strand
+                    flat, _deep, flash = disc3d.wave_pulses(nerve[0], t, self.sw_rnfl.isChecked())
+                    tex = disc3d.lit(tex, flash)
+                elif self.sw_rnfl.isChecked():             # signals of their own, each strand's where it is
+                    heads = disc3d.pulses(nerve[0], t)[0]
+                    flat = np.c_[heads, np.ones(len(heads), np.float32)]
+                else:
+                    flat = np.zeros((0, 3), np.float32)
+                if len(flat):
+                    tex = tex.copy()
+                for x, y, k in flat:
+                    c = (int(round(x * 8)), int(round(y * 8)))        # (0.13.57: a dark rim — seen on the fundus)
+                    r = 26 * (0.55 + 0.45 * float(k))                 # (a head, or a fainter dot of its tail)
+                    cv2.circle(tex, c, int(round(r + 14)), disc3d.HALO_RGB, -1, cv2.LINE_AA, shift=3)
+                    cv2.circle(tex, c, int(round(r)), tuple(int(v * (0.5 + 0.5 * float(k))) for v in (255, 250, 215)),
+                               -1, cv2.LINE_AA, shift=3)
         lines = []
         if self.sw_lines.isChecked() and self.disc is not None:
             cup = G.curve(self.cup) if method is None else self.cup_line(method)
@@ -1805,8 +1826,10 @@ class DiscTab(_Tab):
                   perspective=disc3d.VIEW_DIST)
         nerve = self.fibres()
         if nerve:
-            dots = (disc3d.pulses(nerve[0], time.monotonic() - self._t0, self.sw_rnfl.isChecked())[1]
-                    if self.sw_pulse.isChecked() else None)
+            t = time.monotonic() - self._t0
+            dots = (None if not self.sw_pulse.isChecked()
+                    else disc3d.wave_pulses(nerve[0], t, self.sw_rnfl.isChecked())[1] if self.sw_wave.isChecked()
+                    else disc3d.pulses(nerve[0], t, self.sw_rnfl.isChecked())[1])
             kw.update(behind=disc3d.fibres_behind(nerve[0], nerve[2], self.depth_px(), disc3d.TEX_PX, dots),
                       sheet_alpha=0.62 if self.sw_xray.isChecked() else 1.0)
         draw = disc3d.anaglyph if self.sw_ana.isChecked() else disc3d.render
