@@ -12,7 +12,8 @@ import { PI, clamp, motion, bitmapOf, pixelsOf, maxTexture } from "./t_eye3d_gl.
 const STORE = "fv.eye3d";
 export const DEFAULTS = {view3d_detail: "detailed", panel3d: false, wheel3d: "zoom", bars_movable3d: false, relief3d: false,
   auto_rotate3d: true, glass3d: 80, align3d: true, surface3d: false, surface_height3d: 45, slit_dir3d: "down",
-  autofind3d: true, smooth_motion: true, depth_bar3d: "", zoom_bar3d: ""};
+  autofind3d: true, smooth_motion: true, depth_bar3d: "", zoom_bar3d: "",
+  bars_shown3d: true, pano3d_side: true, pano3d_loop: false, rd3d: false, rd_height3d: 55};
 let server = null;
 const reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 function mine() {

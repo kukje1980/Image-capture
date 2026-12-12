@@ -1,4 +1,4 @@
-"""유두 3D (0.13.67): Detail's 시신경 유두 pane turned as a surface — the [유두 3D] button in its heading, a double
+"""유두 3D (0.13.68): Detail's 시신경 유두 pane turned as a surface — the [유두 3D] button in its heading, a double
 click on it or on the disc of the big photo; nothing of it worked out until asked for (disc3d_pane.py)."""
 import os
 from pathlib import Path

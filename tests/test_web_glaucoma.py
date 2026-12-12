@@ -153,7 +153,7 @@ def test_the_disc_tab_finds_and_measures_as_the_viewer(web_served, desk, which):
         rows = _series(c.db)[:2][::-1]
     ids = [r["id"] for r in rows]
     photos = [desk.photo(r, req.pixels(r)) for r in rows]
-    tab = desk.GD.DiscTab(photos[0], photos[1] if len(photos) > 1 else None, view="2d")     # (the web opens on 2D)
+    tab = desk.GD.DiscTab(photos[0], photos[1] if len(photos) > 1 else None, view="2d")     # (2D first, 3D below)
     r = c.post(T + "disc", {"op": "start", "ids": ids})
     assert r["source"] == tab.source and r["state"] == tab.state and r["side"] == tab.img.shape[0]
     assert _near(r["disc"], tab.disc["pts"]) and _near(r["cup"], tab.cup["pts"])
@@ -243,6 +243,155 @@ def test_the_nerve_strands_are_the_viewers(web_served, desk):
     assert got["count"] == len(paths) and got["share"] == pytest.approx(disc3d.read_share(paths))
     assert all(_near(a["behind"], b["behind"]) for a, b in zip(got["paths"], paths))
     assert got["tex"].startswith("data:image/jpeg;base64,")
+
+
+@pytest.mark.parametrize("wave", [True, False])
+def test_the_nerve_picture_is_the_viewers(web_served, desk, monkeypatch, wave):
+    """시신경 다발 + 신호 (0.13.57): what 3D saves with the nerve shown — 빛 → 신호 (the light on the retina and one
+    wave down every strand, the dots with their dark rims) or each strand's own signal — is the viewer's."""
+    c = web_served
+    row = _kim(c.db)[-1]
+    tab = desk.GD.DiscTab(desk.photo(row, Req(c.web, {}).pixels(row)))
+    r = c.post(T + "disc", {"op": "start", "ids": [row["id"]]})
+    _sync(tab, r)
+    tab.set_mode("3d")
+    tab.sw_auto.setChecked(False)
+    tab.set_view(-22, 14)
+    tab.sw_nerve.setChecked(True)
+    tab.sw_wave.setChecked(wave)
+    t = 0.9                                     # (빛 → 신호: the light fading, the wave on its way over the retina)
+    monkeypatch.setattr(desk.GD.time, "monotonic", lambda: tab._t0 + t)
+    want = tab.compose()
+    assert wave is False or disc3d.light_wave(t)[0] > 0.3
+    nerve = {"strands": tab.s_strands.value(), "read": tab.sw_read.isChecked(), "rnfl": tab.sw_rnfl.isChecked(),
+             "xray": tab.sw_xray.isChecked(), "pulse": True, "wave": wave, "t": t}
+    status, data, _ = c.raw(T + "disc_render", {"ids": [row["id"]], "disc": r["disc"], "cup": r["cup"], "state": r["state"],
+                                                "yaw": -22, "pitch": 14, "png": True, "lines": False, "contours": False,
+                                                "bends": False, "nerve": nerve})
+    got = _picture(data)
+    assert status == 200 and got.shape == want.shape
+    assert np.abs(got.astype(float) - want.astype(float)).mean() < 0.5
+    nerve["pulse"] = False
+    status, data, _ = c.raw(T + "disc_render", {"ids": [row["id"]], "disc": r["disc"], "cup": r["cup"], "state": r["state"],
+                                                "yaw": -22, "pitch": 14, "png": True, "lines": False, "contours": False,
+                                                "bends": False, "nerve": nerve})
+    still = _picture(data)
+    assert np.abs(got.astype(float) - still.astype(float)).mean() > 0.05      # (the signals and the light are drawn)
+
+
+
+def test_the_detachment_on_the_whole_field_is_the_viewers(web_library, desk):
+    """전체 안저 3D · 망막박리 (추정) and 단면 (0.13.62): the lift the page lays on the whole field, the photo lit along
+    its slopes, the line of 단면 on it, the side view along it, what is said of it and the picture saved — the viewer's."""
+    from fundusview import demo
+    db, web, _, _ = web_library
+    req = Req(web, {})
+    row = _kim(db)[-1]
+    circle = (row["circle_cx"], row["circle_cy"], row["circle_r"])
+    rgb = demo.paint_detachment(req.pixels(row), circle)
+    ph = W.make_photo(req, row)
+    ph._rgb, ph.key = rgb, ph.key + ("painted",)
+    core = W.DiscCore(ph)
+    tab = desk.GD.DiscTab(desk.photo(row, rgb))
+    tab.set_mode("whole")
+    assert not tab.sw_rd.isChecked() and not core.rd_saved()            # (nothing drawn on the 3D tab: off at first)
+    tab.sw_rd.setChecked(True)
+    est, lift = core.whole_rd()
+    want_est, want_lift = tab._rd_found()
+    assert est is not None and np.array_equal(lift, want_lift)
+    info = core.rd_json()
+    assert info["found"] and info["info"]["clock"] == want_est.info.clock and info["eye_px"] == tab._whole_base()["eye_px"]
+    assert core.rd_text(tab.s_rd.value()) == tab._rd_text() and tab.s_rd.value() == W.RD_HEIGHT
+    H, depth = core.whole_heights(100, 100, W.RD_HEIGHT)
+    want_H, want_depth = tab.whole_heights()
+    assert depth == pytest.approx(want_depth) and np.allclose(H, want_H, atol=1e-6)
+    # the photo lit along the lift's slopes — as the page lights it from the slope of a lift of one pixel
+    tex = core.texture_whole(False, W.RD_HEIGHT)
+    assert np.array_equal(tex, tab._rd_texture(tab._whole_base()["tex"]))
+    shade = 1.0 + W.RD_SHADE * np.tanh(1.6 * core.rd_px(W.RD_HEIGHT) * core.rd_shade_unit() / np.sqrt(2.0))
+    page = np.clip(core.whole_base()["tex"].astype(np.float32) * shade[..., None], 0, 255)
+    assert np.abs(page - tex).max() < 1.01                               # (uint8: cut, not rounded)
+    # 단면: through where the retina stands highest at first, the line on the photo, the side view along it
+    tab.sw_section.setChecked(True)
+    x, y = info["peak"]
+    c = (lift.shape[0] - 1) / 2.0
+    a = min(175, int(round((np.degrees(np.arctan2(-(y - c), x - c)) % 180.0) / 5.0)) * 5 % 180)
+    assert tab.s_section.value() == a
+    assert np.array_equal(core.texture_whole(False, W.RD_HEIGHT, a), tab._texture_whole())
+    got, want = core.section(a, 100, 100, W.RD_HEIGHT), tab.section()
+    for k in ("x", "retina", "wall"):
+        assert np.allclose(got[k], want[k], atol=1e-3), k
+    assert got["mm"] == pytest.approx(want["mm"]) and (got["retina"] - got["wall"]).max() > 1.0
+    # the picture saved: the field turned (the page draws 단면 under it)
+    tab.set_view(-22, 14)
+    tab.sw_auto.setChecked(False)
+    out = core.compose_whole(-22, 14, lines=False, rd=W.RD_HEIGHT, section=a)
+    seen = tab.compose()
+    assert seen.shape[0] == out.shape[0] + desk.GD.SECTION_H and np.array_equal(out, seen[:out.shape[0]])
+    # 0.13.65: a click puts the cut through that place (its direction kept) — a yellow dot there, its place along the line
+    n = disc3d.WHOLE_PX
+    assert tab.section_through(n * 0.3, n * 0.62) and tab._section_at is not None
+    at = tab._section_at
+    assert np.array_equal(core.texture_whole(False, W.RD_HEIGHT, a, at), tab._texture_whole())
+    got, want = core.section(a, 100, 100, W.RD_HEIGHT, at), tab.section()
+    for k in ("x", "retina", "wall"):
+        assert np.allclose(got[k], want[k], atol=1e-3), k
+    assert want["at"] is not None and got["at"] == pytest.approx(want["at"])
+    assert not np.allclose(got["retina"], core.section(a, 100, 100, W.RD_HEIGHT)["retina"])   # (not the middle's line)
+    tab.sw_auto.setChecked(False)
+    out = core.compose_whole(-22, 14, lines=False, rd=W.RD_HEIGHT, section=a, at=at)
+    seen = tab.compose()
+    assert np.array_equal(out, seen[:out.shape[0]])
+    tab.sw_section.setChecked(False)
+    tab.sw_section.setChecked(True)
+    assert tab._section_at is None                                      # ([단면] off and on: the middle again)
+    core.disc, core.cup = {"pts": np.array(tab.disc["pts"])}, {"pts": np.array(tab.cup["pts"])}
+    assert core.note(whole=True, rd=True) == tab.note() and tab.note().endswith(" · 망막박리 높이 추정 표시")
+
+
+def test_the_whole_field_is_the_viewers(web_served, desk):
+    """전체 안저 3D: where the lines lie on the whole field, the surface the page turns (its two parts make the
+    viewer's at any 깊이 과장 · 안구 곡면), the picture saved and its note."""
+    c = web_served
+    row = _kim(c.db)[-1]
+    req = Req(c.web, {})
+    tab = desk.GD.DiscTab(desk.photo(row, req.pixels(row)))
+    r = c.post(T + "disc", {"op": "start", "ids": [row["id"]]})
+    _sync(tab, r)
+    tab.state = dict(r["state"])
+    tab.sw_lines.setChecked(True)
+    tab.set_mode("whole")
+    tab.sw_auto.setChecked(False)
+    tab.set_view(-22, 14)
+    state = {"disc": r["disc"], "cup": r["cup"], "state": r["state"]}
+    info = c.post(T + "disc_whole", {"ids": [row["id"]], **state})
+    assert np.allclose(info["to"], tab._to_whole()) and info["flat"] == tab._whole_flat() is None
+    assert info["fov"] == tab._whole_base()["fov"] and info["n"] == disc3d.WHOLE_PX
+    status, data, head = c.raw(f"{T}disc_whole_heights?ids={row['id']}&px={disc3d.WHOLE_PX}")
+    m, top = int(head["X-Size"]), float(head["X-Top"])
+    bowl, rel = np.frombuffer(data, "<f4").reshape(2, m, m)
+    H, depth = tab.whole_heights()
+    assert status == 200 and m == disc3d.WHOLE_PX and np.allclose(bowl + rel - 0.5 * top, H * depth, atol=2e-3)
+    tab.s_depth.set(150)
+    tab.s_curve.set(40)
+    H, depth = tab.whole_heights()
+    assert np.allclose(0.4 * bowl + 1.5 * rel - 0.2 * top, H * depth, atol=2e-3)
+    small = c.raw(f"{T}disc_whole_heights?ids={row['id']}")
+    assert int(small[2]["X-Size"]) == W.WHOLE_MESH and len(small[1]) == 2 * 4 * W.WHOLE_MESH ** 2
+    # the picture: the viewer's surface, the lines over it as the viewer draws them
+    ask = {"ids": [row["id"]], "whole": True, "yaw": -22, "pitch": 14, "depth": 150, "curve": 40, "png": True, **state}
+    status, data, _ = c.raw(T + "disc_render", {**ask, "lines": False})
+    assert status == 200 and np.array_equal(_picture(data), tab.compose())
+    status, data, _ = c.raw(T + "disc_render", ask)
+    tab._draw()
+    got, shown, bare = _picture(data), tab.render().astype(np.int16), tab.compose().astype(np.int16)
+    assert np.abs(got - shown).mean() < 0.08 < np.abs(got - bare).mean()
+    status, data, _ = c.raw(T + "disc_render", {**ask, "anaglyph": True})
+    tab.sw_ana.setChecked(True)
+    assert np.array_equal(_picture(data), tab.compose())
+    assert c.post(T + "disc", {"op": "report", "ids": [row["id"]], **state})["notes"]["whole"] == tab.note()
+    status, data, _ = c.raw(f"{T}disc_whole_tex?ids={row['id']}")
+    assert status == 200 and np.abs(_picture(data) - tab._whole_base()["tex"]).mean() < 2.5
 
 
 # -- 그린 필터 · 경과 비교 · 환자 설명 ---------------------------------------------------------------------------
@@ -376,6 +525,10 @@ const { chromium } = require('playwright');
     await page.waitForSelector('.gl .gl-split');
     await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
     await page.waitForTimeout(500);
+    // it opens on 3D, rocking, the photo alone: the lines off, the cards on the right hidden until 설정
+    out.first = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      return {mode: d.mode, on: d.on, side: d.sideEl.hidden, badge: d.badge.hidden, strands: d.strands,
+              strip: [...d.strip.querySelectorAll('.gl-tool')].map(b => [b.textContent, b.classList.contains('on'), b.disabled])}; });
     out.tabs = await page.$$eval('.gl .tw-tabs button', t => t.map(x => [x.dataset.key, x.textContent]));
     out.foot = await page.$$eval('.gl .sheet-foot button', t => t.map(x => x.textContent));
     out.open = await disc(() => { const g = document.querySelector('.sheet.tw').glaucoma, d = g.ctl.disc;
@@ -388,7 +541,11 @@ const { chromium } = require('playwright');
               turns: [[0, [mid[0] + 3, mid[1] - 80]], [2, [mid[0] - 40, mid[1] - 5]], [5, d.disc[4]]].map(([i, p]) => [i, p, m.inTurn(d.disc, i, p, mid)]),
               fix: [0.125, 0.375, 2.5, -0.125, 1.005, 0.6650000000000001].map(v => [v, m.fix(v, 2), m.fix(v, 0)])};
     });
-    // a point dragged up
+    // 2D, the C/D lines shown: a point dragged up
+    await page.click('.gl .gl-tool[data-value="2d"]');
+    await page.click('.gl .gl-tool:has-text("C/D 선")');
+    await page.waitForTimeout(500);
+    out.badge = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return [d.badge.hidden, d.badge.textContent]; });
     const at = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, p = d.disc[0];
       const [X, Y] = d.pane.toScreen(p[0], p[1]); const r = d.pane.canvas.getBoundingClientRect(); return [r.left + X, r.top + Y]; });
     await page.mouse.move(at[0], at[1]);
@@ -399,12 +556,13 @@ const { chromium } = require('playwright');
     await page.waitForTimeout(1500);
     out.dragged = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
       return {v: d.lblV.textContent, disc: d.disc, cup: d.cup, state: d.state, values: [...d.values.children].map(x => x.textContent)}; });
-    // 넓게, then 3D
+    // 설정 → 넓게, then 3D
+    await page.click('.gl .gl-tool:has-text("설정")');
     await page.click('.gl .seg button:text("넓게")');
     await page.waitForFunction(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.st.field === 'wide');
     await page.waitForTimeout(1500);
     out.wide = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return {side: d.side, field: d.st.field}; });
-    await page.click('.gl .seg button[data-value="3d"]');
+    await page.click('.gl .gl-tool[data-value="3d"]');
     await page.waitForTimeout(3000);
     out.three = await page.evaluate(async () => {
       const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
@@ -431,7 +589,56 @@ const { chromium } = require('playwright');
       }
       return {webgl, mean: sum / (w * h), big: big / (w * h)};
     });
-    await page.click('.gl .gl-chip:text("시신경 다발 보기")');
+    // 3D: a point of the lines dragged on the turned surface stays under the cursor
+    if (out.three.webgl) {
+      const p0 = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+        d.setView(-24, 16); d.draw3d();
+        const [X, Y] = d.view3().project([d.disc[2]])[0], r = d.stage.getBoundingClientRect(), [ow] = d.outSize();
+        return {at: [r.left + (X + 0.5) / ow * r.width, r.top + (Y + 0.5) / ow * r.height], k: r.width / ow, before: d.disc[2]}; });
+      await page.mouse.move(p0.at[0], p0.at[1]);
+      await page.mouse.down();
+      for (let k = 1; k <= 6; k++) { await page.mouse.move(p0.at[0] + 3 * k, p0.at[1] - 2 * k); await page.waitForTimeout(40); }
+      const to = [p0.at[0] + 18, p0.at[1] - 12];
+      out.drag3 = await page.evaluate(to => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+        const [X, Y] = d.view3().project([d.disc[2]])[0], r = d.stage.getBoundingClientRect(), [ow] = d.outSize();
+        return {seen: [r.left + (X + 0.5) / ow * r.width, r.top + (Y + 0.5) / ow * r.height], to, held: !!d.drag, state: d.state.disc,
+                disc: d.disc, auto: d.on.auto}; }, to);
+      await page.mouse.up();
+      await page.waitForTimeout(800);
+      out.drag3.v = await disc(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.lblV.textContent);
+      out.drag3.before = p0.before;
+    }
+    // 전체 안저 3D: the whole field turned — WebGL draws what the server draws
+    await page.click('.gl .gl-tool[data-value="whole"]');
+    await page.waitForFunction(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return d.drawnWhole || !d.flat3d.hidden; }, null, {timeout: 60000});
+    out.whole = await page.evaluate(async () => {
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      d.setView(-22, 14);
+      await new Promise(r => setTimeout(r, 300));
+      const webgl = !!(d.surface && d.surface.gl);
+      const tools = [...d.strip.querySelectorAll('.gl-tool')].map(b => [b.textContent, b.disabled]);
+      if (!webgl) return {webgl, tools};
+      d.draw3d();
+      const load = async u => { const i = new Image(); i.src = u; await i.decode(); return i; };
+      const [gi, fi] = [await load(d.canvas3d.toDataURL('image/png')), await load(d.front3d.toDataURL('image/png'))];
+      const p = d.renderParams(); p.png = true;
+      const resp = await fetch('/api/tool/glaucoma/disc_render', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(p)});
+      const srv = await createImageBitmap(await resp.blob());
+      const w = srv.width, h = srv.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.drawImage(gi, 0, 0, w, h); g.drawImage(fi, 0, 0, w, h);
+      const a = g.getImageData(0, 0, w, h).data;
+      g.clearRect(0, 0, w, h); g.drawImage(srv, 0, 0);
+      const s = g.getImageData(0, 0, w, h).data;
+      let sum = 0, big = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        const e = (Math.abs(a[i] - s[i]) + Math.abs(a[i + 1] - s[i + 1]) + Math.abs(a[i + 2] - s[i + 2])) / 3;
+        sum += e; if (e > 40) big++;
+      }
+      return {webgl, tools, mean: sum / (w * h), big: big / (w * h), size: [w, h], note: d.noteText(), ids: d.imageIds(),
+              curve: !d.sCurve.hidden, card: !d.card3d.hidden};
+    });
+    await page.click('.gl .gl-tool[data-value="3d"]');
+    await page.click('.gl .gl-tool:has-text("시신경 다발")');
     await page.waitForFunction(() => /가닥/.test(document.querySelector('.sheet.tw').glaucoma.ctl.disc.lblNerve.textContent), null, {timeout: 60000});
     out.nerve = await disc(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.lblNerve.textContent);
     // 그린 필터: a finding marked on the photo
@@ -499,6 +706,16 @@ def test_the_page_opens_the_window_and_works_it(web_served, web_browser):
     assert [t for _, t in out["tabs"]] == ["디스크 C/D · 3D", "그린 필터", "스테레오 보기", "경과 비교", "시간별 비교",
                                           "OD · OS 비교", "환자 설명"]
     assert out["foot"][:2] == ["환자 기록에 저장", "파일로 저장…"] and "인쇄" in out["foot"]
+    # (as the viewer's 0.13.55) 3D rocking, the photo alone, the cards hidden; the column of picture buttons
+    f = out["first"]
+    assert f["mode"] == "3d" and f["side"] and f["badge"] and f["strands"] == 12
+    assert {k: f["on"][k] for k in ("auto", "light", "lines", "contour", "bends", "nerve", "panel")} == \
+        {"auto": True, "light": True, "lines": False, "contour": False, "bends": False, "nerve": False, "panel": False}
+    assert [t for t, _, _ in f["strip"]] == ["2D", "3D", "전체", "흔들기", "입체 조명", "C/D 선", "등고선", "꺾임 점",
+                                             "시신경 다발", "망막박리", "단면", "설정"]
+    assert [t for t, on, _ in f["strip"] if on] == ["3D", "흔들기", "입체 조명"]
+    assert [t for t, _, d in f["strip"] if d] == ["망막박리", "단면"]                  # (전체 안저 3D's own)
+    assert out["badge"][0] is False and re.fullmatch(r"C/D \d\.\d\d", out["badge"][1])
     # the numbers it opened with are the server's (the viewer's: test_the_disc_tab_finds_…)
     ids = out["open"]["ids"]
     first = c.post(T + "disc", {"op": "start", "ids": ids})
@@ -530,6 +747,20 @@ def test_the_page_opens_the_window_and_works_it(web_served, web_browser):
         assert three["mean"] < 4 and three["big"] < 0.03, three
     else:
         assert three["shown"]
+    if three["webgl"]:                                     # a point dragged on the turned surface: under the cursor
+        d3 = out["drag3"]
+        assert d3["held"] and d3["state"] == "hand" and not d3["auto"], d3
+        assert np.hypot(*np.subtract(d3["seen"], d3["to"])) < 1.5, d3
+        assert np.hypot(*np.subtract(d3["disc"][2], d3["before"])) > 3
+        now = c.post(T + "disc", {"op": "report", "ids": ids, "field": "wide", "disc": d3["disc"], "cup": out["dragged"]["cup"]})
+        assert d3["v"] == now["report"]["v"]
+    w3 = out["whole"]
+    assert dict((t, dis) for t, dis in w3["tools"])["시신경 다발"] and not dict(w3["tools"])["C/D 선"]
+    assert not dict(w3["tools"])["망막박리"] and not dict(w3["tools"])["단면"]     # (전체 안저 3D's own)
+    if w3["webgl"]:
+        assert w3["size"] == [disc3d.WHOLE_PX] * 2 and w3["curve"] and w3["card"]
+        assert w3["mean"] < 3 and w3["big"] < 0.02, w3
+        assert w3["note"].startswith("녹내장 분석 — 전체 안저 3D (") and w3["ids"] == ids[:1]
     assert re.search(r"가닥 \d+", out["nerve"])
     # 그린 필터: the finding named as the viewer names it
     w = out["wideTab"]
@@ -556,3 +787,278 @@ def test_the_page_opens_the_window_and_works_it(web_served, web_browser):
     ph = out["phone"]
     assert ph["scroll"] <= 390 and ph["side"][1] >= ph["main"][1] + ph["main"][3] - 1 and ph["main"][2] <= 390
     assert out["closed"]
+
+
+RD_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], console: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1});
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') out.console.push(m.text()); });
+  let step = 'start';
+  const limit = (p, what) => { step = what; return Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('stuck: ' + what)), 90000))]); };
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForSelector('#ptable tbody tr');
+    await page.dblclick('#ptable tbody tr[data-ref]:has-text("김민수")');
+    await page.waitForSelector('#simple .cell');
+    await page.waitForTimeout(500);
+    await page.click('[data-key="glaucoma"]');
+    await page.waitForSelector('.gl .gl-split');
+    await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
+    out.id = await page.evaluate(() => document.querySelector('.sheet.tw').glaucoma.info.photos[0].id);
+    out.before = await page.evaluate(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      return {rd: d.on.rd, tools: [...d.strip.querySelectorAll('.gl-tool')].filter(b => /망막박리|단면/.test(b.textContent)).map(b => [b.textContent, b.disabled])}; });
+    await page.click('.gl .gl-tool[data-value="whole"]');
+    await page.click('.gl .gl-tool:has-text("망막박리")');
+    await page.waitForFunction(() => /망막박리 범위/.test(document.querySelector('.sheet.tw').glaucoma.ctl.disc.hint.textContent), null, {timeout: 90000});
+    await page.click('.gl .gl-tool:has-text("단면")');
+    await page.waitForTimeout(800);
+    out.rd = await limit(page.evaluate(async () => {
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      d.on.auto = false; d.setView(-22, 14);
+      await new Promise(r => setTimeout(r, 300));
+      d.draw3d();
+      const n = d.info.whole_px, s = d.section(d.W.get(d.wKey()));
+      const load = async u => { const i = new Image(); i.src = u; await i.decode(); return i; };
+      const [gi, fi] = [await load(d.canvas3d.toDataURL('image/png')), await load(d.front3d.toDataURL('image/png'))];
+      const p = d.renderParams(); p.png = true;
+      const resp = await fetch('/api/tool/glaucoma/disc_render', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(p)});
+      const srv = await createImageBitmap(await resp.blob());
+      const w = srv.width, h = srv.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+      const k = gi.width / n, g = c.getContext('2d');
+      g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+      g.drawImage(gi, 0, 0, n * k, n * k, 0, 0, w, h); g.drawImage(fi, 0, 0, n * k, n * k, 0, 0, w, h);
+      const a = g.getImageData(0, 0, w, h).data;
+      g.clearRect(0, 0, w, h); g.drawImage(srv, 0, 0);
+      const t = g.getImageData(0, 0, w, h).data;
+      let sum = 0, big = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        const e = (Math.abs(a[i] - t[i]) + Math.abs(a[i + 1] - t[i + 1]) + Math.abs(a[i + 2] - t[i + 2])) / 3;
+        sum += e; if (e > 40) big++;
+      }
+      const pic = await d.picture();
+      return {mean: sum / (w * h), big: big / (w * h), size: [w, h], stage: [gi.width, gi.height], angle: d.sectionAngle,
+              params: {rd: p.rd, section: p.section}, hint: d.hint.textContent, note: d.noteText(),
+              sliders: [!d.sRd.hidden, !d.sSection.hidden], section: {x: s.x, retina: s.retina, wall: s.wall, mm: s.mm},
+              picture: [pic.canvas.width, pic.canvas.height], pnote: pic.note};
+    }), 'compare');
+    // 0.13.65: a press that does not move puts the cut through that place; a drag turns the field as before
+    const d0 = () => document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+    const spot = async (fx, fy) => page.evaluate(([fx, fy]) => {
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, r = d.stage.getBoundingClientRect(), [ow, oh] = d.outSize();
+      const n = d.info.whole_px;
+      return [r.left + fx * n / ow * r.width, r.top + fy * n / oh * r.height];
+    }, [fx, fy]);
+    out.peakSeen = await page.evaluate(async () => {        // (where the retina stands highest, as it is seen: a height to say)
+      const m = await import(new URL('/web/t_glaucoma.js', location.href).href);
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, n = d.info.whole_px, r = d.rdShown();
+      const [x, y] = m.turnedView(m.rotation(...d.shown), n, n, d.info.view_dist, d.wholeZ(d.W.get(d.wKey()))).project([r.peak])[0];
+      return [(x + 0.5) / n, (y + 0.5) / n];
+    });
+    const [cx, cy] = await spot(...out.peakSeen);
+    await page.mouse.move(cx, cy); await page.mouse.down(); await page.mouse.move(cx + 2, cy + 1); await page.mouse.up();
+    await page.waitForTimeout(400);
+    out.clicked = await limit(page.evaluate(async () => {
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, said = [];
+      const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (t, ...rest) { said.push(String(t)); return fill.call(this, t, ...rest); };
+      try { d.draw3d(); } finally { CanvasRenderingContext2D.prototype.fillText = fill; }
+      const s = d.section(d.W.get(d.wKey())), p = d.renderParams();
+      return {at: d.sectionAt, shown: d.shown, yaw: d.yaw, pitch: d.pitch, auto: d.on.auto, along: s.at, params: {section: p.section, at: p.at},
+              section: {x: s.x, retina: s.retina, wall: s.wall}, said: said.filter(t => /여기 약/.test(t))};
+    }), 'click');
+    const [dx, dy] = await spot(0.55, 0.45);
+    await page.mouse.move(dx, dy); await page.mouse.down(); await page.mouse.move(dx + 40, dy + 10, {steps: 4}); await page.mouse.up();
+    await page.waitForTimeout(300);
+    out.dragged = await page.evaluate(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return {at: d.sectionAt, yaw: d.yaw, pitch: d.pitch}; });
+    await page.click('.gl .gl-tool:has-text("단면")');
+    await page.click('.gl .gl-tool:has-text("단면")');
+    await page.waitForTimeout(300);
+    out.again = await page.evaluate(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.sectionAt);
+    out.tips = await page.evaluate(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      return [d.chSection.title, d.sSection.title]; });
+  } catch (e) { out.errors.push(String(e && e.stack || e)); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def test_the_page_lifts_the_detachment_and_cuts_the_section(web_served, web_browser):
+    """전체 안저 3D · [망막박리] · [단면] on the page: the lift WebGL turns is the server's (the viewer's) picture, the
+    side view along the line is DiscTab.section, the words under the picture are the viewer's, and what is saved
+    has 단면 under the field."""
+    from fundusview import demo
+    c = web_served
+    req = Req(c.web, {})
+    for row in _patient_rows(c.db, "20260115001"):              # (김민수's photos, a detachment painted on each)
+        circle = (row["circle_cx"], row["circle_cy"], row["circle_r"])
+        rgb = demo.paint_detachment(req.pixels(row), circle)
+        for col in ("file_path", "display_path"):
+            if row[col]:
+                Image.fromarray(rgb).save(row[col], format=Image.open(row[col]).format)
+    out = web_browser(RD_PAGE, c.base, timeout=300)
+    assert not out["errors"] and not out["console"], out
+    assert out["before"] == {"rd": False, "tools": [["망막박리", True], ["단면", True]]}
+    r = out["rd"]
+    row = c.db.get_image(out["id"])
+    core = W.DiscCore(W.make_photo(Req(c.web, {}), row))
+    info = core.rd_json()
+    x, y = info["peak"]
+    k = (disc3d.WHOLE_PX - 1) / 2.0
+    angle = min(175, int(round((np.degrees(np.arctan2(-(y - k), x - k)) % 180.0) / 5.0)) * 5 % 180)
+    assert r["angle"] == angle and r["params"] == {"rd": W.RD_HEIGHT, "section": angle} and r["sliders"] == [True, True]
+    assert r["hint"] == core.rd_text(W.RD_HEIGHT)
+    assert r["note"].endswith(" · 망막박리 높이 추정 표시") and r["pnote"] == r["note"]
+    assert r["stage"][1] > r["stage"][0] and r["picture"] == [disc3d.WHOLE_PX, disc3d.WHOLE_PX + 260]
+    assert r["mean"] < 3.0 and r["big"] < 0.02, r                 # (WebGL's mesh of 512 · the server's of 768)
+    want = core.section(angle, 100, 100, W.RD_HEIGHT)
+    for key in ("x", "retina", "wall"):
+        got = np.asarray(r["section"][key])
+        assert got.shape == want[key].shape and np.abs(got - want[key]).mean() < 0.5, key
+    assert r["section"]["mm"] == pytest.approx(want["mm"])
+    # 0.13.65: the press (moved 2 px: still a click) put the cut through the place seen there — disc3d.unproject of
+    # the field as it was shown; the side view along that line is DiscTab.section's, the place said in yellow
+    k = out["clicked"]
+    assert k["auto"] is False and k["at"] is not None and k["params"]["section"] == angle
+    n = disc3d.WHOLE_PX
+    H, depth = core.whole_heights(100, 100, W.RD_HEIGHT)
+    yaw, pitch = k["shown"]
+    fx, fy = out["peakSeen"]
+    u, v = disc3d.unproject(np.float64([[fx * n - 0.5, fy * n - 0.5]]), H, depth, yaw, pitch, n,
+                            perspective=disc3d.VIEW_DIST)[0]
+    assert np.hypot(k["at"][0] - u, k["at"][1] - v) < 3.0, (k["at"], (u, v))
+    assert k["params"]["at"] == pytest.approx(k["at"], abs=1e-3)
+    want = core.section(angle, 100, 100, W.RD_HEIGHT, tuple(k["at"]))
+    for key in ("x", "retina", "wall"):
+        got = np.asarray(k["section"][key])
+        assert got.shape == want[key].shape and np.abs(got - want[key]).mean() < 0.5, key
+    assert k["along"] == pytest.approx(want["at"], abs=1e-3)
+    i = min(int(np.searchsorted(want["x"], want["at"])), len(want["x"]) - 1)
+    gap = want["retina"][i] - want["wall"][i]
+    assert gap > 0.75 and k["said"] == [f"여기 약 {gap * want['mm']:.1f} mm (추정)"], (k["said"], gap)
+    assert np.hypot(k["at"][0] - info["peak"][0], k["at"][1] - info["peak"][1]) < 4.0
+    g = out["dragged"]                                             # (a drag: turned, the cut where it was)
+    assert g["at"] == k["at"] and g["yaw"] != k["yaw"]
+    assert out["again"] is None                                    # ([단면] off and on: through the middle again)
+    assert out["tips"][1] == "단면: 자르는 선의 방향 — 0°: 가로 · 90°: 세로 (자르는 곳은 사진을 눌러 정합니다)"
+
+
+RD3D_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], console: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1});
+  page.on('pageerror', e => out.errors.push(e.message));
+  let step = 'start';
+  const msg = () => page.$eval('#stMsg', e => e.textContent);
+  const menuOf = async sel => {
+    await page.click(sel);
+    await page.waitForSelector('#menu:not([hidden])');
+    return page.$$eval('#menu button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on'), x.classList.contains('sub')]));
+  };
+  const eye = async () => {                                // the 3D window 박리 3D opened: its 박리 입체 · 안구 모형
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
+    await page.waitForTimeout(600);
+    const r = await page.evaluate(() => {
+      const rd = [...document.querySelectorAll('.e3 label.chk')].find(l => l.textContent.trim() === '박리 입체');
+      const seg = [...document.querySelectorAll('.e3 .seg button[data-value="detailed"]')];
+      return {rd: rd ? rd.querySelector('input').checked : null, detailed: seg.length ? seg.some(x => x.classList.contains('on')) : null,
+              nogl: document.querySelectorAll('.e3 .e3-nogl').length, n: document.querySelectorAll('.e3').length};
+    });
+    r.msg = await msg();
+    await page.click('.e3 .sheet-head .x');
+    await page.waitForFunction(() => !document.querySelector('.e3'));
+    return r;
+  };
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForSelector('#ptable tbody tr');
+    if (await page.$eval('#procbar', e => e.hidden)) await page.click('[data-key="tools"]');
+    out.keys = await page.$$eval('#procbar .tb', t => t.map(x => x.dataset.key));
+    out.button = await page.$eval('#procbar [data-key="rd3d"]', e => [e.textContent.replace('▾', '').trim(), e.title, !!e.querySelector('svg'), !!e.querySelector('.caret')]);
+    out.clear = await page.$$eval('#procbar .tb.has-menu', t => t.map(x => {      // (the name not under its ▾)
+      const a = x.querySelector('span').getBoundingClientRect(), k = x.querySelector('.caret').getBoundingClientRect();
+      return a.right <= k.left + 0.5;
+    }));
+    await page.keyboard.press('Escape');
+    step = 'no photo';
+    await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
+    out.none = await msg();
+    step = 'patient';
+    await page.click('[data-key="list"]');
+    await page.waitForSelector('#ptable tbody tr[data-ref]:has-text("김민수")', {state: 'visible'});
+    await page.dblclick('#ptable tbody tr[data-ref]:has-text("김민수")');
+    await page.waitForSelector('#simple .cell');
+    await page.waitForTimeout(500);
+    out.menu = await menuOf('#procbar [data-key="rd3d"] .caret');
+    await page.click('#menu button:has-text("안구 모형")');
+    step = 'eye';
+    out.eye = await eye();
+    out.way = await page.evaluate(() => localStorage.getItem('fv.rd3dWay'));
+    out.menu2 = await menuOf('#procbar [data-key="rd3d"] .caret');
+    await page.keyboard.press('Escape'); await page.mouse.click(5, 300);
+    await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
+    step = 'eye again';
+    out.again = await eye();
+    step = 'explain';
+    out.explain = await menuOf('[data-key="explain"] .caret');
+    await page.hover('#menu button.sub:has-text("망막박리 입체로 보기")');
+    await page.waitForTimeout(200);
+    out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
+    await page.click('.menu:not(#menu):not([hidden]) button:has-text("전체 안저 입체")');
+    step = 'whole';
+    await page.waitForSelector('.gl .gl-split');
+    await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
+    await page.waitForFunction(() => /망막박리 범위|박리로 보이는 곳을 찾지 못했습니다/.test(document.querySelector('.sheet.tw').glaucoma.ctl.disc.hint.textContent), null, {timeout: 90000});
+    out.whole = await page.evaluate(() => {
+      const w = document.querySelector('.sheet.tw'), d = w.glaucoma.ctl.disc;
+      const on = [...d.strip.querySelectorAll('.gl-tool')].filter(x => x.classList.contains('on')).map(x => x.textContent.trim());
+      return {mode: d.mode, rd: d.on.rd, on, tab: w.querySelector('.tw-tabs .on, [role="tab"][aria-selected="true"]')?.textContent.trim() || null,
+              way: localStorage.getItem('fv.rd3dWay'), sliders: [!d.sRd.hidden, !d.sSection.hidden], drawn: !!d.drawnWhole};
+    });
+  } catch (e) { out.errors.push(step + ': ' + String(e && e.stack || e)); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_browser):
+    """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 opens the photo looked at — ▾ 전체
+    안저 입체 (녹내장 분석 straight on 전체 안저 3D with [망막박리] on) or 안구 모형 (the 3D window's anatomical eye
+    with 박리 입체 on); the way chosen is ticked and kept, the button opens it; the same two under 설명 ▾ →
+    망막박리 입체로 보기 (추정); without a photo it says so."""
+    from fundusview.webtools import admin as A
+    c = web_served
+    out = web_browser(RD3D_PAGE, c.base, timeout=400)
+    assert not out["errors"], out
+    keys = out["keys"]
+    assert keys[keys.index("wide_compare") + 1] == "rd3d"
+    procbar = [x[0] for x in A.PROCBAR if x]
+    assert procbar[procbar.index("wide_compare") + 1] == "rd3d"                 # (설정 → 화면 · 툴바: it can be taken off)
+    assert out["button"] == ["박리 3D", "박리 3D", True, True] and all(out["clear"]), out["clear"]
+    assert out["none"] == "박리 3D — 사진을 먼저 고르세요"
+    whole, eye = "전체 안저 입체 — 사진 전체를 돌려 보기 · 적청 안경 · 단면", "안구 모형 — 3D 안구 안에서 들뜬 망막"
+    assert [m[:2] for m in out["menu"]] == [[whole, True], [eye, False]]
+    if not out["eye"]["nogl"]:
+        assert out["eye"]["rd"] is True and out["eye"]["detailed"] is True and out["eye"]["n"] == 1
+        assert out["eye"]["msg"] == "박리 3D — 안구 모형: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)"
+        assert out["again"]["rd"] is True                                       # (the button: the way chosen last)
+    assert out["way"] == "eye" and [m[:2] for m in out["menu2"]] == [[whole, False], [eye, True]]
+    sub = [m for m in out["explain"] if m[0] == "망막박리 입체로 보기 (추정)"]
+    assert sub and sub[0][2] and [m[0] for m in out["explain"]].index(sub[0][0]) == \
+        [m[0] for m in out["explain"]].index("광각 비교 (초광각 사진 위에서)") + 1
+    assert out["sub"] == [[whole, False], [eye, True]]
+    w = out["whole"]
+    assert w["mode"] == "whole" and w["rd"] is True and "망막박리" in w["on"] and "전체" in w["on"], w
+    assert w["way"] == "whole" and w["sliders"] == [True, False]

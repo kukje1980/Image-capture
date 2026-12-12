@@ -44,7 +44,7 @@ from .. import imaging, photos, pins
 from ..edits import EditError
 from ..models import MODALITY_LABELS
 from ..profiles import get_profile
-from ..samples import NAME_MAX, PHOTO_EXTS, SampleLibrary, folder_name
+from ..samples import MARKS_MAX, NAME_MAX, PHOTO_EXTS, SampleLibrary, folder_name
 from . import Reply, action
 
 SHOW_MAX = 2400               # a photo sent to the page for showing: at most this long
@@ -399,11 +399,13 @@ def handout_picture(req):
 # 진료실 설명 모드 (main_window.open_explain_mode · explain_mode.py): what each scene needs
 # ==================================================================================================
 def _wide(row):
-    """초광각 vs 일반 (fieldcompare.py) for a wide-field photo: ``(camera, outline, label, sentence)`` or None."""
+    """초광각 vs 일반 (fieldcompare.py — main_window._wide_field · _wide_scene) for a wide-field photo:
+    ``(camera, outline, label, sentence, circle)`` or None. The outline: the 45° field's edge in the photo's
+    pixels; circle: the photo's round field ``(cx, cy, r)`` when known (how far the field opens out)."""
     cam = photos.camera(row)
     if not FC.worth_showing(cam):
         return None
-    _circle, disc, fovea = photos.marks_of(row)
+    circle, disc, fovea = photos.marks_of(row)
     centre = FC.aim(cam, disc=disc, fovea=fovea)
     pts = FC.outline(cam, centre) if centre is not None else None
     if pts is None:
@@ -411,21 +413,43 @@ def _wide(row):
     prof = get_profile(row["profile"])
     name = row["device"] or prof.name
     label = f"이 장비{(' — ' + name) if name else ''} (약 {FC.internal_fov(cam):.0f}°)"
-    return cam, pts, label, FC.sentence(cam)
+    return cam, pts, label, FC.sentence(cam), circle
+
+
+def _wide_words(row) -> dict | None:
+    """What the page draws 초광각 vs 일반 with (explain_mode.WideScene · field_overlay.FieldOverlay): the two
+    buttons' words, the 45° outline (photo pixels) and the photo's circle — the page lays a shade with a hole of
+    the outline's shape on the photo and opens it out (0.13.42)."""
+    wide = _wide(row)
+    if wide is None:
+        return None
+    _cam, pts, label, sentence, circle = wide
+    return {"label": label, "sentence": sentence, "pts": [[round(float(x), 1), round(float(y), 1)] for x, y in pts],
+            "circle": None if circle is None else [float(v) for v in circle]}
+
+
+@action("explain", "wide")
+def wide(req):
+    """광각 비교 of the photo ``id`` (a wide-field photo — else 404): the 45° outline and the words, for drawing
+    it on the photo being looked at (main_window.toggle_wide_compare, 0.13.43)."""
+    got = _wide_words(req.row("id"))
+    if got is None:
+        raise LookupError("wide")
+    return got
 
 
 @action("explain", "scenes")
 def scenes(req):
     """The scenes of 설명 모드 for the photo ``id``: ① 사진 · 표시한 곳 (its caption and pins) · 초광각 vs 일반 (a
-    wide-field photo) · 3D 안구 · 예전 사진과 비교 (an earlier photo of the eye) · 질환 설명 · 환자가 보는 모습 (with pins)."""
+    wide-field photo: the 45° field opening out — 0.13.42) · 예전 사진과 비교 (an earlier photo of the eye) · 질환 설명 ·
+    환자가 보는 모습 (with pins). (The 3D 안구 scene went in 0.13.42.) ``smooth``: 보기 → 부드러운 움직임."""
     row = req.row("id")
     marks = [{"x": x, "y": y, "text": t} for x, y, t in _pin_texts(row)]
-    wide = _wide(row)
     old = _earlier_photo(req.db, row)
     return {
         "id": row["id"], "caption": _explain_caption(row), "marks": marks,
-        "width": row["width"], "height": row["height"],
-        "wide": None if wide is None else {"label": wide[2], "sentence": wide[3]},
+        "width": row["width"], "height": row["height"], "smooth": bool(getattr(req.settings, "smooth_motion", True)),
+        "wide": _wide_words(row),
         "compare": None if old is None else {"old_id": old["id"], "old": f"{old['exam_date']} (예전)",
                                              "new": f"{row['exam_date'] or ''} (지금)"},
         "sight": bool(marks), "no_pins": ("이 사진에는 표시한 곳(병변 핀)이 없습니다 — 사진의 한 곳을 가리키려면 "
@@ -1860,30 +1884,48 @@ def _patient_photo_text(row) -> str:
 
 @action("explain", "samples")
 def samples(req):
-    """The diseases of the sample library (how many photos each, the disease picture each has) and where it is
-    kept; ``id``: what the patient's photo is."""
+    """The diseases of the sample library (how many photos each, the disease picture each has, and their photos
+    — key · note — for the row of diseases at the top of the window, ui/sample_bar.py) and where it is kept;
+    ``id``: what the patient's photo is."""
     lib = _samples(req)
     with _lib_lock:
         out = []
         for name in lib.diseases():
             d = D.find(name)
-            out.append({"name": name, "count": lib.count(name), "explain": None if d is None else d.name})
+            paths = lib.photos(name)
+            out.append({"name": name, "count": len(paths), "explain": None if d is None else d.name,
+                        "photos": [{"key": lib._key(p), "note": lib.note(p)} for p in paths]})
     patient = None
     if req.has("id"):
         row = req.db.get_image(req.int("id"))
         patient = None if row is None else _patient_photo_text(row)
     return {"diseases": out, "root": str(lib.root), "patient": patient, "name_max": NAME_MAX,
-            "exts": sorted(PHOTO_EXTS)}
+            "exts": sorted(PHOTO_EXTS), "marks_max": MARKS_MAX}
 
 
 @action("explain", "sample_photos")
 def sample_photos(req):
-    """A disease's sample photos, in the order they were added: their key, number, note, who made them."""
+    """A disease's sample photos, in the order they were added: their key, number, note, who made them, and
+    their 병변 표시 (samples.marks — ``{x, y, label}``, x · y as fractions of the photo)."""
     lib = _samples(req)
     disease = req.str("disease")
     with _lib_lock:
         return {"photos": [{"key": lib._key(p), "n": p.stem.rsplit("_", 1)[-1], "name": p.name, "note": lib.note(p),
-                            "credit": lib.credit(p)} for p in lib.photos(disease)]}
+                            "credit": lib.credit(p), "marks": lib.marks(p)} for p in lib.photos(disease)]}
+
+
+@action("explain", "sample_marks", method="POST")
+def sample_marks(req):
+    """병변 표시 of a sample photo (``marks``: ``[{x, y, label}]``, at most 12) — kept with the sample
+    (samples.set_marks; an empty list stays: the marks taken off do not come back). The marks as kept."""
+    lib = _samples(req)
+    path = _sample_path(lib, req.str("key"))
+    marks = req.get("marks")
+    if not isinstance(marks, list):
+        raise ValueError("marks")
+    with _lib_lock:
+        lib.set_marks(path, marks)
+        return {"marks": lib.marks(path)}
 
 
 @action("explain", "sample_file")

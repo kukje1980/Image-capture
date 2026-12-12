@@ -200,7 +200,7 @@ class Settings:
     # … and the stereo depth of two photos (설정 → 일반): "parallax_vessels" 시차 + 혈관 꺾임 (처음 설정) ·
     # "parallax" 시차 (disc3d.STEREO_METHODS); the tab can switch
     disc3d_stereo_method: str = "parallax_vessels"
-    # Detail's 시신경 유두 pane (0.13.67): the disc turned as a surface (유두 3D — the button in the pane's heading, a
+    # Detail's 시신경 유두 pane (0.13.68): the disc turned as a surface (유두 3D — the button in the pane's heading, a
     # double click on it or on the disc of the big photo) or flat as photographed (처음 설정: nothing of the 3D
     # is worked out until it is asked for)
     detail_disc3d: bool = False

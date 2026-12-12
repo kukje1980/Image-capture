@@ -1,4 +1,4 @@
-"""유두 3D (0.13.67): Detail's 시신경 유두 pane with the disc turned as a surface — ``main_window._build_overview``.
+"""유두 3D (0.13.68): Detail's 시신경 유두 pane with the disc turned as a surface — ``main_window._build_overview``.
 
 The pane at the bottom right of Detail shows the optic disc flat (an ``ImageView``). With the [유두 3D]
 button in its heading, a double click on it, or a double click on the disc of the big photo, the same

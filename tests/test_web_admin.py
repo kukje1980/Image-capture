@@ -106,6 +106,23 @@ def test_settings_round_trip_and_the_program_is_told_what_they_were(web_served, 
     assert any(f["path"] == str(cam) and f["profile"] == "reticam" for f in again["watch_folders"])
 
 
+def test_export_settings_and_the_procbar_of_the_viewer(web_served):
+    """설정 → 일반 → 내보내기 (형식 · 파일 이름 · 폴더, 0.13.41) is set from the page; the 영상 처리 툴바's 샘플 · 광각
+    비교 (0.13.43) are among the buttons that can be hidden, in the viewer's order."""
+    from fundusview import exportphoto
+
+    c, s = web_served, web_served.settings
+    d = c.get(T + "settings")
+    assert [k for k, _ in d["choices"]["export_format"]] == list(exportphoto.FORMATS)
+    keys = [x[0] for x in d["choices"]["procbar"] if x]
+    assert keys.index("tool:pin") < keys.index("samples") < keys.index("wide_compare") < keys.index("undo")
+    assert "chan:af" not in keys                     # (모의 AF: its own check box, as ui/dialogs — toolbars.OPTIONAL)
+    r = c.post(T + "save_settings", {**d["values"], "export_format": "png", "export_name": "{id}_{eye}",
+                                     "export_dir": "", "hidden_tools": ["wide_compare"]})
+    assert r["ok"] and (s.export_format, s.export_name) == ("png", "{id}_{eye}") and s.hidden_tools == ["wide_compare"]
+    assert c.get(T + "settings")["values"]["export_name"] == "{id}_{eye}"
+
+
 def test_settings_are_saved_when_no_program_listens(web_served, kept_settings_file):
     from fundusview.config import Settings
 

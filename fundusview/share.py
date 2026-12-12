@@ -31,6 +31,7 @@ import socket
 import threading
 import time
 import uuid
+import zlib
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -576,11 +577,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(info)
         elif m := re.fullmatch(r"/api/(render|levels)/(\d+)", path):
             ops = [o for o in q("ops").split(",") if o]
-            data, size, levels = web.render(int(m.group(2)), q("ch", "rgb"), ops, int(q("max", "0") or 0))
+            args = (int(m.group(2)), q("ch", "rgb"), ops, int(q("max", "0") or 0))
+            if m.group(1) == "render":
+                # the browser asks again every time (no-cache) and is told "the one you have" while the photo
+                # is the same: a photo number given to a new photo (after 삭제) never shows the old picture
+                tag = f'"{web.render_tag(*args)}"'
+                if self.headers.get("If-None-Match") == tag:
+                    self._not_modified(tag)
+                    return
+            data, size, levels = web.render(*args)
             if m.group(1) == "levels":
                 self._json(levels)
             else:
-                self._send(200, data, "image/jpeg", {"Cache-Control": "private, max-age=600",
+                self._send(200, data, "image/jpeg", {"Cache-Control": "private, no-cache", "ETag": tag,
                                                      "X-Source-Size": f"{size[0]},{size[1]}"})
         elif path == "/api/patients":
             self._json(web.patients(q("start") or None, q("end") or None))
@@ -590,7 +599,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"areas": webtools.actions()})
         elif m := re.fullmatch(r"/api/tool/([a-z0-9_]+)/([a-z0-9_]+)", path):
             result, changed = webtools.call(web, m.group(1), m.group(2), "GET", query, b"",
-                                            dict(self.headers.items()), self.share)
+                                            self._tool_headers(), self.share)
             if changed:
                 self._changed()
             if isinstance(result, webtools.Reply):
@@ -600,11 +609,24 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._json({"error": "not found"}, 404)
 
+    def _tool_headers(self) -> dict:
+        """The request's headers for a web tool, with the address of the computer asking (작업 기록: 컴퓨터) —
+        set here, never taken from the request."""
+        head = {k: v for k, v in self.headers.items() if k.lower() != "x-fundus-client"}
+        head["X-Fundus-Client"] = str(self.client_address[0]) if self.client_address else ""
+        return head
+
     def _changed(self) -> None:
         try:
             self.share.on_change()
         except Exception:
             pass
+
+    def _not_modified(self, tag: str) -> None:
+        self.send_response(304)
+        self.send_header("ETag", tag)
+        self.send_header("Cache-Control", "private, no-cache")
+        self.end_headers()
 
     def _file(self, path: str) -> None:
         m = re.fullmatch(r"/api/file/(\d+)/(file|display|thumb|view)", path)
@@ -613,11 +635,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"error": "not found"}, 404)
             return
         ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
-        size = f.stat().st_size
+        st = f.stat()
+        size = st.st_size
+        # asked again every time, answered "the one you have" while it is the same file: a photo number is
+        # given to the next photo imported after a 삭제 — its URL must never bring back the old picture
+        tag = f'"{int(m.group(1)):x}-{zlib.crc32(str(f).encode("utf-8")):08x}-{st.st_mtime_ns:x}-{size:x}"'
+        if self.headers.get("If-None-Match") == tag:
+            self._not_modified(tag)
+            return
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(size))
-        self.send_header("Cache-Control", "private, max-age=86400")
+        self.send_header("Cache-Control", "private, no-cache")
+        self.send_header("ETag", tag)
         self.end_headers()
         if self.command != "HEAD":
             with open(f, "rb") as fh:
@@ -666,7 +696,7 @@ class _Handler(BaseHTTPRequestHandler):
                 result, changed = self._web_post(path)
             elif m := re.fullmatch(r"/api/tool/([a-z0-9_]+)/([a-z0-9_]+)", path):
                 result, changed = webtools.call(self.share.web, m.group(1), m.group(2), "POST", query,
-                                                self._body(), dict(self.headers.items()), self.share)
+                                                self._body(), self._tool_headers(), self.share)
                 if isinstance(result, webtools.Reply):       # a picture, a PDF …: as it is
                     if changed:
                         self._changed()

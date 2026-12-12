@@ -4,17 +4,47 @@ export const $ = id => document.getElementById(id);
 
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
+// el(tag, {class, text, title, tip, onclick, …}, …children) — "title" is a balloon cut to a few words (brief);
+// "tip" a balloon kept whole: what it says is the information (a photo of a list, the info line)
 export function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
     if (k === "class") e.className = v;
     else if (k === "text") e.textContent = v;
+    else if (k === "title") { const t = brief(String(v), attrs.text ?? ""); if (t) e.title = t; }
+    else if (k === "tip") e.title = String(v);
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
     else e.setAttribute(k, v === true ? "" : v);
   }
   for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) e.append(c);
   return e;
+}
+
+// -- balloons of a few words only (ui/brief_tips.py, 0.13.61) ---------------------------------------------
+// A tip shorter than BRIEF_LIMIT letters comes up as it is; a longer one as its name only — the words before the
+// first "—", ":" or "(" ("깊이 막대 — 끌어서 …" → "깊이 막대") — or not at all when there is no short name, or
+// the name is written on the button already. So no paragraph ever covers the photo.
+export const BRIEF_LIMIT = 40, BRIEF_NAME = 20;
+const BRIEF_END = /\s+[—–-]\s|:\s|\s+\(|\n|\.\s/;
+const plainTip = t => String(t || "").trim().split("\n").map(x => x.trim()).filter(Boolean).join("\n");
+export function brief(tip, name = "") {
+  const t = plainTip(tip);
+  if ([...t].length < BRIEF_LIMIT) return t;
+  const head = t.split(BRIEF_END)[0].replace(/^[ ·,—]+|[ ·,—]+$/g, "");
+  if (!head || [...head].length > BRIEF_NAME) return "";
+  if (name && String(name).replace(/&/g, "").replace(/^[ ▶▾…]+|[ ▶▾…]+$/g, "") === head) return "";
+  return head;
+}
+// the balloon of an element set later (the .title = … places): cut as el() cuts it
+export function setTip(e, tip, name = "") { const t = brief(tip, name); if (t) e.title = t; else e.removeAttribute("title"); }
+
+// a toolbar button's balloon (ui/toolbars.short_tip, 0.13.57): its name and its key only — "Detail (Ctrl+5)"
+const KEY = String.raw`(?:Ctrl\+[^\s():·]+|Shift\+[^\s():·]+|Alt\+[^\s():·]+|⌘[^\s():·]+|F\d{1,2}|PageUp|PageDown|Delete|Esc|Space|[A-Z]|[←→↑↓+−])`;
+const KEYS_IN_TIP = new RegExp(String.raw`\((${KEY}(?:\s*·\s*${KEY})*)(?:\s+—\s[^()]*)?\)`);
+export function shortTip(label, tip = "") {
+  const m = KEYS_IN_TIP.exec(tip || "");
+  return m ? `${label} (${m[1].trim()})` : label;
 }
 
 // numpy's rint: halves go to the even neighbour
@@ -130,7 +160,33 @@ const I = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
   cd: `<circle cx="12" cy="12" r="8" stroke="${P.green}"/><circle cx="12" cy="12" r="3.5" stroke="${P.yellow}"/><path d="M4 12h16" stroke-opacity=".5"/>`,
   profile: '<path d="M3 20h18"/><path d="M3 16l4-6 3 3 4-8 3 6 4-3"/>',
+  // 녹내장 분석's column of picture buttons (the viewer's glyphs, glaucoma_dialog: icons._draw_glaucoma)
+  view2d: `<rect x="2.3" y="3" width="19.5" height="18" rx="2.6"/><ellipse cx="12" cy="12.4" rx="5.6" ry="6" stroke="${P.green}"/><ellipse cx="12" cy="12.8" rx="2.6" ry="3" stroke="${P.yellow}"/><circle cx="12" cy="6.4" r="1.5" fill="${P.green}" stroke="none"/>`,
+  view3d: `<path d="M1.5 17.3L6.8 6h15.7l-5.2 11.3z"/><ellipse cx="12" cy="11.3" rx="5.3" ry="2.8" stroke="${P.green}"/><path d="M7.5 11.6c1.1 7.2 7.9 7.2 9 0" stroke="${P.yellow}"/>`,
+  view_whole: `<ellipse cx="12" cy="11.3" rx="10.1" ry="7.5" fill="${P.retina}" fill-opacity=".3"/><path d="M2.6 12.4c1.9 9.4 16.9 9.4 18.8 0"/><ellipse cx="15.8" cy="11.6" rx="2.3" ry="1.9" stroke="${P.green}"/><circle cx="15.8" cy="11.6" r=".9" fill="${P.yellow}" stroke="none"/><path d="M6.5 9.5c1.5-1.7 3.6-2.2 5.4-1.6" stroke="${P.red}"/>`,
+  rock: `<path d="M20.5 10.2A9 7.5 0 0 0 3.5 10.2"/><path d="M19.2 7.4l1.3 2.8 2.6-1.3M4.8 7.4L3.5 10.2 .9 8.9"/><circle cx="12" cy="15.8" r="3.4"/>`,
+  contour: `<ellipse cx="12" cy="12.4" rx="9.8" ry="8.6"/><ellipse cx="12" cy="12.4" rx="6.8" ry="6" stroke="${P.blue}"/><ellipse cx="12" cy="12.4" rx="3.8" ry="3.4" stroke="${P.blue}"/>`,
+  bends: `<path d="M2.3 4.5l9 6 2.2 10.5" stroke="${P.red}" stroke-width="2"/><circle cx="11.3" cy="10.5" r="4.1" stroke="#3fe0ff"/>`,
+  nerve: `<path d="M2.3 3c3.4.9 6 3.4 9.7 8.3M2.3 12c3.4 0 6 0 9.7-.7M2.3 21c3.4-2.6 6-5.1 9.7-9.7M21.7 3c-3.4.9-6 3.4-9.7 8.3M21.7 21c-3.4-2.6-6-5.1-9.7-9.7M12 1.5c0 4 0 6.5 0 9.8" stroke="${P.green}"/><path d="M12 11.3v11.2" stroke-width="2.6"/><circle cx="12" cy="11.3" r="3.2"/>`,
+  detach: `<circle cx="12" cy="12" r="9"/><path d="M4.9 7.5C11.3 8.3 12.8 15 7.9 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
+  profile: `<path d="M3 6C3.8 23.3 20.3 23.3 21 6"/><path d="M4.1 9.8C8.3 11.3 9.8 16.5 13.5 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
+  anaglyph: '<rect x="2.3" y="8.3" width="9" height="7.5" rx="2.6" fill="#ff5a50" fill-opacity=".75"/><rect x="12.8" y="8.3" width="9" height="7.5" rx="2.6" fill="#46d2e6" fill-opacity=".75"/><path d="M11.3 11.3h1.5M2.3 11.3L.8 8.3M21.7 11.3l1.5-3"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
+  // 사진 관리 (0.13.51 …): ★ · 다른 환자로 · 환자 입력 · 내보내기, and 샘플 · 광각 비교 · 모의 AF (0.13.43 · 0.13.58)
+  star: `<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z" stroke="${P.yellow}"/>`,
+  patient_move: '<circle cx="8" cy="8" r="3.2"/><path d="M2.5 19c.6-3.4 2.8-5.2 5.5-5.2 1.3 0 2.5.4 3.4 1.2"/><path d="M14 17h7M18 14l3 3-3 3"/>',
+  patient_add: `<circle cx="9" cy="8" r="3.4"/><path d="M3 20c.6-3.8 3-5.8 6-5.8s5.4 2 6 5.8"/><path d="M18.5 8v6M15.5 11h6" stroke="${P.green}"/>`,
+  // 환자 목록 (0.13.63, as ui/icons.py): 정보 수정 · 환자 삭제 · 환자 합치기 · 워크리스트 · 전체 보기
+  patient_edit: `<circle cx="9" cy="7.5" r="4.1"/><path d="M1.9 21c0-6.8 14.2-6.8 14.2 0"/><g transform="translate(18 12.8) rotate(32)"><rect x="-2.1" y="-7.1" width="4.1" height="8.6" rx=".9" fill="currentColor" fill-opacity=".27" stroke-width="1.3"/><path d="M-2.1 1.5h4.1L0 5.6z" fill="${P.yellow}" stroke="${P.yellow}" stroke-width="1.1"/></g>`,
+  patient_delete: `<circle cx="9" cy="7.5" r="4.1"/><path d="M1.9 21c0-6.8 14.2-6.8 14.2 0"/><path d="M15 7.9h7.1" stroke="${P.red}" stroke-width="2.1"/>`,
+  patient_merge: `<circle cx="6.4" cy="5.3" r="3"/><circle cx="17.6" cy="5.3" r="3"/><path d="M1.5 14.3c0-5.3 9.8-5.3 9.8 0M12.7 14.3c0-5.3 9.8-5.3 9.8 0"/><path d="M6.4 15.8l5.6 2.6 5.6-2.6M12 18v5M9.2 20.4l2.8 2.8 2.8-2.8" stroke="${P.blue}"/>`,
+  worklist: `<rect x="3.4" y="3.8" width="17.2" height="18.8" rx="2.2"/><rect x="7.5" y="1.5" width="9" height="4.5" rx="1.5" fill="currentColor"/><circle cx="7.1" cy="10.5" r="1.3" fill="${P.blue}" stroke="none"/><circle cx="7.1" cy="14.6" r="1.3" fill="currentColor" stroke="none"/><circle cx="7.1" cy="18.8" r="1.3" fill="currentColor" stroke="none"/><path d="M10.5 10.5h6.8M10.5 14.6h6.8M10.5 18.8h6.8"/>`,
+  multi9: '<rect x="3" y="3" width="5" height="5" rx=".8"/><rect x="9.5" y="3" width="5" height="5" rx=".8"/><rect x="16" y="3" width="5" height="5" rx=".8"/><rect x="3" y="9.5" width="5" height="5" rx=".8"/><rect x="9.5" y="9.5" width="5" height="5" rx=".8"/><rect x="16" y="9.5" width="5" height="5" rx=".8"/><rect x="3" y="16" width="5" height="5" rx=".8"/><rect x="9.5" y="16" width="5" height="5" rx=".8"/><rect x="16" y="16" width="5" height="5" rx=".8"/>',
+  export: '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 14v6h16v-6"/>',
+  samples: `<rect x="2.5" y="5" width="8.5" height="14" rx="1.5"/><rect x="13" y="5" width="8.5" height="14" rx="1.5" stroke="${P.blue}"/>`,
+  wide: `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.2" stroke="${P.yellow}"/>`,
+  reanalyse: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/><circle cx="12" cy="12" r="2.4"/>',
+  af: '<circle cx="12" cy="12" r="7.5" fill="#f2c94c" fill-opacity=".35"/><circle cx="12" cy="12" r="2.4" fill="#1c1c1e" stroke="none"/><path d="M15.6 9.8c.8.8 1.2 1.6 1.2 2.4"/>',
 };
 // 병변 핀 (0.13.37, as widgets.pin_arrow): an arrow with its tip at (x, y) coming from the upper right,
 // PIN_LENGTH × size long, its head about two size long — filled, edged dark (or white: the one under the mouse)

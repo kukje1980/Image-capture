@@ -366,6 +366,19 @@ def test_the_scenes_of_explain_mode(c):
     assert [(m["x"], m["y"]) for m in got["marks"]] == [(180.0, 330.0), (330.0, 250.0)]
     cam = photos.camera(row)
     assert got["wide"]["sentence"] == FC.sentence(cam) and got["wide"]["label"].startswith("이 장비")
+    assert got["smooth"] is True                      # (보기 → 부드러운 움직임: the 45° field opens out slowly)
+    # 초광각 vs 일반 (0.13.42): the 45° outline in the photo's pixels and the photo's circle — the page opens a hole
+    # of that shape out to the whole photo, the outline staying as a yellow line
+    circle, disc, fovea = photos.marks_of(row)
+    want = FC.outline(cam, FC.aim(cam, disc=disc, fovea=fovea))
+    assert len(got["wide"]["pts"]) == len(want) >= 8
+    assert np.abs(np.array(got["wide"]["pts"]) - np.array(want, float)).max() <= 0.06
+    assert got["wide"]["circle"] == (None if circle is None else [float(v) for v in circle])
+    xs, ys = zip(*got["wide"]["pts"])
+    assert 0 < min(xs) < max(xs) < row["width"] and 0 < min(ys) < max(ys) < row["height"]
+    # … and by itself, for 광각 비교 on the photo being looked at (0.13.43)
+    assert c.get(API + f"wide?id={row['id']}") == got["wide"]
+    assert "3d" not in json.dumps(list(got)).lower()           # (no 3D 안구 scene — 0.13.42)
     assert got["compare"]["old"] == "2025-07-08 (예전)" and got["compare"]["new"] == "2025-10-14 (지금)"
     # the photo (its own size said: the pins are in its pixels), and as an ordinary 45° camera takes it
     status, data, head = c.raw(API + f"photo?id={row['id']}")
@@ -389,6 +402,7 @@ def test_the_scenes_of_explain_mode(c):
                       if not FC.worth_showing(photos.camera(r)))
     assert c.get(API + f"scenes?id={narrow_one['id']}")["wide"] is None
     assert c.raw(API + f"photo?id={narrow_one['id']}&narrow=1")[0] == 404
+    assert c.raw(API + f"wide?id={narrow_one['id']}")[0] == 404
     # 질환 샘플과 비교's 환자 사진: as the screen shows it
     st = json.dumps({"channel": "green", "invert": True})
     shown = _picture(c, API + f"shown?id={row['id']}&st={st}")
@@ -453,6 +467,41 @@ def test_the_sample_library_from_the_page(c):
     back = c.post(API + "restore_samples")
     assert back["n"] >= 1 and back["text"] == f"프로그램 기본 샘플 {back['n']}장을 다시 넣었습니다"
     assert c.post(API + "restore_samples") == {"n": 0, "text": "프로그램 기본 샘플이 모두 있습니다"}
+
+
+def test_the_marks_on_the_samples_from_the_page(c):
+    """병변 표시 on the real sample photos (0.13.44, ui/sample_marks.py): each disease's photos for the row at the
+    top (ui/sample_bar.py), the marks kept with each sample (samples.marks), changed from the page
+    (samples.set_marks — at most 12, cleaned as the viewer cleans them, taken off for good)."""
+    got = c.get(API + "samples")
+    lib = SampleLibrary(c.settings.library)
+    assert got["marks_max"] == 12
+    for d in got["diseases"]:
+        assert [p["key"] for p in d["photos"]] == [lib._key(p) for p in lib.photos(d["name"])]
+        assert len(d["photos"]) == d["count"] and [p["note"] for p in d["photos"]] == [lib.note(p) for p in lib.photos(d["name"])]
+    # the program's own samples come with draft marks (x · y fractions of the photo, a name)
+    dr = c.get(API + "sample_photos?disease=당뇨망막병증")["photos"]
+    assert dr[0]["marks"] == lib.marks(lib.photos("당뇨망막병증")[0]) and len(dr[0]["marks"]) >= 2
+    assert all(0 <= m["x"] <= 1 and 0 <= m["y"] <= 1 and m["label"] for m in dr[0]["marks"])
+    key = dr[0]["key"]
+    # changed from the page: kept as the viewer keeps them
+    put = [{"x": 0.25, "y": 0.5, "label": "  출혈   — 작은  점 "}, {"x": 1.7, "y": -0.2, "label": "가장자리"},
+           {"x": "bad", "y": 0.1, "label": "버림"}, {"y": 0.3}]
+    want = [{"x": 0.25, "y": 0.5, "label": "출혈 — 작은 점"}, {"x": 1.0, "y": 0.0, "label": "가장자리"}]
+    assert c.post(API + "sample_marks", {"key": key, "marks": put}) == {"marks": want}
+    assert SampleLibrary(c.settings.library).marks(lib.photos("당뇨망막병증")[0]) == want
+    assert c.get(API + "sample_photos?disease=당뇨망막병증")["photos"][0]["marks"] == want
+    # at most 12 (① … ⑫); all taken off stays taken off (not filled again with the draft)
+    many = [{"x": i / 20, "y": 0.5, "label": f"{i}"} for i in range(15)]
+    assert [m["label"] for m in c.post(API + "sample_marks", {"key": key, "marks": many})["marks"]] == [str(i) for i in range(12)]
+    assert c.post(API + "sample_marks", {"key": key, "marks": []}) == {"marks": []}
+    assert c.post(API + "restore_samples")["n"] == 0
+    assert c.get(API + "sample_photos?disease=당뇨망막병증")["photos"][0]["marks"] == []
+    # only the library's own photos; marks a list
+    assert c.raw(API + "sample_marks", {"key": "../fundus.db", "marks": []})[0] == 404
+    assert c.raw(API + "sample_marks", {"key": "당뇨망막병증/없는.jpg", "marks": []})[0] == 404
+    assert c.raw(API + "sample_marks", {"key": key, "marks": "①"})[0] == 400
+    assert c.raw(API + "sample_marks", {"key": key})[0] == 400
 
 
 # -- 환자 화면 · 대기실 화면 --------------------------------------------------------------------------------
@@ -618,19 +667,21 @@ const { chromium } = require('playwright');
     out.sightDrawn = await drawn('.sheet.tw .xp-split canvas');
     await closeTop();
     step('sight');
-    // 질환 설명 그림 (in 질환 샘플과 비교)
+    // 질환 설명 그림: 질환 샘플과 비교 on its tab 기전 (the stage's picture over the 기전, 0.13.44)
     await entry('질환 설명 그림');
-    await page.waitForSelector('.xp-dpanel:not([hidden])');
+    await page.waitForSelector('.xp-samples .xp-pages .xp-dpanel:not([hidden])');
     await page.waitForTimeout(2500);
-    out.panelDrawn = await drawn('.xp-dpanel canvas');
+    out.panelDrawn = await drawn('.xp-pages .xp-dpanel canvas');
+    out.panelTab = await page.$eval('.xp-samples .xp-tabs button.on', e => e.textContent);
     await closeTop();
     step('disease');
-    // 질환 샘플과 비교
+    // 질환 샘플과 비교: the diseases in a row at the top, the sample photo with its numbers
     await entry('질환 샘플과 비교');
-    await page.waitForSelector('.xp-samples');
+    await page.waitForSelector('.xp-samples .xp-tile');
     await page.waitForTimeout(2500);
-    out.diseases = await page.$$eval('.xp-diseases button', t => t.length);
-    out.thumbs = await page.$$eval('.xp-strip .xp-th', t => t.length);
+    out.diseases = await page.$$eval('.xp-samples .xp-tile', t => t.length);
+    out.sampleTab = await page.$eval('.xp-samples .xp-tabs button.on', e => e.textContent);
+    out.sampleDrawn = await drawn('.xp-pages .ip-canvas');
     await closeTop();
     step('samples');
     // 환자 화면: turned on, the patient's page shows the photo
@@ -676,14 +727,222 @@ def test_the_page_explains(c, web_browser, size):
     assert not out["errors"], out
     assert {"mode", "handout", "sight", "disease", "samples", "patient_screen", "waiting", "register_sample",
             "restore_samples"} <= set(out["exports"])
-    assert out["scenes"] == ["①  사진 · 표시한 곳", "②  초광각 vs 일반", "③  3D 안구", "④  예전 사진과 비교",
-                             "⑤  질환 설명", "⑥  환자가 보는 모습"]
+    assert out["scenes"] == ["①  사진 · 표시한 곳", "②  초광각 vs 일반", "③  예전 사진과 비교", "④  질환 설명",
+                             "⑤  환자가 보는 모습"]                       # (no 3D 안구 — 0.13.42)
     assert out["photoDrawn"] and out["lastOn"] == out["scenes"][-1] and out["modeLeft"] == 0
     assert out["pinWords"][0] == "오른쪽 눈  ·  2025-10-14  ·  컬러" and any("출혈" in t for t in out["pinWords"])
     assert out["diseaseDrawn"] and out["mechanismDrawn"]
     assert out["handoutDrawn"] and out["handoutButtons"] == ["PDF로 저장…", "인쇄…"]
-    assert out["sightDrawn"] and out["panelDrawn"] and out["diseases"] >= 10 and out["thumbs"] >= 1
+    assert out["sightDrawn"] and out["panelDrawn"] and out["panelTab"] == "기전"
+    assert out["diseases"] >= 10 and out["sampleTab"] == "사진" and out["sampleDrawn"]
     assert out["screenDrawn"] and out["waitingOpen"] == 1 and out["waitingLeft"] == 0 and out["tvTitle"] == "대기실 화면"
+
+
+WIDE_AND_SAMPLES = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], ref = process.argv[3], id = +process.argv[4], day = process.argv[5], narrowId = +process.argv[6];
+  const out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1});
+  page.on('pageerror', e => out.errors.push(e.message));
+  const api = path => page.evaluate(p => fetch('/api/tool/explain/' + p).then(r => r.json()), path);
+  const D = encodeURIComponent('당뇨망막병증');
+  const marksNow = async () => (await api('sample_photos?disease=' + D)).photos[0].marks;
+  const opened = () => page.$eval('.xp-wide', e => +e.dataset.open);
+  // the wide scene's photo: how bright it is, and how many of its pixels are the yellow 45° line
+  const look = () => page.$eval('.xp-scene:not([hidden]) canvas', c => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let sum = 0, yellow = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      sum += d[i] + d[i + 1] + d[i + 2];
+      if (d[i] > 230 && d[i + 1] > 195 && d[i + 1] < 245 && d[i + 2] < 60) yellow++;
+    }
+    return {mean: sum / (d.length / 4), yellow};
+  });
+  // where the sample's mark k is on the screen: its number beside the place
+  const badge = k => page.evaluate(async k => {
+    const PT = await import('/web/t_explain_paint.js');
+    const s = document.querySelector('.xp-samples').xp, p = s.pSample, m = s.marks[k];
+    const r = p.canvas.getBoundingClientRect(), [x, y] = p.toScreen(m.x * p.W, m.y * p.H), [dx, dy] = PT.markOffset(m.x, m.y, k);
+    return [r.left + x + dx, r.top + y + dy];
+  }, k);
+  const answer = async text => {
+    await page.waitForSelector('#dlgAsk[open]');
+    out.asked.push(await page.$eval('#dlgAsk [data-title]', e => e.textContent));
+    await page.fill('#dlgAsk [data-input]', text);
+    await page.click('#dlgAsk button[value="ok"]');
+    await page.waitForTimeout(800);
+  };
+  const tipText = () => page.$eval('.xp-tipbox', e => e.hidden ? '' : e.textContent);
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick(`#ptable tbody tr[data-ref="${ref}"]`);
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click(`button:text-is("${day}")`);
+    await page.waitForTimeout(400);
+    await page.click(`.th[data-id="${id}"]`);
+    await page.waitForTimeout(600);
+    // 초광각 vs 일반: the 45° field opening out to the whole photo, the yellow line staying
+    await page.keyboard.press('F5');
+    await page.waitForSelector('.xp-mode .xp-scene-btn');
+    await page.waitForTimeout(800);
+    await page.click('.xp-scene-btn:has-text("초광각")');
+    await page.waitForTimeout(200);
+    out.open0 = await opened();
+    out.look0 = await look();
+    await page.waitForTimeout(1500);
+    out.openMid = await opened();
+    await page.waitForFunction(() => document.querySelector('.xp-wide').dataset.open === '1.000', null, {timeout: 6000});
+    out.look1 = await look();
+    out.buttons = await page.$$eval('.xp-wide .xp-bigbtn', t => t.map(x => x.textContent));
+    await page.click('.xp-wide .xp-bigbtn >> nth=1');                       // 일반 안저카메라로 찍으면: back to 45°
+    await page.waitForFunction(() => document.querySelector('.xp-wide').dataset.open === '0.000', null, {timeout: 6000});
+    out.lookBack = await look();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(500);
+    // opened on a scene (the toolbar's 광각 비교): only for a wide-field photo, else said why
+    out.wideOpens = await page.evaluate(async id => {
+      const m = await import('/web/t_explain.js');
+      const said = [];
+      const ctx = {say: t => said.push(t), toast: t => said.push(t)};
+      const w = await m.mode(ctx, {id, scene: 'wide'});
+      const on = document.querySelector('.xp-scene-btn.on')?.textContent;
+      w?.close?.();
+      return {on, opened: !!w};
+    }, id);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(400);
+    out.wideRefused = await page.evaluate(async id => {
+      const m = await import('/web/t_explain.js');
+      const said = [];
+      const w = await m.mode({say: t => said.push(t), toast: t => said.push(t)}, {id, scene: 'wide'});
+      return {w: w === null, said, modes: document.querySelectorAll('.xp-mode').length};
+    }, narrowId);
+    // 질환 샘플과 비교 (Ctrl+D): the diseases in a row, a disease's photos under it with the mouse on it
+    await page.keyboard.press('Control+d');
+    await page.waitForSelector('.xp-samples .xp-tile');
+    await page.waitForTimeout(1500);
+    await page.hover('.xp-tile[data-name="당뇨망막병증"]');
+    await page.waitForTimeout(400);
+    out.drop = await page.$$eval('.xp-droplist:not([hidden]) .xp-dropphoto', t => t.length);
+    await page.click('.xp-tile[data-name="당뇨망막병증"]');
+    await page.waitForTimeout(1500);
+    out.on = await page.$eval('.xp-tile.on', e => e.dataset.name);
+    const before = await marksNow();
+    out.before = before;
+    // the mouse on number ①: its name and words beside it
+    const [bx, by] = await badge(0);
+    await page.mouse.move(bx, by);
+    await page.waitForTimeout(300);
+    out.markTip = await tipText();
+    await page.mouse.move(5, 5);
+    await page.waitForTimeout(200);
+    out.markTipGone = await tipText();
+    // the titles over the photo: 지금 단계 · 증상 · 어떤 병인가요 · 치료 · 관리 — the mouse on one shows its words
+    out.titles = await page.$$eval('.xp-wt:not([hidden])', t => t.map(x => x.textContent));
+    await page.hover('.xp-wt >> nth=1');
+    await page.waitForTimeout(300);
+    out.wordTip = await tipText();
+    // 샘플 관리 ▾ → 병변 편집: add · drag · rename · delete, kept on the server
+    await page.click('.xp-manage');
+    await page.waitForSelector('#menu:not([hidden])');
+    out.manage = await page.$$eval('#menu button', t => t.map(x => x.textContent));
+    await page.click('#menu button:has-text("병변 편집")');
+    await page.waitForTimeout(300);
+    out.editing = await page.$eval('.xp-pages .ip-canvas', c => c.classList.contains('xp-editing'));
+    out.asked = [];
+    const free = await page.evaluate(() => {
+      const s = document.querySelector('.xp-samples').xp, p = s.pSample, r = p.canvas.getBoundingClientRect();
+      const near = (X, Y) => s.marks.some(m => { const [x, y] = p.toScreen(m.x * p.W, m.y * p.H); return Math.hypot(X - x, Y - y) < 60; });
+      for (const [fx, fy] of [[0.5, 0.5], [0.3, 0.6], [0.7, 0.4], [0.4, 0.3], [0.6, 0.7]]) {
+        const [x, y] = p.toScreen(fx * p.W, fy * p.H);
+        if (!near(x, y)) return [r.left + x, r.top + y];
+      }
+      return null;
+    });
+    await page.mouse.click(free[0], free[1]);
+    await answer('새 병변 — 시험으로 찍은 곳');
+    out.added = await marksNow();
+    const k = out.added.length - 1;
+    const [ax, ay] = await badge(k);
+    await page.mouse.move(ax, ay);
+    await page.mouse.down();
+    await page.mouse.move(ax + 20, ay + 15, {steps: 4});
+    await page.mouse.move(ax + 40, ay + 30, {steps: 4});
+    await page.mouse.up();
+    await page.waitForTimeout(800);
+    out.moved = await marksNow();
+    const [cx, cy] = await badge(k);
+    await page.mouse.dblclick(cx, cy);
+    await answer('바뀐 이름');
+    out.renamed = (await marksNow())[k];
+    const [dx, dy] = await badge(k);
+    await page.mouse.click(dx, dy, {button: 'right'});
+    await page.waitForSelector('#menu:not([hidden])');
+    out.markMenu = await page.$$eval('#menu button', t => t.map(x => x.textContent));
+    await page.click('#menu button:has-text("이 병변 표시 삭제")');
+    await page.waitForTimeout(800);
+    out.after = await marksNow();
+    // 기전: the stage's picture over the 기전, the stage from 진행 단계 ▾
+    await page.click('.xp-tabs button[data-value="explain"]');
+    await page.waitForTimeout(2500);
+    out.stages = await page.$$eval('.xp-stage-pick option', t => t.map(x => x.textContent));
+    out.stageShown = await page.$eval('.xp-stage-row', e => e.offsetParent !== null);
+    out.stepsHidden = await page.$$eval('.xp-step', t => t.every(x => x.offsetParent === null));
+    out.tall = await page.evaluate(() => { const c = document.querySelector('.xp-samples').xp.explain.canvas; return c && [c.width, c.height]; });
+    await page.selectOption('.xp-stage-pick', {index: 3});
+    await page.waitForTimeout(2000);
+    out.stageWord = await page.$eval('.xp-wt', e => e.textContent);
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def test_the_wide_field_opens_out_and_the_samples_carry_their_marks(c, web_browser):
+    """설명 모드's 초광각 vs 일반 (0.13.42): the shade with the 45° hole opens out to the whole photo and comes back,
+    the yellow line staying; opened on that scene only for a wide-field photo. 질환 샘플과 비교 (0.13.44): the
+    diseases in a row (the mouse on one: its photos), the numbers on the real sample photo (the mouse on one: its
+    words), 병변 편집 (add · drag · rename · delete, kept on the server), the titles' words, the 기전 tab."""
+    row = _photo(c)
+    narrow_one = next(r for p in c.db.list_patients() for r in c.db.images_for_patient(p["id"])
+                      if not FC.worth_showing(photos.camera(r)))
+    out = web_browser(WIDE_AND_SAMPLES, c.base, str(row["patient_ref"]), str(row["id"]), row["exam_date"],
+                      str(narrow_one["id"]))
+    assert not out["errors"], out
+    # the 45° field first, then the whole photo — brighter, the yellow line there all the time — and back
+    assert out["open0"] < 0.2 and 0.05 < out["openMid"] < 1 and out["look1"]["mean"] > out["look0"]["mean"] + 5
+    assert min(out["look0"]["yellow"], out["look1"]["yellow"], out["lookBack"]["yellow"]) > 200
+    assert abs(out["lookBack"]["mean"] - out["look0"]["mean"]) < 3
+    assert out["buttons"][0].startswith("이 장비") and out["buttons"][1] == "일반 안저카메라로 찍으면 (45°)"
+    assert out["wideOpens"] == {"on": "②  초광각 vs 일반", "opened": True}
+    assert out["wideRefused"] == {"w": True, "modes": 0, "said": [
+        "광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)"] * 2}
+    # the samples: the photos under a disease, the numbers' words
+    assert out["drop"] == 3 and out["on"] == "당뇨망막병증"
+    first = out["before"][0]["label"]
+    name, _, more = first.partition(" — ")
+    assert out["markTip"] == "① " + name + more and out["markTipGone"] == ""
+    assert [t.split(" — ")[0] for t in out["titles"]] == ["지금 단계", "증상 ▾", "어떤 병인가요 ▾", "치료 · 관리 ▾"]
+    assert out["wordTip"].startswith("증상") and len(out["wordTip"]) > 20
+    # 병변 편집
+    assert out["manage"] == ["사진 추가…", "보고 있는 사진을 샘플로", "이 샘플 삭제…", "병변 편집"] and out["editing"]
+    assert out["asked"] == ["병변 추가", "병변 이름"]
+    assert out["added"][:-1] == out["before"] and out["added"][-1]["label"] == "새 병변 — 시험으로 찍은 곳"
+    k = len(out["before"])
+    assert out["moved"][k]["x"] > out["added"][k]["x"] + 0.02 and out["moved"][k]["y"] > out["added"][k]["y"] + 0.02
+    assert out["moved"][:k] == out["before"]
+    assert out["renamed"]["label"] == "바뀐 이름" and out["markMenu"] == ["이름 바꾸기…", "이 병변 표시 삭제"]
+    assert out["after"] == out["before"]
+    # 기전
+    assert out["stages"] == [s.name for s in D.find("당뇨망막병증").stages] and out["stageShown"] and out["stepsHidden"]
+    assert out["tall"][1] > out["tall"][0]                         # (the stage's picture over the 기전)
+    assert out["stageWord"] == f"지금 단계 — {out['stages'][3]} ▾"
 
 
 def test_the_patient_screen_follows_the_doctors_zoom_and_comes_back_after_a_reload(c, web_browser):

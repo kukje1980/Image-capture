@@ -7169,7 +7169,7 @@ class MainWindow(QMainWindow):
             v.mark_menu = True
             v.discPicked.connect(self._on_disc_picked)
             v.foveaPicked.connect(self._on_fovea_picked)
-        # 유두 3D (0.13.67): the disc pane shows the disc turned as a surface — worked out only when asked for
+        # 유두 3D (0.13.68): the disc pane shows the disc turned as a surface — worked out only when asked for
         # ([유두 3D] in its heading · a double click on it or on the disc of the big photo); a double click on
         # the turned disc: flat again
         self.ov_zoom.dblclick_leaves = True              # (a double click only says so: it does not fit the pane)
@@ -7338,7 +7338,7 @@ class MainWindow(QMainWindow):
         self._ov_apply()
         self._fill_disc3d()
 
-    # -- 유두 3D (0.13.67, disc3d_pane.py): Detail's 시신경 유두 pane turned as a surface ------------------------
+    # -- 유두 3D (0.13.68, disc3d_pane.py): Detail's 시신경 유두 pane turned as a surface ------------------------
     def _set_disc3d(self, on: bool, save: bool = True) -> None:
         """[유두 3D] (or a double click on the disc pane · on the disc of the big photo · on the turned disc):
         Detail's 시신경 유두 pane flat ↔ the disc at a slant, as a surface. Remembered (설정): on, every photo

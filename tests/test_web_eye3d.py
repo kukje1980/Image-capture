@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import math
+import zlib
 
 import numpy as np
 import pytest
@@ -153,6 +154,56 @@ def test_the_eye_is_set_or_found_again(web_served):
     assert got["eye_choice"] == "auto" and got["laterality"] in ("OD", "OS")
     assert photos.meta_of(c.db.get_image(row["id"]))["sources"]["laterality"] in ("fovea-estimate", "disc-estimate")
     assert c.raw("/api/tool/eye3d/eye", {"id": row["id"], "eye": "OU"})[0] == 400
+
+
+def test_the_detachment_is_estimated_and_kept_as_the_viewer_does(web_served):
+    """망막박리 (추정) (0.13.60): the range and the tears are kept with the photo (meta_json["rd"], detach.to_meta),
+    the height is detach.estimate's — 자동으로 찾기, a painted range, a tear marked and taken away, 모두 지우기."""
+    from fundusview import detach
+    c = web_served
+    row = _marked(c.db)
+    disc, fovea = [row["disc_x"], row["disc_y"]], [row["fovea_x"], row["fovea_y"]]
+    q = {"id": row["id"], "tmax": 22.5, "disc": disc, "fovea": fovea}
+    got = c.get(f"/api/tool/eye3d/rd?id={row['id']}&tmax=22.5&disc={disc[0]},{disc[1]}&fovea={fovea[0]},{fovea[1]}")
+    rgb = c.web.load(row)
+    circle, _, _ = photos.marks_of(row)
+    g = detach.grid(rgb, circle, 22.5, tuple(disc), tuple(fovea))
+    assert (got["h"], got["w"]) == g.shape and got["step"] == g.step and got["R"] == pytest.approx(g.R)
+    assert not got["found"] and got["est"] is None and got["mask"] == ""
+    # a range painted on the page (as detach.brush would): estimated, kept with the photo
+    mask = np.zeros(g.shape, np.float32)
+    for k in range(6):
+        detach.brush(mask, g, (g.cx + g.R * (0.35 + 0.05 * k)) * g.step, g.cy * g.step)
+    sent = detach.to_meta({}, mask, [])["rd"]["mask"]
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "set", "mask": sent, "tears": [], "store": True})
+    prof = get_profile(row["profile"])
+    cam = placement.Camera(circle[0], circle[1], circle[2], row["fov_deg"] or prof.fov_deg, row["fov_type"] or prof.fov_type,
+                           row["projection"] or prof.projection, float(prof.viewpoint), float(prof.radial_c))
+    want = detach.estimate(mask, g, [], cam)
+    D = np.frombuffer(zlib.decompress(base64.b64decode(got["est"]["D"])), "<u2").reshape(g.shape) / 65535.0
+    assert np.abs(D - want.D).max() < 1e-4
+    assert got["est"]["info"]["clock"] == want.info.clock and got["est"]["info"]["top"] == pytest.approx(want.info.top)
+    kept, tears = detach.from_meta(photos.meta_of(c.db.get_image(row["id"])), g.shape)
+    assert kept is not None and (kept == mask).all() and tears == [] and c.changes
+    # a tear where it is detached: marked — and at the same place again, taken away
+    x, y = (g.cx + g.R * 0.5) * g.step, g.cy * g.step
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "tear", "mask": sent, "tears": [], "x": x, "y": y})
+    assert got["added"] and len(got["tears"]) == 1
+    want = detach.estimate(mask, g, [(x, y)], cam).info.tears       # (the hour and mm from the macula)
+    assert [t[0] for t in got["est"]["info"]["tears"]] == [h for h, _ in want]
+    assert got["est"]["info"]["tears"][0][1] == pytest.approx(want[0][1], abs=1e-6)
+    assert detach.from_meta(photos.meta_of(c.db.get_image(row["id"])), g.shape)[1] == [(round(x, 1), round(y, 1))]
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "tear", "mask": sent, "tears": got["tears"], "x": x + 1, "y": y})
+    assert not got["added"] and got["tears"] == []
+    back = c.get(f"/api/tool/eye3d/rd?id={row['id']}&tmax=22.5&disc={disc[0]},{disc[1]}&fovea={fovea[0]},{fovea[1]}")
+    assert back["found"] and back["mask"] == sent
+    # 자동으로 찾기: what detach.suggest finds (or nothing: what was kept stays); 모두 지우기: nothing kept
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "auto"})
+    assert got["found"] == (detach.suggest(g) is not None)
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "clear"})
+    assert got["est"] is None and "rd" not in photos.meta_of(c.db.get_image(row["id"]))
+    for bad in ({"op": "grow"}, {"op": "set", "mask": "AAAA"}, {"op": "tear"}, {"op": "set", "tmax": 0}):
+        assert c.raw("/api/tool/eye3d/rd_edit", {**q, **bad})[0] == 400, bad
 
 
 # -- the static files ----------------------------------------------------------------------------------
@@ -306,9 +357,26 @@ const { chromium } = require('playwright');
         for (let i = 0; i < d.length; i += 4 * 97) { lo = Math.min(lo, d[i]); hi = Math.max(hi, d[i]); }
         return hi - lo;
       });
-      await page.click('.e3 .e3-top button[aria-label="설정"]');
-      out.cards = await page.$$eval('.e3 .e3-card h4', t => t.map(x => x.textContent));
-      out.caption = await page.$eval('.e3 .e3-caption', e => e.textContent);
+      // 0.13.46: what was 3D 보기 설정 comes up under the bar's pictures, one at a time
+      out.cards = await page.$$eval('.e3 .e3-pop h4', t => t.map(x => x.textContent));
+      out.side = [];
+      out.side.push(await page.$eval('.e3 .e3-side', e => e.hidden));
+      await page.click('.e3 .e3-top button[aria-label="두 장"]');
+      out.side.push(await page.$eval('.e3 .e3-side', e => e.hidden));
+      await page.click('.e3 .e3-top button[aria-label="한 장"]');
+      out.side.push(await page.$eval('.e3 .e3-side', e => e.hidden));
+      out.fovOn = await page.$eval('.e3 .e3-top button[aria-label="화각 표시"]', e => e.classList.contains('on'));
+      await page.click('.e3 .e3-top button[aria-label="사진 맞춤"]');
+      out.open = await page.$$eval('.e3 .e3-pop:not([hidden]) h4', t => t.map(x => x.textContent));
+      out.caption = await page.$eval('.e3 .e3-pop:not([hidden]) .e3-caption', e => e.textContent);
+      await page.click('.e3 .e3-top button[aria-label="표시"]');
+      out.open.push(...await page.$$eval('.e3 .e3-pop:not([hidden]) h4', t => t.map(x => x.textContent)));
+      out.shows = await page.$$eval('.e3 .e3-pop:not([hidden]) label', t => t.map(x => x.textContent));
+      // 깊이 · 배율 막대 보기: off — no bar over the eye; on — both again
+      await page.click('.e3 .e3-top button[aria-label="깊이·배율 막대"]');
+      out.bars = [await page.$$eval('.e3 .e3-bar', t => t.filter(x => !x.hidden).length)];
+      await page.click('.e3 .e3-top button[aria-label="깊이·배율 막대"]');
+      out.bars.push(await page.$$eval('.e3 .e3-bar', t => t.filter(x => !x.hidden).length));
       // the page's placement of each photo (t_eye3d_gl.js), to hold against the viewer's
       out.places = await page.evaluate(async ids => {
         const g = await import('/web/t_eye3d_gl.js');
@@ -330,8 +398,11 @@ const { chromium } = require('playwright');
         return {n: mm.pos.length / 3, pos: sum(mm.pos), nrm: sum(mm.nrm), uv: sum(mm.uv), idx: sum(mm.idx), max: Math.max(...mm.idx)};
       });
       // 외안근: drawn without errors
-      await page.click('.e3 .e3-panel label:has-text("외안근")');
+      await page.click('.e3 .e3-top button[aria-label="표시"]');
+      await page.click('.e3 .e3-pop:not([hidden]) label:has-text("외안근")');
       await page.waitForTimeout(300);
+      await page.keyboard.press('Escape');                       // (what came up goes; the window stays)
+      out.popsOpen = await page.$$eval('.e3 .e3-pop:not([hidden])', t => t.length);
       // 깊이 막대: the wheel over it closes the eye
       const bar = await page.$('.e3 .e3-bar:not(.lying)');
       const bb = await bar.boundingBox();
@@ -339,6 +410,14 @@ const { chromium } = require('playwright');
       for (let i = 0; i < 25; i++) await page.mouse.wheel(0, 100);   // (4 a notch: 25 → 100)
       await page.waitForTimeout(300);
       out.depth = await page.$eval('.e3 .e3-bar:not(.lying) .e3-bar-val', e => e.textContent);
+      // 내부 (0.13.53): the depth bar is where the eye point sits — 동공 at the top, 망막 at the bottom
+      await page.click('.e3 .e3-top button[aria-label="내부"]');
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-bar:not(.lying) .e3-bar-start').textContent === '동공', null, {timeout: 30000});
+      out.inside = await page.$$eval('.e3 .e3-bar:not(.lying) .e3-bar-end', t => t.map(x => x.textContent));
+      await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+      for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 100);   // (back: toward the pupil)
+      await page.waitForTimeout(300);
+      out.insideTop = await page.$eval('.e3 .e3-bar:not(.lying) .e3-bar-val', e => e.textContent);
       // in a given box (진료실 설명 모드)
       out.mounted = await page.evaluate(async id => {
         const m = await import('/web/t_eye3d.js');
@@ -362,17 +441,24 @@ const { chromium } = require('playwright');
 """, c.base, json.dumps([r["id"] for r in marked]))
     assert not out["errors"], out["errors"]
     assert out["title"] == "3D 안구" and out["closed"]
-    # (0.13.37) the bar all pictures, each named when the mouse is on it (간단히 | 자세히: in 설정 → 안구 모형)
-    assert [n for n, _svg, _first in out["bar"]] == ["외부", "내부", "자동 회전", "병변 핀", "슬릿 스캔", "크게 보기", "설정"]
+    # (0.13.46) the bar all pictures, each named (only) when the mouse is on it — no panel beside the eye
+    assert [n for n, _svg, _first in out["bar"]] == ["외부", "내부", "한 장", "두 장", "자동 회전", "안구 모형", "사진", "사진 맞춤",
+                                                     "표시", "화각 표시", "깊이·배율 막대", "병변 핀", "망막박리 (추정)", "슬릿 스캔",
+                                                     "크게 보기"]
     assert all(svg and first == n for n, svg, first in out["bar"]), out["bar"]
     if out["nogl"]:                                       # no WebGL 2 here: said in Korean, nothing broken
         assert out["nogl"] == [out["want"]] and "WebGL 2" in out["want"]
         return
     assert out["drawn"] > 30
-    assert out["cards"] == ["안구 모형", "사진", "망막 입체", "시점", "들어가며 보기", "안구 열기", "슬릿 스캔", "효과", "표시",
-                            "사진 맞춤", "조작"]
+    assert out["cards"] == ["안구 모형", "사진", "사진 맞춤", "표시", "망막박리 (추정)", "슬릿 스캔"]
+    assert out["open"] == ["사진 맞춤", "표시"]                   # (one at a time)
+    assert out["popsOpen"] == 0 and out["fovOn"]                   # 화각 표시: on from the start
+    assert out["side"] == [True, False, True]                      # 한 장 | 두 장
+    assert out["shows"] == ["시신경", "외안근", "각도 격자", "영상 처리 적용", "깊이 · 배율 막대 보기", "막대 옮기기"]
+    assert out["bars"] == [0, 2]
     assert out["caption"].startswith("망막 범위: 사진 중심에서 ")
     assert out["depth"] == "닫힘" and out["mounted"]
+    assert out["inside"] == ["동공", "망막"] and out["insideTop"] == "동공"
     want = _muscles(json.loads((e3w.WEB_DIR / e3w.DATA_FILE).read_text(encoding="utf-8"))["model"]["muscles"])
     got = out["muscles"]
     assert got["n"] == len(want["pos"]) and got["max"] == int(want["idx"].max())
@@ -393,6 +479,182 @@ const { chromium } = require('playwright');
             assert (got["fit"] is None) == (want is None)
             if want is not None:
                 assert got["fit"] == pytest.approx(want, abs=0.05)
+
+
+def test_pano3d_scans_across_then_goes_into_the_eye(web_served, web_browser):
+    """파노라마 3D (0.13.49 · 0.13.59) from the main bar: the 3D window opens on the photo looked at, the slit
+    crosses the photo left to right on 가로 단면 (seen from above), then the view goes on into the eye — at
+    the retina the 깊이 막대 is where the eye point sits (동공 · 망막). ▾: 안저 사진 나란히 / 안구만 / 반복 재생."""
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click('[data-key="pano3d"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    out.menu = await page.$$eval('#menu button', t => t.map(x => x.textContent.trim()));
+    await page.keyboard.press('Escape');
+    await page.click('[data-key="pano3d"]');
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    out.nogl = await page.$$eval('.e3 .e3-nogl', t => t.length);
+    if (!out.nogl) {
+      await page.evaluate(() => {
+        window.__where = [];
+        const w = document.querySelector('.e3 .e3-where');
+        new MutationObserver(() => { if (!w.hidden && w.textContent && window.__where[window.__where.length - 1] !== w.textContent) window.__where.push(w.textContent); })
+          .observe(w, {childList: true, characterData: true, subtree: true, attributes: true});
+      });
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-bar:not(.lying) .e3-bar-start').textContent === '동공', null, {timeout: 90000});
+      out.where = await page.evaluate(() => window.__where);
+      out.side = await page.$eval('.e3 .e3-side', e => !e.hidden);
+      out.status = await page.$eval('.e3 .tw-status', e => e.textContent);
+      out.inside = await page.$eval('.e3 .e3-top button[aria-label="내부"]', e => e.classList.contains('on'));
+    }
+    await page.click('.e3 .sheet-head .x');
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", web_served.base)
+    assert not out["errors"], out["errors"]
+    assert [t.lstrip("✓ ").strip() for t in out["menu"]][:3] == ["안저 사진 나란히", "안구만", "반복 재생"], out["menu"]
+    if out["nogl"]:
+        return
+    assert "슬릿 — 왼쪽에서 오른쪽으로 · 가로 단면" in out["where"], out["where"]
+    assert any(w.startswith("망막 — 황반과 시신경 유두") for w in out["where"]), out["where"]
+    assert out["side"] and out["inside"]                       # (안저 사진 나란히: the photo beside the eye)
+
+
+def test_the_detachment_is_lifted_painted_and_played_on_the_eye(web_served, web_browser):
+    """망막박리 (추정) in 3D (0.13.60): 박리 입체 on (nothing kept: 자동으로 찾기), 모두 지우기, the range painted on
+    the retina inside the eye (kept with the photo, the eye drawn anew), a tear marked, ▶ 박리 진행 — and what
+    is said of it as detach.Info.text says it. 돋보기 inside the eye (0.13.46): the right button held."""
+    from fundusview import detach
+    c = web_served
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], where: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  const note = () => page.$eval('.e3 .e3-rd-note', e => e.textContent);
+  const shot = () => page.$eval('.e3 .e3-canvas', c => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let s = 0;
+    for (let i = 0; i < d.length; i += 4 * 13) s += d[i] + 2 * d[i + 1] + 3 * d[i + 2];
+    return s;
+  });
+  const pop = async () => { if (!(await page.$('.e3 .e3-pop:not([hidden]) .e3-rd-note'))) await page.click('.e3 .e3-top button[aria-label="망막박리 (추정)"]'); };
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click('[data-key="view3d"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    await page.click('#menu button:has-text("3D — 보고 있는 사진")');
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
+    out.nogl = await page.$$eval('.e3 .e3-nogl', t => t.length);
+    // detach.Info.text, as the page says it
+    out.text = await page.evaluate(async () => (await import('/web/t_eye3d.js')).rdText(
+      {hours: 3, clock: "9시–11시", macula: "off", top: 0.8, share: 0.123, tears: [[10, 4.6], [2, null]]}, 0.55));
+    if (!out.nogl) {
+      await page.evaluate(() => {
+        const w = document.querySelector('.e3 .e3-where');
+        window.__where = [];
+        new MutationObserver(() => { if (!w.hidden && w.textContent) window.__where.push(w.textContent); })
+          .observe(w, {childList: true, characterData: true, subtree: true, attributes: true});
+      });
+      await page.click('.e3 .e3-top button[aria-label="망막박리 (추정)"]');
+      out.rows = await page.$$eval('.e3 .e3-pop:not([hidden]) button, .e3 .e3-pop:not([hidden]) label', t => t.map(x => x.textContent.trim()));
+      out.off = await note();
+      await page.click('.e3 .e3-pop:not([hidden]) label:has-text("박리 입체")');
+      await page.waitForFunction(() => /^범위 |^박리 범위가 없습니다/.test(document.querySelector('.e3 .e3-rd-note').textContent), null, {timeout: 60000});
+      out.auto = await note();
+      await page.click('.e3 .e3-pop:not([hidden]) button:has-text("모두 지우기")');
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-rd-note').textContent.startsWith('박리 범위가 없습니다'), null, {timeout: 30000});
+      out.cleared = await note();
+      out.playOff = await page.$eval('.e3 .e3-pop:not([hidden]) button:has-text("박리 진행")', e => e.disabled);
+      // 내부: the retina before the eye
+      await page.keyboard.press('Escape');
+      await page.click('.e3 .e3-top button[aria-label="내부"]');
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-bar:not(.lying) .e3-bar-start').textContent === '동공', null, {timeout: 30000});
+      await page.waitForTimeout(800);
+      const cb = await (await page.$('.e3 .e3-canvas')).boundingBox(), cx = cb.x + cb.width / 2, cy = cb.y + cb.height / 2;
+      // 돋보기: the right button held inside the eye — the wheel (held) sets its 배율; let go, it goes
+      await page.mouse.move(cx, cy);
+      await page.mouse.down({button: 'right'});
+      out.loupe = [await page.$eval('.e3 .e3-loupe', e => e.style.display)];
+      await page.mouse.wheel(0, -300);
+      await page.mouse.move(cx + 30, cy + 10);
+      out.loupe.push(await page.$eval('.e3 .e3-loupe', e => e.style.display));
+      await page.mouse.up({button: 'right'});
+      out.loupe.push(await page.$eval('.e3 .e3-loupe', e => e.style.display));
+      // 범위 그리기: dragged over the retina
+      await pop();
+      await page.click('.e3 .e3-pop:not([hidden]) button:has-text("범위 그리기")');
+      out.toolPop = await page.$$eval('.e3 .e3-pop:not([hidden])', t => t.length);
+      out.cursor = await page.$eval('.e3 .e3-canvas', e => e.style.cursor);
+      const before = await shot();
+      await page.mouse.move(cx - 70, cy);
+      await page.mouse.down();
+      for (let i = 0; i <= 14; i++) { await page.mouse.move(cx - 70 + 10 * i, cy + (i % 3) * 6); await page.waitForTimeout(40); }
+      await page.mouse.up();
+      await pop();
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-rd-note').textContent.startsWith('범위 '), null, {timeout: 30000});
+      out.painted = await note();
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(500);
+      out.changed = (await shot()) !== before;
+      // 열공 지정: a click on the retina
+      await pop();
+      await page.click('.e3 .e3-pop:not([hidden]) button:has-text("열공 지정")');
+      await page.mouse.click(cx, cy);
+      await page.waitForFunction(() => window.__where.some(t => t.startsWith('열공을 표시했습니다')), null, {timeout: 30000});
+      await pop();
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-rd-note').textContent.includes('열공 '), null, {timeout: 30000});
+      out.torn = await note();
+      // ▶ 박리 진행: ■ 멈춤 while it plays, then back
+      await page.click('.e3 .e3-pop:not([hidden]) button:has-text("박리 진행")');
+      out.playing = await page.$eval('.e3 .e3-pop button:has-text("멈춤"), .e3 .e3-pop button:has-text("박리 진행")', e => e.textContent);
+      await page.waitForFunction(() => [...document.querySelectorAll('.e3 .e3-pop button')].some(b => b.textContent === '▶ 박리 진행'), null, {timeout: 30000});
+      out.where = await page.evaluate(() => window.__where);
+    }
+    await page.click('.e3 .sheet-head .x');
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", c.base)
+    assert not out["errors"], out["errors"]
+    info = detach.Info(3, "9시–11시", "off", 0.8, 0.123, [(10, 4.6), (2, None)])
+    assert out["text"] == info.text(0.55)
+    if out["nogl"]:
+        return
+    assert out["rows"] == ["박리 입체", "자동으로 찾기", "범위 그리기", "지우개", "열공 지정", "모두 지우기", "높이55", "▶ 박리 진행"]
+    assert out["off"] == "" and out["auto"]
+    assert out["cleared"] == "박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기" and out["playOff"]
+    assert out["loupe"] == ["block", "block", "none"]
+    assert out["toolPop"] == 0 and out["cursor"] == "crosshair"
+    assert "망막 위를 끌어 박리된 곳을 칠하세요" in out["where"]
+    assert out["painted"].startswith("범위 ") and out["painted"].endswith(" — 추정 · 참고용") and out["changed"]
+    assert " · 열공 " in out["torn"] and out["playing"] == "■ 멈춤"
+    # kept with the photo as the viewer keeps it: the range, the tear
+    kept = [photos.meta_of(r)["rd"] for r in _rows(c.db) if "rd" in photos.meta_of(r)]
+    assert len(kept) == 1 and len(kept[0]["tears"]) == 1 and kept[0]["mask"]
 
 
 def test_without_webgl2_the_page_says_so_in_korean(web_served, web_browser):

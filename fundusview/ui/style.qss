@@ -216,7 +216,7 @@ QPushButton#ovHead { background: transparent; color: @TEXT2@; border: 0; border-
 QPushButton#ovHead:hover { color: @ACCENT_HI@; background: transparent; }
 QToolButton#ovTool { background: rgba(28, 28, 30, 200); border: 1px solid @FILL2@; border-radius: 9px; }
 QToolButton#ovTool:hover { background: @FILL3@; border-color: @ACCENT_HI@; }
-/* 유두 3D (0.13.67): the disc pane's heading — flat ↔ turned; lit while turned */
+/* 유두 3D (0.13.68): the disc pane's heading — flat ↔ turned; lit while turned */
 QToolButton#ovDisc3d { background: rgba(28, 28, 30, 200); border: 1px solid @FILL2@; border-radius: 8px; padding: 1px; }
 QToolButton#ovDisc3d:hover { background: @FILL3@; border-color: @ACCENT_HI@; }
 QToolButton#ovDisc3d:checked { background: rgba(10, 132, 255, 95); border-color: @ACCENT_HI@; }
