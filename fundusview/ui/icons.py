@@ -48,7 +48,7 @@ TILES = {
 TILE_OF = {
     "log": "blue", "search": "blue", "prev": "slate", "next": "slate",
     "simple": "indigo", "detail": "teal", "fit": "sky", "actual": "sky", "tools": "orange",
-    "eye3d": "pink", "pano3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green", "compare": "teal",
+    "eye3d": "pink", "pano3d": "pink", "montage": "amber", "glaucoma": "green", "discpair": "green", "disc3d": "green", "compare": "teal",
     "print": "slate", "settings": "gray", "exit": "red", "explain": "purple", "explain_pins": "pink", "explain_wide": "amber",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
     "zoom": "blue",
@@ -90,7 +90,7 @@ GROUP_OF = {
                      "folder", "import", "patient_add", "patient_move", "star", "patient_edit", "patient_merge",
                      "worklist", "close"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
-    **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "view_one", "view_two", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
+    **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "view_one", "view_two", "spin", "slit_scan", "montage", "glaucoma", "discpair", "disc3d", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
     **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin", "detach", "profile"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop", "patient_delete"), "danger"),
@@ -599,6 +599,18 @@ def _draw(name: str, g: _Glyph) -> None:
     elif name == "discpair":  # two optic discs side by side
         for cx in (17.0, 47.0):
             g.disc(cx, 32, 13, 5.5)
+    elif name == "disc3d":    # 유두 3D (Detail, 0.13.68): the disc seen from the side — the retina a tilted sheet,
+        p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 45), alpha=175)))    # the cup a hollow under it, "3D"
+        g.p.setPen(g.pen(w=3.5))
+        p.drawPolygon(QPolygonF([QPointF(3, 50), QPointF(15, 27), QPointF(61, 27), QPointF(49, 50)]))
+        g.stroke(g.hi(A_GREEN), 3.5)
+        p.setBrush(QBrush(g.hi(A_CUP, _with_alpha(ink, 90))))
+        p.drawEllipse(QPointF(32, 38), 14, 6.5)
+        hollow = QPainterPath(QPointF(24, 38))
+        hollow.cubicTo(QPointF(25.5, 55), QPointF(38.5, 55), QPointF(40, 38))
+        g.stroke(g.hi(A_YELLOW), 3.5)
+        p.drawPath(hollow)
+        g.text(QRectF(26, 0, 38, 25), "3D", 21, g.hi(A_BLUE))
     elif name == "glaucoma":  # one disc with a large cup
         g.stroke()
         p.drawEllipse(QPointF(32, 32), 24, 25)
