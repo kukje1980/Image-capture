@@ -133,7 +133,11 @@ export class ToolWindow {
     this.sub = el("span", {class: "dim tw-sub"});
     this.tools = el("div", {class: "tw-tools"});
     this.closeBtn = el("button", {class: "x", text: "닫기", title: "닫기 (Esc)", onclick: () => this.close()});
-    this.head = el("header", {class: "sheet-head"}, this.titleEl, this.sub, el("span", {class: "grow"}), this.tools, this.closeBtn);
+    // □ (0.13.64, as the viewer's big windows): the whole page ↔ the size it opened at — a double click on the
+    // title row does the same. (The viewer's – has nothing to do in a browser: the browser's own does it.)
+    this.maxBtn = wide && !full ? el("button", {class: "tw-maxbtn", text: "□", tip: "화면 가득", onclick: () => this.maximize()}) : null;
+    this.head = el("header", {class: "sheet-head"}, this.titleEl, this.sub, el("span", {class: "grow"}), this.tools, this.maxBtn, this.closeBtn);
+    if (this.maxBtn) this.head.addEventListener("dblclick", e => { if (!e.target.closest("button, input, select, label")) this.maximize(); });
     this.body = el("div", {class: "tw-body"});
     this.status = el("span", {class: "dim tw-status"});
     this.foot = el("footer", {class: "sheet-foot"}, this.status, el("span", {class: "grow"}));
@@ -145,6 +149,15 @@ export class ToolWindow {
     this.closed = false;
   }
   setTitle(t, sub = "") { this.titleEl.textContent = t; this.sub.textContent = sub; }
+  // □: the whole page, or back to the size it opened at (on: true / false; none: the other one)
+  maximize(on) {
+    if (!this.maxBtn) return;
+    on = on ?? !this.card.classList.contains("tw-max");
+    this.card.classList.toggle("tw-max", on);
+    this.maxBtn.textContent = on ? "❐" : "□";
+    this.maxBtn.title = on ? "원래 크기" : "화면 가득";
+    window.dispatchEvent(new Event("resize"));          // (the pictures in it lay themselves out again)
+  }
   say(text) { this.status.textContent = text || ""; }
   // a button at the foot (right side): button(text, fn, {primary, title})
   button(text, fn, {primary = false, title = "", danger = false} = {}) {

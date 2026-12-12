@@ -400,3 +400,95 @@ def test_the_page_manages_photos_as_the_viewer(served, tmp_path):
     assert got["undone"] == f"{n}장을 되돌렸습니다" and db.count_trash() == 0
     assert got["book"][0] == "모두 고르기" and got["book"][-1] == f"삭제 — {n}장…"
     assert got["log"][:2] == ["사진 복원", "사진 삭제"]
+
+
+# -- the patient list's buttons (0.13.63) and the big windows' □ (0.13.64), as the viewer's ----------------
+LIST_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1600, height: 1000}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  const head = () => page.$$eval('.sheet.tw .sheet-head b', t => t.map(x => x.textContent));
+  const card = () => page.$$eval('.sheet.tw .tw-card', t => t.map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), e.className]; }).pop());
+  try {
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#key', '비밀 1234');
+    await page.click('#login button');
+    await page.waitForSelector('#plw:not([hidden])');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    out.buttons = await page.$$eval('#plw button[data-icon]', t => t.map(x => [x.id, x.querySelector('.nm')?.textContent,
+      x.getAttribute('title'), !!x.querySelector('svg.ic'), Math.round(x.querySelector('svg.ic')?.getBoundingClientRect().width || 0)]));
+    out.placeholders = await page.$$eval('#fId, #fName, #fBirth', t => t.map(x => x.getAttribute('placeholder') || ''));
+    out.words = await page.$eval('#plw', e => e.innerText);
+    out.sortTips = await page.$$eval('#plSorts button', t => t.map(x => x.getAttribute('title') || ''));
+    out.noPatient = await page.$eval('#exList', e => e.innerText.trim());
+    // the patient with the most photos: its exams, then [3D] on the selected exam
+    const best = await page.$$eval('#ptable tbody tr[data-ref]:not([data-ref="none"])',
+      t => t.map(r => [r.dataset.ref, +r.cells[7].textContent]).sort((a, b) => b[1] - a[1])[0]);
+    await page.click(`#ptable tbody tr[data-ref="${best[0]}"]`);
+    await page.waitForSelector('#exList table');
+    out.shown = await page.$$eval('#plw .pl-act', t => t.filter(x => !x.hidden).map(x => x.id));
+    // Ctrl+L with the patient list in front: 워크리스트 (a big window: – □ ✕ → □ here)
+    await page.keyboard.press('Control+l');
+    await page.waitForSelector('.sheet.tw .tw-maxbtn');
+    out.worklist = await head();
+    out.size0 = await card();
+    await page.click('.sheet.tw .tw-maxbtn');
+    out.size1 = await card();
+    out.maxTip = await page.$eval('.sheet.tw .tw-maxbtn', e => e.title);
+    await page.dblclick('.sheet.tw .sheet-head b');
+    out.size2 = await card();
+    await page.click('.sheet.tw .sheet-head .x');
+    out.plStill = await page.$eval('#plw', e => !e.hidden);
+    await page.click('#pl3d');
+    await page.waitForSelector('.e3 .sheet-head b');
+    out.e3 = await page.$eval('.e3 .sheet-head b', e => e.textContent);
+    out.e3max = await page.$$eval('.e3 .tw-maxbtn', t => t.length);           // (3D fills the page already)
+    out.plGone = await page.$eval('#plw', e => e.hidden);
+    await page.click('.e3 .sheet-head .x');
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def test_the_patient_list_buttons_are_pictures_with_their_names(served, tmp_path):
+    """As the viewer's 0.13.63: every button of the patient list a picture with its name under it, the balloon
+    the name (and key) only, no words in the search boxes, no line of instructions, one short line when there is
+    nothing to show; Ctrl+L (워크리스트) with the list in front; [3D] the selected exam in 3D — and 0.13.64's □ on
+    a big window: the whole page and back (also a double click on its title)."""
+    import subprocess
+
+    node = _browser()
+    if node is None:
+        pytest.skip("node with playwright not installed")
+    _db, _, base, _ = served
+    script = tmp_path / "list.js"
+    script.write_text(LIST_PAGE, encoding="utf-8")
+    out = subprocess.run([node, str(script), base], capture_output=True, text=True, timeout=300, cwd=str(tmp_path),
+                         check=False)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert not got["errors"], got["errors"]
+    want = [("plInput", "환자 입력", "환자 입력 (Ctrl+N)"), ("plWorklist", "워크리스트", "워크리스트 (Ctrl+L)"),
+            ("plEdit", "정보 수정", "정보 수정"), ("plMerge", "환자 합치기", "환자 합치기"), ("plDelete", "환자 삭제", "환자 삭제"),
+            ("plImport", "사진 가져오기", "사진 가져오기"), ("plAll", "전체 보기", "전체 보기"), ("pl3d", "3D", "3D"),
+            ("plOpen", "사진 보기", "사진 보기"), ("plClose", "닫기", "닫기 (Esc)")]
+    assert [tuple(x[:3]) for x in got["buttons"]] == want
+    for bid, _n, _t, svg, px in got["buttons"]:
+        assert svg, bid
+        if bid not in ("plEdit", "plMerge", "plDelete"):                # (hidden until a patient is chosen)
+            assert px >= 28, (bid, px)
+    assert got["placeholders"] == ["", "", ""] and got["sortTips"] == ["", "", ""]
+    for hint in ("일부만", "초성 (예", "예: 1958", "한 번 누르기", "Esc: 닫기"):
+        assert hint not in got["words"], hint
+    assert got["noPatient"] == "환자를 선택하세요"
+    assert got["shown"] == [b[0] for b in want]                          # (a patient chosen: all of them)
+    assert got["worklist"][-1] == "워크리스트" and got["plStill"]
+    assert got["size0"][:2] == [1400, 900] and got["size1"][:2] == [1600, 1000] and got["size2"] == got["size0"]
+    assert got["maxTip"] == "원래 크기"
+    assert got["e3"] and got["e3max"] == 0 and got["plGone"]

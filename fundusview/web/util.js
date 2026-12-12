@@ -176,6 +176,12 @@ const I = {
   star: `<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z" stroke="${P.yellow}"/>`,
   patient_move: '<circle cx="8" cy="8" r="3.2"/><path d="M2.5 19c.6-3.4 2.8-5.2 5.5-5.2 1.3 0 2.5.4 3.4 1.2"/><path d="M14 17h7M18 14l3 3-3 3"/>',
   patient_add: `<circle cx="9" cy="8" r="3.4"/><path d="M3 20c.6-3.8 3-5.8 6-5.8s5.4 2 6 5.8"/><path d="M18.5 8v6M15.5 11h6" stroke="${P.green}"/>`,
+  // 환자 목록 (0.13.63, as ui/icons.py): 정보 수정 · 환자 삭제 · 환자 합치기 · 워크리스트 · 전체 보기
+  patient_edit: `<circle cx="9" cy="7.5" r="4.1"/><path d="M1.9 21c0-6.8 14.2-6.8 14.2 0"/><g transform="translate(18 12.8) rotate(32)"><rect x="-2.1" y="-7.1" width="4.1" height="8.6" rx=".9" fill="currentColor" fill-opacity=".27" stroke-width="1.3"/><path d="M-2.1 1.5h4.1L0 5.6z" fill="${P.yellow}" stroke="${P.yellow}" stroke-width="1.1"/></g>`,
+  patient_delete: `<circle cx="9" cy="7.5" r="4.1"/><path d="M1.9 21c0-6.8 14.2-6.8 14.2 0"/><path d="M15 7.9h7.1" stroke="${P.red}" stroke-width="2.1"/>`,
+  patient_merge: `<circle cx="6.4" cy="5.3" r="3"/><circle cx="17.6" cy="5.3" r="3"/><path d="M1.5 14.3c0-5.3 9.8-5.3 9.8 0M12.7 14.3c0-5.3 9.8-5.3 9.8 0"/><path d="M6.4 15.8l5.6 2.6 5.6-2.6M12 18v5M9.2 20.4l2.8 2.8 2.8-2.8" stroke="${P.blue}"/>`,
+  worklist: `<rect x="3.4" y="3.8" width="17.2" height="18.8" rx="2.2"/><rect x="7.5" y="1.5" width="9" height="4.5" rx="1.5" fill="currentColor"/><circle cx="7.1" cy="10.5" r="1.3" fill="${P.blue}" stroke="none"/><circle cx="7.1" cy="14.6" r="1.3" fill="currentColor" stroke="none"/><circle cx="7.1" cy="18.8" r="1.3" fill="currentColor" stroke="none"/><path d="M10.5 10.5h6.8M10.5 14.6h6.8M10.5 18.8h6.8"/>`,
+  multi9: '<rect x="3" y="3" width="5" height="5" rx=".8"/><rect x="9.5" y="3" width="5" height="5" rx=".8"/><rect x="16" y="3" width="5" height="5" rx=".8"/><rect x="3" y="9.5" width="5" height="5" rx=".8"/><rect x="9.5" y="9.5" width="5" height="5" rx=".8"/><rect x="16" y="9.5" width="5" height="5" rx=".8"/><rect x="3" y="16" width="5" height="5" rx=".8"/><rect x="9.5" y="16" width="5" height="5" rx=".8"/><rect x="16" y="16" width="5" height="5" rx=".8"/>',
   export: '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 14v6h16v-6"/>',
   samples: `<rect x="2.5" y="5" width="8.5" height="14" rx="1.5"/><rect x="13" y="5" width="8.5" height="14" rx="1.5" stroke="${P.blue}"/>`,
   wide: `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.2" stroke="${P.yellow}"/>`,

@@ -131,6 +131,14 @@ button.danger { color: var(--red); }
 .sheet-head b { font-size: 15px; }
 .sheet-head .x { margin-left: auto; }
 .sheet-foot { border-top: 1px solid var(--sep); }
+/* 환자 목록의 단추 (0.13.63, as the viewer's): the picture above its name, read from across the room — no words of
+   explanation beside them; what the patient is done to · bringing photos in on the left, the ways of looking on the right */
+.pl-act { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 74px; padding: 6px 10px; font-size: 12.5px; }
+.pl-act .ic { width: 32px; height: 32px; }
+.pl-act.head { background: transparent; min-width: 68px; padding: 4px 8px; }
+.pl-act.head:hover { background: var(--fill); }
+.pl-act.head .ic { width: 28px; height: 28px; }
+.pl-acts { flex-wrap: wrap; gap: 8px; }
 .plw-search { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; padding: 12px 14px 4px; }
 .plw-search label { display: flex; flex-direction: column; gap: 3px; color: var(--text3); font-size: 12px; }
 .plw-search input { width: 150px; }
@@ -225,7 +233,10 @@ dialog .pre { white-space: pre-line; }
 .tw-card { position: relative; }
 .tw-wide { width: min(1500px, 100%); height: min(980px, 100%); }
 .tw-full { width: 100%; height: 100%; border-radius: 0; border: 0; }
-.sheet.tw:has(.tw-full) { padding: 0; }
+.sheet.tw:has(.tw-full), .sheet.tw:has(.tw-max) { padding: 0; }
+.tw-card.tw-max { width: 100% !important; height: 100% !important; max-width: none !important; max-height: none !important; border-radius: 0; border: 0; }
+.sheet-head .tw-maxbtn { padding: 4px 10px; font-size: 15px; line-height: 1; }
+.sheet-head .tw-maxbtn + .x { margin-left: 0; }
 .tw-sub { font-size: 12px; }
 .tw-tools { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .tw-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -316,6 +327,8 @@ dialog .pre { white-space: pre-line; }
   .sheet-card { height: 100%; border-radius: 0; }
   .plw-search input { width: 120px; }
   .plw-body { grid-template-rows: 1fr 40%; }
+  .pl-act { min-width: 60px; padding: 4px 6px; }
+  .pl-act .ic { width: 26px; height: 26px; }
   .col-opt { display: none; }
   #status #stInfo { display: none; }
   .img-group .who { grid-template-columns: 1fr 1fr; }

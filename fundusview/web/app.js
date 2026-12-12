@@ -736,9 +736,7 @@ const COLS = [["patient_id", "환자 ID"], ["name", "이름"], ["sex", "성별",
   ["last_exam", "최근 검사"], ["n_exams", "검사 수", "num col-opt"], ["n_images", "영상", "num"]];
 const NUMERIC = new Set(["age", "n_exams", "n_images"]), NEWEST_FIRST = new Set(["last_exam", "n_exams", "n_images"]);
 // 정렬 단추 (0.13.52): [환자 ID순] [최근 방문순] [이름순] — the order kept for next time (this browser)
-const SORTS = [["id", "환자 ID순", ["patient_id", true], "환자 ID 순서 (작은 번호부터)"],
-  ["visit", "최근 방문순", ["last_exam", false], "가장 최근에 검사(방문)한 환자부터"],
-  ["name", "이름순", ["name", true], "이름 가나다 순서"]];
+const SORTS = [["id", "환자 ID순", ["patient_id", true]], ["visit", "최근 방문순", ["last_exam", false]], ["name", "이름순", ["name", true]]];
 const keptSort = () => {
   try { const v = JSON.parse(localStorage.getItem("fv.plSort") || "null"); if (Array.isArray(v) && COLS.some(c => c[0] === v[0])) return [v[0], !!v[1]]; }
   catch (e) { /* the first order */ }
@@ -751,8 +749,16 @@ function sortBy(col, asc) {
   localStorage.setItem("fv.plSort", JSON.stringify(PL.sort));
   fillPatients();
 }
-for (const [k, label, [col, asc], tip] of SORTS)
-  $("plSorts").append(el("button", {text: label, title: tip, "data-key": k, onclick: () => sortBy(col, asc)}));
+for (const [k, label, [col, asc]] of SORTS)     // (no balloon: the 사용설명 says what each order is, 0.13.63)
+  $("plSorts").append(el("button", {text: label, "data-key": k, onclick: () => sortBy(col, asc)}));
+// 환자 목록의 단추 (0.13.63, as the viewer's): each a picture with its name under it — the balloon the name and
+// the key only, and nothing else written in the window to explain them (the 사용설명 does)
+function actName(b, text) { b.querySelector(".nm").textContent = text; }
+for (const b of document.querySelectorAll("#plw button[data-icon]")) {
+  const name = b.textContent.trim();
+  b.innerHTML = icon(b.dataset.icon) + '<span class="nm"></span>';
+  actName(b, name);
+}
 
 async function loadPatients() {
   const j = await api("/api/patients" + periodQuery());
@@ -831,7 +837,7 @@ function syncAll() {
   const refs = chosenRefs();
   const photos = refs.reduce((a, r) => a + ((r === "none" ? S.unassigned : S.patients.find(p => p.id === r))?.n_images || 0), 0);
   $("plAll").disabled = !photos;
-  $("plAll").textContent = refs.length > 1 ? `전체 보기 (${refs.length}명)` : "전체 보기";
+  actName($("plAll"), refs.length > 1 ? `전체 보기 (${refs.length}명)` : "전체 보기");
 }
 $("ptable").tHead.onclick = e => {
   const th = e.target.closest("th");
@@ -905,7 +911,7 @@ function fillExams() {
   const ref = PL.sel, p = ref !== null && ref !== "none" ? S.patients.find(x => x.id === ref) : null;
   $("plEdit").hidden = $("plDelete").hidden = $("plMerge").hidden = !p;
   syncAll();
-  if (ref === null) { $("exHead").textContent = "검사 목록"; $("exList").innerHTML = '<div class="empty-note">환자를 선택하세요\n\n환자를 누르면 그 환자의 검사 목록이 여기에 나옵니다.</div>'; return; }
+  if (ref === null) { $("exHead").textContent = "검사 목록"; $("exList").innerHTML = '<div class="empty-note">환자를 선택하세요</div>'; return; }
   PL.timer = setTimeout(async () => {          // (↑ ↓ through the list: only where it stops)
     let exams;
     try { exams = await api(`/api/exams/${ref}`); } catch (e) { return fail(e); }
@@ -916,8 +922,8 @@ function fillExams() {
     $("exHead").textContent = `검사 목록 · ${exams.length}회 · 사진 ${n}장`;
     $("exList").innerHTML = exams.length ? `<table><thead><tr><th>검사일</th><th>눈</th><th class="num">사진</th><th>촬영 종류</th></tr></thead><tbody>` +
       exams.map((x, i) => `<tr data-date="${esc(x.date)}" class="${x.date === PL.exam ? "on" : ""}"><td>${esc(x.date || "날짜 없음")}${i === 0 && x.date ? " · 최근" : ""}</td><td>${esc(x.eyes)}</td><td class="num">${x.photos.length}</td><td>${esc(x.summary)}</td></tr>`).join("") + "</tbody></table>"
-      : '<div class="empty-note">아직 가져온 사진이 없습니다.\n\n아래 [사진 가져오기]로 이 환자의 사진 파일을 넣거나, 감시 폴더에 사진이 들어오기를 기다리세요.</div>';
-    if (ref === "none") $("exHead").textContent += " — 환자 ID를 찾지 못한 사진: 사진을 열어 사진 정보 수정 · 환자 지정으로 환자를 지정하세요";
+      : '<div class="empty-note">아직 가져온 사진이 없습니다</div>';
+    if (ref === "none") $("exHead").textContent += " — 환자 ID를 찾지 못한 사진";
   }, 120);
 }
 $("exList").onclick = e => {
@@ -933,11 +939,19 @@ $("plEdit").onclick = () => editPatient(PL.sel);
 $("plDelete").onclick = () => deletePatient(PL.sel);
 $("plMerge").onclick = () => mergePatient(PL.sel);
 $("plInput").onclick = () => inputPatient();
+$("plWorklist").onclick = () => tool("admin", "worklist");
 $("plAll").onclick = () => showAllPhotos();
-function openSelected() {
+$("pl3d").onclick = () => openSelected("3d");
+// [사진 보기] · double click · Enter: the patient's photos on the main screen — [3D] (0.13.63, as the viewer's
+// patient list): the selected exam's photo in 3D
+function openSelected(where = "photos") {
   if (PL.sel === null) return;
   $("plw").hidden = true;
-  openPatient(PL.sel, {exam: PL.exam}).catch(fail);
+  openPatient(PL.sel, {exam: PL.exam}).then(() => {
+    if (where !== "3d") return;
+    if (!S.current) return say("이 환자는 아직 사진이 없습니다 — [사진 가져오기]로 사진을 넣으세요");
+    return tool("eye3d", "view", {which: "current"});
+  }).catch(fail);
 }
 function fillRecent() {
   const box = $("recent");
@@ -946,7 +960,7 @@ function fillRecent() {
   box.hidden = !people.length;
   if (!people.length) return;
   box.append(el("span", {class: "dim", text: "최근 본 환자"}));
-  for (const r of people) box.append(el("button", {text: r.name || "(이름 없음)", title: "이 환자를 엽니다", onclick: () => { $("plw").hidden = true; openPatient(r.id).catch(fail); }}));
+  for (const r of people) box.append(el("button", {text: r.name || "(이름 없음)", onclick: () => { $("plw").hidden = true; openPatient(r.id).catch(fail); }}));
 }
 function remember(p) {
   S.recent = [{id: p.id, name: p.name}, ...S.recent.filter(r => r.id !== p.id)].slice(0, 10);
@@ -2196,6 +2210,7 @@ document.addEventListener("keydown", e => {
   if (ctrl && k === "0") { e.preventDefault(); return openPatientList(); }
   if (ctrl && (k === "f" || k === "F")) { e.preventDefault(); return openPatientList("fId"); }
   if (ctrl && (k === "n" || k === "N") && !document.querySelector("dialog[open]")) { e.preventDefault(); return inputPatient(); }
+  if (ctrl && (k === "l" || k === "L") && !document.querySelector("dialog[open]")) { e.preventDefault(); return tool("admin", "worklist"); }
   if (typing || !$("plw").hidden || !$("imw").hidden) return;
   if (ctrl && k === "1") { e.preventDefault(); return command("view:simple"); }
   if (ctrl && k === "5") { e.preventDefault(); return command("view:detail"); }

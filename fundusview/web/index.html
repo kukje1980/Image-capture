@@ -48,12 +48,13 @@
 <div id="plw" class="sheet" hidden>
   <div class="sheet-card plw-card">
     <header class="sheet-head"><b>환자 목록</b><span id="plCount" class="dim"></span><span class="grow"></span>
-      <button id="plInput" class="primary" title="환자 정보를 직접 입력 (Ctrl+N) — 환자 ID · 이름 · 생년월일 · 성별을 적어 새 환자를 등록하고 엽니다">환자 입력</button></header>
+      <button id="plInput" class="pl-act head" data-icon="patient_add" title="환자 입력 (Ctrl+N)">환자 입력</button>
+      <button id="plWorklist" class="pl-act head" data-icon="worklist" title="워크리스트 (Ctrl+L)">워크리스트</button></header>
     <div class="plw-search">
-      <label class="big">환자 ID<input id="fId" autocomplete="off" placeholder="환자 ID (일부만 적어도 됨)"></label>
-      <label class="big">이름<input id="fName" autocomplete="off" placeholder="이름 · 초성 (예: ㅎㄱㄷ)"></label>
-      <label class="big">생년월일<input id="fBirth" autocomplete="off" placeholder="예: 1958-03-12 · 1958 · 0312"></label>
-      <button id="fClear" class="big" title="검색 조건을 모두 지우고 전체 환자를 봅니다">지우기</button>
+      <label class="big">환자 ID<input id="fId" autocomplete="off"></label>
+      <label class="big">이름<input id="fName" autocomplete="off"></label>
+      <label class="big">생년월일<input id="fBirth" autocomplete="off"></label>
+      <button id="fClear" class="big">지우기</button>
     </div>
     <div class="plw-line">
       <label>검사일<select id="fPeriod"><option value="">전체</option><option value="today">오늘</option><option value="week">최근 7일</option><option value="range">기간</option></select></label>
@@ -70,16 +71,16 @@
         <div id="exList"></div>
       </div>
     </div>
-    <footer class="sheet-foot">
-      <span class="dim small plw-hint">한 번 누르기: 선택 · Shift / Ctrl+누르기: 여러 명 선택 · 두 번 누르기 / Enter: 사진 보기 · [전체 보기]: 고른 환자의 사진 모두 · Esc: 닫기</span>
+    <footer class="sheet-foot pl-acts">
+      <button id="plEdit" class="pl-act" data-icon="patient_edit" hidden title="정보 수정">정보 수정</button>
+      <button id="plMerge" class="pl-act" data-icon="patient_merge" hidden title="환자 합치기">환자 합치기</button>
+      <button id="plDelete" class="pl-act" data-icon="patient_delete" hidden title="환자 삭제">환자 삭제</button>
+      <button id="plImport" class="pl-act" data-icon="import" title="사진 가져오기">사진 가져오기</button>
       <span class="grow"></span>
-      <button id="plEdit" hidden title="환자 ID · 이름 · 생년월일 · 성별 · 메모 고치기">정보 수정</button>
-      <button id="plMerge" hidden title="같은 사람이 두 번 등록되었을 때 — 이 환자와 다른 환자를 하나로 합칩니다">환자 합치기</button>
-      <button id="plDelete" hidden title="이 환자를 목록에서 지웁니다 — 사진은 ★ 미분류로 남길지, 함께 지울지(휴지통) 고릅니다">환자 삭제</button>
-      <button id="plImport" title="사진 파일을 골라 가져옵니다 — 사진에서 읽은 환자 정보를 먼저 보여 주고, 환자 정보가 없는 사진은 그 자리에서 환자를 지정할 수 있습니다">사진 가져오기</button>
-      <button id="plAll" title="고른 환자의 사진을 모두 한 창에 봅니다 — 여러 명 고르기: Shift+클릭(사이의 환자 모두) · Ctrl+클릭(한 명씩 더하기 · 빼기) · Ctrl+A(모두)">전체 보기</button>
-      <button id="plOpen" class="primary" title="이 환자의 사진을 주 화면에 엽니다 (두 번 누르기 · Enter) — 고른 검사의 최신 OD | OS 두 장">사진 보기</button>
-      <button id="plClose" data-close title="환자 목록 창을 닫습니다 — 다시 열기: 환자 목록 (Ctrl+0)">닫기</button>
+      <button id="plAll" class="pl-act" data-icon="multi9" title="전체 보기">전체 보기</button>
+      <button id="pl3d" class="pl-act" data-icon="eye3d" title="3D">3D</button>
+      <button id="plOpen" class="pl-act primary" data-icon="simple" title="사진 보기">사진 보기</button>
+      <button id="plClose" class="pl-act" data-icon="close" data-close title="닫기 (Esc)">닫기</button>
     </footer>
   </div>
 </div>
