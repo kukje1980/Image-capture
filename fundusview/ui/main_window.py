@@ -4073,11 +4073,28 @@ class MainWindow(QMainWindow):
         n = len(self._picks)
         pinned = n if self._own_picks() else 0         # (Simple's newest OD | OS are not pinned)
         self.btn_clear_picks.setVisible(pinned > 0)
-        self.acts["montage"].setEnabled(n >= 2)
+        ready, mixed = self._montage_ready()
+        act = self.acts["montage"]
+        if not hasattr(self, "_montage_tip"):
+            self._montage_tip = act.toolTip()
+        act.setEnabled(ready)
+        act.setToolTip(self._montage_tip + ("\n— 지금은 꺼짐: 고른 사진에 오른쪽 눈과 왼쪽 눈이 섞여 있습니다 "
+                                            "(같은 눈의 사진만 고르세요)" if mixed else ""))
         if hasattr(self, "lbl_grid_picks"):    # (built after the first call)
             self.lbl_grid_picks.setText(f"{n}장 선택 — [Multi]: 고른 사진만 보기" if n else "")
             self.lbl_grid_picks.setVisible(n > 0)
             self.btn_grid_clear.setVisible(n > 0)
+
+    def _montage_ready(self) -> tuple[bool, bool]:
+        """``(ready, mixed)``: [Montage] can make one picture of the photos picked — two or more, none of the
+        other eye — and whether they mix the two eyes (0.13.55: then [Montage] is off and the photo's menu has
+        no Montage line; before, Simple's OD | OS made it say only "오른쪽 눈과 왼쪽 눈 사진이 섞여 있습니다", and
+        in the menu it stood where Glaucoma… is)."""
+        if len(self._picks) < 2:
+            return False, False
+        eyes = {r["laterality"] for r in (self.db.get_image(i) for i in self._picks) if r is not None}
+        mixed = len(eyes & {"OD", "OS"}) > 1
+        return not mixed, mixed
 
     @staticmethod
     def _toned(src: np.ndarray, st: dict) -> np.ndarray:
@@ -4361,14 +4378,16 @@ class MainWindow(QMainWindow):
                                lambda: self._clear_grid_picks() if self._tab() == "grid" else self.clear_picks())
         clear.setEnabled(bool(pinned))
         clear.setToolTip("고른 사진을 모두 해제합니다")
-        if len(multi) >= 2:
+        # (0.13.55) Glaucoma… before Montage: always in the same place, however many photos are picked — the
+        # Montage line that came before it with two picked was taken for it (and said the eyes were mixed)
+        menu.addAction(line_icon("glaucoma"), "Glaucoma…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
+            "녹내장 분석 — 이 사진 한 장으로 (같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께)")
+        if len(multi) >= 2 and self._montage_ready()[0]:
             menu.addAction(line_icon("montage"), f"Montage ({len(multi)}장)…", lambda: self.open_montage()).setToolTip(
                 "고른 사진을 한 장으로 합칩니다 (몽타주)")
         row = self.db.get_image(iid)
         if row is not None and self._montage_definition(row):
             menu.addAction(line_icon("montage"), "Montage 다시 편집…", lambda: self.edit_montage(iid))
-        menu.addAction(line_icon("glaucoma"), "Glaucoma…", lambda: self.open_glaucoma(first_id=iid)).setToolTip(
-            "녹내장 분석 — 이 사진 한 장으로 (같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께)")
         menu.addAction(line_icon("eye3d"), "3D", lambda: self._cell_3d(iid)).setToolTip("이 사진을 3D 안구로")
         ids = self._picked_ids()
         if len(ids) >= 2 and iid in ids:
@@ -7099,7 +7118,8 @@ class MainWindow(QMainWindow):
         return Photo(row["id"], rgb, self._glaucoma_eye(row), src.disc,
                      discpair.disc_diameter_px(src.geometry, src.disc, (rgb.shape[1], rgb.shape[0])),
                      fovea, src.found == "saved", src.when, src.caption,
-                     scale_known=bool(src.geometry is not None and src.geometry.r > 0 and src.geometry.fov_deg))
+                     scale_known=bool(src.geometry is not None and src.geometry.r > 0 and src.geometry.fov_deg),
+                     geometry=src.geometry)
 
     def _glaucoma_series(self, first, eye: str | None, also=()) -> list:
         """시간별 비교: the photos of ``first``'s patient that show the optic disc of the same eye
@@ -7156,9 +7176,13 @@ class MainWindow(QMainWindow):
         """``(dialog, "")`` for the shown photo (or ``first_id``) — with ``second_id`` (default: the ②
         photo, else the other of two photos of one eye picked by plain clicks) as its pair for stereo
         and progression, and the photos of the same eye for 시간별 비교 (``start="timeline"``: opened
-        there; ``start="stereo"``: 스테레오 보기, which needs the two) — or ``(None, why not)``."""
+        there; ``start="stereo"``: 스테레오 보기, which needs the two) — or ``(None, why not)``. From Detail
+        (0.13.55), with no pair asked for, it opens on 디스크 C/D · 3D of the photo looked at, whatever else
+        is picked."""
         if first_id is None and self.current is None:
             return None, "사진을 고르세요."
+        if start is None and second_id is None and self._tab() == "all":
+            start = "disc"
         first = self.db.get_image(self.current["id"] if first_id is None else first_id)
         if first is None:
             return None, "사진이 삭제되었습니다. 다시 선택하세요."

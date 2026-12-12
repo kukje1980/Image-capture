@@ -831,6 +831,86 @@ def render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0
     return np.where(on, sheet, back)
 
 
+def _height_at(H: np.ndarray, pts: np.ndarray, n: int) -> np.ndarray:
+    """The surface ``H`` (any size) at points of the ``n``-pixel texture (bilinear; 0 off the sheet)."""
+    m = H.shape[0]
+    at = (np.asarray(pts, np.float64).reshape(-1, 2) + 0.5) * (m / n) - 0.5
+    k = len(at)
+    if k == 0:
+        return np.zeros(0)
+    w = min(k, 4096)                                             # (rows of a map: remap takes < 32767 a side)
+    mx = np.zeros(-(-k // w) * w, np.float32)
+    my = np.zeros_like(mx)
+    mx[:k], my[:k] = at[:, 0], at[:, 1]
+    return cv2.remap(np.ascontiguousarray(H, np.float32), mx.reshape(-1, w), my.reshape(-1, w), cv2.INTER_LINEAR,
+                     borderMode=cv2.BORDER_CONSTANT, borderValue=0.0).ravel()[:k].astype(np.float64)
+
+
+def _view(n: int, yaw_deg: float, pitch_deg: float, out_px: int | None, zoom: float):
+    R = rotation(yaw_deg, pitch_deg)
+    out_px = out_px or n
+    return R, R[:2, :2], R[:2, 2], out_px, out_px * zoom / n, (out_px - 1) / 2.0, (n - 1) / 2.0
+
+
+def project(pts: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float, n: int = TEX_PX,
+            out_px: int | None = None, zoom: float = 0.86, perspective: float = 0.0) -> np.ndarray:
+    """Where points of the texture ((k, 2), ``n`` px) are seen in the picture :func:`render` draws with the
+    same arguments ((k, 2) pixels of the ``out_px`` picture) — the handles of the lines on the turned disc."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 2)
+    R, A, d, out_px, s, co, ct = _view(n, yaw_deg, pitch_deg, out_px, zoom)
+    h = _height_at(H, pts, n) * depth_px
+    p = (pts - ct) @ A.T + h[:, None] * d[None, :]               # the parallel view (as render solves it)
+    if perspective > 0.0:                                        # … seen by the camera: the near side larger
+        zc = R[2, :2] @ np.linalg.inv(A)
+        p = p / np.maximum(1.0 - (p @ zc) / (perspective * n), 1e-6)[:, None]
+    return co + s * p
+
+
+def unproject(xy: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float, n: int = TEX_PX,
+              out_px: int | None = None, zoom: float = 0.86, perspective: float = 0.0, iters: int = 24) -> np.ndarray:
+    """The point of the texture ((k, 2), ``n`` px) seen at pixels ``xy`` ((k, 2)) of the picture
+    :func:`render` draws with the same arguments — the inverse of :func:`project` on the surface facing the
+    viewer (a handle dragged over the turned disc).
+
+    The ray through a pixel meets the sheet where ``u = flat - h(u) · depth_px · e``: one unknown, the height
+    ``t`` there. Where a wall of the hollow is seen nearly edge-on the ray meets it more than once; the one
+    seen is the highest (as :func:`render` takes the first along ``e``). So the ray is walked down from the
+    top in half-pixel steps to the first meeting, then that step is halved ``iters`` times (0.13.56: a
+    fixed-point step went to another meeting there, or did not settle)."""
+    xy = np.asarray(xy, np.float64).reshape(-1, 2)
+    R, A, d, out_px, s, co, ct = _view(n, yaw_deg, pitch_deg, out_px, zoom)
+    Ainv = np.linalg.inv(A)
+    p = (xy - co) / s
+    if perspective > 0.0:
+        zc = R[2, :2] @ Ainv
+        p = p * ((perspective * n) / np.maximum(perspective * n + p @ zc, 1e-6))[:, None]
+    flat = p @ Ainv.T                                            # where the photo's plane is seen there …
+    e = Ainv @ d                                                 # … and the step back along the sheet per height
+    ke = float(np.hypot(*e))
+    Hf = np.asarray(H, np.float64)
+    hi = max(float(Hf.max()), 0.0) * depth_px                    # (0: off the sheet)
+    lo = min(float(Hf.min()), 0.0) * depth_px
+    if ke * (hi - lo) < 0.25 or len(flat) == 0:                  # facing: the relief moves nothing
+        return flat - (_height_at(H, flat + ct, n) * depth_px)[:, None] * e[None, :] + ct
+
+    def miss(t):                                                 # the surface's height over the ray's, there
+        u = flat[:, None, :] - t[..., None] * e
+        h = _height_at(H, (u + ct).reshape(-1, 2), n).reshape(t.shape) * depth_px
+        return h - t
+
+    step = 0.5 / ke                                              # half a texture pixel along the sheet
+    ts = (hi + 1e-6) - np.arange(int(math.ceil((hi - lo) / step)) + 2) * step
+    g = miss(np.broadcast_to(ts, (len(flat), len(ts))))          # < 0 above the surface (the top: all)
+    j = np.argmax(g >= 0.0, axis=1)                              # the first step down into it (the last: always)
+    a, b = ts[np.maximum(j - 1, 0)], ts[j]
+    for _ in range(iters):
+        mid = 0.5 * (a + b)
+        under = miss(mid[:, None])[:, 0] >= 0.0
+        a, b = np.where(under, a, mid), np.where(under, mid, b)
+    t = 0.5 * (a + b)
+    return flat - t[:, None] * e[None, :] + ct
+
+
 def anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float,
              eye_deg: float = 3.0, **kw) -> np.ndarray:
     """The surface for red–cyan glasses: the view of each eye, ``2 · eye_deg`` apart."""
@@ -838,6 +918,110 @@ def anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pi
     right = render(tex, H, depth_px, yaw_deg + eye_deg, pitch_deg, **kw)
     return G.anaglyph(left, right)
 
+
+
+# -- 전체 안저 3D (0.13.56): the whole photographed field turned as one surface ------------------------
+# The disc's own 3D shows 3.5 disc diameters. A wide-field photo (176°) shows nearly half the eye: seen
+# whole and turned, the retina is the inside of a bowl — the posterior pole deepest, the periphery towards
+# the viewer — with the disc's hollow where the photo has the disc, and the vessels over it. The bowl is
+# the camera's (its field of view and projection: no estimate); the disc's hollow is the shape the disc's
+# own 3D estimates, raised ``WHOLE_RELIEF`` times more to be seen from afar.
+WHOLE_PX = 768           # side of the whole field's texture (and of the picture drawn from it)
+WHOLE_RELIEF = 1.5       # the disc's hollow and the vessels: this much deeper than in the disc's own 3D
+WHOLE_VESSEL_H = 0.14    # a vessel's ridge over the retina (of the disc's height 1)
+WHOLE_LEDGE = 6.0        # beyond the field: level this far (texture px), then down over as much again
+WHOLE_TRIM = 2.5         # the picture cut this far (texture px) inside the field's edge, as it is seen
+
+
+def whole_square(rgb: np.ndarray, circle, n: int = WHOLE_PX) -> tuple[np.ndarray, float, int, int]:
+    """The photographed field — the circle ``(cx, cy, r)`` of the photo — cut square round it (black
+    outside the photo) at ``n``²: ``(texture, k, x0, y0)``, a pixel p of the photo at ``(p - (x0, y0)) · k``
+    of the texture (pixel edges: ``(p - x0 + 0.5) · k - 0.5`` for pixel centres)."""
+    cx, cy, r = (float(v) for v in circle)
+    crop, x0, y0 = G.crop_square(rgb, cx, cy, 2.0 * r)
+    tex = cv2.resize(crop, (n, n), interpolation=cv2.INTER_AREA if crop.shape[0] >= n else cv2.INTER_LINEAR)
+    k = n / float(crop.shape[0])
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)
+    tex[np.hypot(xx - ((cx - x0 + 0.5) * k - 0.5), yy - ((cy - y0 + 0.5) * k - 0.5)) > r * k] = 0
+    return np.ascontiguousarray(tex), k, x0, y0
+
+
+def eye_bowl(n: int, tmax: float, projection: str, viewpoint: float | None = None,
+             radial_c: float | None = None) -> np.ndarray:
+    """The retina's depth towards the viewer (texture pixels, ``n``²) in a square whose inscribed circle is
+    the photographed field, half-field ``tmax`` (radians) in ``projection``: the inside of the eye seen from
+    the front — 0 at the posterior pole, rising to the edge of the field; beyond the field (no photo there)
+    back down at once, out of the way. The eye's radius is the photo's own scale at the pole (an arc there as
+    long as the photo shows it)."""
+    from . import projection as proj
+
+    d = proj.DEFAULT_VIEWPOINT if viewpoint is None else viewpoint
+    c = proj.DEFAULT_RADIAL_C if radial_c is None else radial_c
+    th = np.linspace(0.0, tmax, 721)
+    rr = np.array([proj.rho(float(t), tmax, projection, d, c=c) for t in th])
+    rr = np.maximum.accumulate(rr)                              # (monotonic, for the look-up)
+    half = n / 2.0
+    yy, xx = np.mgrid[0:n, 0:n].astype(np.float64)
+    r = np.hypot(xx - (n - 1) / 2.0, yy - (n - 1) / 2.0) / half
+    theta = np.interp(np.minimum(r, 1.0), rr, th)
+    k0 = rr[1] / th[1] if rr[1] > 0 else 1.0                     # the field's radii per radian at the pole
+    bowl = half * k0 * (1.0 - np.cos(theta))                    # (the eye's radius: half · k0 pixels)
+    ledge = WHOLE_LEDGE * n / WHOLE_PX                           # (black: a drop there shows nothing stretched)
+    return (bowl * np.clip((1.0 + 2.0 * ledge / half - r) * half / ledge, 0.0, 1.0)).astype(np.float32)
+
+
+def whole_surface(bowl: np.ndarray, disc_H: np.ndarray | None, disc_box, h_px: float,
+                  vessels: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+    """The whole field's surface for :func:`render`: ``(H, depth_px)`` (heights -1…1, ``depth_px`` texture
+    pixels for 1) — the eye's ``bowl`` (texture pixels, :func:`eye_bowl`, any scale of it), the disc's
+    shape ``disc_H`` (-1…1, the disc's own 3D) laid on the square ``disc_box`` = ``(x, y, side)`` of the
+    texture with ``h_px`` pixels for its 1, and the ``vessels`` (0…1, the texture's size) as low ridges
+    round it (the disc's shape has its own)."""
+    n = bowl.shape[0]
+    Z = bowl.astype(np.float32).copy()
+    outside = np.ones((n, n), np.float32)
+    if disc_H is not None and disc_box is not None and h_px > 0.0:
+        x, y, side = (float(v) for v in disc_box)
+        flags = cv2.INTER_AREA if side < disc_H.shape[0] else cv2.INTER_LINEAR
+        small = cv2.resize(disc_H.astype(np.float32), (max(2, round(side)),) * 2, interpolation=flags)
+        sc = side / small.shape[0]                              # (the box's pixel edges on the texture's)
+        M = np.float64([[sc, 0.0, x + 0.5 * sc - 0.5], [0.0, sc, y + 0.5 * sc - 0.5]])
+        Z += h_px * cv2.warpAffine(small, M, (n, n), flags=cv2.INTER_LINEAR, borderValue=0.0)
+        inner = cv2.resize(_edge_taper(64), small.shape[::-1], interpolation=cv2.INTER_LINEAR)
+        outside -= cv2.warpAffine(inner, M, (n, n), flags=cv2.INTER_LINEAR, borderValue=0.0)
+    if vessels is not None and h_px > 0.0:
+        Z += h_px * WHOLE_VESSEL_H * vessels.astype(np.float32) * np.clip(outside, 0.0, 1.0)
+    Z -= 0.5 * float(bowl.max())                                # (turned about the bowl's middle: it stays in view)
+    depth = max(float(np.abs(Z).max()), 1.0)
+    return (Z / depth).astype(np.float32), depth
+
+
+def whole_render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0, pitch_deg: float = 0.0,
+                 out_px: int | None = None, zoom: float = 0.86, background=(0, 0, 0), perspective: float = 0.0,
+                 **kw) -> np.ndarray:
+    """:func:`render` of the whole field (:func:`whole_surface`), cut at the field's edge as it is seen —
+    the rows that only graze the high rim would smear it outwards."""
+    n = tex.shape[0]
+    out_px = out_px or n
+    img = render(tex, H, depth_px, yaw_deg, pitch_deg, out_px=out_px, zoom=zoom, background=background,
+                 perspective=perspective, **kw)
+    a = np.linspace(0.0, 2.0 * math.pi, 361)[:-1]
+    c, rad = (n - 1) / 2.0, n / 2.0 - 0.5 - WHOLE_TRIM * n / WHOLE_PX     # (inside the rim's ragged rows)
+    rim = np.stack([c + rad * np.cos(a), c + rad * np.sin(a)], axis=1)
+    seen = project(rim, H, depth_px, yaw_deg, pitch_deg, n, out_px, zoom, perspective)
+    mask = np.zeros((out_px, out_px), np.uint8)
+    cv2.fillPoly(mask, [np.round(seen * 8).astype(np.int32)], 255, cv2.LINE_AA, shift=3)
+    w = (mask.astype(np.float32) / 255.0)[..., None]
+    bg = np.float32(background)
+    return (img.astype(np.float32) * w + bg * (1.0 - w)).astype(np.uint8)
+
+
+def whole_anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float,
+                   eye_deg: float = 3.0, **kw) -> np.ndarray:
+    """:func:`anaglyph` of the whole field."""
+    left = whole_render(tex, H, depth_px, yaw_deg - eye_deg, pitch_deg, **kw)
+    right = whole_render(tex, H, depth_px, yaw_deg + eye_deg, pitch_deg, **kw)
+    return G.anaglyph(left, right)
 
 # -- the nerve behind the disc (a picture to explain with) ----------------------------------------
 FIBRE_MAX = 300          # strands at most
