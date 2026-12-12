@@ -95,6 +95,10 @@ button.danger { color: var(--red); }
 #books button { padding: 2px 10px; font-size: 12px; border-radius: 12px; background: var(--card); color: var(--text2); }
 #books button.on { background: var(--accent); color: #fff; }
 #books .fold { margin-left: auto; }
+#books .stars { margin-left: auto; }
+#books .stars + .fold { margin-left: 0; }
+#books .stars.on { background: var(--yellow); color: #000; }
+.th .star { position: absolute; right: 3px; bottom: 15px; color: var(--yellow); font-size: 12px; text-shadow: 0 0 3px #000; pointer-events: none; }
 #rows { display: flex; flex-direction: column; gap: 3px; }
 .srow { display: flex; gap: 4px; align-items: stretch; min-height: 66px; }
 .srow .eye { flex: none; width: 34px; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px;
@@ -115,6 +119,8 @@ button.danger { color: var(--red); }
 #stPatient b { color: var(--text); }
 #stMsg { flex: 1; color: var(--yellow); }
 #stConn.bad { color: var(--red); }
+#status .undo-trash { padding: 1px 10px; font-size: 12px; background: transparent; color: var(--accent-hi); font-weight: 600; flex: none; }
+#stVer { flex: none; }
 
 /* -- 환자 목록 창 · 가져오기 (sheets) ----------------------------------------------------------------- */
 .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 20; display: flex; align-items: center; justify-content: center; padding: 2vh 2vw; }
@@ -125,9 +131,17 @@ button.danger { color: var(--red); }
 .sheet-head b { font-size: 15px; }
 .sheet-head .x { margin-left: auto; }
 .sheet-foot { border-top: 1px solid var(--sep); }
-.plw-search { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: flex-end; padding: 10px 14px; }
+.plw-search { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; padding: 12px 14px 4px; }
 .plw-search label { display: flex; flex-direction: column; gap: 3px; color: var(--text3); font-size: 12px; }
 .plw-search input { width: 150px; }
+/* (0.13.52) large boxes, the label above each: read from across the room */
+.plw-search label.big { flex: 1 1 160px; font-size: 13px; font-weight: 600; color: var(--text2); }
+.plw-search label.big input { width: 100%; min-height: 44px; font-size: 17px; padding: 8px 12px; }
+.plw-search button.big { min-height: 44px; }
+.plw-line { display: flex; gap: 10px; align-items: center; padding: 6px 14px 10px; flex-wrap: wrap; }
+.plw-line label { display: flex; gap: 6px; align-items: center; color: var(--text3); font-size: 12px; }
+.plw-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
+.sheet-foot .plw-hint + .grow { display: none; }
 .recent { display: flex; gap: 6px; padding: 0 14px 8px; align-items: center; flex-wrap: wrap; }
 .recent button { padding: 2px 10px; font-size: 12px; background: var(--card); }
 .plw-body { flex: 1; display: grid; grid-template-rows: 1fr minmax(150px, 34%); min-height: 0; }
@@ -181,6 +195,11 @@ dialog [data-input] { width: 100%; margin-top: 8px; }
 .menu button.on::before { content: "✓ "; }
 .menu .sep { height: 1px; background: var(--sep); margin: 4px 6px; }
 .menu .title { padding: 4px 12px; color: var(--text3); font-size: 11.5px; }
+.menu button.sub::after { content: "  ▸"; color: var(--text3); }
+.menu button .ic { display: inline-block; width: 16px; height: 16px; vertical-align: -3px; margin-right: 8px; }
+dialog .pre { white-space: pre-line; }
+#dlgChoice .row { flex-wrap: wrap; }
+#dlgInput [data-hint].warn { color: var(--orange); }
 .drop { position: fixed; inset: 12px; z-index: 40; border: 3px dashed var(--accent); border-radius: 16px; background: rgba(10,132,255,.12);
   display: flex; align-items: center; justify-content: center; font-size: 18px; pointer-events: none; }
 .toast { position: fixed; left: 50%; bottom: 70px; transform: translateX(-50%); background: var(--card); border: 1px solid var(--fill2); padding: 8px 16px;
@@ -248,6 +267,42 @@ dialog [data-input] { width: 100%; margin-top: 8px; }
 .chk input { width: 16px; height: 16px; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; }
 .kv > :nth-child(odd) { color: var(--text3); }
+
+/* -- 사진 관리 (t_manage.js: 지운 사진 · 작업 기록 · 환자 고르기 · 전체 보기) ------------------------------------- */
+.mg-card { width: min(980px, 100%); height: min(640px, 100%); }
+.mg-text { padding: 10px 14px; white-space: pre-line; }
+.mg-table { flex: 1; overflow: auto; min-height: 0; border-top: 1px solid var(--sep); }
+.mg-table td.thumb { padding: 3px 8px; width: 76px; }
+.mg-table td.thumb img { width: 64px; height: 48px; object-fit: contain; background: #000; border-radius: 4px; display: block; }
+.mg-table td.wrap { white-space: normal; }
+.mg-search { margin: 10px 14px 0; min-height: 36px; font-size: 14px; }
+.mg-new { display: flex; gap: 8px; align-items: center; padding: 8px 14px; border-top: 1px solid var(--sep); flex-wrap: wrap; }
+.mg-new input { width: 140px; }
+.ap-sheet { flex: 1; overflow: auto; padding: 16px; min-height: 0; outline: none; }
+.ap-patient { display: flex; align-items: baseline; gap: 12px; padding: 14px 0 6px; border-top: 1px solid var(--sep); }
+.ap-patient:first-child { border-top: 0; padding-top: 0; }
+.ap-patient b { font-size: 17px; }
+.ap-patient b.un { color: var(--orange); }
+.ap-patient .dim { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-exam { display: flex; gap: 14px; align-items: baseline; padding: 6px 2px 4px; color: var(--text2); font-weight: 600; font-size: 13px; }
+.ap-exam span { color: var(--text3); font-weight: 400; font-size: 12px; }
+.ap-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(var(--ap-w, 220px), 1fr)); }
+.ap-tile { background: var(--card); border-radius: 10px; padding: 4px; cursor: pointer; border: 3px solid transparent; min-width: 0; }
+.ap-tile:hover { background: var(--fill); }
+.ap-tile.cur { border-color: var(--accent); }
+.ap-tile .ph { position: relative; background: #000; border-radius: 6px; aspect-ratio: 1 / .78; overflow: hidden; }
+.ap-tile .ph img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.ap-tile .eye { position: absolute; left: 5px; top: 5px; font-size: 11px; font-weight: 700; background: rgba(0,0,0,.6); padding: 0 5px; border-radius: 4px; }
+.ap-tile .eye.OD { color: var(--od); } .ap-tile .eye.OS { color: var(--os); }
+.ap-tile .cap { font-size: 12px; color: var(--text2); padding: 3px 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ap-tile.cur .cap { color: var(--text); }
+
+/* -- 돋보기: no pointer while it shows (its cross marks the spot) · Detail's [다시 분석] (0.13.43) ------------------ */
+.pv.loupe-on .pv-canvas { cursor: none; }
+#detailMain .reanalyse { position: absolute; top: 46px; right: 12px; z-index: 3; width: 36px; height: 36px; padding: 0; border-radius: 8px;
+  background: rgba(28,28,30,.75); color: var(--accent-hi); display: flex; align-items: center; justify-content: center; }
+#detailMain .reanalyse .ic { width: 22px; height: 22px; }
+#detailMain .reanalyse:hover { background: var(--accent); color: #fff; }
 
 /* -- 좁은 화면 (태블릿 세로 · 휴대폰) ------------------------------------------------------------------- */
 @media (max-width: 820px) {

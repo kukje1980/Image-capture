@@ -4,17 +4,47 @@ export const $ = id => document.getElementById(id);
 
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 
+// el(tag, {class, text, title, tip, onclick, …}, …children) — "title" is a balloon cut to a few words (brief);
+// "tip" a balloon kept whole: what it says is the information (a photo of a list, the info line)
 export function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v === undefined || v === null || v === false) continue;
     if (k === "class") e.className = v;
     else if (k === "text") e.textContent = v;
+    else if (k === "title") { const t = brief(String(v), attrs.text ?? ""); if (t) e.title = t; }
+    else if (k === "tip") e.title = String(v);
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
     else e.setAttribute(k, v === true ? "" : v);
   }
   for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) e.append(c);
   return e;
+}
+
+// -- balloons of a few words only (ui/brief_tips.py, 0.13.61) ---------------------------------------------
+// A tip shorter than BRIEF_LIMIT letters comes up as it is; a longer one as its name only — the words before the
+// first "—", ":" or "(" ("깊이 막대 — 끌어서 …" → "깊이 막대") — or not at all when there is no short name, or
+// the name is written on the button already. So no paragraph ever covers the photo.
+export const BRIEF_LIMIT = 40, BRIEF_NAME = 20;
+const BRIEF_END = /\s+[—–-]\s|:\s|\s+\(|\n|\.\s/;
+const plainTip = t => String(t || "").trim().split("\n").map(x => x.trim()).filter(Boolean).join("\n");
+export function brief(tip, name = "") {
+  const t = plainTip(tip);
+  if ([...t].length < BRIEF_LIMIT) return t;
+  const head = t.split(BRIEF_END)[0].replace(/^[ ·,—]+|[ ·,—]+$/g, "");
+  if (!head || [...head].length > BRIEF_NAME) return "";
+  if (name && String(name).replace(/&/g, "").replace(/^[ ▶▾…]+|[ ▶▾…]+$/g, "") === head) return "";
+  return head;
+}
+// the balloon of an element set later (the .title = … places): cut as el() cuts it
+export function setTip(e, tip, name = "") { const t = brief(tip, name); if (t) e.title = t; else e.removeAttribute("title"); }
+
+// a toolbar button's balloon (ui/toolbars.short_tip, 0.13.57): its name and its key only — "Detail (Ctrl+5)"
+const KEY = String.raw`(?:Ctrl\+[^\s():·]+|Shift\+[^\s():·]+|Alt\+[^\s():·]+|⌘[^\s():·]+|F\d{1,2}|PageUp|PageDown|Delete|Esc|Space|[A-Z]|[←→↑↓+−])`;
+const KEYS_IN_TIP = new RegExp(String.raw`\((${KEY}(?:\s*·\s*${KEY})*)(?:\s+—\s[^()]*)?\)`);
+export function shortTip(label, tip = "") {
+  const m = KEYS_IN_TIP.exec(tip || "");
+  return m ? `${label} (${m[1].trim()})` : label;
 }
 
 // numpy's rint: halves go to the even neighbour
@@ -142,6 +172,15 @@ const I = {
   profile: `<path d="M3 6C3.8 23.3 20.3 23.3 21 6"/><path d="M4.1 9.8C8.3 11.3 9.8 16.5 13.5 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
   anaglyph: '<rect x="2.3" y="8.3" width="9" height="7.5" rx="2.6" fill="#ff5a50" fill-opacity=".75"/><rect x="12.8" y="8.3" width="9" height="7.5" rx="2.6" fill="#46d2e6" fill-opacity=".75"/><path d="M11.3 11.3h1.5M2.3 11.3L.8 8.3M21.7 11.3l1.5-3"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
+  // 사진 관리 (0.13.51 …): ★ · 다른 환자로 · 환자 입력 · 내보내기, and 샘플 · 광각 비교 · 모의 AF (0.13.43 · 0.13.58)
+  star: `<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z" stroke="${P.yellow}"/>`,
+  patient_move: '<circle cx="8" cy="8" r="3.2"/><path d="M2.5 19c.6-3.4 2.8-5.2 5.5-5.2 1.3 0 2.5.4 3.4 1.2"/><path d="M14 17h7M18 14l3 3-3 3"/>',
+  patient_add: `<circle cx="9" cy="8" r="3.4"/><path d="M3 20c.6-3.8 3-5.8 6-5.8s5.4 2 6 5.8"/><path d="M18.5 8v6M15.5 11h6" stroke="${P.green}"/>`,
+  export: '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 14v6h16v-6"/>',
+  samples: `<rect x="2.5" y="5" width="8.5" height="14" rx="1.5"/><rect x="13" y="5" width="8.5" height="14" rx="1.5" stroke="${P.blue}"/>`,
+  wide: `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.2" stroke="${P.yellow}"/>`,
+  reanalyse: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/><circle cx="12" cy="12" r="2.4"/>',
+  af: '<circle cx="12" cy="12" r="7.5" fill="#f2c94c" fill-opacity=".35"/><circle cx="12" cy="12" r="2.4" fill="#1c1c1e" stroke="none"/><path d="M15.6 9.8c.8.8 1.2 1.6 1.2 2.4"/>',
 };
 // 병변 핀 (0.13.37, as widgets.pin_arrow): an arrow with its tip at (x, y) coming from the upper right,
 // PIN_LENGTH × size long, its head about two size long — filled, edged dark (or white: the one under the mouse)
