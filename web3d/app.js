@@ -509,6 +509,7 @@ const E = {
   slitAxis: 'v', scanSign: -1,  // the slit's way over the photo: along its vertical ('v') or horizontal ('h') axis, from which end
   simple: 0,                    // 단순하게 보기: 0 the detailed look … 1 plain (tweened)
   reliefOn: false, reliefAmount: 0.45 * 0.08, hmap: null, hmapTex: null, hmapVer: 0,   // 망막 높낮이
+  rdOn: false, rdAmount: 0.55, rdGrow: 1,   // 망막박리 (추정): on, its height (of RD.MAX), how far 박리 진행 has come
   relief: 0, glass: 0, dark: 0, autoRotate: 0, outFov: 38,
   yaw: 38, pitch: 18, dist: MD.dist0, target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: MD.fov0, inZ: 0.35,
   drag: null, dragKind: '', touched: now(), entering: false, enterPlan: [], enterEnd: {}, viewEnds: null,
@@ -1144,20 +1145,17 @@ function paintScene(w, h) {
       use('tissue', { kind: 2 }); drawMesh(R.meshes.iris);
       setU(R.prog.tissue, { kind: 3 }); drawMesh(R.meshes.angle);
     }
-    const sheet = reliefSheet();   // 망막 높낮이: the photographed field as the relief sheet, the wall open there
-    const pw = use('wall', { inside: inside ? 1 : 0, light: inside ? [0, 0, 1] : lights.key, side: glass > 0 ? 1 : 0, glass, hole: sheet ? 0.995 : 0, ...mapping });
-    drawMesh(R.meshes.wall);
-    if (sheet) { setU(pw, { hole: 0 }); drawMesh(sheet); }
+    // 망막 높낮이 · 망막박리: the photographed field as the relief sheet, the wall open there
+    const pw = use('wall', { inside: inside ? 1 : 0, light: inside ? [0, 0, 1] : lights.key, side: glass > 0 ? 1 : 0, glass, hole: 0, ...mapping });
+    drawWallAndSheet(pw, mapping);
   }
   drawBackdrop(w, h);
   if (glass > 0 && mapping.has_tex) {   // 사진 밖: the white of the far wall beside the photo, a see-through veil
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.depthMask(false);
-    const sheet = reliefSheet();
-    const pw = use('wall', { inside: 0, light: lights.key, side: 3, glass, hole: sheet ? 0.995 : 0, ...mapping });
-    drawMesh(R.meshes.wall);
-    if (sheet) { setU(pw, { hole: 0 }); drawMesh(sheet); }
+    const pw = use('wall', { inside: 0, light: lights.key, side: 3, glass, hole: 0, ...mapping });
+    drawWallAndSheet(pw, mapping, false);
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
   // (들어가며 보기: within the eye the lens and the cornea are not drawn — no white veil over the photo,
@@ -1186,10 +1184,8 @@ function paintScene(w, h) {
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.depthMask(false);
-    const sheet = reliefSheet();
-    const pw = use('wall', { inside: 0, light: lights.key, side: 2, glass, hole: sheet ? 0.995 : 0, ...mapping });
-    drawMesh(R.meshes.wall);
-    if (sheet) { setU(pw, { hole: 0 }); drawMesh(sheet); }
+    const pw = use('wall', { inside: 0, light: lights.key, side: 2, glass, hole: 0, ...mapping });
+    drawWallAndSheet(pw, mapping, false);
     drawSclera();
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
@@ -1783,6 +1779,7 @@ function updateRelief() {
     E.hmap = hm;
     if (E.hmapTex) gl.deleteTexture(E.hmapTex);
     E.hmapTex = makeTexture(encode16(hm.H), hm.w, hm.h);
+    if (P.rd) rdEstimate(P, deg(E.thetaMax()));
   }
   E.hmapVer = (E.hmapVer || 0) + 1;
 }
@@ -1795,19 +1792,28 @@ function sampleH(hm, x, y) {   // bilinear, 0 outside
   }
   return s;
 }
-function sheetMesh() {   // relief.sheet_mesh: over the image circle, raised by the heights, normals into the eye
-  const hm = E.hmap, P = photo.current, n = RELIEF.N, tmax = E.thetaMax(), M = E.placement.matrix, roll = rad(E.roll);
-  const [cx, cy, R] = P.circle, amount = E.reliefAmount, lutT = [];
+function sheetMeshes() {   // relief.sheet_mesh: over the image circle, raised by the heights, normals into the eye
+  const hm = E.hmap, P = photo.current, tmax = E.thetaMax(), M = E.placement.matrix, roll = rad(E.roll);
+  const on = rdActive(), rd = on ? P.rd : null, n = on && rdAnim.running() ? RD.N_ANIM : RELIEF.N;
+  const [cx, cy, R] = P.circle, amount = reliefSheetOn() ? E.reliefAmount : 0, lutT = [];
+  const rdK = on ? E.rdAmount * RD.MAX : 0, tearR = RD.TEAR_DEG * R / Math.max(deg(tmax), 1), tears = on && E.rdGrow > 0.02 ? rd.tears : [];
   for (let k = 0; k <= 256; k++) lutT.push(thetaOfRho(k / 256, tmax, E.projection, E.viewpoint, E.radialC));
   const pos = new Float32Array(n * n * 3), nrm = new Float32Array(n * n * 3), keep = new Uint8Array(n * n), dirs = new Float64Array(n * n * 3);
+  const lift = new Float32Array(n * n), open = new Uint8Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const a = -1.03 + 2.06 * i / (n - 1), b = -1.03 + 2.06 * j / (n - 1), rr = Math.hypot(a, b), k = j * n + i;
     keep[k] = rr <= 1.03 ? 1 : 0;
     let th;
     if (rr <= 1) { const x = rr * 256, l = Math.min(255, Math.floor(x)); th = lerp(lutT[l], lutT[l + 1], x - l); } else th = tmax * rr;
     const ph = Math.atan2(b, a) - roll, q = [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), -Math.cos(th)];
-    const d = m3v(M, q), hgt = keep[k] ? sampleH(hm, (cx + a * R) / hm.step, (cy - b * R) / hm.step) : 0;
-    const rad_ = K.R_RET - amount * hgt;
+    const px_ = cx + a * R, py_ = cy - b * R;
+    const d = m3v(M, q), hgt = keep[k] ? sampleH(hm, px_ / hm.step, py_ / hm.step) : 0;
+    if (rd && keep[k]) {   // 망막박리: lifted off its bed; open at the tear
+      const gx = px_ / rd.step, gy = py_ / rd.step;
+      lift[k] = rdK * sampleField(rd.D, rd.w, rd.h, gx, gy) * rdGrowAt(sampleField(rd.G, rd.w, rd.h, gx, gy, 1));
+      for (const t of tears) if (Math.hypot(px_ - t[0], py_ - t[1]) < tearR) open[k] = 1;
+    }
+    const rad_ = K.R_RET - amount * hgt - lift[k];
     for (let c = 0; c < 3; c++) { pos[k * 3 + c] = d[c] * rad_; dirs[k * 3 + c] = d[c]; }
   }
   const at = (i, j) => { const k = (j * n + i) * 3; return [pos[k], pos[k + 1], pos[k + 2]]; };
@@ -1816,20 +1822,228 @@ function sheetMesh() {   // relief.sheet_mesh: over the image circle, raised by 
     let nn = unit(cross(du, dv));
     const k = (j * n + i) * 3;
     if (nn[0] * -dirs[k] + nn[1] * -dirs[k + 1] + nn[2] * -dirs[k + 2] < 0) nn = mul(nn, -1);
+    if (rd) {   // a detachment's slopes are steep: lit more gently than the fine relief, or its far side goes black
+      const soft = RD.SOFT * ease(lift[j * n + i] / 0.02);
+      nn = unit([lerp(nn[0], -dirs[k], soft), lerp(nn[1], -dirs[k + 1], soft), lerp(nn[2], -dirs[k + 2], soft)]);
+    }
     nrm[k] = nn[0]; nrm[k + 1] = nn[1]; nrm[k + 2] = nn[2];
   }
-  const idx = [];
+  const idx = [], under = [];
   for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
-    const k = j * n + i;
-    if (keep[k] && keep[k + 1] && keep[k + n] && keep[k + n + 1]) idx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+    const k = j * n + i, q = [k, k + 1, k + n, k + n + 1];
+    if (!q.every((v) => keep[v])) continue;
+    const hole = q.some((v) => open[v]);
+    if (!hole) idx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+    if (rd && (hole || q.some((v) => lift[v] > 0.004))) under.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
   }
-  return { pos, nrm, idx: Uint32Array.from(idx), uv: null, lines: false };
+  let bed = null;
+  if (under.length) {   // the bed the retina came off: bare, a little behind where the retina lay
+    const bp = new Float32Array(n * n * 3), bn = new Float32Array(n * n * 3);
+    for (let k = 0; k < n * n * 3; k++) { bp[k] = dirs[k] * (K.R_RET + 0.002); bn[k] = -dirs[k]; }
+    bed = { pos: bp, nrm: bn, idx: Uint32Array.from(under), uv: null, lines: false };
+  }
+  return { sheet: { pos, nrm, idx: Uint32Array.from(idx), uv: null, lines: false }, bed };
 }
 const reliefSheetOn = () => E.reliefOn && E.reliefAmount > 1e-4 && !!E.hmap && !!E.tex;
-function reliefSheet() {
-  if (!reliefSheetOn()) return null;
-  const M = E.placement.matrix;
-  return dynamic('relief', [E.hmapVer, E.reliefAmount.toFixed(4), E.fov, E.fovType, E.projection, E.roll, M.map((x) => x.toFixed(6)).join()].join('|'), sheetMesh);
+const sheetOn = () => (reliefSheetOn() || rdActive()) && !!E.hmap;
+let sheetBuilt = { key: null, sheet: null, bed: null };
+function reliefSheet() {   // { sheet, bed } for drawing, or null
+  if (!sheetOn()) return null;
+  const M = E.placement.matrix, rd = rdActive() ? photo.current.rd : null;
+  const key = [E.hmapVer, (reliefSheetOn() ? E.reliefAmount : 0).toFixed(4), E.fov, E.fovType, E.projection, E.roll, M.map((x) => x.toFixed(6)).join(),
+    rd ? [rd.ver, E.rdAmount.toFixed(3), E.rdGrow.toFixed(4), rdAnim.running() ? 1 : 0, rd.tears.join()].join(':') : ''].join('|');
+  if (sheetBuilt.key !== key) sheetBuilt = { key, ...sheetMeshes() };
+  return { sheet: dynamic('relief', key, () => sheetBuilt.sheet), bed: dynamic('rd_bed', key, () => sheetBuilt.bed) };
+}
+// the wall with the photographed field left open, the sheet in it — and, under a detachment, its bed
+function drawWallAndSheet(pw, mapping, bed = true) {
+  const s = reliefSheet();
+  setU(pw, { hole: s ? 0.995 : 0 });
+  drawMesh(R.meshes.wall);
+  if (!s) return;
+  setU(pw, { hole: 0 });
+  if (bed && s.bed) { setU(pw, { has_tex: 0 }); drawMesh(s.bed); setU(pw, { has_tex: mapping.has_tex }); }
+  drawMesh(s.sheet);
+}
+const rdAnim = new Tween((k) => { E.rdGrow = k; redraw(); }, 4.5, (t) => t, () => { ui.rdPlayed(); redraw(); });
+
+// ---------------------------------------------------------------------------------------------
+// 망막박리 (추정): where the retina in the photo is detached (suggested from the photo, or painted by
+// hand) and how high it stands there — estimated, for explaining: a photo shows no height. The height
+// follows what a detachment looks like: it rises away from its edge (the retina is held at the edge
+// and at the ora), stands higher where the photo is paler and greyer (more fluid under it), and
+// ripples where the photo shows folds. The relief sheet is lifted by it; the bed under it is bare.
+// ---------------------------------------------------------------------------------------------
+const RD = { MAX: 0.42, L_DEG: 13, PALE: 0.45, FOLD: 0.10, TEAR_DEG: 3.2, BRUSH: 0.075, MIN_AREA: 0.012, Z: 3.2, N_ANIM: 144, SOFT: 0.62 };
+function rdOf(P) {
+  if (!P.rd) {
+    const s = downsample(P.px, RELIEF.SIDE), n = s.w * s.h, red = new Float32Array(n), d = P.px.data;
+    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
+      const o = ((y * s.step) * P.px.w + x * s.step) * 4;
+      red[y * s.w + x] = d[o] / (d[o] + d[o + 1] + d[o + 2] + 1);
+    }
+    P.rd = { w: s.w, h: s.h, step: s.step, lum: s.lum, red, mask: new Float32Array(n), tears: [], D: null, G: null, info: null, ver: 0 };
+  }
+  return P.rd;
+}
+function rdGeom(P, tmaxDeg) {
+  const rd = rdOf(P), k = rd.step;
+  return { rd, cx: P.circle[0] / k, cy: P.circle[1] / k, R: P.circle[2] / k, ppd: P.circle[2] / k / Math.max(tmaxDeg, 1) };
+}
+function rdPale(P, tmaxDeg) {   // how pale and how little red, against the rest of the fundus (robust z, summed)
+  const { rd, cx, cy, R, ppd } = rdGeom(P, tmaxDeg), { w, h } = rd;
+  if (rd.pale && rd.paleKey === Math.round(tmaxDeg * 10)) return rd.pale;
+  const sg = Math.max(1.5, 1.2 * ppd), L = blur(rd.lum, w, h, sg), Rf = blur(rd.red, w, h, sg);
+  const disc = P.disc ? [P.disc[0] / rd.step, P.disc[1] / rd.step, 2.0 * RELIEF.DISC_R_DEG * ppd] : null;
+  const ls = [], rs = [];
+  for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) {
+    const i = y * w + x;
+    if ((x - cx) ** 2 + (y - cy) ** 2 > (0.93 * R) ** 2 || rd.lum[i] < 22) continue;
+    if (disc && Math.hypot(x - disc[0], y - disc[1]) < disc[2]) continue;
+    ls.push(L[i]); rs.push(Rf[i]);
+  }
+  const pale = new Float32Array(w * h);
+  if (ls.length > 100) {
+    const mL = percentile(ls, 50), mR = percentile(rs, 50);
+    const sL = Math.max(4, 1.48 * percentile(ls.map((v) => Math.abs(v - mL)), 50)), sR = Math.max(0.012, 1.48 * percentile(rs.map((v) => Math.abs(v - mR)), 50));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if ((x - cx) ** 2 + (y - cy) ** 2 > (0.985 * R) ** 2) continue;
+      if (disc && Math.hypot(x - disc[0], y - disc[1]) < disc[2]) continue;
+      pale[i] = Math.max(0, (L[i] - mL) / sL) + Math.max(0, (mR - Rf[i]) / sR);
+    }
+  }
+  rd.pale = pale; rd.paleKey = Math.round(tmaxDeg * 10);
+  return pale;
+}
+// 자동으로 찾기: the pale, grey part of the fundus, as one or more large patches — a suggestion to correct
+function rdSuggest(P, tmaxDeg) {
+  const { rd, cx, cy, R, ppd } = rdGeom(P, tmaxDeg), { w, h } = rd, pale = rdPale(P, tmaxDeg);
+  let bin = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) bin[i] = pale[i] > RD.Z ? 1 : 0;
+  const r = clamp(Math.round(1.2 * ppd), 1, 6);
+  bin = rankFilter(rankFilter(bin, w, h, r, false), w, h, r, true);    // opened: specks and reflexes go
+  bin = rankFilter(rankFilter(bin, w, h, r, true), w, h, r, false);    // closed: vessels and folds within it stay in
+  const label = new Int32Array(w * h), keepArea = RD.MIN_AREA * PI * R * R, stack = [];
+  const mask = new Float32Array(w * h);
+  let found = 0;
+  for (let s = 0; s < w * h; s++) {
+    if (!bin[s] || label[s]) continue;
+    const comp = [s]; label[s] = 1; stack.push(s);
+    while (stack.length) {
+      const i = stack.pop(), x = i % w, y = (i / w) | 0;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const xx = x + dx, yy = y + dy, j = yy * w + xx;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h || !bin[j] || label[j]) continue;
+        label[j] = 1; comp.push(j); stack.push(j);
+      }
+    }
+    if (comp.length >= keepArea) { for (const i of comp) mask[i] = 1; found += comp.length; }
+  }
+  if (!found) return false;
+  rd.mask = mask; rd.tears = [];
+  return true;
+}
+function rdBrush(P, p, erase, tmaxDeg) {   // 범위 그리기 · 지우개: a round brush on the photo
+  const { rd, cx, cy, R } = rdGeom(P, tmaxDeg), { w, h } = rd, bx = p[0] / rd.step, by = p[1] / rd.step, br = RD.BRUSH * R;
+  for (let y = Math.max(0, Math.floor(by - br)); y <= Math.min(h - 1, Math.ceil(by + br)); y++) {
+    for (let x = Math.max(0, Math.floor(bx - br)); x <= Math.min(w - 1, Math.ceil(bx + br)); x++) {
+      if ((x - bx) ** 2 + (y - by) ** 2 > br * br || (x - cx) ** 2 + (y - cy) ** 2 > R * R) continue;
+      rd.mask[y * w + x] = erase ? 0 : 1;
+    }
+  }
+}
+const CLOCK_MIN = 0.12;   // of an hour's sector detached: that hour counts
+function rdClock(P, tmaxDeg) {   // the hours it covers, as the examiner sees the fundus: 12 up, 3 at the photo's right
+  const { rd, cx, cy, R } = rdGeom(P, tmaxDeg), { w, h } = rd, all = new Float64Array(12), on = new Float64Array(12);
+  const ox = P.fovea ? P.fovea[0] / rd.step : cx, oy = P.fovea ? P.fovea[1] / rd.step : cy;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    if ((x - cx) ** 2 + (y - cy) ** 2 > R * R || Math.hypot(x - ox, y - oy) < 0.12 * R) continue;
+    const hr = ((Math.round(deg(Math.atan2(x - ox, -(y - oy))) / 30) % 12) + 12) % 12;
+    all[hr]++; if (rd.mask[y * w + x] > 0.5) on[hr]++;
+  }
+  const hit = [...on].map((v, i) => all[i] > 0 && v / all[i] > CLOCK_MIN), n = hit.filter(Boolean).length, name = (i) => `${i === 0 ? 12 : i}시`;
+  if (!n) return { hours: 0, text: '' };
+  if (n === 12) return { hours: 12, text: '전체 (12시간)' };
+  const runs = [];
+  for (let i = 0; i < 12; i++) {
+    if (!hit[i] || hit[(i + 11) % 12]) continue;
+    let j = i; while (hit[(j + 1) % 12]) j = (j + 1) % 12;
+    runs.push(i === j ? name(i) : `${name(i)}–${name(j)}`);
+  }
+  return { hours: n, text: runs.join(' · ') };
+}
+// The height where it is detached, 0…1 (× E.rdAmount × RD.MAX of the eye's radius), and when each place
+// comes off (G, 0…1: from the tear — or from the far periphery — outwards) for 박리 진행
+function rdEstimate(P, tmaxDeg) {
+  const { rd, cx, cy, R, ppd } = rdGeom(P, tmaxDeg), { w, h } = rd, n = w * h, M = rd.mask;
+  rd.ver++; rd.D = null; rd.G = null; rd.info = null;
+  let area = 0, circ = 0;
+  const dist = new Float32Array(n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, inC = (x - cx) ** 2 + (y - cy) ** 2 <= R * R;
+    if (inC) circ++;
+    if (inC && M[i] > 0.5) area++;
+    dist[i] = inC && M[i] <= 0.5 ? 0 : 1e6;   // from the attached retina; beyond the picture it goes on
+  }
+  if (!area) return;
+  const A = 1, B = Math.SQRT2;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {   // a chamfer distance, there and back
+    const i = y * w + x; let v = dist[i];
+    if (x > 0) v = Math.min(v, dist[i - 1] + A);
+    if (y > 0) { v = Math.min(v, dist[i - w] + A); if (x > 0) v = Math.min(v, dist[i - w - 1] + B); if (x < w - 1) v = Math.min(v, dist[i - w + 1] + B); }
+    dist[i] = v;
+  }
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+    const i = y * w + x; let v = dist[i];
+    if (x < w - 1) v = Math.min(v, dist[i + 1] + A);
+    if (y < h - 1) { v = Math.min(v, dist[i + w] + A); if (x < w - 1) v = Math.min(v, dist[i + w + 1] + B); if (x > 0) v = Math.min(v, dist[i + w - 1] + B); }
+    dist[i] = v;
+  }
+  const pale = rdPale(P, tmaxDeg), inM = [], pv = [], fv = [];
+  const fold = blur(rd.lum, w, h, Math.max(0.8, 0.6 * ppd)), wide = blur(rd.lum, w, h, Math.max(2.5, 3.0 * ppd));
+  for (let i = 0; i < n; i++) if (M[i] > 0.5 && dist[i] > 0) { inM.push(i); pv.push(pale[i]); fv.push(Math.abs(fold[i] - wide[i])); }
+  const p0 = percentile(pv, 15), p1 = Math.max(percentile(pv, 95), p0 + 1e-3), f1 = Math.max(percentile(fv, 95), 1.5);
+  let D = new Float32Array(n);
+  for (const i of inM) {
+    const x = i % w, y = (i / w) | 0, dd = Math.min(dist[i] / ppd, 90);
+    const dome = 1 - Math.exp(-dd / RD.L_DEG);
+    const paleK = 1 - RD.PALE + RD.PALE * clamp((pale[i] - p0) / (p1 - p0), 0, 1);
+    const ripple = RD.FOLD * clamp((fold[i] - wide[i]) / f1, -1, 1);
+    const tt = clamp((Math.hypot(x - cx, y - cy) / Math.max(R, 1) - 0.90) / 0.10, 0, 1);   // held at the ora
+    D[i] = clamp(dome * (paleK + ripple), 0, 1) * (1 - tt * tt * (3 - 2 * tt));
+  }
+  D = blur(D, w, h, Math.max(0.8, 0.5 * ppd));
+  // 박리 진행: it starts at the tear, or where it is farthest out
+  let ox, oy;
+  if (rd.tears.length) { ox = rd.tears[0][0] / rd.step; oy = rd.tears[0][1] / rd.step; } else {
+    let best = -1;
+    for (const i of inM) { const x = i % w, y = (i / w) | 0, r2 = (x - cx) ** 2 + (y - cy) ** 2; if (r2 > best) { best = r2; ox = x; oy = y; } }
+  }
+  const G = new Float32Array(n); let far = 1, top = 0;
+  for (const i of inM) { G[i] = Math.hypot((i % w) - ox, ((i / w) | 0) - oy); if (G[i] > far) far = G[i]; if (D[i] > top) top = D[i]; }
+  for (let i = 0; i < n; i++) G[i] = M[i] > 0.5 ? G[i] / far : 1;
+  rd.D = D; rd.G = G;
+  const f = P.fovea ? [Math.round(P.fovea[0] / rd.step), Math.round(P.fovea[1] / rd.step)] : null;
+  const macula = !f ? null : (M[clamp(f[1], 0, h - 1) * w + clamp(f[0], 0, w - 1)] > 0.5 ? 'off' : 'on');
+  const cam = E.photoCamera(P.circle), fd = P.fovea ? cam.direction(...P.fovea) : null;
+  const tears = rd.tears.map((t) => {
+    const hr = ((Math.round(deg(Math.atan2(t[0] - (P.fovea ? P.fovea[0] : P.circle[0]), -(t[1] - (P.fovea ? P.fovea[1] : P.circle[1])))) / 30) % 12) + 12) % 12;
+    const td = cam.direction(...t);
+    return { hour: hr === 0 ? 12 : hr, mm: fd && td ? rad(angleBetween(fd, td)) * 12 : null };
+  });
+  rd.info = { clock: rdClock(P, tmaxDeg), macula, top, share: area / Math.max(circ, 1), tears };
+}
+const rdActive = () => { const P = photo.current; return E.rdOn && E.rdAmount > 1e-4 && !!P && !!P.rd && !!P.rd.D && !!E.tex; };
+const rdGrowAt = (g) => ease((E.rdGrow * 1.3 - g) / 0.3);
+function sampleField(F, w, h, x, y, outside = 0) {   // bilinear
+  const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  let s = 0;
+  for (const [dy, wy] of [[0, 1 - fy], [1, fy]]) for (const [dx, wx] of [[0, 1 - fx], [1, fx]]) {
+    const xi = x0 + dx, yi = y0 + dy;
+    s += (xi >= 0 && xi < w && yi >= 0 && yi < h ? F[yi * w + xi] : outside) * wx * wy;
+  }
+  return s;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1881,6 +2095,24 @@ class PhotoCanvas {
       ctx.restore();
     }
     if (!this.marks) return;
+    if (P.rd && E.rdOn) {
+      const rd = P.rd, k = rd.step;
+      if (rd.shownVer !== rd.ver || !rd.shown) {
+        const mc = rd.shown || document.createElement('canvas'); mc.width = rd.w; mc.height = rd.h;
+        const mx = mc.getContext('2d'), im = mx.createImageData(rd.w, rd.h);
+        for (let i = 0; i < rd.w * rd.h; i++) if (rd.mask[i] > 0.5) { im.data[i * 4] = 70; im.data[i * 4 + 1] = 170; im.data[i * 4 + 2] = 255; im.data[i * 4 + 3] = 95; }
+        mx.putImageData(im, 0, 0); rd.shown = mc; rd.shownVer = rd.ver;
+      }
+      ctx.save(); ctx.beginPath(); ctx.rect(r.x, r.y, sw * r.s, sh * r.s); ctx.clip();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(rd.shown, r.x - sx * r.s, r.y - sy * r.s, rd.w * k * r.s, rd.h * k * r.s);
+      ctx.restore();
+      rd.tears.forEach((t) => {
+        const rr = Math.max(4, RD.TEAR_DEG * P.circle[2] / Math.max(deg(E.thetaMax()), 1) * r.s);
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.beginPath(); ctx.arc(X(t[0]), Y(t[1]), rr, 0, 2 * PI); ctx.stroke();
+        ctx.lineWidth = 1.6; ctx.strokeStyle = '#ff6b5e'; ctx.beginPath(); ctx.arc(X(t[0]), Y(t[1]), rr, 0, 2 * PI); ctx.stroke();
+      });
+    }
     ctx.setLineDash([5, 4]); ctx.strokeStyle = 'rgba(80,200,255,0.65)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(X(P.circle[0]), Y(P.circle[1]), P.circle[2] * r.s, 0, 2 * PI); ctx.stroke(); ctx.setLineDash([]);
     const ring = (p, rr, col, label, left = false) => {
@@ -1926,6 +2158,19 @@ const ui = {
     $('redetect').addEventListener('click', () => this.redetect());
     $('autofind').addEventListener('change', () => this.onAutofind($('autofind').checked));
     $('photo').addEventListener('click', (e) => this.onPhotoClick(e));
+    // 망막박리 (추정)
+    $('rd-on').addEventListener('change', () => this.rdSwitch($('rd-on').checked));
+    $('rd-auto').addEventListener('click', () => this.rdAuto());
+    for (const [id, what] of [['rd-paint', 'paint'], ['rd-erase', 'erase'], ['rd-tear', 'tear']]) {
+      $(id).addEventListener('click', () => this.setRdTool(this.rdTool === what ? null : what));
+    }
+    $('rd-clear').addEventListener('click', () => this.rdClear());
+    $('rd-height').addEventListener('input', () => { E.rdAmount = +$('rd-height').value / 100; this.rdInfo(); redraw(); });
+    $('rd-play').addEventListener('click', () => this.rdPlay());
+    const ph = $('photo');
+    ph.addEventListener('pointerdown', (e) => { if (this.rdStroke(e, true)) { ph.setPointerCapture(e.pointerId); e.preventDefault(); } });
+    ph.addEventListener('pointermove', (e) => { if (this.rdDrawing) this.rdStroke(e, false); });
+    for (const ev of ['pointerup', 'pointercancel']) ph.addEventListener(ev, () => { if (this.rdDrawing) { this.rdDrawing = false; this.rdChanged('범위를 고쳤습니다'); } });
     // the bar
     for (const b of document.querySelectorAll('[name=mode]')) b.addEventListener('change', () => this.on3dMode($('mode-out').checked));
     $('scan').addEventListener('click', () => this.toggleScan());
@@ -2012,6 +2257,10 @@ const ui = {
     $('photo-name').textContent = P.label + (eyeName && !P.label.includes(eyeName) ? ` · ${eyeName}` : '');
     this.foundLine();
     this.setMarking(null);
+    this.setRdTool(null);
+    rdAnim.stop(); E.rdGrow = 1; this.rdPlayed();
+    if (E.rdOn && !(P.rd && P.rd.D)) { rdSuggest(P, deg(E.thetaMax())); rdEstimate(P, deg(E.thetaMax())); views.preview.draw(); redraw(); }
+    this.rdInfo();
     this.caption();
   },
   onMapping() {
@@ -2055,18 +2304,95 @@ const ui = {
       : P.disc ? '유두를 자동으로 찾았습니다 (황반은 사진에 없거나 찾지 못했습니다 — 유두를 코쪽 제자리에 맞춤)'
         : '유두와 황반을 찾지 못했습니다 — 사진에서 직접 지정할 수 있습니다';
   },
+  // -- 망막박리 (추정) ---------------------------------------------------------------------
+  rdTool: null, rdDrawing: false,
+  rdSwitch(on) {
+    const P = photo.current;
+    E.rdOn = on;
+    for (const id of ['rd-auto', 'rd-paint', 'rd-erase', 'rd-tear', 'rd-clear', 'rd-height', 'rd-play']) $(id).disabled = !on;
+    if (!on) { this.setRdTool(null); rdAnim.stop(); E.rdGrow = 1; }
+    if (on && P && !(P.rd && P.rd.D)) this.rdAuto(); else { this.rdInfo(); views.preview.draw(); redraw(); }
+  },
+  rdAuto() {
+    const P = photo.current;
+    if (!P) return;
+    const ok = rdSuggest(P, deg(E.thetaMax()));
+    this.rdChanged(ok ? '사진에서 창백하게 들뜬 곳을 박리 범위로 잡고 높이를 추정했습니다 — 범위 그리기 · 지우개로 고칠 수 있습니다'
+      : '박리로 보이는 곳을 찾지 못했습니다 — 범위 그리기로 사진 위에 직접 칠해 주세요');
+  },
+  rdClear() {
+    const P = photo.current;
+    if (!P) return;
+    const rd = rdOf(P); rd.mask.fill(0); rd.tears = [];
+    this.rdChanged('박리 범위와 열공을 지웠습니다');
+  },
+  rdChanged(text) {
+    const P = photo.current;
+    if (!P) return;
+    rdAnim.stop(); E.rdGrow = 1;
+    rdEstimate(P, deg(E.thetaMax()));
+    this.rdInfo(); views.preview.draw(); redraw();
+    if (text) this.status(text);
+  },
+  setRdTool(what) {
+    this.rdTool = what;
+    if (what) this.setMarking(null);
+    for (const [id, w] of [['rd-paint', 'paint'], ['rd-erase', 'erase'], ['rd-tear', 'tear']]) $(id).setAttribute('aria-pressed', String(what === w));
+    $('photo').classList.toggle('picking', !!what || !!this.marking);
+    $('photo').classList.toggle('painting', what === 'paint' || what === 'erase');
+    $('rd-hint').textContent = what === 'paint' ? '사진 위를 끌어 들뜬 곳을 칠하세요' : what === 'erase' ? '사진 위를 끌어 박리가 아닌 곳을 지우세요'
+      : what === 'tear' ? '사진에서 열공(찢어진 곳)을 누르세요 — 다시 누르면 지워집니다' : '';
+  },
+  rdStroke(e, down) {
+    const P = photo.current;
+    if (!P || !E.rdOn || (this.rdTool !== 'paint' && this.rdTool !== 'erase')) return false;
+    const b = $('photo').getBoundingClientRect(), p = views.preview.toPhoto(e.clientX - b.left, e.clientY - b.top);
+    if (!p) return false;
+    if (down) this.rdDrawing = true;
+    const rd = rdOf(P);
+    rdBrush(P, p, this.rdTool === 'erase', deg(E.thetaMax()));
+    rd.ver++; views.preview.draw();
+    return true;
+  },
+  rdTearAt(p) {
+    const P = photo.current, rd = rdOf(P), r = RD.TEAR_DEG * P.circle[2] / Math.max(deg(E.thetaMax()), 1) * 1.3;
+    const i = rd.tears.findIndex((t) => Math.hypot(t[0] - p[0], t[1] - p[1]) < r);
+    if (i >= 0) rd.tears.splice(i, 1); else if (rd.tears.length < 6) rd.tears.push([p[0], p[1]]);
+    this.rdChanged(i >= 0 ? '열공을 지웠습니다' : '열공을 표시했습니다 — 망막이 그곳에서 열리고, 박리 진행은 그곳에서 시작합니다');
+  },
+  rdPlay() {
+    if (rdAnim.running()) { rdAnim.stop(); E.rdGrow = 1; this.rdPlayed(); redraw(); return; }
+    const P = photo.current;
+    if (!P || !rdActive()) { this.status('먼저 박리 범위를 정해 주세요 (자동으로 찾기 · 범위 그리기)'); return; }
+    $('rd-play').textContent = '■ 멈춤';
+    this.status(P.rd.tears.length ? '열공으로 물이 들어가 망막이 들뜨는 모습입니다 (추정)' : '가장자리에서부터 망막이 들뜨는 모습입니다 (추정)');
+    rdAnim.start();
+  },
+  rdPlayed() { $('rd-play').textContent = '▶ 박리 진행'; },
+  rdInfo() {
+    const P = photo.current, el = $('rd-info'), info = P && P.rd && E.rdOn ? P.rd.info : null;
+    if (!info) { el.textContent = P && E.rdOn ? '박리 범위가 없습니다' : ''; return; }
+    const parts = [`범위 ${info.clock.text || '작음'}${info.clock.hours ? ` (${info.clock.hours}시간 · 안저의 ${Math.round(info.share * 100)} %)` : ''}`];
+    parts.push(info.macula === 'off' ? '<b class="warn">황반 떨어짐</b>' : info.macula === 'on' ? '<b class="good">황반 붙음</b>' : '황반 위치 모름');
+    parts.push(`가장 높은 곳 약 ${(info.top * E.rdAmount * RD.MAX * 12).toFixed(1)} mm`);
+    for (const t of info.tears) parts.push(`열공 ${t.hour}시${t.mm != null ? ` (황반에서 ${t.mm.toFixed(0)} mm)` : ''}`);
+    el.innerHTML = parts.join(' · ') + ' <span class="est">추정 · 참고용</span>';
+  },
   setMarking(what) {
     this.marking = what;
+    if (what && this.rdTool) this.setRdTool(null);
     $('mark-fovea').setAttribute('aria-pressed', String(what === 'fovea'));
     $('mark-disc').setAttribute('aria-pressed', String(what === 'disc'));
-    $('photo').classList.toggle('picking', !!what);
+    $('photo').classList.toggle('picking', !!what || !!this.rdTool);
     $('mark-hint').textContent = what === 'fovea' ? '사진에서 황반(중심와)을 누르세요' : what === 'disc' ? '사진에서 시신경 유두를 누르세요' : '';
   },
   onPhotoClick(e) {
     const P = photo.current;
-    if (!P || !this.marking) return;
+    if (!P) return;
     const b = $('photo').getBoundingClientRect(), p = views.preview.toPhoto(e.clientX - b.left, e.clientY - b.top);
     if (!p) return;
+    if (this.rdTool === 'tear' && E.rdOn) { this.rdTearAt(p); return; }
+    if (!this.marking) return;
     if (this.marking === 'fovea') { P.fovea = p; P.hand.fovea = true; } else {
       P.disc = p; P.hand.disc = true;
       if (P.fovea && !P.hand.fovea) {   // a fovea far from the new disc: looked for again beside it
@@ -2340,6 +2666,8 @@ async function main() {
   E.relief = $('relief').checked ? MD.relief : 0;
   E.reliefOn = $('surface').checked;
   $('height').disabled = !E.reliefOn;
+  E.rdAmount = +$('rd-height').value / 100;
+  ui.rdSwitch($('rd-on').checked);
   E.cut = 0.25;
   E.dist = homeDist();
   ui.syncView('front');
@@ -2347,7 +2675,8 @@ async function main() {
   setAutoRotate($('spin').checked ? MD.spin : 0);
   viewChanged();
   window.eye3d = { E, ui, show, journey, redraw, setAutoRotate, frontView, resetView, glideTo, motionOn, cameraMats, m4v, R, gl, renderNow: render,
-    find: { pixelsOf, detectCircle, detectDisc, detectFovea, blur } };   // for checks from the console
+    find: { pixelsOf, detectCircle, detectDisc, detectFovea, blur },
+    photo, rd: { RD, rdOf, rdSuggest, rdEstimate, rdAnim } };   // for checks from the console
 }
 main();
 })();
