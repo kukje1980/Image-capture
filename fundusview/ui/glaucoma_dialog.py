@@ -1911,7 +1911,7 @@ class DiscTab(_Tab):
                            "fov": None if flat else float(geo.fov_deg)}
         return self._whole
 
-    # -- 망막박리 (추정) on the whole field (0.13.61): the retina lifted where the photo shows it detached ----
+    # -- 망막박리 (추정) on the whole field (0.13.62): the retina lifted where the photo shows it detached ----
     def _rd_found(self) -> tuple:
         """``(estimate or None, lift 0…1 on the texture or None)`` — the range and the tears kept with the
         photo (drawn on the 3D tab), else what the photo suggests; the height estimated from them (detach.py).
@@ -2066,7 +2066,7 @@ class DiscTab(_Tab):
             img = np.vstack([img, self.section_picture(img.shape[1])])
         return img
 
-    # -- 단면 (0.13.61): the whole field cut along a line through its middle, seen from the side ------------
+    # -- 단면 (0.13.62): the whole field cut along a line through its middle, seen from the side ------------
     def _section_toggled(self, on: bool) -> None:
         if on and not self._section_set and self.photo is not None:
             self._section_set = True

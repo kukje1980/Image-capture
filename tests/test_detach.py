@@ -233,7 +233,7 @@ def app():
 
 
 def test_the_whole_field_3d_lifts_the_detached_retina(app):
-    """0.13.61 — 녹내장 분석 → 전체 (전체 안저 3D): [망막박리] lifts the detached part towards the viewer, with the
+    """0.13.62 — 녹내장 분석 → 전체 (전체 안저 3D): [망막박리] lifts the detached part towards the viewer, with the
     range kept with the photo (else the one the photo suggests); the red–cyan picture shows it too."""
     from fundusview import disc3d
     from fundusview.ui.glaucoma_dialog import GlaucomaDialog

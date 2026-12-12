@@ -18,7 +18,7 @@ from ..extract.filename_meta import filename_meta
 from ..extract.normalize import norm_date
 from ..models import FIELD_LABELS, META_FIELDS, MODALITY_LABELS, SOURCE_LABELS, source_label  # noqa: F401
 from ..profiles import AUTO, PROFILES, get_profile
-from . import theme
+from . import brief_tips, theme
 
 EYES = [("", "-"), ("OD", "OD (우안)"), ("OS", "OS (좌안)"), ("OU", "OU (양안)")]
 SEXES = [("", "-"), ("M", "남"), ("F", "여"), ("O", "기타")]
@@ -442,6 +442,7 @@ class SettingsDialog(QDialog):
         f2.addRow("내보내기 — 사진 형식", self.export_format)
         self.export_name = QLineEdit(settings.export_name)
         self.export_name.setPlaceholderText(exportphoto.DEFAULT_NAME)
+        brief_tips.keep_whole(self.export_name)    # (the words it takes: information, kept whole)
         self.export_name.setToolTip("쓸 수 있는 말: {id} 환자 ID · {name} 이름 · {date} 촬영일 · {time} 촬영 시각 · "
                                     "{eye} OD / OS · {kind} 종류 · {n} 사진 번호\n"
                                     "예: {id}_{name}_{date}_{eye} → 12345_홍길동_20250915_OD.jpg\n"

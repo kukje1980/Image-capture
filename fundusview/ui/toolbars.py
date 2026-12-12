@@ -44,8 +44,8 @@ _KEYS_IN_TIP = re.compile(rf"\(({_KEY}(?:\s*·\s*{_KEY})*)(?:\s+—\s[^()]*)?\)"
 
 def short_tip(label: str, tip: str = "") -> str:
     """The tooltip of a toolbar button (0.13.57): **its name and its key only** — "Detail (Ctrl+5)" — so a
-    balloon never covers the photo or the 3D eye with a paragraph. The long text (``tip``) is kept as the
-    button's What's This (Shift+F1) and in the 사용설명."""
+    balloon never covers the photo or the 3D eye with a paragraph. The long text (``tip``) is the 사용설명's
+    (0.13.61: no What's This)."""
     m = _KEYS_IN_TIP.search(tip or "")
     return f"{label} ({m.group(1).strip()})" if m else label
 
