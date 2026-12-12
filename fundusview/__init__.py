@@ -5,6 +5,6 @@ Built for Windows 10/11 (PySide6; the code still runs on macOS, but no Mac app i
 See ``README.md``.
 """
 
-__version__ = "0.13.62"
+__version__ = "0.13.63"
 APP_NAME = "FundusViewer"
 APP_TITLE = "안저 사진 뷰어 (Fundus Viewer)"

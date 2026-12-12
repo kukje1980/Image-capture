@@ -35,7 +35,7 @@ def test_short_tip_is_the_name_and_its_key():
 
 def test_toolbar_balloons_say_only_the_name_and_key(app, tmp_path, demo_dir):
     """The command and processing toolbars: the balloon is "Detail (Ctrl+5)", the status bar gets nothing,
-    the long text stays as What's This."""
+    and (0.13.61) there is no What's This."""
     from fundusview.config import Settings, WatchFolder
     from fundusview.db import Database
     from fundusview.ui.main_window import MainWindow
@@ -47,14 +47,14 @@ def test_toolbar_balloons_say_only_the_name_and_key(app, tmp_path, demo_dir):
     try:
         detail = w.acts["view:all"]
         assert detail.toolTip() == "Detail (Ctrl+5)" and not detail.statusTip()
-        assert "황반과 시신경 유두" in detail.whatsThis()
+        assert not detail.whatsThis()
         assert w.acts["view3d"].toolTip() == "3D (Ctrl+3)" and w.acts["fit"].toolTip() == "화면 맞춤"
         assert w.acts["op:sharpen"].toolTip() == "선명 (S)" and w.acts["tool:pin"].toolTip() == "병변 핀"
         for a in w.acts.values():
             assert "\n" not in a.toolTip() and "<br>" not in a.toolTip() and not a.statusTip(), a.text()
-        # the 3D eye itself: no balloon either (its handling is the 조작 card and What's This)
-        assert not w.eye3d.toolTip() and "처음 보기" in w.eye3d.whatsThis()
-        assert "오른쪽 클릭</b> · <b>0</b> 처음 보기" in w.keys3d.text()
+            assert not a.whatsThis(), a.text()
+        # the 3D eye itself: no balloon, no What's This, no 조작 card (0.13.61)
+        assert not w.eye3d.toolTip() and not w.eye3d.whatsThis() and not hasattr(w, "keys3d")
     finally:
         w.close()
         w.deleteLater()
@@ -107,3 +107,37 @@ def test_3d_right_click_puts_the_eye_back(app, monkeypatch):
     assert opened == [2] and (e.yaw, e.pitch) == (40.0, 15.0)
     e.deleteLater()
     app.processEvents()
+
+
+def test_long_balloons_come_up_as_a_name_only():
+    """0.13.61: a balloon of LIMIT letters or more shows its name only (or nothing) — in every window."""
+    from fundusview.ui.brief_tips import LIMIT, brief
+
+    assert brief("검사일") == "검사일"
+    assert brief("깊이 막대 — 끌어서 안구를 자르는 깊이를 정합니다 (닫힘 = 닫힌 안구, 반대쪽으로 갈수록 깊게) · 막대 위에서 휠로도 조절") \
+        == "깊이 막대"
+    assert brief("확대 바: 오른쪽으로 끌면 확대, 왼쪽으로 끌면 축소 (화면 가운데를 중심으로)") == "확대 바"
+    # no short name at the front, or the button already says it: no balloon
+    assert brief("사진의 시신경 유두와 황반을 자동으로 찾아 안구의 제자리에 맞춥니다 (사진을 가져올 때 찾아 둔 것)") == ""
+    assert brief("환자 목록 — 환자를 찾아 누르면 그 환자의 사진이 한 화면에 16장씩 나옵니다", "환자 목록") == ""
+    assert brief("<b>드래그</b> 회전 · <b>휠</b> 확대") == "드래그 회전 · 휠 확대"
+    assert all(len(brief("가" * n + " — " + "나" * 60)) < LIMIT for n in range(1, 60))
+
+
+def test_the_filter_shows_the_short_name(app, monkeypatch):
+    from PySide6.QtCore import QEvent, QPoint
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QPushButton, QToolTip
+
+    from fundusview.ui import brief_tips
+
+    brief_tips.install(app)
+    shown = []
+    monkeypatch.setattr(QToolTip, "showText", lambda pos, text, w=None, *a: shown.append(text))
+    b = QPushButton("x")
+    b.setToolTip("배율 막대 — 끌어서 확대 · 축소합니다 (화면 가운데를 중심으로) · 막대 위에서 휠로도 조절")
+    assert app.sendEvent(b, QHelpEvent(QEvent.Type.ToolTip, QPoint(1, 1), QPoint(1, 1))) is True
+    assert shown == ["배율 막대"]
+    b.setWhatsThis("긴 설명")
+    assert app.sendEvent(b, QHelpEvent(QEvent.Type.WhatsThis, QPoint(1, 1), QPoint(1, 1))) is True
+    b.deleteLater()

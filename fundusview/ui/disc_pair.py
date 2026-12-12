@@ -94,7 +94,7 @@ class _Preview(QLabel):
 
         RoundCorners(self)    # round corners, as every pane of a photo
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setMinimumSize(640, 420)       # (0.13.62: was 860 × 560 — with the rest, taller than a laptop's screen)
+        self.setMinimumSize(640, 420)       # (0.13.63: was 860 × 560 — with the rest, taller than a laptop's screen)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setStyleSheet("background:#0c0c0d; border-radius: 10px")
         self.setCursor(Qt.CursorShape.CrossCursor)
@@ -199,7 +199,7 @@ class DiscPairDialog(QDialog):
         lay.addWidget(self.warn)
         lay.addLayout(opts)
         lay.addLayout(btns)
-        window_controls(self, 1180, 860)  # (0.13.62) – □ ✕ · no larger than the screen
+        window_controls(self, 1180, 860)  # (0.13.63) – □ ✕ · no larger than the screen
         self.rerender()
 
     # -- sheet ------------------------------------------------------------------------

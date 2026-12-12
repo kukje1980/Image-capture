@@ -385,7 +385,7 @@ class FlatMontageDialog(QDialog):
         hint = QLabel("드래그: 사진 옮기기 · Ctrl/오른쪽 드래그: 돌리기 · 빈 곳 드래그: 화면 이동 · 휠: 확대 · "
                       "방향키: 1픽셀 (Shift 10픽셀) · [ ]: 0.2° 돌리기 (Shift 1°) · Tab: 다음 사진")
         hint.setStyleSheet(f"color:{theme.TEXT3}; padding:3px 6px")
-        hint.setWordWrap(True)          # (0.13.62: one line of it made the window wider than a laptop's screen)
+        hint.setWordWrap(True)          # (0.13.63: one line of it made the window wider than a laptop's screen)
         lay.addWidget(hint)
         self.done_view = ImageView()
         self.tabs = QTabWidget()
@@ -416,7 +416,7 @@ class FlatMontageDialog(QDialog):
         top = QVBoxLayout(self)
         top.addLayout(split, 1)
         top.addLayout(btns)
-        window_controls(self, 1360, 880)  # (0.13.62) – □ ✕ · no larger than the screen
+        window_controls(self, 1360, 880)  # (0.13.63) – □ ✕ · no larger than the screen
 
         base = 0
         if definition:

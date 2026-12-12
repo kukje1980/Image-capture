@@ -1,4 +1,4 @@
-"""0.13.61: the 환자 목록 window's buttons are pictures with their names, and it writes no explanations of its own."""
+"""0.13.62: the 환자 목록 window's buttons are pictures with their names, and it writes no explanations of its own."""
 import pytest
 
 
@@ -32,7 +32,7 @@ def test_no_hints_in_the_window(pl):
     for hint in ("일부만", "초성", "예:", "한 번 누르기", "두 번 누르기", "Esc: 닫기"):
         assert hint not in words, hint
     assert not pl.exams.toolTip() and not pl.table.horizontalHeader().toolTip()
-    assert "두 번 누르면" in pl.exams.whatsThis()          # (the long text: What's This, Shift+F1)
+    assert not pl.exams.whatsThis()                  # (no What's This either since 0.13.61: the 사용설명 has it)
     for b in [*pl.period_buttons.values(), *pl.sort_buttons.values(), pl.btn_clear]:
         assert not b.toolTip(), b.text()
     pl.set_recent([(1, "김영수")])
@@ -58,12 +58,11 @@ def test_buttons_are_pictures_with_their_names(pl):
         assert isinstance(b, QToolButton), attr
         assert b.text() == text and b.toolTip() == tip, (attr, b.text(), b.toolTip())
         assert b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon and not b.icon().isNull(), attr
-        assert b.whatsThis(), attr                           # what it does: Shift+F1
+        assert not b.whatsThis(), attr                       # (what it does: the 사용설명)
         top = attr in ("btn_input", "btn_worklist")
         assert b.objectName() == ("listHead" if top else "listAction"), attr
         assert b.iconSize().width() == (HEAD_ICON_PX if top else ACTION_ICON_PX) >= 28, attr
     assert pl.btn_open.property("primary") is True                 # 사진 보기 stays the accented one
-    assert "Shift+클릭" in pl.btn_all.whatsThis() and "Ctrl+0" in pl.btn_close.whatsThis()
 
 
 def test_the_new_pictures_are_drawn(app):

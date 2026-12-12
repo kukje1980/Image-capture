@@ -16,10 +16,10 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from . import motion, theme
+from . import brief_tips, motion, theme
 
 
-# -- a window of its own: as large as fits, and – □ ✕ on its title bar (0.13.62) ------------------------
+# -- a window of its own: as large as fits, and – □ ✕ on its title bar (0.13.63) ------------------------
 SCREEN_MARGIN = (40, 60)       # left free round a window put on the screen: its frame, the title bar, a little air
 TITLE_BAR = 32                 # (a window is put by its frame: room for the title bar above its contents)
 
@@ -84,7 +84,7 @@ class _WindowKeeper(QObject):
 
 
 def window_controls(dialog: QDialog, width: int, height: int) -> None:
-    """A dialog that is a window of its own (0.13.62): **– □ ✕** on its title bar (Windows gives a dialog ✕
+    """A dialog that is a window of its own (0.13.63): **– □ ✕** on its title bar (Windows gives a dialog ✕
     alone) — □ fills the screen and puts it back, a double click on the title bar too; its edges and the grip
     in its corner make it smaller or larger; – on a modal one puts the program away (``_WindowKeeper``) — and
     it opens as large as fits on the screen, ``width`` × ``height`` where that fits (``fit_to_screen``)."""
@@ -488,6 +488,7 @@ class ElidedLabel(QLabel):
     def __init__(self, text: str = "", parent=None):
         super().__init__(parent)
         self._full = ""
+        brief_tips.keep_whole(self)           # (its balloon is the whole text that does not fit)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setText(text)
