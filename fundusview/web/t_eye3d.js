@@ -1202,6 +1202,21 @@ export async function view(ctx, opts = {}) {
   return w;
 }
 
+// 박리 3D (0.13.66) — 안구 모형: the photo looked at on the 3D window, the anatomical eye (not kept as the look) with
+// 박리 입체 on (MainWindow.open_rd3d "eye")
+export async function detach(ctx, opts = {}) {
+  loadCss("t_eye3d.css");
+  const ids = photosFor(ctx, {which: "current", ...opts});
+  if (!ids.length) { ctx.say("박리 3D — 사진을 먼저 고르세요"); return null; }
+  const w = new EyeWindow(ctx, ids[0], await loadSettings());
+  await w.open();
+  if (w.tw.closed) return w;
+  w.ensureDetailed();
+  await w.setRd(true);
+  ctx.say("박리 3D — 안구 모형: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)");
+  return w;
+}
+
 // 3D 보기 설정 — the 3D window with 안구 모형 open under its picture (the viewer's _open_3d_settings);
 // without a photo, the settings this browser keeps
 export async function settings(ctx, opts = {}) {

@@ -947,3 +947,114 @@ def test_the_page_lifts_the_detachment_and_cuts_the_section(web_served, web_brow
     assert g["at"] == k["at"] and g["yaw"] != k["yaw"]
     assert out["again"] is None                                    # ([단면] off and on: through the middle again)
     assert out["tips"][1] == "단면: 자르는 선의 방향 — 0°: 가로 · 90°: 세로 (자르는 곳은 사진을 눌러 정합니다)"
+
+
+RD3D_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], console: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1});
+  page.on('pageerror', e => out.errors.push(e.message));
+  let step = 'start';
+  const msg = () => page.$eval('#stMsg', e => e.textContent);
+  const menuOf = async sel => {
+    await page.click(sel);
+    await page.waitForSelector('#menu:not([hidden])');
+    return page.$$eval('#menu button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on'), x.classList.contains('sub')]));
+  };
+  const eye = async () => {                                // the 3D window 박리 3D opened: its 박리 입체 · 안구 모형
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
+    await page.waitForTimeout(600);
+    const r = await page.evaluate(() => {
+      const rd = [...document.querySelectorAll('.e3 label.chk')].find(l => l.textContent.trim() === '박리 입체');
+      const seg = [...document.querySelectorAll('.e3 .seg button[data-value="detailed"]')];
+      return {rd: rd ? rd.querySelector('input').checked : null, detailed: seg.length ? seg.some(x => x.classList.contains('on')) : null,
+              nogl: document.querySelectorAll('.e3 .e3-nogl').length, n: document.querySelectorAll('.e3').length};
+    });
+    r.msg = await msg();
+    await page.click('.e3 .sheet-head .x');
+    await page.waitForFunction(() => !document.querySelector('.e3'));
+    return r;
+  };
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForSelector('#ptable tbody tr');
+    if (await page.$eval('#procbar', e => e.hidden)) await page.click('[data-key="tools"]');
+    out.keys = await page.$$eval('#procbar .tb', t => t.map(x => x.dataset.key));
+    out.button = await page.$eval('#procbar [data-key="rd3d"]', e => [e.textContent.replace('▾', '').trim(), e.title, !!e.querySelector('svg'), !!e.querySelector('.caret')]);
+    await page.keyboard.press('Escape');
+    step = 'no photo';
+    await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
+    out.none = await msg();
+    step = 'patient';
+    await page.click('[data-key="list"]');
+    await page.waitForSelector('#ptable tbody tr[data-ref]:has-text("김민수")', {state: 'visible'});
+    await page.dblclick('#ptable tbody tr[data-ref]:has-text("김민수")');
+    await page.waitForSelector('#simple .cell');
+    await page.waitForTimeout(500);
+    out.menu = await menuOf('#procbar [data-key="rd3d"] .caret');
+    await page.click('#menu button:has-text("안구 모형")');
+    step = 'eye';
+    out.eye = await eye();
+    out.way = await page.evaluate(() => localStorage.getItem('fv.rd3dWay'));
+    out.menu2 = await menuOf('#procbar [data-key="rd3d"] .caret');
+    await page.keyboard.press('Escape'); await page.mouse.click(5, 300);
+    await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
+    step = 'eye again';
+    out.again = await eye();
+    step = 'explain';
+    out.explain = await menuOf('[data-key="explain"] .caret');
+    await page.hover('#menu button.sub:has-text("망막박리 입체로 보기")');
+    await page.waitForTimeout(200);
+    out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
+    await page.click('.menu:not(#menu):not([hidden]) button:has-text("전체 안저 입체")');
+    step = 'whole';
+    await page.waitForSelector('.gl .gl-split');
+    await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
+    await page.waitForFunction(() => /망막박리 범위|박리로 보이는 곳을 찾지 못했습니다/.test(document.querySelector('.sheet.tw').glaucoma.ctl.disc.hint.textContent), null, {timeout: 90000});
+    out.whole = await page.evaluate(() => {
+      const w = document.querySelector('.sheet.tw'), d = w.glaucoma.ctl.disc;
+      const on = [...d.strip.querySelectorAll('.gl-tool')].filter(x => x.classList.contains('on')).map(x => x.textContent.trim());
+      return {mode: d.mode, rd: d.on.rd, on, tab: w.querySelector('.tw-tabs .on, [role="tab"][aria-selected="true"]')?.textContent.trim() || null,
+              way: localStorage.getItem('fv.rd3dWay'), sliders: [!d.sRd.hidden, !d.sSection.hidden], drawn: !!d.drawnWhole};
+    });
+  } catch (e) { out.errors.push(step + ': ' + String(e && e.stack || e)); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_browser):
+    """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 opens the photo looked at — ▾ 전체
+    안저 입체 (녹내장 분석 straight on 전체 안저 3D with [망막박리] on) or 안구 모형 (the 3D window's anatomical eye
+    with 박리 입체 on); the way chosen is ticked and kept, the button opens it; the same two under 설명 ▾ →
+    망막박리 입체로 보기 (추정); without a photo it says so."""
+    from fundusview.webtools import admin as A
+    c = web_served
+    out = web_browser(RD3D_PAGE, c.base, timeout=400)
+    assert not out["errors"], out
+    keys = out["keys"]
+    assert keys[keys.index("wide_compare") + 1] == "rd3d"
+    procbar = [x[0] for x in A.PROCBAR if x]
+    assert procbar[procbar.index("wide_compare") + 1] == "rd3d"                 # (설정 → 화면 · 툴바: it can be taken off)
+    assert out["button"] == ["박리 3D", "박리 3D", True, True]
+    assert out["none"] == "박리 3D — 사진을 먼저 고르세요"
+    whole, eye = "전체 안저 입체 — 사진 전체를 돌려 보기 · 적청 안경 · 단면", "안구 모형 — 3D 안구 안에서 들뜬 망막"
+    assert [m[:2] for m in out["menu"]] == [[whole, True], [eye, False]]
+    if not out["eye"]["nogl"]:
+        assert out["eye"]["rd"] is True and out["eye"]["detailed"] is True and out["eye"]["n"] == 1
+        assert out["eye"]["msg"] == "박리 3D — 안구 모형: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)"
+        assert out["again"]["rd"] is True                                       # (the button: the way chosen last)
+    assert out["way"] == "eye" and [m[:2] for m in out["menu2"]] == [[whole, False], [eye, True]]
+    sub = [m for m in out["explain"] if m[0] == "망막박리 입체로 보기 (추정)"]
+    assert sub and sub[0][2] and [m[0] for m in out["explain"]].index(sub[0][0]) == \
+        [m[0] for m in out["explain"]].index("광각 비교 (초광각 사진 위에서)") + 1
+    assert out["sub"] == [[whole, False], [eye, True]]
+    w = out["whole"]
+    assert w["mode"] == "whole" and w["rd"] is True and "망막박리" in w["on"] and "전체" in w["on"], w
+    assert w["way"] == "whole" and w["sliders"] == [True, False]

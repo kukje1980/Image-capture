@@ -553,7 +553,7 @@ function signalDot(g, x, y, r, rim, k, col = c => `rgb(${c.map(Math.round).join(
 // 디스크 C/D · 3D
 // =====================================================================================================
 class DiscTab {
-  constructor(box, host, info) {
+  constructor(box, host, info, opts = {}) {
     this.host = host; this.info = info;
     this.ids = info.photos.map(p => p.id);
     this.photo = info.photos[0];
@@ -574,8 +574,9 @@ class DiscTab {
     this.queue = Promise.resolve(); this.rseq = 0;
     this.H = new Map(); this.T = new Map(); this.nerve = new Map(); this.loading = new Map();
     this.W = new Map(); this.WI = new Map(); this.WT = new Map();          // 전체 안저 3D: the surface's parts · where the lines lie · the field
-    this.WR = new Map(); this.rdHeight = RD_HEIGHT; this.sectionAngle = 0; this.sectionSet = false;
-    this.sectionAt = null;                                        // 단면: the place the cut goes through (texture px; null: the middle)   // … 망막박리 · 단면
+    this.WR = new Map(); this.rdHeight = RD_HEIGHT; this.sectionAngle = 0; this.sectionSet = false;   // … 망막박리 · 단면
+    this.sectionAt = null;                                        // 단면: the place the cut goes through (texture px; null: the middle)
+    if (opts.whole) { this.mode = "whole"; this.on.rd = true; }   // (박리 3D, 0.13.66: 전체 안저 3D with [망막박리] on)
     this.build(box);
     this.ready = this.start();
   }
@@ -2071,7 +2072,7 @@ export async function analysis(ctx, opts = {}) {
   };
   const mine = () => (ctl.disc ? ctl.disc.mine() : {id});
   const tabs = [
-    {key: "disc", label: "디스크 C/D · 3D", render: own("disc", box => new DiscTab(box, host, info))},
+    {key: "disc", label: "디스크 C/D · 3D", render: own("disc", box => new DiscTab(box, host, info, {whole: opts.start === "whole"}))},
     {key: "wide", label: "그린 필터", render: own("wide", box => new WideTab(box, host, info))},
     {key: "stereo", label: "스테레오 보기",
      render: other("stereo", stereoTab, () => (ids.length >= 2 ? {ids, saveButtons: false} : {id, saveButtons: false}))},
@@ -2086,7 +2087,7 @@ export async function analysis(ctx, opts = {}) {
     if (bPrint) bPrint.hidden = key === "stereo";                // (스테레오 보기 gives no picture to print)
   };
   w.onClose = () => { for (const c of Object.values(ctl)) { try { c?.dispose?.(); } catch (e) { /* closing */ } } };
-  let first = opts.start || info.start;
+  let first = opts.start === "whole" ? "disc" : opts.start || info.start;   // ("whole": 박리 3D — 디스크 C/D · 3D, there in 전체)
   if (first === "stereo" && !stereoTab) first = "disc";
 
   // 참고용 추정값 · what was done · 환자 기록에 저장 · 파일로 저장 · 복사 · 인쇄

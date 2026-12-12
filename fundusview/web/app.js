@@ -194,6 +194,8 @@ const PROCS = [
   // 0.13.43: 샘플 — 질환 샘플과 비교; 광각 비교 — on the photo itself
   ["samples", "샘플", "샘플 — 환자 사진과 질환 샘플 사진을 나란히 (Ctrl+D): 왼쪽은 보고 있는 환자 사진, 오른쪽은 고른 질환의 실제 샘플 사진과 설명", "samples"],
   ["wide_compare", "광각 비교", "광각 비교 — 보고 있는 초광각 사진 위에서: 일반 안저카메라(45°)가 찍는 범위만 보였다가 이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "wide"],
+  // 0.13.66: 박리 3D — the detached retina of the photo looked at, lifted (▾ 전체 안저 입체 · 안구 모형: the way chosen ticked)
+  ["rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 열립니다 (▾ 로 고르기)\n· 안구 모형: 3D 안구 안에서 들뜬 망막\n· 전체 안저 입체: 사진 전체를 돌려 보기 · 적청 안경 · 단면\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
   ["undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터", "undo"],
   ["original", "원본", "모든 처리 · 조정 · 측정 해제 (O) — Ctrl+Z로 되살립니다", "original"],
   null,
@@ -363,6 +365,7 @@ async function command(key, b) {
     case "input": return inputPatient();
     case "samples": return tool("explain", "samples");
     case "wide_compare": return toggleWide();
+    case "rd3d": return openRd3d();
     case "chan:af": return toggleAf();
     case "list": return openPatientList();
     case "prev": return step(-1);
@@ -407,6 +410,7 @@ async function command(key, b) {
 const TOOL_MENUS = {
   view3d: [["3D — 보고 있는 사진", "eye3d", "view", {which: "current"}], ["3D — 화면의 사진 모두 (나란히)", "eye3d", "view", {which: "shown"}],
     null, ["3D 보기 설정…", "eye3d", "settings"]],
+  get rd3d() { return rd3dItems(); },   // 박리 3D ▾: the way chosen ticked
   get pano3d() {   // 파노라마 3D ▾ (t_eye3d.js): the way chosen and 반복 재생 ticked, as this browser keeps them
     let k = {}; try { k = JSON.parse(localStorage.getItem("fv.eye3d") || "{}") || {}; } catch (e) { /* none kept */ }
     return [["안저 사진 나란히", "eye3d", "pano", {side: true}, {on: k.pano3d_side !== false}], ["안구만", "eye3d", "pano", {side: false}, {on: k.pano3d_side === false}],
@@ -421,7 +425,8 @@ const TOOL_MENUS = {
     ["환자용 한 장 요약 (PDF · 인쇄)…", "explain", "handout"], ["환자가 보는 모습 (시야 시뮬레이션)…", "explain", "sight"], null,
     ["질환 설명 그림… (Ctrl+Shift+D)", "explain", "disease"], ["질환 샘플과 비교… (Ctrl+D)", "explain", "samples"], null,
     ["환자 화면 (다른 모니터 · 태블릿에 사진만)…", "explain", "patient_screen"], ["대기실 화면 (홍보 슬라이드)…", "explain", "waiting"], null,
-    ["광각 비교 (초광각 사진 위에서)", () => toggleWide(), () => ({on: S.wide !== null})]],
+    ["광각 비교 (초광각 사진 위에서)", () => toggleWide(), () => ({on: S.wide !== null})],
+    ["망막박리 입체로 보기 (추정)", () => {}, () => ({sub: rd3dItems()})]],     // (박리 3D's two ways, 0.13.66)
   // 지운 사진 · 작업 기록 (the viewer's 파일 menu, 0.13.51)
   settings: [["설정…", "admin", "settings"], null, "사진 관리",
     ["지운 사진 (휴지통)…", "manage", "trash"], ["작업 기록…", "manage", "activity"], null, "DICOM (PACS)",
@@ -431,6 +436,23 @@ const TOOL_MENUS = {
     ["보고 있는 사진을 질환 샘플로 등록…", "explain", "register_sample"], ["프로그램 기본 샘플 다시 넣기", "explain", "restore_samples"], null,
     ["진단 파일 만들기…", "admin", "diagnostics"], ["마우스 · 단축키 · 프로그램 정보", "admin", "about"]],
 };
+// 박리 3D (0.13.66, MainWindow.open_rd3d): the detached retina of the photo looked at, lifted (an estimate) —
+// "whole": 녹내장 분석 opened straight on 전체 안저 3D with [망막박리] on · "eye": the 3D window's eye with 박리 입체 on.
+// None: the way chosen last (this browser keeps it; ▾ ticks it)
+const RD3D_WAYS = ["whole", "eye"];
+function rd3dWay() { const w = localStorage.getItem("fv.rd3dWay"); return RD3D_WAYS.includes(w) ? w : "whole"; }
+function rd3dItems() {
+  const way = rd3dWay();
+  return [["전체 안저 입체 — 사진 전체를 돌려 보기 · 적청 안경 · 단면", () => openRd3d("whole"), {on: way === "whole"}],
+    ["안구 모형 — 3D 안구 안에서 들뜬 망막", () => openRd3d("eye"), {on: way === "eye"}]];
+}
+function openRd3d(way = null) {
+  if (RD3D_WAYS.includes(way)) localStorage.setItem("fv.rd3dWay", way);
+  way = rd3dWay();
+  if (!S.current) { say("박리 3D — 사진을 먼저 고르세요"); return null; }
+  if (way === "eye") return tool("eye3d", "detach", {id: S.current});
+  return tool("glaucoma", "analysis", {id: S.current, start: "whole"});
+}
 // what a tool is given: the screen as it is (tools.js, ctx)
 function toolCtx() {
   return {
