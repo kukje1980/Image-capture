@@ -82,7 +82,7 @@ from .depth_bar import DepthBar, ZoomBar
 from .eye3d import EyeView
 from .pair3d import MAX_EYES as MAX_3D, Pair3D
 from .histogram import HistogramDialog
-from . import motion, theme
+from . import brief_tips, motion, theme
 from .image_view import TOOL_HINTS, TOOLS, ImageView, from_qimage, to_qimage
 from ..montage import span_text as mt_span_text
 from .montage_dialog import MontageDialog, MontageSource, confirm_sources
@@ -354,6 +354,7 @@ class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, db: Database):
         super().__init__()
         self.settings = settings
+        brief_tips.install()                         # 0.13.61: every balloon a few words only, no What's This
         from . import image_view as _iv           # 돋보기 배율 · 크기: one setting for every photo
         _iv.LOUPE.update(mag=float(settings.loupe_mag or 3.0), size=int(settings.loupe_size or 260))
         self.db = db
@@ -506,9 +507,8 @@ class MainWindow(QMainWindow):
             self._icon_acts.append((a, icon))     # (drawn again in another look: _set_icon_style)
         # (the VK-2's own name of the button — ``vk`` — is no longer shown: 0.13.17)
         # 0.13.57: the balloon says the name and the key only ("Detail (Ctrl+5)") and the status bar stays
-        # quiet — the paragraph of what the button does is its What's This (Shift+F1)
+        # quiet — 0.13.61: and no What's This either (what the button does is in the 사용설명)
         a.setToolTip(short_tip(label, tip))
-        a.setWhatsThis(tip)
         a.setCheckable(checkable)
         a.triggered.connect(lambda checked=False, k=key: self._on_action(k, checked if a.isCheckable() else None))
         return a
@@ -1346,8 +1346,7 @@ class MainWindow(QMainWindow):
         button.setIcon(icon_looks.icon(name, style="accent"))
         button.setIconSize(QSize(20, 20))
         button.setAccessibleName(what)
-        button.setToolTip(what)               # 0.13.46: only its name when the mouse is on it
-        button.setWhatsThis(tip)
+        button.setToolTip(what)               # 0.13.46: only its name when the mouse is on it (0.13.61: no What's This)
 
     def _popup3d(self, button: QAbstractButton, title: str, *rows: QWidget, on_click: bool = True) -> QFrame:
         """Settings that come up under a picture of the 3D bar (0.13.46): a card in a small window of its
@@ -1873,18 +1872,6 @@ class MainWindow(QMainWindow):
         self.lbl_mark3d.hide()
         self._marking3d: str | None = None
 
-        # 조작: how to handle the eye (as the page's card)
-        keys_label = QLabel("<b>드래그</b> 회전 (놓으면 관성으로 더 돕니다) · <b>휠</b> 커서 쪽으로 확대 · "
-                            "<b>배율 막대</b> · <b>깊이 막대</b> 자르는 깊이 · <b>오른쪽 드래그</b> 확대<br>"
-                            "<b>Shift+드래그</b> 또는 <b>가운데 버튼</b> 이동 · "
-                            "<b>더블클릭</b> Simple로 · <b>오른쪽 클릭</b> · <b>0</b> 처음 보기 · <b>←↑→↓ + −</b><br>"
-                            "<b>트랙패드</b> 두 손가락 벌리기·오므리기 확대"
-                            "<br><b>전안부 선택</b>을 누른 동안: <b>휠</b> 각막부터 망막까지 들어가기·나오기 · "
-                            "<b>왼쪽 드래그</b> 둘러보기 · <b>왼쪽 클릭</b> 그곳을 가운데로 · <b>Esc</b> 해제")
-        keys_label.setObjectName("caption")
-        keys_label.setWordWrap(True)
-        keys_label.setTextFormat(Qt.TextFormat.RichText)
-        self.keys3d = keys_label              # (its wheel part follows 마우스 휠: _wheel_texts)
 
         # -- the settings beside the eye: cards, in the web page's order -----------------------------
         body = QWidget()
@@ -1905,7 +1892,7 @@ class MainWindow(QMainWindow):
         self._unseen3d = QWidget(body)        # (the controls no longer on the screen: their state stays)
         self._unseen3d.hide()
         ul = QVBoxLayout(self._unseen3d)
-        for wdg in (view_row, self.lbl_3d, keys_label, device_row, eye_row, self.c_autofind3d, self.lbl_found3d, self.c_surface3d,
+        for wdg in (view_row, self.lbl_3d, device_row, eye_row, self.c_autofind3d, self.lbl_found3d, self.c_surface3d,
                     setting_row("높이", self.s_height3d), self.c_relief3d, journey_row,
                     setting_row("위치", self.s_journey), walk_row, self.seg_view, setting_row("깊이", self.s_cut),
                     setting_row("공막 투명도", self.s_glass), self.c_xray3d, self.c_side3d, self.c_fov3d):
@@ -2040,22 +2027,12 @@ class MainWindow(QMainWindow):
             s.save()
 
     def _wheel_texts(self) -> None:
-        """The eye's tool tip and the 조작 card: the wheel over the eye zooms (0.13.17: always — the depth
-        of the cut is the 깊이 막대's, walking in is ▶ 들어가기 · 전안부 선택)."""
+        """The wheel over the eye zooms (0.13.17: always — the depth of the cut is the 깊이 막대's, walking in
+        is ▶ 들어가기 · 전안부 선택). 0.13.61: no balloon, no What's This and no 조작 card — how to handle the
+        eye is in the 사용설명."""
         self.eye3d.wheel_mode, self.eye3d.pick_walk = "zoom", False
-        # 0.13.57: no balloon over the eye itself (it covered the eye with a paragraph) — the text is the
-        # view's What's This and the 조작 card
         self.eye3d.setToolTip("")
-        self.eye3d.setWhatsThis("드래그: 회전 · 휠: 커서 쪽으로 확대 · 배율 막대 · 자르는 깊이: 누른 채 휠 · 깊이 막대 · 오른쪽 드래그 · "
-                                "+/− · 가운데/Shift+드래그: 이동 · 오른쪽 클릭 · 0: 처음 보기 · 더블클릭: Simple로")
-        self.keys3d.setText("<b>드래그</b> 회전 (놓으면 관성으로 더 돕니다) · <b>휠</b> 커서 쪽으로 확대 · <b>배율 막대</b> · "
-                            "<b>누른 채 휠</b> · <b>깊이 막대</b> 자르는 깊이 · <b>오른쪽 드래그</b> 확대<br>"
-                            "<b>Shift+드래그</b> 또는 <b>가운데 버튼</b> 이동 · <b>더블클릭</b> Simple로 · "
-                            "<b>오른쪽 클릭</b> · <b>0</b> 처음 보기 · "
-                            "<b>←↑→↓ + −</b><br><b>트랙패드</b> 두 손가락 벌리기·오므리기 확대"
-                            "<br><b>안구 안</b>(내부 · 들어가며 보기): <b>오른쪽 버튼을 누른 동안</b> 돋보기 (누른 채 휠: 배율)"
-                            "<br><b>전안부 선택</b>(들어가며 보기)을 누른 동안: <b>휠</b> 각막부터 망막까지 들어가기·나오기 · "
-                            "<b>왼쪽 드래그</b> 둘러보기 · <b>왼쪽 클릭</b> 그곳을 가운데로 · <b>Esc</b> 해제")
+        self.eye3d.setWhatsThis("")
 
     def _open_3d_settings(self) -> None:
         """설정 → 3D 보기 설정…: the 3D tab with 안구 모형 open under its picture."""
@@ -5237,6 +5214,7 @@ class MainWindow(QMainWindow):
                 ("눈", with_src(eye or "-", "laterality")), ("촬영 종류", with_src(mod or "-", "modality")),
                 ("장비", with_src(device, "device")),
                 ("화각", with_src(f"{fov} ({ftype})" if fov else "-", "fov_deg")), ("파일", name))
+        brief_tips.keep_whole(self.lbl_info)
         self.lbl_info.setToolTip("<table>" + "".join(f"<tr><td><b>{k}</b>&nbsp;</td><td>{v}</td></tr>"
                                                      for k, v in rows) + "</table>")
 
@@ -5430,6 +5408,7 @@ class MainWindow(QMainWindow):
             brief = self._processing_steps(short=True)
             shown = " → ".join(brief[:3]) + (f" 외 {len(brief) - 3}" if len(brief) > 3 else "")
             self.btn_processed.setText(f"처리됨: {shown}   × 원본")
+            brief_tips.keep_whole(self.btn_processed)
             self.btn_processed.setToolTip(keys("이 사진에 적용된 처리: " + " → ".join(steps) + "\n누르면 처리만 "
                                                "원본으로 (측정 · 핀 · 회전은 그대로) — Ctrl+Z로 되살립니다"))
         self.btn_processed.setVisible(bool(steps) and self.current is not None)
@@ -8593,6 +8572,7 @@ class MainWindow(QMainWindow):
         self.check_findings = found
         text = selfcheck.summary(found)
         self.btn_check.setText(text)
+        brief_tips.keep_whole(self.btn_check)
         self.btn_check.setToolTip("\n\n".join(f.text for f in found) + ("\n\n눌러서 자세히" if found else ""))
         self.btn_check.setVisible(bool(found))
         for f in found:

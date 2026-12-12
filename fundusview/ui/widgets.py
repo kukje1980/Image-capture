@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from . import motion, theme
+from . import brief_tips, motion, theme
 
 
 @contextmanager
@@ -411,6 +411,7 @@ class ElidedLabel(QLabel):
     def __init__(self, text: str = "", parent=None):
         super().__init__(parent)
         self._full = ""
+        brief_tips.keep_whole(self)           # (its balloon is the whole text that does not fit)
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setText(text)
