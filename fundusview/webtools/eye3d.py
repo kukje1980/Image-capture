@@ -64,7 +64,8 @@ MAX_TEXTURE = 4096        # EyeView.set_image: at most 4096 pixels across on the
 
 # the viewer's 3D settings (config.Settings) the page starts from
 SETTINGS = ("view3d_detail", "panel3d", "wheel3d", "bars_movable3d", "relief3d", "auto_rotate3d", "glass3d",
-            "align3d", "surface3d", "surface_height3d", "slit_dir3d", "autofind3d", "smooth_motion")
+            "align3d", "surface3d", "surface_height3d", "slit_dir3d", "autofind3d", "smooth_motion",
+            "bars_shown3d", "pano3d_side", "pano3d_loop", "rd3d", "rd_height3d")
 
 
 # -- a photo on the eye ---------------------------------------------------------------------------

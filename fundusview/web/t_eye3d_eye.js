@@ -23,6 +23,7 @@ const PIN_SIZE = 6.8;               // an arrow's size (util.pinArrow): 34 px lo
 const FOV_COLOR = [56, 200, 255], BEAM_COLOR = [255, 128, 64], WALK_COLOR = [100, 210, 255];
 const JOURNEY_Z = 0.35;             // where 들어가며 보기 ends: the inside view's eye point (EyeView.in_z)
 const JOURNEY_FRONT = 0.32;         // … where it faces the cornea: from here on along the axis
+export const IN_DEPTH = [-0.4, 0.95];   // 내부 깊이 (0.13.53): the eye point from near the retina to just behind the pupil
 const WALK_STEP = 0.04;             // one wheel notch along the way (25 from the whole eye to the retina)
 // 슬릿 스캔 (slit_scan.SlitScanShow): down and up on 세로 단면 seen from the side, right and left over the
 // retina of the eye opened at the front; 상하좌우: all four, one after another
@@ -69,11 +70,11 @@ function makeEye(box, on) {
     slitAxis: "v", scanSign: -1,
     reliefOn: false, reliefAmount: 0.45 * 0.08, hmap: null, hmapTex: null, hmapVer: 0,   // 망막 높낮이
     relief: 0, glass: 0.8, dark: 0, autoRotate: 0, outFov: 38, wheelMode: "zoom",
-    yaw: 0, pitch: 0, dist: MD.dist0, target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: MD.fov0, inZ: JOURNEY_Z,
+    yaw: 0, pitch: 0, dist: MD.dist0, target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: MD.fov0, inZ: JOURNEY_Z, inDepth: JOURNEY_Z,
     drag: null, dragKind: "", touched: now(), viewEnds: null, entering: false, enterEnd: null,
     walk: false, walkYaw: 0, walkPitch: 0, rlight: [0, 0.6, 0.8],
     // the 3D tab's 안구 열기 (main_window: _cut_values, the segment and the 깊이 slider)
-    view: "front", cutValues: {front: 25, section: 0},
+    view: "front", cutValues: {front: 25, section: 0, inside: 56},
   };
   E.thetaMax = () => thetaMax(E.fov, E.fovType, E.viewpoint);
   E.photoCamera = c => new Camera(c[0], c[1], c[2], E.fov, E.fovType, E.projection, E.viewpoint, E.radialC, E.roll);
@@ -350,6 +351,7 @@ function makeEye(box, on) {
   function setMode(mode) {   // 외부 | 내부, at once
     stopMotion(); journey.end();
     Object.assign(E, {mode, dark: 0, outFov: 38});
+    if (mode === "inside") E.inZ = E.inDepth;
     journey.j = mode === "inside" ? 1 : 0;
     fire("journey", journey.j);
     viewChanged();
@@ -368,7 +370,7 @@ function makeEye(box, on) {
     E.entering = true; E.enterEnd = {mode, dark: 0};
     glideTo(null, null, 0.22, {dark: 1}, () => {
       if (!E.entering) return;
-      E.mode = mode; journey.j = mode === "inside" ? 1 : 0; fire("journey", journey.j);
+      E.mode = mode; journey.j = mode === "inside" ? 1 : 0; if (mode === "inside") E.inZ = E.inDepth; fire("journey", journey.j);
       glideTo(null, null, 0.30, {dark: 0}, () => finishEnter(), easeOut);
     }, t => t * t);
   }
@@ -396,8 +398,9 @@ function makeEye(box, on) {
           target: f.target.map(x => x * (1 - k)), outFov: 38});
       } else {        // along the axis: the cornea, the chamber, the pupil, the lens, the vitreous
         const k = ease((j - a) / (1 - a));
-        const knots = [[0, 1.9], [0.2, 1.12], [0.78, 0.45], [1, JOURNEY_Z]];   // most of the time from the cornea to the lens
-        let z = JOURNEY_Z;
+        const end = E.inDepth;   // (0.13.53: as deep as the 깊이 막대 says)
+        const knots = [[0, 1.9], [0.2, 1.12], [0.78, Math.max(0.45, end)], [1, end]];   // most of the time from the cornea to the lens
+        let z = end;
         for (let i = 0; i < knots.length - 1; i++) {
           const [k0, z0] = knots[i], [k1, z1] = knots[i + 1];
           if (k <= k1) { z = lerp(z0, z1, (k - k0) / (k1 - k0)); break; }
@@ -412,7 +415,7 @@ function makeEye(box, on) {
       if (this.j <= 0) { E.walkYaw = 0; E.walkPitch = 0; }   // back at the start: the way in goes straight again
       const p = this.pose(this.j);
       Object.assign(E, {cut: p.cut, xray: p.xray, yaw: p.yaw, pitch: p.pitch, dist: p.dist, target: p.target, outFov: p.outFov});
-      if (p.mode === "inside") Object.assign(E, {mode: "inside", inYaw: E.walkYaw, inPitch: E.walkPitch, inFov: E.FOV0, inZ: JOURNEY_Z});
+      if (p.mode === "inside") Object.assign(E, {mode: "inside", inYaw: E.walkYaw, inPitch: E.walkPitch, inFov: E.FOV0, inZ: E.inDepth});
       else { E.mode = "outside"; if (E.walkYaw || E.walkPitch) turnGaze(); }
       fire("journey", this.j);
       viewChanged();
@@ -1371,6 +1374,10 @@ function makeEye(box, on) {
     },
     zoomBy(steps) { zoomPos = null; zoomGlide.add(steps); },
     resetView, frontView, enter, setMode, setWalk, leaveJourney,
+    setInDepth(z) {   // 내부 깊이 (0.13.53): where the eye point sits on the axis — 0.95 behind the pupil … −0.4 near the retina
+      E.inDepth = clamp(+z, IN_DEPTH[0], IN_DEPTH[1]);
+      if (E.mode === "inside" && !journey.running()) { E.inZ = E.inDepth; viewChanged(); }
+    },
     journeyScrub: j => { show.stop(); journey.scrub(j); if (j <= 0) leaveJourney(); },
     journeyPlay() {   // ▶ 들어가기 · ◀ 나오기 · ■ 멈춤
       if (journey.running()) { journey.stop(); fire("journey", journey.j); return; }

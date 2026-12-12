@@ -306,9 +306,26 @@ const { chromium } = require('playwright');
         for (let i = 0; i < d.length; i += 4 * 97) { lo = Math.min(lo, d[i]); hi = Math.max(hi, d[i]); }
         return hi - lo;
       });
-      await page.click('.e3 .e3-top button[aria-label="설정"]');
-      out.cards = await page.$$eval('.e3 .e3-card h4', t => t.map(x => x.textContent));
-      out.caption = await page.$eval('.e3 .e3-caption', e => e.textContent);
+      // 0.13.46: what was 3D 보기 설정 comes up under the bar's pictures, one at a time
+      out.cards = await page.$$eval('.e3 .e3-pop h4', t => t.map(x => x.textContent));
+      out.side = [];
+      out.side.push(await page.$eval('.e3 .e3-side', e => e.hidden));
+      await page.click('.e3 .e3-top button[aria-label="두 장"]');
+      out.side.push(await page.$eval('.e3 .e3-side', e => e.hidden));
+      await page.click('.e3 .e3-top button[aria-label="한 장"]');
+      out.side.push(await page.$eval('.e3 .e3-side', e => e.hidden));
+      out.fovOn = await page.$eval('.e3 .e3-top button[aria-label="화각 표시"]', e => e.classList.contains('on'));
+      await page.click('.e3 .e3-top button[aria-label="사진 맞춤"]');
+      out.open = await page.$$eval('.e3 .e3-pop:not([hidden]) h4', t => t.map(x => x.textContent));
+      out.caption = await page.$eval('.e3 .e3-pop:not([hidden]) .e3-caption', e => e.textContent);
+      await page.click('.e3 .e3-top button[aria-label="표시"]');
+      out.open.push(...await page.$$eval('.e3 .e3-pop:not([hidden]) h4', t => t.map(x => x.textContent)));
+      out.shows = await page.$$eval('.e3 .e3-pop:not([hidden]) label', t => t.map(x => x.textContent));
+      // 깊이 · 배율 막대 보기: off — no bar over the eye; on — both again
+      await page.click('.e3 .e3-top button[aria-label="깊이·배율 막대"]');
+      out.bars = [await page.$$eval('.e3 .e3-bar', t => t.filter(x => !x.hidden).length)];
+      await page.click('.e3 .e3-top button[aria-label="깊이·배율 막대"]');
+      out.bars.push(await page.$$eval('.e3 .e3-bar', t => t.filter(x => !x.hidden).length));
       // the page's placement of each photo (t_eye3d_gl.js), to hold against the viewer's
       out.places = await page.evaluate(async ids => {
         const g = await import('/web/t_eye3d_gl.js');
@@ -330,8 +347,11 @@ const { chromium } = require('playwright');
         return {n: mm.pos.length / 3, pos: sum(mm.pos), nrm: sum(mm.nrm), uv: sum(mm.uv), idx: sum(mm.idx), max: Math.max(...mm.idx)};
       });
       // 외안근: drawn without errors
-      await page.click('.e3 .e3-panel label:has-text("외안근")');
+      await page.click('.e3 .e3-top button[aria-label="표시"]');
+      await page.click('.e3 .e3-pop:not([hidden]) label:has-text("외안근")');
       await page.waitForTimeout(300);
+      await page.keyboard.press('Escape');                       // (what came up goes; the window stays)
+      out.popsOpen = await page.$$eval('.e3 .e3-pop:not([hidden])', t => t.length);
       // 깊이 막대: the wheel over it closes the eye
       const bar = await page.$('.e3 .e3-bar:not(.lying)');
       const bb = await bar.boundingBox();
@@ -339,6 +359,14 @@ const { chromium } = require('playwright');
       for (let i = 0; i < 25; i++) await page.mouse.wheel(0, 100);   // (4 a notch: 25 → 100)
       await page.waitForTimeout(300);
       out.depth = await page.$eval('.e3 .e3-bar:not(.lying) .e3-bar-val', e => e.textContent);
+      // 내부 (0.13.53): the depth bar is where the eye point sits — 동공 at the top, 망막 at the bottom
+      await page.click('.e3 .e3-top button[aria-label="내부"]');
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-bar:not(.lying) .e3-bar-start').textContent === '동공', null, {timeout: 30000});
+      out.inside = await page.$$eval('.e3 .e3-bar:not(.lying) .e3-bar-end', t => t.map(x => x.textContent));
+      await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+      for (let i = 0; i < 20; i++) await page.mouse.wheel(0, 100);   // (back: toward the pupil)
+      await page.waitForTimeout(300);
+      out.insideTop = await page.$eval('.e3 .e3-bar:not(.lying) .e3-bar-val', e => e.textContent);
       // in a given box (진료실 설명 모드)
       out.mounted = await page.evaluate(async id => {
         const m = await import('/web/t_eye3d.js');
@@ -362,17 +390,23 @@ const { chromium } = require('playwright');
 """, c.base, json.dumps([r["id"] for r in marked]))
     assert not out["errors"], out["errors"]
     assert out["title"] == "3D 안구" and out["closed"]
-    # (0.13.37) the bar all pictures, each named when the mouse is on it (간단히 | 자세히: in 설정 → 안구 모형)
-    assert [n for n, _svg, _first in out["bar"]] == ["외부", "내부", "자동 회전", "병변 핀", "슬릿 스캔", "크게 보기", "설정"]
+    # (0.13.46) the bar all pictures, each named (only) when the mouse is on it — no panel beside the eye
+    assert [n for n, _svg, _first in out["bar"]] == ["외부", "내부", "한 장", "두 장", "자동 회전", "안구 모형", "사진", "사진 맞춤",
+                                                     "표시", "화각 표시", "깊이·배율 막대", "병변 핀", "슬릿 스캔", "크게 보기"]
     assert all(svg and first == n for n, svg, first in out["bar"]), out["bar"]
     if out["nogl"]:                                       # no WebGL 2 here: said in Korean, nothing broken
         assert out["nogl"] == [out["want"]] and "WebGL 2" in out["want"]
         return
     assert out["drawn"] > 30
-    assert out["cards"] == ["안구 모형", "사진", "망막 입체", "시점", "들어가며 보기", "안구 열기", "슬릿 스캔", "효과", "표시",
-                            "사진 맞춤", "조작"]
+    assert out["cards"] == ["안구 모형", "사진", "사진 맞춤", "표시", "슬릿 스캔"]
+    assert out["open"] == ["사진 맞춤", "표시"]                   # (one at a time)
+    assert out["popsOpen"] == 0 and out["fovOn"]                   # 화각 표시: on from the start
+    assert out["side"] == [True, False, True]                      # 한 장 | 두 장
+    assert out["shows"] == ["시신경", "외안근", "각도 격자", "영상 처리 적용", "깊이 · 배율 막대 보기", "막대 옮기기"]
+    assert out["bars"] == [0, 2]
     assert out["caption"].startswith("망막 범위: 사진 중심에서 ")
     assert out["depth"] == "닫힘" and out["mounted"]
+    assert out["inside"] == ["동공", "망막"] and out["insideTop"] == "동공"
     want = _muscles(json.loads((e3w.WEB_DIR / e3w.DATA_FILE).read_text(encoding="utf-8"))["model"]["muscles"])
     got = out["muscles"]
     assert got["n"] == len(want["pos"]) and got["max"] == int(want["idx"].max())
