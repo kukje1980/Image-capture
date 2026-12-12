@@ -669,44 +669,50 @@ async function photoScene(info) {
   pane.setSize(info.width || pane.W, info.height || pane.H);
   return {el: elx, pane, snapshot: () => pane.canvas};
 }
-// ② 초광각 vs 일반 카메라: the photo as this camera took it, and as an ordinary 45° camera would
+// 보기 → 부드러운 움직임 (the viewer's setting; this browser's own choice in the 3D settings, t_eye3d_ui.js — and
+// the system's "less motion"): off, what would move is at its end at once
+function smoothMotion(info) {
+  let mine = {};
+  try { mine = JSON.parse(localStorage.getItem("fv.eye3d") || "{}") || {}; } catch (e) { /* none kept */ }
+  const reduced = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return (mine.smooth_motion ?? info.smooth) !== false && !reduced;
+}
+// ② 초광각 vs 일반 카메라 (explain_mode.WideScene · field_overlay.py, 0.13.42): the photo as this camera took it,
+// with a shade on it and a hole of an ordinary 45° camera's field — when the scene comes on screen the 45° field
+// alone for a moment, then the hole opens out to the whole photo in about 2 seconds; the yellow 45° line stays.
+// The two buttons close it in and open it out again. (Without the outline: the two pictures swapped.)
 function wideScene(info) {
-  const pane = new ImagePane({});
-  const bWide = el("button", {class: "xp-bigbtn", text: info.wide.label, onclick: () => show(false)});
+  const smooth = smoothMotion(info), wide = info.wide;
+  let fx = null;
+  const pane = new ImagePane({overlay: (g, toScreen) => fx?.paint(g, toScreen)});
+  const W = info.width || 0, H = info.height || 0;
+  if (wide.pts?.length >= 3 && W && H) fx = PT.fieldOpener(wide.pts, wide.circle, W, H, () => { elx.dataset.open = fx.open.toFixed(3); pane.paint(); });
+  const bWide = el("button", {class: "xp-bigbtn", text: wide.label, onclick: () => show(false)});
   const bNarrow = el("button", {class: "xp-bigbtn", text: "일반 안저카메라로 찍으면 (45°)", onclick: () => show(true)});
-  let on = null;
-  async function show(narrow) {
+  let on = null, loaded = null;
+  const load = () => (loaded ||= pane.setImage(url("photo", {id: info.id}), {keepView: true}).then(() => pane.setSize(W || pane.W, H || pane.H)));
+  async function show(narrow, animate = true) {
     bWide.classList.toggle("on", !narrow); bNarrow.classList.toggle("on", narrow);
+    if (fx) { on = narrow; await load(); fx.go(narrow ? 0 : 1, animate && smooth); return; }
     if (narrow === on) return;
     on = narrow;
     await pane.setImage(url("photo", {id: info.id, narrow: narrow ? 1 : ""}), {keepView: true});
-    pane.setSize(info.width || pane.W, info.height || pane.H);
+    pane.setSize(W || pane.W, H || pane.H);
   }
-  const words = bigText(info.wide.sentence, 22);
+  const words = bigText(wide.sentence, 22);
   words.classList.add("xp-pad");
-  const me = {el: el("div", {class: "xp-col xp-grow"}, el("div", {class: "xp-row xp-pad"}, bWide, bNarrow), pane.el, words), pane,
-    snapshot: () => pane.canvas, enter: () => (on === null ? show(false) : null)};
-  return me;
-}
-// ③ 3D 안구: t_eye3d.js's eye, turned by hand
-function eyeScene(ctx, info) {
-  const box = el("div", {class: "xp-col xp-grow xp-eye"});
-  const elx = el("div", {class: "xp-col xp-grow"}, bigText("마우스로 끌어 돌리고 휠로 확대합니다", 15, PT.T.TEXT3), box);
-  elx.firstChild.classList.add("xp-pad-s");
-  let handle = null, seq = 0;
-  return {
-    el: elx, live: true,
+  const elx = el("div", {class: "xp-col xp-grow xp-wide"}, el("div", {class: "xp-row xp-pad"}, bWide, bNarrow), pane.el, words);
+  if (fx) elx.dataset.open = "1";
+  return {el: elx, pane, snapshot: () => pane.canvas, fx,
+    // the scene comes on screen: the 45° field alone for a moment, then it opens out to the whole photo
     enter: async () => {
-      const n = ++seq;
-      const mount = await tabOf("eye3d", "mountEye");
-      if (n !== seq) return;
-      if (!mount) { box.replaceChildren(el("div", {class: "xp-none", text: "3D 안구는 이 웹 화면에서 아직 볼 수 없습니다 — 뷰어 프로그램에서 보세요"})); return; }
-      try { handle = await mount(box, ctx, {id: info.id}); } catch (e) { box.replaceChildren(el("div", {class: "xp-none", text: e.message || String(e)})); }
-      if (n !== seq) { handle?.dispose?.(); handle = null; }
+      if (!fx) return on === null ? show(false) : null;
+      bWide.classList.add("on"); bNarrow.classList.remove("on");
+      on = false;
+      await load();
+      fx.play(smooth);
     },
-    leave: () => { seq++; try { handle?.dispose?.(); } catch (e) { /* gone already */ } handle = null; box.replaceChildren(); },
-    snapshot: () => box.querySelector("canvas"),
-  };
+    leave: () => fx?.finish()};
 }
 // ④ 예전 사진과 비교: the same eye's last earlier photo laid onto today's — a slider moves the line, 달라진 곳
 // colours what is darker (magenta) or brighter (cyan) now
@@ -771,9 +777,12 @@ async function diseaseScene(start, onDraw) {
     snapshot: () => panel.canvas || null, pane: panel.view};
 }
 
+// ``opts.scene`` — "photo" · "wide" · "compare" · "disease" · "sight" — is the scene it opens at (the viewer's
+// 영상 처리 툴바: 병변 표시 · 광각 비교 — main_window.open_explain_mode(scene)); "wide" of a photo that is not
+// wide-field opens nothing and says why.
 export async function mode(ctx, opts = {}) {
   css();
-  if (openMode) { openMode.focus(); return openMode; }
+  if (openMode) { openMode.focus(); if (opts.scene) openMode.goKey(opts.scene); return openMode; }
   const id = currentId(ctx, opts);
   if (!id) { ctx.toast("설명할 사진을 먼저 고르세요"); return null; }
   // the whole screen, asked at once (a browser allows it only right after the key or the click)
@@ -782,6 +791,12 @@ export async function mode(ctx, opts = {}) {
   const unfull = () => { if (full && document.fullscreenElement) document.exitFullscreen().catch(() => {}); full = false; };
   let info;
   try { info = await get("scenes", {id}); } catch (e) { unfull(); throw e; }
+  if (opts.scene === "wide" && !info.wide) {
+    unfull();
+    const why = "광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)";
+    ctx.say?.(why); ctx.toast?.(why);
+    return null;
+  }
   const w = new ToolWindow({title: "진료실 설명 모드", full: true, cls: "xp-mode"});
   w.escape = false;
   const scenes = [];
@@ -790,8 +805,7 @@ export async function mode(ctx, opts = {}) {
   w.busy("설명 모드를 준비하는 중…");
   try {
     add("photo", "사진 · 표시한 곳", await photoScene(info));
-    if (info.wide) add("wide", "초광각 vs 일반", wideScene(info));
-    add("3d", "3D 안구", eyeScene(ctx, info));
+    if (info.wide) add("wide", "초광각 vs 일반", wideScene(info));      // (the 3D 안구 scene went in 0.13.42)
     if (info.compare) add("compare", "예전 사진과 비교", compareScene(info));
     add("disease", "질환 설명", await diseaseScene(lastDisease, () => { relay.dirty = true; }));
     if (info.sight) {
@@ -840,20 +854,21 @@ export async function mode(ctx, opts = {}) {
   document.addEventListener("keydown", keys, true);
   // 환자 화면: while the mode is on, the patient's screen shows its scene (a "mirror")
   relay.mirror = () => scenes[index]?.snapshot?.() || null;
-  relay.live = () => !!scenes[index]?.live;
   relay.dirty = true;
-  const me = {w, go, step, scenes, focus: () => w.el.focus?.()};
+  const keyOf = key => scenes.findIndex(sc => sc.key === key);
+  const me = {w, go, step, scenes, keys: () => scenes.map(sc => sc.key), focus: () => w.el.focus?.(),
+    goKey: key => { const i = keyOf(key); if (i >= 0) go(i); return i >= 0; }};
   openMode = me;
   w.onClose = () => {
     document.removeEventListener("keydown", keys, true);
     try { scenes[index]?.leave?.(); } catch (e) { /* gone */ }
     unfull();
-    relay.mirror = null; relay.live = null; relay.sent = "";
+    relay.mirror = null; relay.sent = "";
     openMode = null;
     ctx.say("설명 모드를 마쳤습니다");
     relayTick();
   };
-  go(0);
+  go(Math.max(0, keyOf(opts.scene)));
   ctx.say("진료실 설명 모드 — ← → 넘기기 · Esc 끝내기");
   return me;
 }
@@ -864,7 +879,7 @@ let openMode = null;
 // names, no menus — or 설명 모드's scene while it is on; black with nothing to show
 // =====================================================================================================
 const RELAY_KEY = "fv-patient-screen";
-const relay = {on: false, ch: "1", ctx: null, current: null, sent: "", timer: 0, busy: false, mirror: null, live: null,
+const relay = {on: false, ch: "1", ctx: null, current: null, sent: "", timer: 0, busy: false, mirror: null,
   dirty: false, lastPic: 0};
 const saved = () => { try { return JSON.parse(localStorage.getItem(RELAY_KEY) || "{}") || {}; } catch (e) { return {}; } };
 const cleanCh = s => String(s || "").replace(/[^0-9A-Za-z_-]/g, "").slice(0, 16) || "1";
@@ -911,7 +926,6 @@ async function relayTick() {
   try {
     if (relay.mirror) {
       const now = Date.now();
-      if (relay.live?.() && now - relay.lastPic > 1500) relay.dirty = true;   // (the 3D eye moves by itself)
       if (!relay.dirty) return;
       relay.dirty = false;
       const c = relay.mirror();

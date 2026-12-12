@@ -725,8 +725,8 @@ def test_the_page_explains(c, web_browser, size):
     assert not out["errors"], out
     assert {"mode", "handout", "sight", "disease", "samples", "patient_screen", "waiting", "register_sample",
             "restore_samples"} <= set(out["exports"])
-    assert out["scenes"] == ["①  사진 · 표시한 곳", "②  초광각 vs 일반", "③  3D 안구", "④  예전 사진과 비교",
-                             "⑤  질환 설명", "⑥  환자가 보는 모습"]
+    assert out["scenes"] == ["①  사진 · 표시한 곳", "②  초광각 vs 일반", "③  예전 사진과 비교", "④  질환 설명",
+                             "⑤  환자가 보는 모습"]                       # (no 3D 안구 — 0.13.42)
     assert out["photoDrawn"] and out["lastOn"] == out["scenes"][-1] and out["modeLeft"] == 0
     assert out["pinWords"][0] == "오른쪽 눈  ·  2025-10-14  ·  컬러" and any("출혈" in t for t in out["pinWords"])
     assert out["diseaseDrawn"] and out["mechanismDrawn"]
