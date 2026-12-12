@@ -7,8 +7,10 @@ The window's tabs, as the viewer has them:
   (``auto_fit`` · ``fit_cup``), the C/D, the rim (ISNT · DDLS) and how the shape was estimated (밝기 · 혈관 꺾임 ·
   하이브리드, or the parallax of two photos of one day); and the same lines on the disc turned as a surface (the
   page turns it itself — WebGL — on the heights and the texture sent from here; what is saved is
-  ``disc3d.render``'s picture, as in the viewer). :class:`DiscCore` is the arithmetic of ``DiscTab`` without its
-  widgets: the page keeps the tab's state (the outlines, the choices) and sends it with each request.
+  ``disc3d.render``'s picture, as in the viewer) — and 전체 안저 3D, the whole photographed field turned as the eye's
+  bowl with the disc's hollow in it (the page turns the bowl and the hollow by their sliders: ``whole_parts``).
+  :class:`DiscCore` is the arithmetic of ``DiscTab`` without its widgets: the page keeps the tab's state (the
+  outlines, the choices) and sends it with each request.
 * **그린 필터** — the whole photo through the green filter, red-free or as taken; findings marked on it are named
   by clock hour, Garway-Heath sector and the visual field they match (``glaucoma.sector_info``).
 * **경과 비교** — an earlier and a later photo of one eye cut round their discs, laid on each other (``find_turn`` ·
@@ -41,7 +43,7 @@ import numpy as np
 from PIL import Image
 
 from . import Reply, action
-from .. import disc3d, discpair, imaging, measure, webapi
+from .. import disc3d, discpair, imaging, measure, relief, webapi
 from .. import glaucoma as G
 from ..edits import EditError
 from ..models import MODALITY_LABELS
@@ -75,6 +77,8 @@ S3_GAP = 8
 BEND_USED = (63, 224, 255)
 BEND_INNER = (255, 92, 200)
 DISC_RGB, CUP_RGB = (0x30, 0xD1, 0x58), (0xFF, 0xD6, 0x0A)       # theme.GREEN · theme.YELLOW
+WHOLE_MESH = 512         # 전체 안저 3D: the side of the surface the page turns (the viewer solves it on disc3d.SOLVE_PX)
+WHOLE_LINE = (2, 1)      # … the C/D lines over its picture: cv2's widths nearest the viewer's pens (3.4 · 1.7 px)
 WD_KINDS = ["RNFL 결손", "디스크 출혈", "기타"]
 WD_LOOKS = ("green", "redfree", "color")
 WD_NAMES = {"green": "그린 필터", "redfree": "레드프리", "color": "컬러"}
@@ -103,6 +107,7 @@ class Photo:
     scale_known: bool = False
     key: tuple = ()
     size: tuple[int, int] = (0, 0)        # (width, height)
+    geometry: object | None = field(default=None, repr=False)    # measure.Geometry (전체 안저 3D)
     _rgb: np.ndarray | None = field(default=None, repr=False)
 
     @property
@@ -172,7 +177,7 @@ def make_photo(req, row) -> Photo:
     key = (row["id"], version(row), webapi.WebService._file_key(path))
     return Photo(row["id"], pixels, eye_of(row), (float(disc[0]), float(disc[1])),
                  float(discpair.disc_diameter_px(geo, disc, size)), fovea, found == "saved", when, caption,
-                 scale_known=bool(geo is not None and geo.r > 0 and geo.fov_deg), key=key, size=size)
+                 scale_known=bool(geo is not None and geo.r > 0 and geo.fov_deg), key=key, size=size, geometry=geo)
 
 
 def _analysable(row) -> None:
@@ -632,14 +637,19 @@ class DiscCore:
         return f" (두 사진 평균 {v['mean']:.2f})"
 
     def note(self, three: bool = False, comparing: bool = False, nerve: bool = False,
-             by: dict | None = None) -> str:
-        """DiscTab.note: the line the saved picture is kept with."""
+             by: dict | None = None, whole: bool = False) -> str:
+        """DiscTab.note: the line the saved picture is kept with (``whole``: 전체 안저 3D)."""
         m = self.metrics()
-        if not three:
+        if not three and not whole:
             if not m:
                 return "녹내장 분석 — C/D"
             return f"녹내장 분석 — 수직 C/D {m['vertical']:.2f}" + (" (2장 스테레오)" if self.source == "stereo" else "")
         stereo = self.source == "stereo"
+        if whole:
+            fov = self.whole_fov()
+            kind = "2장 스테레오" if stereo else f"1장 추정 · {S3_METHOD_NAMES[self.method]}"
+            return (f"녹내장 분석 — 전체 안저 3D ({f'{fov:g}° · ' if fov else ''}유두 {kind})"
+                    + (f" · 수직 C/D {m['vertical']:.2f}" if m else ""))
         if comparing:
             v = by if by is not None else self.by_method()
             return ("녹내장 분석 — 유두 3D " + ("(2장 스테레오 · 둘 나란히)" if stereo else "(1장 추정 · 셋 나란히)")
@@ -751,6 +761,121 @@ class DiscCore:
                       sheet_alpha=0.62 if nerve.get("xray", True) else 1.0)
         return draw(tex, H, depth_px, yaw, pitch, **kw)
 
+    # -- 전체 안저 3D (DiscTab._whole_*): the whole photographed field turned, the disc's hollow in it ---------
+    def whole_circle(self):
+        """The photographed field ``(cx, cy, r)`` and its geometry (None: not known — a circle round the whole
+        photo then, the surface kept flat)."""
+        geo = self.photo.geometry
+        if geo is not None and getattr(geo, "r", 0) and geo.r > 0:
+            return (float(geo.cx), float(geo.cy), float(geo.r)), geo
+        h, w = self.photo.rgb.shape[:2]
+        return (w / 2.0, h / 2.0, math.hypot(w, h) / 2.0), None
+
+    def whole_flat(self) -> str | None:
+        """Why the whole field is shown flat (its angle not known), or None."""
+        geo = self.photo.geometry
+        known = geo is not None and getattr(geo, "r", 0) and geo.r > 0 and geo.fov_deg
+        return None if known else "화각을 알 수 없는 사진 — 곡면 없이 평면으로 봅니다"
+
+    def whole_fov(self) -> float | None:
+        return None if self.whole_flat() is not None else float(self.photo.geometry.fov_deg)
+
+    def whole_base(self) -> dict:
+        """DiscTab._whole_base: the whole field cut square, the eye's bowl at 100 % and the vessels on it."""
+        ph = self.photo
+
+        def make():
+            circle, geo = self.whole_circle()
+            n = disc3d.WHOLE_PX
+            tex, k, x0, y0 = disc3d.whole_square(ph.rgb, circle, n)
+            flat = self.whole_flat() is not None
+            bowl = (np.zeros((n, n), np.float32) if flat else
+                    disc3d.eye_bowl(n, geo.tmax, geo.projection, geo.viewpoint, geo.radial_c))
+            v, step = relief.vessels(ph.rgb, circle, 45.0 if flat else math.degrees(geo.tmax))
+            q = np.arange(n, dtype=np.float32)
+            mx = ((q + 0.5) / k - 0.5 + x0 + 0.5) / step - 0.5
+            my = ((q + 0.5) / k - 0.5 + y0 + 0.5) / step - 0.5
+            vt = cv2.remap(v, np.repeat(mx[None, :], n, 0), np.repeat(my[:, None], n, 1), cv2.INTER_LINEAR,
+                           borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+            return {"tex": tex, "k": k, "x0": x0, "y0": y0, "bowl": bowl, "vessels": vt}
+        return _cached(("whole", ph.key), make)
+
+    def whole_box(self, factor: float) -> tuple[float, float, float]:
+        b, ph = self.whole_base(), self.photo
+        side = max(8, int(round(factor * ph.disc_px)))
+        x0, y0 = int(round(ph.disc[0] - side / 2.0)), int(round(ph.disc[1] - side / 2.0))
+        return (x0 - b["x0"]) * b["k"], (y0 - b["y0"]) * b["k"], side * b["k"]
+
+    def _whole_h_px(self, depth: float) -> float:
+        b = self.whole_base()
+        return depth / 100.0 * disc3d.DEPTH_DD * self.photo.disc_px * b["k"] * disc3d.WHOLE_RELIEF
+
+    def whole_heights(self, depth: float = 100.0, curve: float = 100.0) -> tuple[np.ndarray, float]:
+        """DiscTab.whole_heights: the whole field's surface ``(H, depth_px)`` at 깊이 과장 ``depth`` and 안구 곡면
+        ``curve`` (%)."""
+        found = self._surface(factor=DT_EST_FIELD)
+        b = self.whole_base()
+        return disc3d.whole_surface(b["bowl"] * (curve / 100.0), found[0] if found else None,
+                                    self.whole_box(DT_EST_FIELD), self._whole_h_px(depth), b["vessels"])
+
+    def whole_parts(self, m: int = disc3d.WHOLE_PX) -> tuple[np.ndarray, np.ndarray, float]:
+        """What the page turns (``m``² of the texture): the bowl at 100 % (texture pixels), the disc's shape and the
+        vessels at 깊이 과장 100 % (texture pixels), and the bowl's top — the surface at ``depth`` · ``curve`` % is
+        ``curve · bowl + depth · relief - curve · top / 2`` (``whole_surface`` before it is scaled to 1)."""
+        found = self._surface(factor=DT_EST_FIELD)
+        b = self.whole_base()
+        stereo = self.source == "stereo"
+        key = ("whole_parts", tuple(p.key for p in self.photos) if stereo else (self.photo.key,), self.source,
+               self.current_method(), stereo and self.flip, m)
+
+        def make():
+            rel = disc3d.whole_relief(disc3d.WHOLE_PX, found[0] if found else None, self.whole_box(DT_EST_FIELD),
+                                      self._whole_h_px(100.0), b["vessels"])
+            bowl = b["bowl"]
+            if m != disc3d.WHOLE_PX:
+                bowl = cv2.resize(bowl, (m, m), interpolation=cv2.INTER_AREA)
+                rel = cv2.resize(rel, (m, m), interpolation=cv2.INTER_AREA)
+            return np.ascontiguousarray(bowl, np.float32), np.ascontiguousarray(rel, np.float32), float(b["bowl"].max())
+        return _cached(key, make)
+
+    def to_whole(self) -> tuple[float, float, float]:
+        """``(k, sx, sy)``: a point p of the picture (2D's pixels) lies at ``p · k + (sx, sy)`` of the whole field."""
+        x, y, side = self.whole_box(self._factor())
+        s = side / float(self.side)
+        return s, x + 0.5 * s - 0.5, y + 0.5 * s - 0.5
+
+    def texture_whole(self, lines: bool = False) -> np.ndarray:
+        """The whole field to lay on its surface — the C/D lines on it for red–cyan glasses (``lines``)."""
+        tex = self.whole_base()["tex"]
+        if not lines or self.disc is None:
+            return tex
+        tex = tex.copy()
+        k, sx, sy = self.to_whole()
+        for line_pts, col in ((G.curve(self.disc), DISC_RGB), (G.curve(self.cup), CUP_RGB)):
+            line = [np.round((np.asarray(line_pts) * k + (sx, sy)) * 8).astype(np.int32)]
+            cv2.polylines(tex, line, True, (20, 20, 20), 2, cv2.LINE_AA, shift=3)
+            cv2.polylines(tex, line, True, col, 1, cv2.LINE_AA, shift=3)
+        return tex
+
+    def compose_whole(self, yaw: float, pitch: float, *, depth: float = 100.0, curve: float = 100.0,
+                      light: bool = True, lines: bool = True, anaglyph: bool = False) -> np.ndarray:
+        """DiscTab._compose_whole with ``_whole_lines`` over it (the picture 전체 saves): the C/D lines where the
+        turned field shows them, thin and even (in the texture for red–cyan glasses)."""
+        H, depth_px = self.whole_heights(depth, curve)
+        draw = disc3d.whole_anaglyph if anaglyph else disc3d.whole_render
+        out = draw(self.texture_whole(lines and anaglyph), H, depth_px, yaw, pitch, light=1.0 if light else 0.0,
+                   perspective=disc3d.VIEW_DIST)
+        if lines and not anaglyph and self.disc is not None:
+            out = np.ascontiguousarray(out)
+            k, sx, sy = self.to_whole()
+            for e, col in ((self.disc, DISC_RGB), (self.cup, CUP_RGB)):
+                seen = disc3d.project(G.curve(e) * k + (sx, sy), H, depth_px, yaw, pitch, disc3d.WHOLE_PX,
+                                      perspective=disc3d.VIEW_DIST)
+                line = [np.round(seen * 8).astype(np.int32)]
+                cv2.polylines(out, line, True, (17, 17, 17), WHOLE_LINE[0], cv2.LINE_AA, shift=3)
+                cv2.polylines(out, line, True, col, WHOLE_LINE[1], cv2.LINE_AA, shift=3)
+        return out
+
 
 def _disc_core(req, op_start: bool = False) -> DiscCore:
     photos = _photos(req)
@@ -825,7 +950,7 @@ def disc(req):
             out["bends"] = _bends_json(*core.bends())
             out["family_bends"] = {k: _bends_json(*core.bends(k)) for k, _, _ in core.family()}
             out["notes"] = {"2d": core.note(), "3d": core.note(True), "3d_nerve": core.note(True, nerve=True),
-                            "3d_compare": core.note(True, comparing=True, by=core._by)}
+                            "3d_compare": core.note(True, comparing=True, by=core._by), "whole": core.note(whole=True)}
         return out
 
 
@@ -902,6 +1027,12 @@ def disc_render(req):
         core = _disc_core(req)
         nerve = req.get("nerve")
         phase = req.get("phase")
+        if req.bool("whole"):                            # 전체 안저 3D
+            out = core.compose_whole(req.float("yaw", -22.0), req.float("pitch", 14.0),
+                                     depth=req.float("depth", 100.0), curve=min(100.0, max(0.0, req.float("curve", 100.0))),
+                                     light=req.bool("light", True), lines=req.bool("lines", True),
+                                     anaglyph=req.bool("anaglyph"))
+            return Reply.png(out) if req.bool("png") else Reply.jpeg(out, 92)
         out = core.compose(req.float("yaw", -22.0), req.float("pitch", 14.0), depth=req.float("depth", 100.0),
                            light=req.bool("light", True), contours=req.bool("contours", True),
                            lines=req.bool("lines", True), bends=req.bool("bends", True),
@@ -911,6 +1042,37 @@ def disc_render(req):
         if out is None:
             raise LookupError("surface")
         return Reply.png(out) if req.bool("png") else Reply.jpeg(out, 92)
+
+
+@action("glaucoma", "disc_whole", method="POST")
+def disc_whole(req):
+    """전체 안저 3D: where the picture's points lie on the whole field (``to`` = k, sx, sy: p · k + (sx, sy)), the
+    field's angle (``fov``; None: not known) and why it is shown flat (``flat``; None: it is not)."""
+    with req.work():
+        core = _disc_core(req)
+        return {"to": [float(v) for v in core.to_whole()], "fov": core.whole_fov(), "flat": core.whole_flat(),
+                "n": disc3d.WHOLE_PX}
+
+
+@action("glaucoma", "disc_whole_tex")
+def disc_whole_tex(req):
+    """전체 안저 3D: the whole photographed field cut square (``disc3d.whole_square``), ``disc3d.WHOLE_PX`` square."""
+    with req.work():
+        photo = _photos(req, n=1)[0]
+        return Reply.jpeg(DiscCore(photo).whole_base()["tex"], TEX_JPEG)
+
+
+@action("glaucoma", "disc_whole_heights")
+def disc_whole_heights(req):
+    """전체 안저 3D: the surface the page turns, in two parts (``DiscCore.whole_parts``), float32 m × m each, the
+    bowl first (m in X-Size, the bowl's top in X-Top) — the page makes the surface of 깊이 과장 · 안구 곡면 from
+    them as the sliders move."""
+    with req.work():
+        core = _disc_core(req)
+        m = min(disc3d.WHOLE_PX, max(64, req.int("px", WHOLE_MESH)))
+        bowl, rel, top = core.whole_parts(m)
+        return Reply(np.concatenate([bowl.ravel(), rel.ravel()]).astype("<f4").tobytes(), "application/octet-stream",
+                     {"X-Size": str(m), "X-Top": repr(top)})
 
 
 # -- the window ---------------------------------------------------------------------------------------------
@@ -998,7 +1160,8 @@ def open_(req):
                               if req.settings.disc3d_stereo_method in disc3d.STEREO_METHODS else "parallax_vessels"),
             "eyes": eyes, "earlier": earlier["id"] if earlier is not None else None,
             "level": disc3d.CUP_LEVEL * 100, "fibre_max": disc3d.FIBRE_MAX, "tex_px": disc3d.TEX_PX,
-            "depth_dd": disc3d.DEPTH_DD, "view_dist": disc3d.VIEW_DIST}
+            "depth_dd": disc3d.DEPTH_DD, "view_dist": disc3d.VIEW_DIST, "whole_px": disc3d.WHOLE_PX,
+            "whole_trim": disc3d.WHOLE_TRIM}
 
 
 # -- 그린 필터 ---------------------------------------------------------------------------------------------------

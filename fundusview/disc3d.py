@@ -977,8 +977,17 @@ def whole_surface(bowl: np.ndarray, disc_H: np.ndarray | None, disc_box, h_px: f
     shape ``disc_H`` (-1…1, the disc's own 3D) laid on the square ``disc_box`` = ``(x, y, side)`` of the
     texture with ``h_px`` pixels for its 1, and the ``vessels`` (0…1, the texture's size) as low ridges
     round it (the disc's shape has its own)."""
-    n = bowl.shape[0]
-    Z = bowl.astype(np.float32).copy()
+    Z = bowl.astype(np.float32) + whole_relief(bowl.shape[0], disc_H, disc_box, h_px, vessels)
+    Z -= 0.5 * float(bowl.max())                                # (turned about the bowl's middle: it stays in view)
+    depth = max(float(np.abs(Z).max()), 1.0)
+    return (Z / depth).astype(np.float32), depth
+
+
+def whole_relief(n: int, disc_H: np.ndarray | None, disc_box, h_px: float,
+                 vessels: np.ndarray | None = None) -> np.ndarray:
+    """What :func:`whole_surface` lays on the bowl (texture pixels, ``n``²): the disc's shape and the vessels'
+    ridges — ``h_px`` times one surface (the web page turns the bowl and this by their own amounts)."""
+    Z = np.zeros((n, n), np.float32)
     outside = np.ones((n, n), np.float32)
     if disc_H is not None and disc_box is not None and h_px > 0.0:
         x, y, side = (float(v) for v in disc_box)
@@ -991,9 +1000,7 @@ def whole_surface(bowl: np.ndarray, disc_H: np.ndarray | None, disc_box, h_px: f
         outside -= cv2.warpAffine(inner, M, (n, n), flags=cv2.INTER_LINEAR, borderValue=0.0)
     if vessels is not None and h_px > 0.0:
         Z += h_px * WHOLE_VESSEL_H * vessels.astype(np.float32) * np.clip(outside, 0.0, 1.0)
-    Z -= 0.5 * float(bowl.max())                                # (turned about the bowl's middle: it stays in view)
-    depth = max(float(np.abs(Z).max()), 1.0)
-    return (Z / depth).astype(np.float32), depth
+    return Z
 
 
 def whole_render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0, pitch_deg: float = 0.0,

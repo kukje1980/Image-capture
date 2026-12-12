@@ -130,6 +130,15 @@ const I = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
   cd: `<circle cx="12" cy="12" r="8" stroke="${P.green}"/><circle cx="12" cy="12" r="3.5" stroke="${P.yellow}"/><path d="M4 12h16" stroke-opacity=".5"/>`,
   profile: '<path d="M3 20h18"/><path d="M3 16l4-6 3 3 4-8 3 6 4-3"/>',
+  // 녹내장 분석's column of picture buttons (the viewer's glyphs, glaucoma_dialog: icons._draw_glaucoma)
+  view2d: `<rect x="2.3" y="3" width="19.5" height="18" rx="2.6"/><ellipse cx="12" cy="12.4" rx="5.6" ry="6" stroke="${P.green}"/><ellipse cx="12" cy="12.8" rx="2.6" ry="3" stroke="${P.yellow}"/><circle cx="12" cy="6.4" r="1.5" fill="${P.green}" stroke="none"/>`,
+  view3d: `<path d="M1.5 17.3L6.8 6h15.7l-5.2 11.3z"/><ellipse cx="12" cy="11.3" rx="5.3" ry="2.8" stroke="${P.green}"/><path d="M7.5 11.6c1.1 7.2 7.9 7.2 9 0" stroke="${P.yellow}"/>`,
+  view_whole: `<ellipse cx="12" cy="11.3" rx="10.1" ry="7.5" fill="${P.retina}" fill-opacity=".3"/><path d="M2.6 12.4c1.9 9.4 16.9 9.4 18.8 0"/><ellipse cx="15.8" cy="11.6" rx="2.3" ry="1.9" stroke="${P.green}"/><circle cx="15.8" cy="11.6" r=".9" fill="${P.yellow}" stroke="none"/><path d="M6.5 9.5c1.5-1.7 3.6-2.2 5.4-1.6" stroke="${P.red}"/>`,
+  rock: `<path d="M20.5 10.2A9 7.5 0 0 0 3.5 10.2"/><path d="M19.2 7.4l1.3 2.8 2.6-1.3M4.8 7.4L3.5 10.2 .9 8.9"/><circle cx="12" cy="15.8" r="3.4"/>`,
+  contour: `<ellipse cx="12" cy="12.4" rx="9.8" ry="8.6"/><ellipse cx="12" cy="12.4" rx="6.8" ry="6" stroke="${P.blue}"/><ellipse cx="12" cy="12.4" rx="3.8" ry="3.4" stroke="${P.blue}"/>`,
+  bends: `<path d="M2.3 4.5l9 6 2.2 10.5" stroke="${P.red}" stroke-width="2"/><circle cx="11.3" cy="10.5" r="4.1" stroke="#3fe0ff"/>`,
+  nerve: `<path d="M2.3 3c3.4.9 6 3.4 9.7 8.3M2.3 12c3.4 0 6 0 9.7-.7M2.3 21c3.4-2.6 6-5.1 9.7-9.7M21.7 3c-3.4.9-6 3.4-9.7 8.3M21.7 21c-3.4-2.6-6-5.1-9.7-9.7M12 1.5c0 4 0 6.5 0 9.8" stroke="${P.green}"/><path d="M12 11.3v11.2" stroke-width="2.6"/><circle cx="12" cy="11.3" r="3.2"/>`,
+  anaglyph: '<rect x="2.3" y="8.3" width="9" height="7.5" rx="2.6" fill="#ff5a50" fill-opacity=".75"/><rect x="12.8" y="8.3" width="9" height="7.5" rx="2.6" fill="#46d2e6" fill-opacity=".75"/><path d="M11.3 11.3h1.5M2.3 11.3L.8 8.3M21.7 11.3l1.5-3"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
 };
 // 병변 핀 (0.13.37, as widgets.pin_arrow): an arrow with its tip at (x, y) coming from the upper right,

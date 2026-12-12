@@ -153,7 +153,7 @@ def test_the_disc_tab_finds_and_measures_as_the_viewer(web_served, desk, which):
         rows = _series(c.db)[:2][::-1]
     ids = [r["id"] for r in rows]
     photos = [desk.photo(r, req.pixels(r)) for r in rows]
-    tab = desk.GD.DiscTab(photos[0], photos[1] if len(photos) > 1 else None, view="2d")     # (the web opens on 2D)
+    tab = desk.GD.DiscTab(photos[0], photos[1] if len(photos) > 1 else None, view="2d")     # (2D first, 3D below)
     r = c.post(T + "disc", {"op": "start", "ids": ids})
     assert r["source"] == tab.source and r["state"] == tab.state and r["side"] == tab.img.shape[0]
     assert _near(r["disc"], tab.disc["pts"]) and _near(r["cup"], tab.cup["pts"])
@@ -243,6 +243,51 @@ def test_the_nerve_strands_are_the_viewers(web_served, desk):
     assert got["count"] == len(paths) and got["share"] == pytest.approx(disc3d.read_share(paths))
     assert all(_near(a["behind"], b["behind"]) for a, b in zip(got["paths"], paths))
     assert got["tex"].startswith("data:image/jpeg;base64,")
+
+
+def test_the_whole_field_is_the_viewers(web_served, desk):
+    """전체 안저 3D: where the lines lie on the whole field, the surface the page turns (its two parts make the
+    viewer's at any 깊이 과장 · 안구 곡면), the picture saved and its note."""
+    c = web_served
+    row = _kim(c.db)[-1]
+    req = Req(c.web, {})
+    tab = desk.GD.DiscTab(desk.photo(row, req.pixels(row)))
+    r = c.post(T + "disc", {"op": "start", "ids": [row["id"]]})
+    _sync(tab, r)
+    tab.state = dict(r["state"])
+    tab.sw_lines.setChecked(True)
+    tab.set_mode("whole")
+    tab.sw_auto.setChecked(False)
+    tab.set_view(-22, 14)
+    state = {"disc": r["disc"], "cup": r["cup"], "state": r["state"]}
+    info = c.post(T + "disc_whole", {"ids": [row["id"]], **state})
+    assert np.allclose(info["to"], tab._to_whole()) and info["flat"] == tab._whole_flat() is None
+    assert info["fov"] == tab._whole_base()["fov"] and info["n"] == disc3d.WHOLE_PX
+    status, data, head = c.raw(f"{T}disc_whole_heights?ids={row['id']}&px={disc3d.WHOLE_PX}")
+    m, top = int(head["X-Size"]), float(head["X-Top"])
+    bowl, rel = np.frombuffer(data, "<f4").reshape(2, m, m)
+    H, depth = tab.whole_heights()
+    assert status == 200 and m == disc3d.WHOLE_PX and np.allclose(bowl + rel - 0.5 * top, H * depth, atol=2e-3)
+    tab.s_depth.set(150)
+    tab.s_curve.set(40)
+    H, depth = tab.whole_heights()
+    assert np.allclose(0.4 * bowl + 1.5 * rel - 0.2 * top, H * depth, atol=2e-3)
+    small = c.raw(f"{T}disc_whole_heights?ids={row['id']}")
+    assert int(small[2]["X-Size"]) == W.WHOLE_MESH and len(small[1]) == 2 * 4 * W.WHOLE_MESH ** 2
+    # the picture: the viewer's surface, the lines over it as the viewer draws them
+    ask = {"ids": [row["id"]], "whole": True, "yaw": -22, "pitch": 14, "depth": 150, "curve": 40, "png": True, **state}
+    status, data, _ = c.raw(T + "disc_render", {**ask, "lines": False})
+    assert status == 200 and np.array_equal(_picture(data), tab.compose())
+    status, data, _ = c.raw(T + "disc_render", ask)
+    tab._draw()
+    got, shown, bare = _picture(data), tab.render().astype(np.int16), tab.compose().astype(np.int16)
+    assert np.abs(got - shown).mean() < 0.08 < np.abs(got - bare).mean()
+    status, data, _ = c.raw(T + "disc_render", {**ask, "anaglyph": True})
+    tab.sw_ana.setChecked(True)
+    assert np.array_equal(_picture(data), tab.compose())
+    assert c.post(T + "disc", {"op": "report", "ids": [row["id"]], **state})["notes"]["whole"] == tab.note()
+    status, data, _ = c.raw(f"{T}disc_whole_tex?ids={row['id']}")
+    assert status == 200 and np.abs(_picture(data) - tab._whole_base()["tex"]).mean() < 2.5
 
 
 # -- 그린 필터 · 경과 비교 · 환자 설명 ---------------------------------------------------------------------------
@@ -376,6 +421,10 @@ const { chromium } = require('playwright');
     await page.waitForSelector('.gl .gl-split');
     await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
     await page.waitForTimeout(500);
+    // it opens on 3D, rocking, the photo alone: the lines off, the cards on the right hidden until 설정
+    out.first = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      return {mode: d.mode, on: d.on, side: d.sideEl.hidden, badge: d.badge.hidden, strands: d.strands,
+              strip: [...d.strip.querySelectorAll('.gl-tool')].map(b => [b.textContent, b.classList.contains('on'), b.disabled])}; });
     out.tabs = await page.$$eval('.gl .tw-tabs button', t => t.map(x => [x.dataset.key, x.textContent]));
     out.foot = await page.$$eval('.gl .sheet-foot button', t => t.map(x => x.textContent));
     out.open = await disc(() => { const g = document.querySelector('.sheet.tw').glaucoma, d = g.ctl.disc;
@@ -388,7 +437,11 @@ const { chromium } = require('playwright');
               turns: [[0, [mid[0] + 3, mid[1] - 80]], [2, [mid[0] - 40, mid[1] - 5]], [5, d.disc[4]]].map(([i, p]) => [i, p, m.inTurn(d.disc, i, p, mid)]),
               fix: [0.125, 0.375, 2.5, -0.125, 1.005, 0.6650000000000001].map(v => [v, m.fix(v, 2), m.fix(v, 0)])};
     });
-    // a point dragged up
+    // 2D, the C/D lines shown: a point dragged up
+    await page.click('.gl .gl-tool[data-value="2d"]');
+    await page.click('.gl .gl-tool:has-text("C/D 선")');
+    await page.waitForTimeout(500);
+    out.badge = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return [d.badge.hidden, d.badge.textContent]; });
     const at = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc, p = d.disc[0];
       const [X, Y] = d.pane.toScreen(p[0], p[1]); const r = d.pane.canvas.getBoundingClientRect(); return [r.left + X, r.top + Y]; });
     await page.mouse.move(at[0], at[1]);
@@ -399,12 +452,13 @@ const { chromium } = require('playwright');
     await page.waitForTimeout(1500);
     out.dragged = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
       return {v: d.lblV.textContent, disc: d.disc, cup: d.cup, state: d.state, values: [...d.values.children].map(x => x.textContent)}; });
-    // 넓게, then 3D
+    // 설정 → 넓게, then 3D
+    await page.click('.gl .gl-tool:has-text("설정")');
     await page.click('.gl .seg button:text("넓게")');
     await page.waitForFunction(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.st.field === 'wide');
     await page.waitForTimeout(1500);
     out.wide = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return {side: d.side, field: d.st.field}; });
-    await page.click('.gl .seg button[data-value="3d"]');
+    await page.click('.gl .gl-tool[data-value="3d"]');
     await page.waitForTimeout(3000);
     out.three = await page.evaluate(async () => {
       const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
@@ -431,7 +485,56 @@ const { chromium } = require('playwright');
       }
       return {webgl, mean: sum / (w * h), big: big / (w * h)};
     });
-    await page.click('.gl .gl-chip:text("시신경 다발 보기")');
+    // 3D: a point of the lines dragged on the turned surface stays under the cursor
+    if (out.three.webgl) {
+      const p0 = await disc(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+        d.setView(-24, 16); d.draw3d();
+        const [X, Y] = d.view3().project([d.disc[2]])[0], r = d.stage.getBoundingClientRect(), [ow] = d.outSize();
+        return {at: [r.left + (X + 0.5) / ow * r.width, r.top + (Y + 0.5) / ow * r.height], k: r.width / ow, before: d.disc[2]}; });
+      await page.mouse.move(p0.at[0], p0.at[1]);
+      await page.mouse.down();
+      for (let k = 1; k <= 6; k++) { await page.mouse.move(p0.at[0] + 3 * k, p0.at[1] - 2 * k); await page.waitForTimeout(40); }
+      const to = [p0.at[0] + 18, p0.at[1] - 12];
+      out.drag3 = await page.evaluate(to => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+        const [X, Y] = d.view3().project([d.disc[2]])[0], r = d.stage.getBoundingClientRect(), [ow] = d.outSize();
+        return {seen: [r.left + (X + 0.5) / ow * r.width, r.top + (Y + 0.5) / ow * r.height], to, held: !!d.drag, state: d.state.disc,
+                disc: d.disc, auto: d.on.auto}; }, to);
+      await page.mouse.up();
+      await page.waitForTimeout(800);
+      out.drag3.v = await disc(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.lblV.textContent);
+      out.drag3.before = p0.before;
+    }
+    // 전체 안저 3D: the whole field turned — WebGL draws what the server draws
+    await page.click('.gl .gl-tool[data-value="whole"]');
+    await page.waitForFunction(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc; return d.drawnWhole || !d.flat3d.hidden; }, null, {timeout: 60000});
+    out.whole = await page.evaluate(async () => {
+      const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      d.setView(-22, 14);
+      await new Promise(r => setTimeout(r, 300));
+      const webgl = !!(d.surface && d.surface.gl);
+      const tools = [...d.strip.querySelectorAll('.gl-tool')].map(b => [b.textContent, b.disabled]);
+      if (!webgl) return {webgl, tools};
+      d.draw3d();
+      const load = async u => { const i = new Image(); i.src = u; await i.decode(); return i; };
+      const [gi, fi] = [await load(d.canvas3d.toDataURL('image/png')), await load(d.front3d.toDataURL('image/png'))];
+      const p = d.renderParams(); p.png = true;
+      const resp = await fetch('/api/tool/glaucoma/disc_render', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(p)});
+      const srv = await createImageBitmap(await resp.blob());
+      const w = srv.width, h = srv.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.drawImage(gi, 0, 0, w, h); g.drawImage(fi, 0, 0, w, h);
+      const a = g.getImageData(0, 0, w, h).data;
+      g.clearRect(0, 0, w, h); g.drawImage(srv, 0, 0);
+      const s = g.getImageData(0, 0, w, h).data;
+      let sum = 0, big = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        const e = (Math.abs(a[i] - s[i]) + Math.abs(a[i + 1] - s[i + 1]) + Math.abs(a[i + 2] - s[i + 2])) / 3;
+        sum += e; if (e > 40) big++;
+      }
+      return {webgl, tools, mean: sum / (w * h), big: big / (w * h), size: [w, h], note: d.noteText(), ids: d.imageIds(),
+              curve: !d.sCurve.hidden, card: !d.card3d.hidden};
+    });
+    await page.click('.gl .gl-tool[data-value="3d"]');
+    await page.click('.gl .gl-tool:has-text("시신경 다발")');
     await page.waitForFunction(() => /가닥/.test(document.querySelector('.sheet.tw').glaucoma.ctl.disc.lblNerve.textContent), null, {timeout: 60000});
     out.nerve = await disc(() => document.querySelector('.sheet.tw').glaucoma.ctl.disc.lblNerve.textContent);
     // 그린 필터: a finding marked on the photo
@@ -499,6 +602,15 @@ def test_the_page_opens_the_window_and_works_it(web_served, web_browser):
     assert [t for _, t in out["tabs"]] == ["디스크 C/D · 3D", "그린 필터", "스테레오 보기", "경과 비교", "시간별 비교",
                                           "OD · OS 비교", "환자 설명"]
     assert out["foot"][:2] == ["환자 기록에 저장", "파일로 저장…"] and "인쇄" in out["foot"]
+    # (as the viewer's 0.13.55) 3D rocking, the photo alone, the cards hidden; the column of picture buttons
+    f = out["first"]
+    assert f["mode"] == "3d" and f["side"] and f["badge"] and f["strands"] == 12
+    assert {k: f["on"][k] for k in ("auto", "light", "lines", "contour", "bends", "nerve", "panel")} == \
+        {"auto": True, "light": True, "lines": False, "contour": False, "bends": False, "nerve": False, "panel": False}
+    assert [t for t, _, _ in f["strip"]] == ["2D", "3D", "전체", "흔들기", "입체 조명", "C/D 선", "등고선", "꺾임 점",
+                                             "시신경 다발", "설정"]
+    assert [t for t, on, _ in f["strip"] if on] == ["3D", "흔들기", "입체 조명"] and not any(d for _, _, d in f["strip"])
+    assert out["badge"][0] is False and re.fullmatch(r"C/D \d\.\d\d", out["badge"][1])
     # the numbers it opened with are the server's (the viewer's: test_the_disc_tab_finds_…)
     ids = out["open"]["ids"]
     first = c.post(T + "disc", {"op": "start", "ids": ids})
@@ -530,6 +642,19 @@ def test_the_page_opens_the_window_and_works_it(web_served, web_browser):
         assert three["mean"] < 4 and three["big"] < 0.03, three
     else:
         assert three["shown"]
+    if three["webgl"]:                                     # a point dragged on the turned surface: under the cursor
+        d3 = out["drag3"]
+        assert d3["held"] and d3["state"] == "hand" and not d3["auto"], d3
+        assert np.hypot(*np.subtract(d3["seen"], d3["to"])) < 1.5, d3
+        assert np.hypot(*np.subtract(d3["disc"][2], d3["before"])) > 3
+        now = c.post(T + "disc", {"op": "report", "ids": ids, "field": "wide", "disc": d3["disc"], "cup": out["dragged"]["cup"]})
+        assert d3["v"] == now["report"]["v"]
+    w3 = out["whole"]
+    assert dict((t, dis) for t, dis in w3["tools"])["시신경 다발"] and not dict(w3["tools"])["C/D 선"]
+    if w3["webgl"]:
+        assert w3["size"] == [disc3d.WHOLE_PX] * 2 and w3["curve"] and w3["card"]
+        assert w3["mean"] < 3 and w3["big"] < 0.02, w3
+        assert w3["note"].startswith("녹내장 분석 — 전체 안저 3D (") and w3["ids"] == ids[:1]
     assert re.search(r"가닥 \d+", out["nerve"])
     # 그린 필터: the finding named as the viewer names it
     w = out["wideTab"]
