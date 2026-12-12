@@ -2,7 +2,8 @@
 // sizes, colours and words: the 질환 설명 그림 (ui/disease_view.py compose), the 기전 picture
 // (ui/mechanism_view.py compose_mechanism — its drawings as the server wrote them down, webtools/explain.py),
 // the 환자용 한 장 요약 page (ui/patient_views.py paint_handout) and its PDF, a 대기실 화면 slide
-// (ui/waiting_room.py) and the numbered pins of a photo (ui/image_view.py set_pins). The server sends the
+// (ui/waiting_room.py), the numbered pins of a photo (ui/image_view.py set_pins), the 병변 표시 of a sample photo
+// (ui/sample_marks.py) and 광각 비교's 45° field opening out (ui/field_overlay.py). The server sends the
 // pictures numpy makes and the words; the letters are the browser's (the server may have no Korean font).
 // Used by t_explain.js and the patient's screen (t_explain_screen.js).
 
@@ -645,4 +646,126 @@ export function drawPins(ctx, pins, side, toScreen, s) {
     ctx.strokeStyle = rgba(0, 0, 0, 220);
     ctx.strokeText(text, lx, ly);
   });
+}
+
+// =====================================================================================================
+// 병변 표시 on a sample photo (ui/sample_marks.py, 0.13.44): a small open ring on the place, a short line and a
+// numbered yellow badge *beside* it — the lesion stays in sight — at one size whatever the zoom
+// =====================================================================================================
+export const MARK_R = 9, MARK_OFF = 19, MARK_GRAB = 12, MARKS_MAX = 12;
+export const MARK_NUMS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫";
+// where the badge is from its place (screen pixels): to a corner that changes from mark to mark (badges of
+// places close together stay apart), turned inward near the photo's edge (_offset)
+export function markOffset(x, y, i = 0) {
+  let [dx, dy] = [[1, -1], [-1, -1], [1, 1], [-1, 1]][i % 4];
+  if (x > 0.85) dx = -1; else if (x < 0.15) dx = 1;
+  if (y < 0.15) dy = 1; else if (y > 0.85) dy = -1;
+  return [dx * MARK_OFF, dy * MARK_OFF];
+}
+// ``marks`` [{x, y}] (fractions of the photo) on a picture ``W`` × ``H`` drawn by ``toScreen`` (MarkItem.paint)
+export function sampleMarks(ctx, marks, toScreen, W, H) {
+  ctx.save();
+  marks.forEach((m, i) => {
+    const [x, y] = toScreen(m.x * W, m.y * H), [dx, dy] = markOffset(m.x, m.y, i);
+    const len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len;
+    for (const [color, width] of [[rgba(0, 0, 0, 170), 2.8], [rgba(255, 255, 255, 240), 1.3]]) {
+      line(ctx, x + ux * 5, y + uy * 5, x + dx - ux * MARK_R, y + dy - uy * MARK_R, color, width);
+      ellipse(ctx, x, y, 4.5, 4.5, null, color, width);              // the place: an open ring (the lesion shows in it)
+    }
+    ellipse(ctx, x + dx, y + dy, MARK_R, MARK_R, BADGE, rgba(0, 0, 0, 190), 1.5);
+    ctx.font = font(12, true);
+    ctx.fillStyle = "rgb(20,20,20)";
+    lineIn(ctx, x + dx - MARK_R, y + dy - MARK_R, 2 * MARK_R, 2 * MARK_R, String(i + 1), "center");
+  });
+  ctx.restore();
+}
+// the mark at a place of the screen (its ring or its badge, within MARK_GRAB), or -1 (_at)
+export function markAt(marks, X, Y, toScreen, W, H) {
+  let best = -1, near = MARK_GRAB;
+  marks.forEach((m, i) => {
+    const [x, y] = toScreen(m.x * W, m.y * H), [dx, dy] = markOffset(m.x, m.y, i);
+    for (const [cx, cy] of [[x, y], [x + dx, y + dy]]) {
+      const d = Math.hypot(X - cx, Y - cy);
+      if (d <= near) { best = i; near = d; }
+    }
+  });
+  return best;
+}
+
+// =====================================================================================================
+// 광각 비교 (ui/field_overlay.py, 0.13.42): the field of an ordinary 45° camera opening out to the whole
+// wide-field photo — a shade on the photo with a hole of the 45° outline's shape; the hole grows from that
+// field out to the whole photo (or back), the outline itself stays as a yellow line
+// =====================================================================================================
+export const WIDEN = 2.0, SHRINK = 0.9, HOLD = 0.6;      // seconds: opening out · closing in · 45° alone first
+const easeInOut = t => { t = Math.min(1, Math.max(0, t)); return t * t * (3 - 2 * t); };
+// ``pts`` the 45° outline (photo pixels), ``circle`` [cx, cy, r] of the photo's round field (how far the hole
+// has to open; else to the photo's corners), the photo ``W`` × ``H``; ``repaint()`` draws the view again.
+// → {open (0 = the 45° field … 1 = all of it), paint(ctx, toScreen), go(to, animate), play(animate), finish(), stop()}
+export function fieldOpener(pts, circle, W, H, repaint) {
+  const n = pts.length || 1;
+  const cx = pts.reduce((s, p) => s + p[0], 0) / n, cy = pts.reduce((s, p) => s + p[1], 0) / n;
+  let far = Math.max(...[[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => Math.hypot(x - cx, y - cy)));
+  if (circle) far = Math.min(far, Math.hypot(circle[0] - cx, circle[1] - cy) + circle[2]);
+  const near = Math.min(...pts.map(([x, y]) => Math.hypot(x - cx, y - cy)));
+  const reach = Math.max(1, 1.05 * far / Math.max(near, 1));   // the hole this many times as large: nothing shaded
+  const me = {open: 1, centre: [cx, cy], reach};
+  let from = 1, to = 1, t0 = 0, dur = 0, raf = 0, easing = easeInOut, done = null;
+  const set = k => { me.open = Math.min(1, Math.max(0, k)); repaint(); };
+  const tick = now => {
+    const t = Math.min(1, (now - t0) / (dur * 1000));
+    raf = t < 1 ? requestAnimationFrame(tick) : 0;
+    set(from + (to - from) * easing(t));
+    if (!raf) done?.();
+  };
+  const start = (seconds, ease) => {
+    easing = ease; dur = seconds; t0 = performance.now();
+    raf = requestAnimationFrame(tick);
+  };
+  me.stop = () => { if (raf) cancelAnimationFrame(raf); raf = 0; };
+  me.running = () => !!raf;
+  // open (1) or close (0) from where it is
+  me.go = (k, animate = true) => {
+    me.stop();
+    from = me.open; to = k;
+    if (!animate || from === to) { set(to); return; }
+    start((to >= 0.5 ? WIDEN : SHRINK) * Math.abs(to - from), easeInOut);
+  };
+  // the 45° field alone for a moment, then it opens out to the whole photo
+  me.play = (animate = true) => {
+    me.stop();
+    from = 0; to = 1;
+    if (!animate) { set(1); return; }
+    set(0);
+    const hold = HOLD / (HOLD + WIDEN);
+    start(HOLD + WIDEN, t => easeInOut(Math.max(0, (t - hold) / (1 - hold))));
+  };
+  // whatever was moving is at its end
+  me.finish = () => { if (raf) { me.stop(); set(to); } };
+  me.onDone = fn => { done = fn; };
+  me.paint = (ctx, toScreen) => {
+    const k = me.open;
+    const ring = scale => {
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => {
+        const [X, Y] = toScreen(cx + (x - cx) * scale, cy + (y - cy) * scale);
+        if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+      });
+      ctx.closePath();
+    };
+    ctx.save();
+    if (k < 1) {                                // the shade, with its hole (nothing of it outside the photo)
+      const [x0, y0] = toScreen(0, 0), [x1, y1] = toScreen(W, H);
+      ctx.beginPath(); ctx.rect(x0, y0, x1 - x0, y1 - y0); ctx.clip();
+      ring(reach ** k);                         // (even steps to the eye: the hole doubles, doubles …)
+      ctx.rect(x0, y0, x1 - x0, y1 - y0);
+      ctx.fillStyle = "rgba(0,0,0,0.722)";      // (as fieldcompare.picture: 0.28 of the light left)
+      ctx.fill("evenodd");
+    }
+    ring(1);                                    // the 45° field: a yellow line that stays
+    ctx.strokeStyle = "rgb(255,220,0)"; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.setLineDash([]);
+    ctx.stroke();
+    ctx.restore();
+  };
+  return me;
 }
