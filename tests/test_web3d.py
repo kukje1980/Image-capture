@@ -56,6 +56,10 @@ def test_the_page_is_built_in_one_file(tmp_path):
     assert all(v.startswith("data:image/") for v in data["textures"].values())
     photos = {p["key"]: p for p in data["photos"]}
     assert len(photos) >= 5
+    assert "reticam_rd" in photos and photos["reticam_rd"]["fovea"] is not None   # 망막박리 (추정): its demo photo
+    for control in ("rd-on", "rd-auto", "rd-paint", "rd-erase", "rd-tear", "rd-height", "rd-play"):
+        assert f'id="{control}"' in page, control
+    assert "function rdEstimate(" in page and "function rdSuggest(" in page
     for p in photos.values():                                         # found as the program finds them on import
         assert p["src"].startswith("data:image/jpeg;base64,") and len(p["circle"]) == 3 and p["disc"] is not None
     assert photos["cam45_nasal"]["fovea"] is not None and photos["cam30_disc"]["fovea"] is None   # the macula off the photo

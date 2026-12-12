@@ -236,3 +236,11 @@ def test_a_picture_of_several_photos_takes_the_newest_exam_so_it_heads_the_list(
     # the caller's own date wins
     dated = db.get_image(imp.add_derived(base, pixels(93), derived_from=[base["id"], last], exam_date="2026-12-01"))
     assert (dated["exam_date"], dated["exam_time"]) == ("2026-12-01", "10:04:10")
+    # 재료보다 늦게 찍은 같은 날 사진이 있어도 — 합성본은 그 검사일 전체의 가장 늦은 시각을 받아
+    # 날짜 그룹의 맨 앞(최신)에 선다 (재료 중 최신만 받던 때는 목록 중간에 끼었다)
+    newest = shot("2026-11-22", "10:06:00", "e" * 64)
+    headed = db.get_image(imp.add_derived(base, pixels(94), "몽타주 2장", suffix="몽타주", modality="montage",
+                                          derived_from=[base["id"], mid]))
+    assert (headed["exam_date"], headed["exam_time"]) == ("2026-11-22", "10:06:00")
+    day = [r["id"] for r in db.images_for_patient(ref) if r["exam_date"] == "2026-11-22"]
+    assert day[0] == headed["id"] and newest in day

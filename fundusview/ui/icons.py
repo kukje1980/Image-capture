@@ -52,7 +52,7 @@ TILE_OF = {
     "print": "slate", "settings": "gray", "exit": "red", "explain": "purple", "explain_pins": "pink", "explain_wide": "amber",
     "flip_v": "teal", "flip_h": "teal", "rot_cw": "mint", "rot_ccw": "mint",
     "zoom": "blue",
-    "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink",
+    "length": "amber", "angle": "orange", "cd": "green", "text": "indigo", "arrow": "indigo", "pin": "pink", "detach": "orange",
     "histogram": "purple", "equalize": "purple", "denoise": "teal",
     "undo": "gray", "annot_clear": "red",
     "red": "red", "green": "green", "blue": "blue", "redfree": "mint", "color": "gray",
@@ -91,7 +91,7 @@ GROUP_OF = {
                      "worklist", "close"), "nav"),
     **dict.fromkeys(("simple", "detail", "fit", "actual", "tools", "zoom", "expand", "shrink"), "view"),
     **dict.fromkeys(("eye3d", "pano3d", "eye_out", "eye_in", "view_one", "view_two", "spin", "slit_scan", "montage", "glaucoma", "discpair", "watch_on", "explain", "explain_pins", "explain_wide", "reanalyse"), "exam"),
-    **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin"), "measure"),
+    **dict.fromkeys(("length", "angle", "cd", "text", "arrow", "histogram", "pin", "detach"), "measure"),
     **dict.fromkeys(("flip_v", "flip_h", "rot_cw", "rot_ccw"), "turn"),
     **dict.fromkeys(("exit", "annot_clear", "watch_off", "scan_stop", "patient_delete"), "danger"),
 }
@@ -314,6 +314,13 @@ def _draw(name: str, g: _Glyph) -> None:
         g.fill(g.hi(A_PINK))
         p.drawEllipse(QPointF(15, 49), 6.5, 6.5)
         g.arrow(QPointF(54, 10), QPointF(23, 41), ink, head=17, w=5)
+    elif name == "detach":    # 망막박리: the retina (in colour) lifted off the eye's wall
+        g.stroke(w=4.5)
+        p.drawArc(QRectF(8, 8, 48, 48), 0, 360 * 16)
+        path = QPainterPath(QPointF(13, 20))
+        path.cubicTo(QPointF(30, 22), QPointF(34, 40), QPointF(21, 51))
+        g.stroke(g.hi(A_RETINA), w=5)
+        p.drawPath(path)
     elif name == "angle":
         g.line(10, 54, 56, 54)
         g.line(10, 54, 46, 12)
@@ -462,7 +469,7 @@ def _draw(name: str, g: _Glyph) -> None:
         body.cubicTo(QPointF(5, 38), QPointF(39, 38), QPointF(39, 56))
         p.drawPath(body)
         g.arrow(QPointF(38, 22), QPointF(59, 22), g.hi(A_BLUE), head=9, w=4.5)
-    elif name in ("patient_edit", "patient_delete"):   # 환자 목록 (0.13.59): 정보 수정 · 환자 삭제
+    elif name in ("patient_edit", "patient_delete"):   # 환자 목록 (0.13.61): 정보 수정 · 환자 삭제
         g.stroke()
         p.drawEllipse(QPointF(24, 20), 11, 11)
         body = QPainterPath(QPointF(5, 56))
@@ -479,7 +486,7 @@ def _draw(name: str, g: _Glyph) -> None:
             g.fill(g.hi(A_YELLOW))
             p.setPen(g.pen(g.hi(A_YELLOW), w=3))
             p.drawPolygon(QPolygonF([QPointF(-5.5, 4), QPointF(5.5, 4), QPointF(0, 15)]))
-    elif name == "patient_merge":   # 환자 합치기 (0.13.59): two people, made one
+    elif name == "patient_merge":   # 환자 합치기 (0.13.61): two people, made one
         for cx in (17.0, 47.0):
             g.stroke(w=4)
             p.drawEllipse(QPointF(cx, 14), 8, 8)
@@ -490,7 +497,7 @@ def _draw(name: str, g: _Glyph) -> None:
         g.line(17, 42, 32, 49, blue, 4.5)
         g.line(47, 42, 32, 49, blue, 4.5)
         g.arrow(QPointF(32, 48), QPointF(32, 62), blue, head=10, w=4.5)
-    elif name == "worklist":  # 워크리스트 (0.13.59): the day's orders on a clipboard
+    elif name == "worklist":  # 워크리스트 (0.13.61): the day's orders on a clipboard
         g.stroke(w=4)
         p.drawRoundedRect(QRectF(9, 10, 46, 50), 6, 6)
         g.fill()                                   # the clip, over the top of the board
@@ -499,7 +506,7 @@ def _draw(name: str, g: _Glyph) -> None:
             g.fill(g.hi(A_BLUE) if i == 0 else ink)
             p.drawEllipse(QPointF(19, y), 3.4, 3.4)
             g.line(28, y, 46, y, w=4)
-    elif name == "close":     # 닫기 (0.13.59): a cross
+    elif name == "close":     # 닫기 (0.13.61): a cross
         g.line(15, 15, 49, 49, w=6.5)
         g.line(49, 15, 15, 49, w=6.5)
     elif name == "star":      # ★ 즐겨찾기 (0.13.51)

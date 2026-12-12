@@ -1,4 +1,4 @@
-"""0.13.60: 녹내장 분석 and the other large windows can be made smaller — – □ ✕ on their title bars, edges that
+"""0.13.62: 녹내장 분석 and the other large windows can be made smaller — – □ ✕ on their title bars, edges that
 resize them, and they open no larger than the screen (on a laptop at 150 % 녹내장 분석's [닫기] was under the taskbar)."""
 import pytest
 

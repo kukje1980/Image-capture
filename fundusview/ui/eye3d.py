@@ -77,6 +77,7 @@ from PySide6.QtWidgets import QLabel
 
 from .. import placement
 from .. import projection as proj
+from .. import detach
 from .. import relief as rl
 from ..config import config_dir
 from . import eye_model as em
@@ -980,6 +981,22 @@ void main() {
 }
 """
 
+# 파노라마 3D's way in (0.13.59): the edges of the picture darken (a tunnel through the pupil) and a warm
+# light blooms from the middle (through the lens, and once more on the retina). Premultiplied: the light
+# is added, the picture under it keeps 1 - alpha.
+VEIL_FRAG = """
+uniform float u_vig;      // 0 … 1: the dark edges
+uniform float u_glow;     // 0 … 1: the light
+uniform float u_aspect;
+varying vec2 v_p;
+void main() {
+    float r = length(vec2(v_p.x * u_aspect, v_p.y)) / length(vec2(u_aspect, 1.0));
+    float a = u_vig * smoothstep(0.22, 1.0, r);
+    float g = u_glow * (0.22 + 0.78 * exp(-5.0 * r * r));
+    gl_FragColor = vec4(vec3(1.0, 0.88, 0.70) * g, a);
+}
+"""
+
 # 깊이 막대 at 15 % or more (the 3D tab's 깊이: 100 − 0.15 × 130 = 80.5 → cut 0.805): the eye opened that deep
 # shows its inside unhidden — the lens (with its zonules), the iris and the cornea are left out
 FRONT_CLEAR_CUT = 0.805
@@ -1092,6 +1109,24 @@ def _lerp(a: float, b: float, t: float) -> float:
     return a + (b - a) * t
 
 
+def _pchip(pts, x: float) -> float:
+    """A smooth curve through ``pts`` ((x, y), x rising) that never overshoots (monotone cubic,
+    Fritsch–Carlson), level at both ends: it starts and lands softly and has no corner at a point."""
+    if x <= pts[0][0]:
+        return pts[0][1]
+    if x >= pts[-1][0]:
+        return pts[-1][1]
+    d = [(y1 - y0) / (x1 - x0) for (x0, y0), (x1, y1) in zip(pts, pts[1:])]
+    m = [0.0] + [0.0 if a * b <= 0.0 else 2.0 * a * b / (a + b) for a, b in zip(d, d[1:])] + [0.0]
+    for i, ((x0, y0), (x1, y1)) in enumerate(zip(pts, pts[1:])):
+        if x <= x1:
+            h = x1 - x0
+            t = (x - x0) / h
+            return ((2 * t ** 3 - 3 * t * t + 1) * y0 + (t ** 3 - 2 * t * t + t) * h * m[i]
+                    + (-2 * t ** 3 + 3 * t * t) * y1 + (t ** 3 - t * t) * h * m[i + 1])
+    return pts[-1][1]
+
+
 def _smooth(e0: float, e1: float, x: float) -> float:
     t = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
     return t * t * (3.0 - 2.0 * t)
@@ -1123,6 +1158,11 @@ class _Spin(motion._Anim):
         return e.auto_rotate != 0.0
 
 
+def detach_n(playing: bool) -> int:
+    """The relief sheet's fineness: coarser while 박리 진행 plays (it is rebuilt every frame)."""
+    return 144 if playing else rl.SHEET_N
+
+
 class EyeView(QOpenGLWidget):
     """Interactive 3D eyeball with the fundus photo on its retina."""
 
@@ -1138,6 +1178,11 @@ class EyeView(QOpenGLWidget):
     pinMissed = Signal()               # … a click where the photo is not
     pinPicked = Signal(int)            # … a click on a pin (its index): take it away · Delete: the last one
     pinMenu = Signal(int, QPoint)      # a right click (no drag) on a pin: its index, where (global) — 메모 · 지우기
+    rdStroke = Signal(float, float)    # 망막박리 (``rd_tool`` "paint" · "erase"): the brush on the photo's pixel, as it is dragged
+    rdStrokeEnd = Signal()             # … the button let go
+    rdTear = Signal(float, float)      # … (``rd_tool`` "tear"): a click on the photo's retina
+    rdMissed = Signal()                # … a stroke or a click where the photo is not
+    rdPlayed = Signal()                # 박리 진행 has come to its end (or was stopped)
     pinHovered = Signal(int)           # ``pin_mode``: the pin under the mouse now (-1: none)
 
     DETAILS = ("simple", "detailed")
@@ -1214,6 +1259,14 @@ class EyeView(QOpenGLWidget):
         self.relief_on = False         # 망막 높낮이: the photographed retina raised by its relief (relief.py);
                                        # off = the photo as taken, smooth on the retina
         self.relief_amount = 0.036     # … the height of +1 (eye radii)
+        self.rd_on = False             # 망막박리 (추정, detach.py): the detached retina lifted off its bed
+        self.rd_amount = 0.55          # … its height, of detach.MAX_LIFT
+        self.rd_grow = 1.0             # … 박리 진행: how far it has come (0 … 1)
+        self._rd: detach.Estimate | None = None
+        self._rd_tears: tuple = ()
+        self._rd_ver = 0
+        self._rd_tool: str | None = None           # "paint" · "erase" · "tear": what the left button does
+        self._rd_tween = motion.Tween(self._rd_grow_to, 4.5, lambda t: t, self._rd_done)
         self.dark = 0.0                # 0 … 1: the picture fades to black (the simple model's way in)
         self.auto_rotate = 0.0         # 자동 회전, degrees / s (0 = off)
         self.yaw, self.pitch, self.dist = self.HOME["yaw"], self.HOME["pitch"], self.DIST0
@@ -1226,6 +1279,12 @@ class EyeView(QOpenGLWidget):
         self._journey_from: dict | None = None
         self._journey_cut, self._journey_xray = 0.25, 0.0
         self._journey_tween = motion.Tween(lambda k: None, 0.0)
+        self._journey_cine = False     # 파노라마 3D's way in: one unbroken move, with the veil (journey_play)
+        self._journey_half = 0.0       # … the section it starts from (closes on the way)
+        self._journey_cut0 = 0.25      # … and the front opening it starts from
+        self.fx_vignette = 0.0         # 0 … 1: the edges of the picture dark (the veil)
+        self.fx_glow = 0.0             # 0 … 1: a warm light from the middle
+        self._fx_tween = motion.Tween(lambda k: None, 0.0)
         # 휠로 들어가기 (전안부 선택): the wheel walks the way in and back out; on the way a left drag looks
         # around from where one is and a left click brings that place to the middle
         self.walk = False
@@ -1287,6 +1346,7 @@ class EyeView(QOpenGLWidget):
         self._hmap_ver = 0
         self._hmap_dirty = False
         self._hmap_tex = None
+        self._sheet_built: tuple = (None, None, None)
         warm_up_textures()
 
     # -- public API ----------------------------------------------------------
@@ -1473,23 +1533,106 @@ class EyeView(QOpenGLWidget):
         self._hmap_dirty = True
 
     def relief_sheet_on(self) -> bool:
-        """The relief sheet is drawn: 자세히, 망막 높낮이 on, a photo and its heights."""
+        """The relief sheet is drawn for the relief: 자세히, 망막 높낮이 on, a photo and its heights."""
         return (self.detail == "detailed" and self.relief_on and self.relief_amount > 1e-4
                 and self._hmap is not None and self._tex is not None)
 
+    def sheet_on(self) -> bool:
+        """The relief sheet is drawn: for the relief, or for a detachment lifted off the wall."""
+        return self.relief_sheet_on() or self.rd_active()
+
     def _relief_sheet(self):
-        if not self.relief_sheet_on():
+        """(the sheet, the bed under a detachment or None) — or None: the wall is drawn whole."""
+        if not self.sheet_on():
             return None
         H, step = self._hmap
         cam = self.photo_camera(self._relief_circle)
-        key = (self._hmap_ver, round(self.relief_amount, 4), self.fov_deg, self.fov_type, self.projection,
-               self.viewpoint, self.radial_c, self.roll_deg, self.placement.matrix.round(6).tobytes())
+        amount = self.relief_amount if self.relief_sheet_on() else 0.0
+        rd = self._rd if self.rd_active() else None
+        playing = self._rd_tween.running()
+        key = (self._hmap_ver, round(amount, 4), self.fov_deg, self.fov_type, self.projection,
+               self.viewpoint, self.radial_c, self.roll_deg, self.placement.matrix.round(6).tobytes(),
+               None if rd is None else (self._rd_ver, round(self.rd_amount, 3), round(self.rd_grow, 4), playing))
+        if self._sheet_built[0] != key:
+            lift = None
+            if rd is not None:
+                circle = self._relief_circle
+                lift = rl.Lift(rd.D * detach.grow_factor(rd.G, self.rd_grow), rd.step, self.rd_amount * detach.MAX_LIFT,
+                               self._rd_tears if self.rd_grow > 0.02 else (),
+                               detach.TEAR_DEG * circle[2] / max(math.degrees(self.theta_max), 1.0), detach.SOFT)
+            sheet, bed = rl.sheet_meshes(H, step, self._relief_circle, cam, self.placement.matrix, amount, em.R_RET,
+                                         detach_n(playing), lift)
+            self._sheet_built = (key, sheet, bed)
+        _, sheet, bed = self._sheet_built
+        return (self._dynamic("relief", key, lambda: em.MeshData(*sheet)),
+                self._dynamic("rd_bed", key, lambda: None if bed is None else em.MeshData(*bed)))
 
-        def build():
-            pos, nrm, idx = rl.sheet_mesh(H, step, self._relief_circle, cam, self.placement.matrix,
-                                          self.relief_amount, em.R_RET)
-            return em.MeshData(pos, nrm, idx)
-        return self._dynamic("relief", key, build)
+    # -- 망막박리 (추정) ----------------------------------------------------------------
+    def set_detachment(self, est: "detach.Estimate | None", tears=()) -> None:
+        """The detachment of the photo on the eye (None: none): its heights and its tears (photo pixels)."""
+        self._rd = est
+        self._rd_tears = tuple((float(x), float(y)) for x, y in tears)
+        self._rd_ver += 1
+        if est is None:
+            self.rd_stop()
+        self.update()
+
+    def detach_grid(self):
+        """(the photo on the analysis grid, its camera) for detach.py — None without a photo."""
+        rgb, circle = self._relief_rgb, self._relief_circle
+        if rgb is None or circle is None or not circle[2]:
+            return None
+        disc_px, fovea_px, _ = self._marks
+        return (detach.grid(rgb, circle, math.degrees(self.theta_max), disc_px, fovea_px),
+                self.photo_camera(circle))
+
+    def rd_active(self) -> bool:
+        """A detachment is drawn: 자세히, 박리 입체 on, a photo and an estimate for it."""
+        return (self.detail == "detailed" and self.rd_on and self.rd_amount > 1e-4 and self._rd is not None
+                and self._hmap is not None and self._tex is not None)
+
+    @property
+    def rd_tool(self) -> str | None:
+        return self._rd_tool
+
+    @rd_tool.setter
+    def rd_tool(self, tool: str | None) -> None:
+        """범위 그리기 ("paint") · 지우개 ("erase"): the left button drags a brush over the retina;
+        열공 지정 ("tear"): a click marks a tear. None: the left button turns the eye again."""
+        self._rd_tool = tool if tool in ("paint", "erase", "tear") else None
+        if self._rd_tool:
+            self.setCursor(Qt.CursorShape.CrossCursor)
+        elif not self._pin_mode:
+            self.unsetCursor()
+
+    def rd_play(self) -> None:
+        """▶ 박리 진행: the retina comes off from the tear (or from the far periphery) outwards."""
+        if self.rd_active():
+            self._rd_tween.start()
+
+    def rd_stop(self) -> None:
+        if self._rd_tween.running():
+            self._rd_tween.stop()
+            self._rd_done()
+
+    def rd_playing(self) -> bool:
+        return self._rd_tween.running()
+
+    def _rd_grow_to(self, k: float) -> None:
+        self.rd_grow = float(k)
+        self.update()
+
+    def _rd_done(self) -> None:
+        self.rd_grow = 1.0
+        self.update()
+        self.rdPlayed.emit()
+
+    def _rd_brush(self, pos: QPointF) -> None:
+        px = self.photo_pixel_at(pos)
+        if px is None:
+            self.rdMissed.emit()
+        else:
+            self.rdStroke.emit(*px)
 
     def set_detail(self, detail: str) -> None:
         """간단히 ("simple") or 자세히 ("detailed")."""
@@ -1559,7 +1702,7 @@ class EyeView(QOpenGLWidget):
         self._gaze_tween.stop()
         self._finish_enter()
         if self._journey_tween.running():      # 들어가며 보기 stops where it is
-            self._journey_tween.stop()
+            self._journey_halt()
             self.journeyChanged.emit(self.journey_j)
 
     def moving(self) -> bool:
@@ -1706,12 +1849,16 @@ class EyeView(QOpenGLWidget):
             self.walk_yaw = self.walk_pitch = 0.0
         self._journey_cut = self.cut if self.cut < 0.999 else 0.25
         self._journey_xray = self.xray
-        self.half = 0.0
+        self._journey_half, self._journey_cut0 = self.half, self.cut
+        if not self._journey_cine:                      # (파노라마 3D: the section closes on the way)
+            self.half = 0.0
 
     def journey_pose(self, j: float) -> dict:
         """The camera and the eye at ``j``: to the front of the closed eye coming nearer, then along the
         axis — the cornea, the chamber, the pupil, the lens (most of the time), the vitreous."""
         f, a = self._journey_from or dict(self.HOME), self.JOURNEY_FRONT
+        if self._journey_cine:
+            return self._cine_pose(j, f)
         out = {"mode": "inside" if j >= 1.0 else "outside",
                "cut": _lerp(self._journey_cut, 1.0, _ease(j / 0.12)), "xray": _lerp(self._journey_xray, 0.0, _ease(j / 0.12))}
         if j <= a:
@@ -1733,12 +1880,84 @@ class EyeView(QOpenGLWidget):
             out.update(yaw=0.0, pitch=0.0, dist=z, target=(0.0, 0.0, 0.0), out_fov=fov)
         return out
 
+    def _cine_pose(self, j: float, f: dict) -> dict:
+        """파노라마 3D's way in (0.13.59): the same way as ``journey_pose``'s, as one unbroken move — the
+        camera swings down from where it is (above the 가로 단면, which closes meanwhile) and goes on in
+        through the pupil without the stop before the cornea; it slows down in the lens and lands softly
+        at the retina. With the veil: the edges dark through the pupil, a warm light through the lens."""
+        a, end = self.JOURNEY_FRONT, self.in_depth
+        pts = [(0.0, float(f["dist"]))]
+        for x, z in ((a, 1.9), (a + 0.2 * (1.0 - a), 1.12), (a + 0.78 * (1.0 - a), max(0.45, end)), (1.0, end)):
+            if z < pts[-1][1] - 1e-3 or x >= 1.0:       # (only ever nearer; the end is the end)
+                pts.append((x, z))
+        z = _pchip(pts, j)
+        k = _ease(j / a)
+        dy = (0.0 - f["yaw"] + 180.0) % 360.0 - 180.0
+        fov = 38.0 + (80.0 - 38.0) * _ease((1.55 - z) / 0.5) + (self.FOV0 - 80.0) * _ease((0.6 - z) / 0.25)
+        vig = 0.8 * (1.0 - _smooth(0.95, 2.3, z)) * (1.0 - _ease((j - 0.70) / 0.26))
+        glow = 0.40 * math.exp(-((z - 0.64) / 0.15) ** 2) + 0.13 * _ease((j - 0.88) / 0.12)
+        return {"mode": "inside" if j >= 1.0 else "outside",
+                "cut": _lerp(self._journey_cut0, 1.0, _ease(j / 0.12)), "xray": _lerp(self._journey_xray, 0.0, _ease(j / 0.12)),
+                "half": _lerp(self._journey_half, 0.0, _ease(j / (0.6 * a))),
+                "yaw": (f["yaw"] + dy * k) % 360.0, "pitch": _lerp(f["pitch"], 0.0, k), "dist": z,
+                "target": tuple(float(x) * (1.0 - k) for x in f["target"]),
+                "out_fov": 38.0 if j <= a else fov, "veil": (vig, glow)}
+
+    def _fade_veil(self, duration: float = 0.35) -> None:
+        """The veil (and a section still closing) dies away from what it is now."""
+        v0, g0, h0 = self.fx_vignette, self.fx_glow, self.half if self.half < 0.999 else 0.0
+        self._fx_tween.stop()
+        if v0 <= 0.0 and g0 <= 0.0 and h0 <= 0.0:
+            return
+
+        def step(k: float) -> None:
+            self.fx_vignette, self.fx_glow = v0 * (1.0 - k), g0 * (1.0 - k)
+            if h0 > 0.0:
+                self.half = h0 * (1.0 - k)
+                if k >= 1.0:
+                    self.section_axis = "v"
+            self.update()
+
+        self._fx_tween = motion.Tween(step, duration, motion.ease_out)
+        self._fx_tween.start()
+
+    def _journey_halt(self) -> None:
+        """The way in stops where it is. 파노라마 3D's becomes the ordinary way at the same place (so the
+        wheel and the 위치 slider go on from there): the veil fades; before the cornea, still swinging
+        down, the way is forgotten and the section closes."""
+        self._journey_tween.stop()
+        if not self._journey_cine:
+            return
+        self._journey_cine = False
+        if self._journey_from is None:
+            self._fade_veil()
+            return
+        if self.mode == "inside" or self.journey_j >= 1.0:
+            self._journey_from = dict(self.HOME)
+        elif self.journey_j > self.JOURNEY_FRONT:       # on the axis: the same depth on the ordinary way
+            self._journey_from = dict(self.HOME)
+            lo, hi = self.JOURNEY_FRONT, 1.0
+            for _ in range(32):
+                mid = 0.5 * (lo + hi)
+                if self.journey_pose(mid)["dist"] > self.dist:
+                    lo = mid
+                else:
+                    hi = mid
+            self.journey_j = 0.5 * (lo + hi)
+        else:
+            self.journey_j = 0.0
+            self.journey_end()
+        self._fade_veil()
+
     def _journey_apply(self, j: float) -> None:
         self.journey_j = min(1.0, max(0.0, j))
         if self.journey_j <= 0.0:                       # back at the start: the way in goes straight again
             self.walk_yaw = self.walk_pitch = 0.0
         p = self.journey_pose(self.journey_j)
         self.cut, self.xray, self.out_fov = p["cut"], p["xray"], p["out_fov"]
+        if "veil" in p:                                 # (파노라마 3D's way in)
+            self.half = p["half"]
+            self.fx_vignette, self.fx_glow = p["veil"]
         self.yaw, self.pitch, self.dist = p["yaw"], p["pitch"], p["dist"]
         self.target = np.asarray(p["target"], np.float64)
         if p["mode"] == "inside":
@@ -1858,7 +2077,7 @@ class EyeView(QOpenGLWidget):
         feels: the next turn goes on)."""
         if abs(steps) < 1e-9:
             return
-        self._journey_tween.stop()
+        self._journey_halt()
         self._journey_begin()
         if self.mode == "inside":
             part = steps
@@ -1922,7 +2141,13 @@ class EyeView(QOpenGLWidget):
         """A left click (no drag): on the way, that place comes to the middle; at the start of the way,
         the anterior segment is picked (휠로 들어가기, while ``pick_walk``) — a click anywhere else lets
         it go."""
-        if self.pin_mode:                      # (also inside the eye, where a click else looks that way)
+        if self._rd_tool == "tear":            # 열공 지정: a tear at the place clicked
+            px = self.photo_pixel_at(pos)
+            if px is None:
+                self.rdMissed.emit()
+            else:
+                self.rdTear.emit(*px)
+        elif self.pin_mode:                    # (also inside the eye, where a click else looks that way)
             i = self.pin_at(pos)
             if i is not None:                  # on a pin: it goes (the window keeps it for Ctrl+Z)
                 self.pinPicked.emit(i)
@@ -1941,22 +2166,38 @@ class EyeView(QOpenGLWidget):
 
     def journey_scrub(self, j: float) -> None:
         """Be at ``j`` on the way in at once (the 위치 slider)."""
-        self._journey_tween.stop()
+        self._journey_halt()
         self._fling.stop()
         self._view_glide.stop()
         self._journey_begin()
         self._journey_apply(j)
 
-    def journey_play(self, to: float, done=None) -> None:
-        """Glide to ``to`` (1 in, 0 out), slowly enough to see where it passes."""
-        self._journey_tween.stop()
+    def journey_play(self, to: float, done=None, duration: float | None = None, cine: bool = False) -> None:
+        """Glide to ``to`` (1 in, 0 out), slowly enough to see where it passes. ``cine`` (파노라마 3D, the
+        way in from outside): one unbroken move from the view as it is — a section open closes on the
+        way — with the veil (``_cine_pose``); ``duration``: seconds for the whole way."""
+        self._journey_halt()
         self._fling.stop()
         self._zoom_glide.stop()
         self._view_glide.stop()
+        cine = bool(cine) and to >= 1.0 and self.mode == "outside"
+        if cine:
+            self._fx_tween.stop()
+            self.journey_end()                          # (from the view as it is, not from an older way)
+            self._journey_cine = True
         self._journey_begin()
         j0 = self.journey_j
+
+        def arrived() -> None:
+            if self._journey_cine:                      # there: the ordinary way from now on, the light dies away
+                self._journey_cine = False
+                self._journey_from = dict(self.HOME)
+                self._fade_veil(1.6)
+            if done is not None:
+                done()
+
         self._journey_tween = motion.Tween(lambda k: self._journey_apply(j0 + (to - j0) * k),
-                                           max(0.4, 7.5 * abs(to - j0)), lambda x: x, done)
+                                           max(0.4, (duration or 7.5) * abs(to - j0)), lambda x: x, arrived)
         self._journey_tween.start()
 
     def journey_running(self) -> bool:
@@ -1964,7 +2205,7 @@ class EyeView(QOpenGLWidget):
 
     def journey_end(self) -> None:
         """Back to the ordinary views: the way is forgotten (the eye stays as it is), the wheel zooms again."""
-        self._journey_tween.stop()
+        self._journey_halt()
         self._gaze_tween.stop()
         self._journey_from = None
         self.walk_yaw = self.walk_pitch = 0.0
@@ -2202,6 +2443,7 @@ class EyeView(QOpenGLWidget):
                 "simple_solid": self._program(_glsl(VERT), _glsl(SIMPLE_SOLID_FRAG)),
                 "blit": self._program(_glsl(BLIT_VERT), _glsl(BLIT_FRAG)),
                 "fade": self._program(_glsl(BG_VERT), _glsl(FADE_FRAG)),
+                "veil": self._program(_glsl(BG_VERT), _glsl(VEIL_FRAG)),
             }
             self._fbo = None
             for p in self._prog.values():
@@ -2629,6 +2871,21 @@ class EyeView(QOpenGLWidget):
         self._meshes["bg"].draw(gl)
         gl.glDisable(gl.GL_BLEND)
 
+    def _draw_veil(self, gl) -> None:
+        """The dark edges and the light of 파노라마 3D's way in (``fx_vignette``, ``fx_glow``)."""
+        if self.fx_vignette <= 0.002 and self.fx_glow <= 0.002:
+            return
+        p = self._prog["veil"]
+        vp = gl.glGetIntegerv(gl.GL_VIEWPORT)
+        gl.glUseProgram(p)
+        self._set(p, vig=float(min(1.0, max(0.0, self.fx_vignette))), glow=float(min(1.0, max(0.0, self.fx_glow))),
+                  aspect=float(vp[2]) / max(1.0, float(vp[3])))
+        gl.glDisable(gl.GL_DEPTH_TEST)
+        gl.glEnable(gl.GL_BLEND)
+        gl.glBlendFuncSeparate(gl.GL_ONE, gl.GL_ONE_MINUS_SRC_ALPHA, gl.GL_ZERO, gl.GL_ONE)
+        self._meshes["bg"].draw(gl)
+        gl.glDisable(gl.GL_BLEND)
+
     # -- drawn smaller while moving (slow computers) ------------------------------------
     def grabFramebuffer(self):
         self._force_full = True                     # a saved picture is always sharp
@@ -2717,6 +2974,7 @@ class EyeView(QOpenGLWidget):
                 mvp = self._paint_scene(self._fbo.width(), self._fbo.height())
             finally:
                 self._meshes.update(full)
+            self._draw_veil(gl)
             self._draw_dark(gl)
             gl.glFinish()
             self._note_render((time.perf_counter() - t0) * 1000.0, scale)
@@ -2734,6 +2992,7 @@ class EyeView(QOpenGLWidget):
             self._sharp.start(160)
         else:
             mvp = self._paint_scene(w, h)
+            self._draw_veil(gl)
             self._draw_dark(gl)
             if timed:
                 gl.glFinish()
@@ -2836,7 +3095,11 @@ class EyeView(QOpenGLWidget):
             self._meshes["wall"].draw(gl)
             if sheet is not None:
                 self._set(p, hole=0.0)
-                sheet.draw(gl)
+                if sheet[1] is not None and extra.get("side", 0) in (0, 1):   # the bare bed under a detachment
+                    self._set(p, has_tex=0)
+                    sheet[1].draw(gl)
+                    self._set(p, has_tex=mapping["has_tex"])
+                sheet[0].draw(gl)
 
         def draw_sclera():
             use("sclera", clip=float(em.LIMBUS_Z if closed or half else min(self.cut, em.LIMBUS_Z)),
@@ -3291,10 +3554,18 @@ class EyeView(QOpenGLWidget):
             self._drag_kind = "zoom"
         elif e.button() == Qt.MouseButton.MiddleButton or shift:
             self._drag_kind = "pan"
+        elif self._rd_tool in ("paint", "erase") and e.button() == Qt.MouseButton.LeftButton and not busy:
+            self._drag_kind = "rd"                        # 범위 그리기 · 지우개: the brush, the eye stays put
+            self._click = False
+            self._rd_brush(e.position())
         else:
             self._drag_kind = "rotate"
 
     def mouseReleaseEvent(self, e):
+        if self._drag_kind == "rd":
+            self._drag, self._drag_kind = None, "rotate"
+            self.rdStrokeEnd.emit()
+            return
         if self._drag_kind == "loupe":
             self._loupe.hide()
             self._drag_kind = "rotate"
@@ -3320,6 +3591,9 @@ class EyeView(QOpenGLWidget):
             return                                        # (held for the wheel's depth: the eye stays put)
         if self._drag_kind == "loupe":
             self.show_loupe(e.position())                 # 돋보기: it follows the mouse, the view stays put
+            return
+        if self._drag_kind == "rd":
+            self._rd_brush(e.position())
             return
         if self._click or self._rclick:
             moved = e.position() - self._press
@@ -3365,7 +3639,7 @@ class EyeView(QOpenGLWidget):
         if self.wheel_mode == "walk" and not self.walk and not ctrl and self.scan is None:
             self.set_walk(True)                           # 들어가기: the wheel itself picks the way in
         if self.walk and not (ctrl and not self.on_the_way()):   # (Ctrl+wheel at the start of the way: zoom)
-            self._journey_tween.stop()                    # 휠로 들어가기: forward in, back out
+            self._journey_halt()                          # 휠로 들어가기: forward in, back out
             self._gaze_tween.stop()
             self._walk_pos = e.position()
             self._walk_glide.add(steps)
@@ -3502,7 +3776,7 @@ class EyeView(QOpenGLWidget):
         elif k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
             steps = 2.0 if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal) else -2.0
             if self.walk:                                 # 휠로 들어가기: in / out
-                self._journey_tween.stop()
+                self._journey_halt()
                 self._walk_pos = None
                 self._walk_glide.add(steps)
             else:

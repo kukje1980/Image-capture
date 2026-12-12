@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from . import motion, theme
 
 
-# -- a window of its own: as large as fits, and – □ ✕ on its title bar (0.13.60) ------------------------
+# -- a window of its own: as large as fits, and – □ ✕ on its title bar (0.13.62) ------------------------
 SCREEN_MARGIN = (40, 60)       # left free round a window put on the screen: its frame, the title bar, a little air
 TITLE_BAR = 32                 # (a window is put by its frame: room for the title bar above its contents)
 
@@ -84,7 +84,7 @@ class _WindowKeeper(QObject):
 
 
 def window_controls(dialog: QDialog, width: int, height: int) -> None:
-    """A dialog that is a window of its own (0.13.60): **– □ ✕** on its title bar (Windows gives a dialog ✕
+    """A dialog that is a window of its own (0.13.62): **– □ ✕** on its title bar (Windows gives a dialog ✕
     alone) — □ fills the screen and puts it back, a double click on the title bar too; its edges and the grip
     in its corner make it smaller or larger; – on a modal one puts the program away (``_WindowKeeper``) — and
     it opens as large as fits on the screen, ``width`` × ``height`` where that fits (``fit_to_screen``)."""

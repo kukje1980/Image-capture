@@ -103,7 +103,7 @@ class SightDialog(QDialog):
                  parent=None):
         super().__init__(parent)
         self.setWindowTitle("이 환자의 시야 시뮬레이션" + (f" — {title_line}" if title_line else ""))
-        window_controls(self, 1320, 640)  # (0.13.60) – □ ✕ · no larger than the screen
+        window_controls(self, 1320, 640)  # (0.13.62) – □ ✕ · no larger than the screen
         self.rgb, self.pins, self.centre, self.file_stem = rgb, list(pins), centre, file_stem
         self.spots = F.spots(self.pins, cam, centre, width=rgb.shape[1])
         self.half = F.half_width(self.spots)
@@ -186,7 +186,7 @@ class ChangeDialog(QDialog):
                  file_stem: str = "변화", parent=None):
         super().__init__(parent)
         self.setWindowTitle("변화 지도" + (f" — {title_line}" if title_line else ""))
-        window_controls(self, 1280, 860)  # (0.13.60) – □ ✕ · no larger than the screen
+        window_controls(self, 1280, 860)  # (0.13.62) – □ ✕ · no larger than the screen
         self.current, self.others, self.file_stem = current, list(others), file_stem
         self.at = 0.5
         self.fit: C.Fit | None = None
@@ -504,7 +504,7 @@ class HandoutDialog(QDialog):
                  file_stem: str = "설명자료", device: str = "", marks=(), clinic=None, parent=None):
         super().__init__(parent)
         self.setWindowTitle("환자용 한 장 요약")
-        window_controls(self, 1120, 900)  # (0.13.60) – □ ✕ · no larger than the screen
+        window_controls(self, 1120, 900)  # (0.13.62) – □ ✕ · no larger than the screen
         self.patient, self.exam, self.photos, self.sight, self.file_stem = patient, exam, list(photos), sight, file_stem
         self.device, self.marks = device, list(marks)
         self.clinic = clinic or ("", "", None)          # (name, phone · address, logo) — 설정 → 일반

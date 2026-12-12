@@ -14,6 +14,7 @@ Heights run from -1 (the cup's floor) to about +1, 0 on the sphere; the 3D eye s
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -119,6 +120,20 @@ def _sample(H: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return out
 
 
+@dataclass
+class Lift:
+    """망막박리 (detach.py): the sheet lifted off its bed — ``height`` 0…1 on a grid of every ``step``-th
+    pixel, ``k`` the height of 1 in model units, open within ``tear_r`` pixels of each of ``tears``
+    (photo pixels); ``soft``: its normals turned this far back to the sphere's (its slopes are steep:
+    lit more gently than the fine relief, or its far side goes black)."""
+    height: np.ndarray
+    step: float
+    k: float
+    tears: tuple = ()
+    tear_r: float = 0.0
+    soft: float = 0.62
+
+
 def sheet_mesh(H: np.ndarray, step: float, circle, camera, place: np.ndarray, amount: float, radius: float,
                n: int = SHEET_N):
     """The relief sheet: a fine mesh over the photographed field, raised by the heights.
@@ -128,6 +143,15 @@ def sheet_mesh(H: np.ndarray, step: float, circle, camera, place: np.ndarray, am
     of +1 in model units, ``radius`` the retina's. Returns (positions, normals, triangle indices);
     normals point into the eye, as the inner wall's do.
     """
+    return sheet_meshes(H, step, circle, camera, place, amount, radius, n)[0]
+
+
+def sheet_meshes(H: np.ndarray, step: float, circle, camera, place: np.ndarray, amount: float, radius: float,
+                 n: int = SHEET_N, lift: Lift | None = None):
+    """:func:`sheet_mesh` and, with a ``lift`` (a detachment), the bed the retina came off: the sheet
+    stands off the wall by the lift and is open at the tears; the bed lies a little behind where the
+    retina lay, under the lifted part and the tears. Returns (sheet, bed), each (positions, normals,
+    triangle indices); bed is None without a lifted part."""
     cx, cy, R = (float(v) for v in circle)
     s = np.linspace(-1.03, 1.03, n)
     a, b = np.meshgrid(s, s)                            # a: to the photo's right, b: up
@@ -148,7 +172,14 @@ def sheet_mesh(H: np.ndarray, step: float, circle, camera, place: np.ndarray, am
     py = cy - b.ravel() * R
     hgt = _sample(H, px / step, py / step)
     hgt = np.where(keep.ravel(), hgt, 0.0)
-    pos = d * (radius - amount * hgt)[:, None]
+    up = np.zeros(n * n)
+    hole = np.zeros(n * n, bool)
+    if lift is not None:
+        up = np.where(keep.ravel(), lift.k * _sample(lift.height, px / lift.step, py / lift.step), 0.0)
+        for tx, ty in lift.tears:
+            hole |= np.hypot(px - tx, py - ty) < lift.tear_r
+        hole &= keep.ravel()
+    pos = d * (radius - amount * hgt - up)[:, None]
     P = pos.reshape(n, n, 3)
     du = np.zeros_like(P)
     dv = np.zeros_like(P)
@@ -159,8 +190,26 @@ def sheet_mesh(H: np.ndarray, step: float, circle, camera, place: np.ndarray, am
     nrm = np.cross(du, dv).reshape(-1, 3)
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
     nrm *= np.where(np.sum(nrm * -d, axis=1) < 0.0, -1.0, 1.0)[:, None]     # into the eye
-    k = keep
-    quad = k[:-1, :-1] & k[1:, :-1] & k[:-1, 1:] & k[1:, 1:]
-    i0 = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)[None, :])[quad]
-    idx = np.stack([i0, i0 + n, i0 + 1, i0 + 1, i0 + n, i0 + n + 1], axis=1).ravel().astype(np.uint32)
-    return pos.astype(np.float32), nrm.astype(np.float32), idx
+    if lift is not None:
+        t = np.clip(up / 0.02, 0.0, 1.0)
+        soft = (lift.soft * t * t * (3.0 - 2.0 * t))[:, None]
+        nrm = nrm * (1.0 - soft) + -d * soft
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-12)
+
+    def quads(v: np.ndarray, how) -> np.ndarray:
+        g = v.reshape(n, n)
+        return how(how(g[:-1, :-1], g[1:, :-1]), how(g[:-1, 1:], g[1:, 1:]))
+
+    def tris(quad: np.ndarray) -> np.ndarray:
+        i0 = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)[None, :])[quad]
+        return np.stack([i0, i0 + n, i0 + 1, i0 + 1, i0 + n, i0 + n + 1], axis=1).ravel().astype(np.uint32)
+
+    whole = quads(keep.ravel(), np.logical_and)
+    open_ = quads(hole, np.logical_or)
+    sheet = (pos.astype(np.float32), nrm.astype(np.float32), tris(whole & ~open_))
+    bed = None
+    if lift is not None:
+        under = whole & (open_ | quads(up > 0.004, np.logical_or))
+        if under.any():
+            bed = ((d * (radius + 0.002)).astype(np.float32), (-d).astype(np.float32), tris(under))
+    return sheet, bed

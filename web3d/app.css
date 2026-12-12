@@ -198,3 +198,10 @@ input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; poin
 @media (prefers-reduced-motion: reduce) {
   .btn, .seg label, .switch input, .switch input::after { transition: none; }
 }
+
+/* 망막박리 (추정) */
+.photo-preview.painting { cursor: cell; touch-action: none; }
+.rd-info { line-height: 1.5; }
+.rd-info .good { color: var(--green); font-weight: 600; }
+.rd-info .warn { color: var(--orange, #ff9f0a); font-weight: 600; }
+.rd-info .est { color: var(--text4); white-space: nowrap; }

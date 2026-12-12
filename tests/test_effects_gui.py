@@ -108,8 +108,9 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         bar, body = w.findChild(QWidget, "bar3d"), w.inspector.widget()
         shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
         assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시", "화각 표시",
-                                                       "병변 핀", "슬릿 스캔", "크게 보기", "안구 모형", "사진",
-                                                       "한 장", "두 장"}          # (0.13.53: 한 장 | 두 장)
+                                                       "깊이·배율 막대", "병변 핀", "망막박리 (추정)", "슬릿 스캔",
+                                                       "크게 보기", "안구 모형", "사진",
+                                                       "한 장", "두 장"}   # (0.13.53: 한 장 | 두 장 · 0.13.60: 망막박리)
         # 0.13.46: 설정 holds 안구 모형 · 사진 (황반 · 유두 지정) · 시점 only; 표시 · 사진 맞춤 · 슬릿 스캔 come up
         # under their pictures; 화각 표시 is on from the start
         for gone in (w.c_device3d, w.c_autofind3d, w.c_surface3d, w.b_journey, w.s_journey, w.seg_view, w.s_glass,
@@ -665,9 +666,10 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         show.playing = False
         show.finished.emit()
         assert show.direction == "down" and show.turn_after                    # as the viewer had it
-        assert w._tween.active()
-        w._tween._finish()
+        # (0.13.59: one move from above the section into the eye — here, without motion, there at once)
+        assert not w._tween.active() and eye.mode == "inside"
         assert eye.journey_on() and eye.section_axis == "v" and eye.half == 0.0
+        assert eye.fx_vignette == 0.0 and eye.fx_glow == 0.0 and eye.dark == 0.0
         eye.journey_end()
         # a touch while it plays: it stops, nothing goes in
         w._play_intro3d()
@@ -693,7 +695,6 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         show._apply(show.frame(show.total))
         show.playing = False
         show.finished.emit()
-        w._tween._finish()
         eye.journey_scrub(1.0)
         eye.journey_end()
         assert eye.mode == "inside" or w.r_in.isChecked()
@@ -719,10 +720,13 @@ def test_panorama_3d_plays_over_again_until_touched(monkeypatch):
     assert MENUS["pano3d"][-1][0] == "pano3d_loop"
 
     class Eye:
+        dark = 0.0
         def __init__(self):
             self.left = 0
         def isVisible(self):
             return True
+        def update(self):
+            pass
         def journey_leave(self):
             self.left += 1
         def journey_end(self):
@@ -742,9 +746,11 @@ def test_panorama_3d_plays_over_again_until_touched(monkeypatch):
             return self.on
         def _play_intro3d(self):
             self.played += 1
+        _pano_dark = mw.MainWindow._pano_dark
     f = Fake()
     mw.MainWindow._pano_loop_again(f, started=10.0)
     assert f.played == 1 and f.eye3d.left == 1                         # again, from outside
+    assert f.eye3d.dark == 0.0                                         # (through the dark, and lit again)
     f._pano_touch_at = 11.0                                            # touched after the round began: it stays
     mw.MainWindow._pano_loop_again(f, started=10.0)
     assert f.played == 1

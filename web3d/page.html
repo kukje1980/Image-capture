@@ -72,6 +72,31 @@
     </div>
 
     <div class="group">
+      <h2 class="group-title">망막박리 (추정)</h2>
+      <div class="card">
+        <label class="row switch" title="사진에서 박리된 범위를 잡고, 그곳의 망막을 추정한 높이만큼 들어 올려 보여 줍니다 — 사진 한 장에는 높이가 없으므로 설명을 위한 추정입니다"><span>박리 입체</span><input type="checkbox" role="switch" id="rd-on"></label>
+        <div class="row buttons">
+          <span class="row-note">범위</span>
+          <button class="btn plain small" id="rd-auto" disabled title="사진에서 창백하고 회색으로 들뜬 곳을 찾아 박리 범위로 잡습니다 (제안 — 틀리면 그리기 · 지우개로 고칩니다)">자동으로 찾기</button>
+          <button class="btn plain toggle small" id="rd-paint" aria-pressed="false" disabled title="위의 사진을 끌어 박리된 곳을 칠합니다">범위 그리기</button>
+          <button class="btn plain toggle small" id="rd-erase" aria-pressed="false" disabled title="위의 사진을 끌어 박리가 아닌 곳을 지웁니다">지우개</button>
+        </div>
+        <div class="row buttons">
+          <span class="row-note">열공</span>
+          <button class="btn plain toggle small" id="rd-tear" aria-pressed="false" disabled title="위의 사진에서 열공(찢어진 곳)을 눌러 표시합니다 — 3D에서 망막이 그곳에서 열리고 아래가 드러납니다">열공 지정</button>
+          <button class="btn plain small" id="rd-clear" disabled title="박리 범위와 열공을 모두 지웁니다">모두 지우기</button>
+        </div>
+        <div class="row"><label class="row-label" for="rd-height">높이</label><input type="range" id="rd-height" min="5" max="100" value="55" disabled title="박리가 얼마나 높이 들떠 보일지 (추정한 모양을 이만큼 키웁니다 — 100 = 가장 높은 곳 약 5 mm)"></div>
+        <div class="row">
+          <button class="btn primary" id="rd-play" disabled title="열공(없으면 가장자리)에서부터 망막이 들떠 퍼지는 모습을 보여 줍니다">▶ 박리 진행</button>
+          <span class="row-note">열공 → 들뜸 → 퍼짐</span>
+        </div>
+        <p class="hint" id="rd-hint" aria-live="polite"></p>
+        <p class="found rd-info" id="rd-info" aria-live="polite"></p>
+      </div>
+    </div>
+
+    <div class="group">
       <h2 class="group-title">망막 입체</h2>
       <div class="card">
         <label class="row switch" title="혈관은 솟고, 시신경 유두의 함몰(cup)과 황반의 오목(pit)은 파이도록 사진이 얹힌 망막 표면을 실제로 올리고 내립니다 — 돌려 보면 높낮이가 보입니다"><span>표면 높낮이</span><input type="checkbox" role="switch" id="surface"></label>
