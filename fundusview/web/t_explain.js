@@ -5,10 +5,12 @@
 // the pictures numpy makes, the 기전 drawings written down; the page lays them out as the viewer does
 // (t_explain_paint.js). The patient's screen is t_explain_screen.html.
 //
-// Entries (app.js TOOL_MENUS): mode (F5) · handout · sight · disease (Ctrl+Shift+D) · samples (Ctrl+D) ·
-// patient_screen · waiting · register_sample · restore_samples; resume_screen(ctx) turns 환자 화면 on again
-// when it was on (the page started anew).
-import { ToolWindow, ToolError, ImagePane, toolGet, toolPost, toolUrl, loadBitmap, loadCss, tabOf, segmented, slider,
+// Entries (app.js TOOL_MENUS): mode (F5; opts.scene: the scene it opens at) · handout · sight · disease
+// (Ctrl+Shift+D: 질환 샘플 on its [기전] tab) · samples (Ctrl+D) · patient_screen · waiting · register_sample ·
+// restore_samples; resume_screen(ctx) turns 환자 화면 on again when it was on (the page started anew).
+// (광각 비교 on the photo being looked at — main_window.toggle_wide_compare — has its parts here too: the server's
+// explain/wide answers the 45° outline, t_explain_paint.js fieldOpener draws it opening out.)
+import { ToolWindow, ToolError, ImagePane, toolGet, toolPost, toolUrl, loadBitmap, loadCss, segmented, slider,
   check, field, button, download, safeName, canvasBlob, hint, el, esc } from "./tools.js";
 import * as PT from "./t_explain_paint.js";
 
@@ -49,6 +51,7 @@ function veil(box) {
 // =====================================================================================================
 const drawn = new Map();         // (name, stage, kind) → canvas: a few kept, so going back is at once
 async function diseaseCanvas(name, stage, kind) {
+  if (kind === "mechanism") stage = 0;          // (기전: one picture whatever the stage)
   const key = `${name}|${stage}|${kind}`;
   if (drawn.has(key)) return drawn.get(key);
   let c;
@@ -57,6 +60,10 @@ async function diseaseCanvas(name, stage, kind) {
     const arts = [...new Set(mech.steps.map(s => s.art).filter(a => /^(nerve|section):/.test(a)))];
     const pics = await Promise.all(arts.map(art => bitmap("mechanism_picture", {art})));
     c = PT.composeMechanism(mech, Object.fromEntries(arts.map((a, i) => [a, pics[i]])));
+  } else if (kind === "both") {                 // 단계별 그림 and 기전 on one screen, one over the other (0.13.44)
+    const [a, b] = await Promise.all([diseaseCanvas(name, stage, "stage"),
+      diseaseCanvas(name, 0, "mechanism").catch(() => null)]);
+    c = b ? oneOverOther(a, b) : a;
   } else {
     const P = await get("disease_parts", {name, stage});
     const want = ["fundus", "section", "sight", ...(P.amsler ? ["amsler"] : []), ...(P.inset ? ["inset"] : [])];
@@ -65,6 +72,17 @@ async function diseaseCanvas(name, stage, kind) {
   }
   drawn.set(key, c);
   while (drawn.size > 12) drawn.delete(drawn.keys().next().value);
+  return c;
+}
+// two pictures one over the other, as wide as the wider (the narrower centred), on the first's ground
+// (disease_view._one_over_other)
+function oneOverOther(a, b, gap = 16) {
+  const c = document.createElement("canvas");
+  c.width = Math.max(a.width, b.width); c.height = a.height + gap + b.height;
+  const g = c.getContext("2d");
+  g.fillStyle = PT.T.BG; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(a, Math.floor((c.width - a.width) / 2), 0);
+  g.drawImage(b, Math.floor((c.width - b.width) / 2), a.height + gap);
   return c;
 }
 
@@ -77,7 +95,11 @@ function reveal(box, item) {
   else if (r.right > b.left + box.clientWidth) box.scrollLeft += r.right - b.left - box.clientWidth;
 }
 
-function diseasePanel({files = true, onStage = null, onDraw = null} = {}) {
+// The panel: the picture, and (``side``) the cards beside it — 그림 (단계별 그림 | 기전) · 진행 단계 · 이 단계 ·
+// 어떤 병인가요 · 증상 · 치료 · 관리. ``both``: the stage's picture and the 기전 together, one over the other (the
+// 질환 샘플 window's [기전] tab, whose stage is a drop-down over it). ``active()``: whether it is looked at — a
+// picture is drawn only then (``refresh()`` draws what was put off).
+function diseasePanel({files = true, side: withSide = true, both = false, onStage = null, onDraw = null, active = () => true} = {}) {
   const view = new ImagePane({});
   view.el.title = "휠: 배율 · 드래그: 이동 · 더블클릭: 전체 보기";
   const none = el("div", {class: "xp-none", hidden: true});
@@ -97,8 +119,8 @@ function diseasePanel({files = true, onStage = null, onDraw = null} = {}) {
   const cardStage = card("이 단계", lblStage);
   const side = el("div", {class: "xp-side xp-dside"}, card("그림", kinds), cardStages, cardStage, card("어떤 병인가요", lblAbout),
     card("증상", lblSymptoms), card("치료 · 관리", lblCare), card("", lblModel));
-  const root = el("div", {class: "xp-dpanel"}, left, side);
-  const me = {el: root, view, disease: null, stage: 0, kind: "stage", canvas: null, seq: 0};
+  const root = el("div", {class: "xp-dpanel" + (withSide ? "" : " xp-dpanel-one")}, left, withSide ? side : null);
+  const me = {el: root, view, disease: null, stage: 0, kind: "stage", canvas: null, seq: 0, stale: false};
   const fail = e => { const t = el("div", {class: "toast", text: e.message || String(e)}); document.body.append(t); setTimeout(() => t.remove(), 3800); };
 
   function showKind() {
@@ -107,10 +129,12 @@ function diseasePanel({files = true, onStage = null, onDraw = null} = {}) {
     cardStage.hidden = !stage;
   }
   async function draw() {
+    if (!active()) { me.stale = true; return; }
+    me.stale = false;
     const seq = ++me.seq, d = me.disease;
     say("그리는 중…");
     try {
-      const c = await diseaseCanvas(d.name, me.stage, me.kind);
+      const c = await diseaseCanvas(d.name, me.stage, both ? (d.mechanism ? "both" : "stage") : me.kind);
       if (seq !== me.seq) return;
       me.canvas = c;
       await view.setImage(c);
@@ -119,6 +143,8 @@ function diseasePanel({files = true, onStage = null, onDraw = null} = {}) {
     } catch (e) { if (seq === me.seq) fail(e); }
     finally { if (seq === me.seq) say(null); }
   }
+  // the picture put off while it was not looked at, now
+  me.refresh = () => { if (me.disease && me.stale) draw(); };
   // the disease of the sample library called ``name`` (its picture, if it has one)
   me.set = async name => {
     const words = await diseaseWords();
@@ -135,7 +161,7 @@ function diseasePanel({files = true, onStage = null, onDraw = null} = {}) {
     side.classList.toggle("xp-off", !has);
     bSave.disabled = bCopy.disabled = !has;
     if (!has) {
-      me.canvas = null; me.seq++;
+      me.canvas = null; me.seq++; me.stale = false;
       view.setImage(null);
       none.textContent = (name ? `'${name}'의 설명 그림은 아직 없습니다.\n\n` : "") + `설명 그림이 있는 질환: ${words.known}`;
       for (const lb of [lblStage, lblAbout, lblSymptoms, lblCare]) lb.textContent = "";
@@ -166,7 +192,7 @@ function diseasePanel({files = true, onStage = null, onDraw = null} = {}) {
     if (stage === me.stage && me.canvas) return;
     me.stage = stage;
     lblStage.textContent = d.stages[stage].text;
-    if (me.kind === "stage" || !me.canvas) draw();
+    if (me.kind === "stage" || both || !me.canvas) draw();
     onStage?.(stage);
   };
   me.note = () => {
@@ -192,10 +218,32 @@ function diseasePanel({files = true, onStage = null, onDraw = null} = {}) {
 }
 
 // =====================================================================================================
-// 질환 샘플과 비교 (sample_compare.SampleCompareDialog) · 질환 설명 그림
+// 질환 샘플과 비교 (sample_compare.SampleCompareDialog, as 0.13.44 made it): the diseases in a row at the top
+// (each its first photo — the mouse on one drops its photos down: ui/sample_bar.py), the patient's photo and
+// the disease's real photo half and half, the photo's 병변 표시 (ui/sample_marks.py — numbers beside the
+// lesions; the mouse on a number says what it is; 샘플 관리 ▾ → 병변 편집), over the photo the tabs [사진 | 기전]
+// (기전: the stage's picture and the 기전 one over the other, 진행 단계 ▾ beside the tabs) and the disease's
+// words as titles whose words show with the mouse on them. 질환 설명 그림 (Ctrl+Shift+D) opens it on [기전].
 // =====================================================================================================
 const openSamples = new Set();   // the open 질환 샘플 windows (told when the samples change elsewhere)
 const samplesChanged = select => { for (const s of openSamples) s.reload(select); };
+
+// words over the window at a place (a title's words, a number's name): one box per window
+function floatTip(host) {
+  const box = el("div", {class: "xp-tipbox", hidden: true});
+  host.append(box);
+  const me = {box, owner: null};
+  me.show = (owner, nodes, x, y) => {
+    me.owner = owner;
+    box.replaceChildren(...nodes);
+    box.hidden = false;
+    const w = box.offsetWidth, h = box.offsetHeight;
+    box.style.left = Math.max(4, Math.min(x, innerWidth - w - 4)) + "px";
+    box.style.top = Math.max(4, y + h > innerHeight - 4 ? innerHeight - h - 4 : y) + "px";
+  };
+  me.hide = (owner = null) => { if (owner === null || me.owner === owner) { box.hidden = true; me.owner = null; } };
+  return me;
+}
 
 export async function disease(ctx, opts = {}) {
   return samples(ctx, {...opts, mode: "explain"});
@@ -203,69 +251,140 @@ export async function disease(ctx, opts = {}) {
 
 export async function samples(ctx, opts = {}) {
   css();
-  for (const s of openSamples) { s.refreshPatient(); if (opts.mode) s.setMode(opts.mode); s.w.el.hidden = false; return s; }
+  for (const s of openSamples) {
+    s.refreshPatient();
+    if (opts.mode) s.setMode(opts.mode);
+    if (opts.disease) s.reload(opts.disease);
+    s.w.el.hidden = false;
+    return s;
+  }
   const w = new ToolWindow({title: "질환 샘플과 비교", cls: "xp-samples-win"});
-  const me = {w, disease: null, sample: null, paths: [], info: null, syncing: false};
-  // -- the diseases -----------------------------------------------------------------------------
-  const list = el("div", {class: "xp-list xp-diseases"});
-  const bAdd = button("+ 질환", () => addDisease(), {title: "질환 추가"});
-  const bRename = button("이름 바꾸기", () => renameDisease());
-  const bDel = button("삭제", () => removeDisease(), {title: "이 질환과 그 샘플 사진을 모두 지웁니다"});
-  const where = el("div", {class: "xp-hint xp-where"});
-  const left = el("div", {class: "xp-col xp-sleft"}, el("div", {class: "xp-title", text: "질환"}), list,
-    el("div", {class: "xp-row"}, bAdd, bRename, bDel), where);
-  // -- the two photos ---------------------------------------------------------------------------
+  const me = {w, disease: null, sample: null, paths: [], index: -1, info: null, syncing: false, mode: "compare",
+    names: [], marks: [], marksOn: true, editing: false, wordsOn: true, marksMax: PT.MARKS_MAX};
+  const tip = floatTip(w.card);
+  // -- the diseases, left to right at the top: each its first photo (ui/sample_bar.py) ------------------
+  const bar = el("div", {class: "xp-bar"});
+  const bMore = el("button", {class: "xp-more", text: "⋯", title: "질환 추가 · 이름 바꾸기 · 삭제", onclick: () => diseaseMenu()});
+  const barRow = el("div", {class: "xp-bar-row"}, bar, bMore);
+  // -- the two photos -------------------------------------------------------------------------------
   const pPatient = new ImagePane({onPaint: p => follow(p)});
-  const pSample = new ImagePane({onPaint: p => follow(p)});
-  pPatient.el.title = "환자 사진 (주 화면에 보이는 대로) — 휠: 배율 · 드래그: 이동";
-  pSample.el.title = "질환 샘플 — 휠: 배율 · 드래그: 이동 · 사진 파일을 끌어다 놓으면 이 질환에 추가";
-  const headPatient = el("div", {class: "xp-shead"}), headSample = el("div", {class: "xp-shead"});
-  const photos = el("div", {class: "xp-pair"}, el("div", {class: "xp-col"}, headPatient, pPatient.el),
-    el("div", {class: "xp-col"}, headSample, pSample.el));
-  // -- the disease's photos, under the sample ---------------------------------------------------
-  const strip = el("div", {class: "xp-strip"});
-  const bPrev = el("button", {text: "◀", title: "이전 샘플", onclick: () => step(-1)});
-  const bNext = el("button", {text: "▶", title: "다음 샘플", onclick: () => step(1)});
-  const noteIn = el("input", {class: "xp-grow", placeholder: "이 샘플의 설명 (예: 증식성 — 시신경 유두 신생혈관)"});
+  const pSample = new ImagePane({onPaint: p => follow(p), overlay: (g, toScreen, p) => paintMarks(g, toScreen, p),
+    onHover: (q, e) => hoverMark(q, e), onClick: (q, e) => clickMark(q, e), onDrag: (k, q, e) => dragMark(k, q, e),
+    onDblClick: q => dblMark(q), onContext: (q, e) => contextMark(q, e)});
+  // (no balloons over the photos — 0.13.61; the mouse on a number of the sample says what it is)
+  pSample.canvas.addEventListener("pointerleave", () => tip.hide("mark"));
+  const headPatient = el("div", {class: "xp-shead"});
+  const headSample = el("div", {class: "xp-shead xp-grow"});
+  // over the disease's photo: 사진 | 기전, ◀ ▶ (its other photos), 진행 단계 ▾ (on 기전)
+  const modeSeg = segmented([["compare", "사진", "고른 질환의 실제 샘플 사진 (병변 번호)"],
+    ["explain", "기전", "고른 질환을 단계별 그림 · 기전으로 설명 (환자에게 보여 주기)"]], "compare", m => setMode(m));
+  modeSeg.classList.add("xp-tabs");
+  const bPrev = el("button", {class: "xp-step", text: "◀", title: "이 질환의 이전 사진", onclick: () => step(-1)});
+  const bNext = el("button", {class: "xp-step", text: "▶", title: "이 질환의 다음 사진", onclick: () => step(1)});
+  const stagePick = el("select", {class: "xp-stage-pick", title: "설명 그림의 진행 단계"});
+  stagePick.onchange = () => explain.setStage(stagePick.selectedIndex);
+  const stageRow = el("label", {class: "xp-stage-row"}, el("span", {text: "진행 단계"}), stagePick);
+  // the disease in words: its name, then the titles 지금 단계 · 증상 · 어떤 병인가요 · 치료 · 관리 — the mouse on
+  // one shows its words under it
+  const lblName = el("span", {class: "xp-wname"});
+  const titles = [0, 1, 2, 3].map(() => {
+    const t = el("button", {class: "xp-wt", hidden: true});
+    let finger = false;                        // (a finger has no hover: a tap shows · hides the words)
+    t.addEventListener("pointerdown", e => { finger = e.pointerType !== "mouse"; });
+    t.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") showWords(t); });
+    t.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") tip.hide(t); });
+    t.addEventListener("click", () => (finger && tip.owner === t ? tip.hide(t) : showWords(t)));
+    t.addEventListener("blur", () => tip.hide(t));
+    return t;
+  });
+  const words = el("div", {class: "xp-words"}, lblName, ...titles);
+  const explain = diseasePanel({side: false, both: true, onStage: () => fillWords(false), active: () => me.mode === "explain" && !w.closed,
+    onDraw: () => { lastDisease = explain.disease?.name || lastDisease; }});
+  const pages = el("div", {class: "xp-pages"}, pSample.el, explain.el);
+  const photos = el("div", {class: "xp-pair"},
+    el("div", {class: "xp-col"}, headPatient, pPatient.el),
+    el("div", {class: "xp-col"}, el("div", {class: "xp-shead-row"}, modeSeg, bPrev, bNext, stageRow, headSample), words, pages));
+  // -- under the photos: the sample's note, 함께 확대 · 이동 · 병변 표시 · 질환 설명 함께, 샘플 관리 ▾ ------------------
+  const noteIn = el("input", {class: "xp-grow xp-note-in", placeholder: "이 샘플의 설명 (예: 증식성 — 시신경 유두 신생혈관)"});
   noteIn.addEventListener("change", () => saveNote());
   noteIn.addEventListener("keydown", e => { if (e.key === "Enter") noteIn.blur(); });
   const files = el("input", {type: "file", multiple: true, hidden: true});
   files.onchange = () => { addFiles([...files.files]); files.value = ""; };
-  const bFiles = button("사진 추가…", () => files.click(), {title: "사진 파일을 이 질환의 샘플로 (창에 끌어다 놓아도 됩니다)"});
-  const bTake = button("보고 있는 사진을 샘플로", () => take(), {title: "주 화면의 사진(보이는 대로)을 이 질환의 샘플로 — 환자 이름·ID·날짜는 남지 않습니다"});
-  const bRemove = button("샘플 삭제", () => removeSample());
   let sync = true;
   const cSync = check("함께 확대 · 이동", true, on => { sync = on; }, "켜면 한쪽 사진을 확대하거나 옮길 때 다른 쪽도 같은 곳을 같은 크기로 보여 줍니다");
-  const compare = el("div", {class: "xp-col xp-grow"}, photos,
-    el("div", {class: "xp-row xp-nowrap"}, bPrev, strip, bNext),
-    el("div", {class: "xp-row"}, el("span", {text: "설명"}), noteIn, bFiles, bTake, bRemove, cSync), files);
-  // -- 샘플과 비교 | 환자 설명 그림 --------------------------------------------------------------------
-  const explain = diseasePanel({onStage: () => {}, onDraw: () => {}});
-  const modeSeg = segmented([["compare", "샘플과 비교", "환자 사진과 질환 샘플 사진을 나란히"],
-    ["explain", "환자 설명 그림", "고른 질환을 단계별 그림으로 설명 (안저 모식도 · 단면 · 환자가 보는 모습)"]], "compare", m => setMode(m));
-  const right = el("div", {class: "xp-col xp-grow"}, el("div", {class: "xp-row"}, modeSeg), compare, explain.el);
-  explain.el.hidden = true;
-  w.body.append(el("div", {class: "xp-samples"}, left, right));
+  const cMarks = check("병변 표시", true, on => { me.marksOn = on; pSample.paint(); }, "샘플 사진 위에 병변 번호(① ② …)와 그 이름을 보여 줍니다");
+  const cWords = check("질환 설명 함께", true, on => { me.wordsOn = on; fillWords(false); },
+    "켜면 사진 옆에 그 질환의 설명 그림(단계별 · 기전), 사진 아래에 설명 글(어떤 병인지 · 증상 · 치료)이 함께 나옵니다");
+  const bManage = el("button", {class: "xp-manage", text: "샘플 관리 ▾", title: "사진 추가 · 보고 있는 사진을 샘플로 · 샘플 삭제 · 병변 편집",
+    onclick: () => manageMenu()});
+  const bottom = el("div", {class: "xp-row xp-brow"}, el("span", {text: "설명"}), noteIn, cSync, cMarks, cWords, bManage, files);
+  const root = el("div", {class: "xp-samples"}, barRow, photos, bottom);
+  w.body.append(root);
   const say = veil(w.body);
 
-  function setMode(mode, show = true) {
+  // -- 사진 | 기전 ------------------------------------------------------------------------------------------
+  function setMode(mode) {
     const ex = mode === "explain";
-    modeSeg.set(ex ? "explain" : "compare");
-    compare.hidden = ex; explain.el.hidden = !ex;
     me.mode = ex ? "explain" : "compare";
-    if (ex && show) { explain.set(me.disease).catch(e => w.error(e)); lastDisease = me.disease; }
+    modeSeg.set(me.mode);
+    pSample.el.hidden = ex; explain.el.hidden = !ex;
+    bPrev.hidden = bNext.hidden = ex;
+    tip.hide();
+    showHead();
+    fillWords(false);
+    if (me.editing) sayEditing();
+    if (ex) explain.refresh();
   }
   me.setMode = setMode;
+  function showHead() {
+    if (me.mode === "explain") headSample.replaceChildren(el("span", {class: "xp-dim", text: "단계별 그림 · 기전 — 진행 단계를 골라 설명"}));
+    else headSample.replaceChildren(...(me.head || ["샘플"]));
+  }
+  // the chosen disease in words over its photo: 지금 단계 · 증상 · 어떤 병인가요 · 치료 · 관리 (_fill_words)
+  async function fillWords(set = true) {
+    if (set) { try { await explain.set(me.disease); } catch (e) { w.error(e); } }
+    const d = explain.disease;
+    words.hidden = !me.wordsOn;
+    const names = d ? d.stages.map(st => st.name) : [];
+    if ([...stagePick.options].map(o => o.text).join("\n") !== names.join("\n")) {
+      stagePick.replaceChildren(...names.map(n => el("option", {text: n})));
+    }
+    stageRow.hidden = !(names.length > 1 && me.mode === "explain");
+    if (explain.stage >= 0 && explain.stage < names.length) stagePick.selectedIndex = explain.stage;
+    lastDisease = d ? d.name : null;
+    if (!d) {
+      lblName.replaceChildren();
+      for (const t of titles) t.hidden = true;
+      tip.hide();
+      return;
+    }
+    const k = explain.stage, st = d.stages.length > 1 && k >= 0 && k < d.stages.length ? d.stages[k] : null;
+    const cols = [[st ? `지금 단계 — ${st.name}` : "", st ? st.text : ""], ["증상", d.symptoms], ["어떤 병인가요", d.about],
+      ["치료 · 관리", d.care]];
+    titles.forEach((t, i) => {
+      const [title, text] = cols[i];
+      t.hidden = !text;
+      t.textContent = `${title} ▾`;
+      t.dataset.title = title; t.dataset.words = text || "";
+    });
+    lblName.replaceChildren(el("b", {text: d.name}), " ", el("span", {class: "xp-dim", text: d.english}));
+    if (tip.owner && titles.includes(tip.owner)) showWords(tip.owner);
+  }
+  function showWords(t) {
+    if (!t.dataset.words) return;
+    const r = t.getBoundingClientRect();
+    tip.show(t, [el("div", {class: "xp-tip-title", text: t.dataset.title}), el("div", {class: "xp-tip-text", text: t.dataset.words})],
+      r.left, r.bottom + 4);
+  }
 
-  // -- the patient's photo ----------------------------------------------------------------------
+  // -- the patient's photo ----------------------------------------------------------------------------
   async function refreshPatient() {
     const id = currentId(ctx);
-    const head = (text) => { headPatient.replaceChildren(el("b", {text: "환자 사진"}), text ? "  " + text : ""); };
     if (!id) { pPatient.setImage(null); headPatient.replaceChildren("환자 사진 — 주 화면에서 사진을 고르세요"); me.info = null; return; }
     try {
       const info = await get("samples", {id});
       me.info = info;
-      head(info.patient || "");
+      headPatient.replaceChildren(el("b", {text: "환자 사진"}), info.patient ? "  " + info.patient : "");
       const keep = me.patientId === id;
       me.patientId = id;
       await pPatient.setImage(url("shown", {id, st: ctx.state ? ctx.state(id) : null}), {keepView: keep});
@@ -275,26 +394,87 @@ export async function samples(ctx, opts = {}) {
   const onScreen = () => { if (!w.closed) refreshPatient(); };
   window.addEventListener("fv-screen", onScreen);
 
-  // -- diseases -----------------------------------------------------------------------------------
+  // -- the row of diseases ----------------------------------------------------------------------------
+  let drop = null, dropFor = null, dropTimer = 0;
+  function tile(d) {
+    const first = d.photos?.[0];
+    const t = el("button", {class: "xp-tile", "data-name": d.name, title: `${d.name} — 샘플 ${d.count}장`,
+      onclick: () => { hideDrop(); selectDisease(d.name).catch(e => w.error(e)); }},
+      el("span", {class: "xp-tile-pic"}, first ? el("img", {src: url("sample_file", {key: first.key, thumb: 1}), alt: "", loading: "lazy"})
+        : el("span", {text: "사진 없음"})),
+      el("span", {class: "xp-tile-name"}, d.name, d.count > 1 ? el("b", {text: " " + d.count}) : null));
+    t.addEventListener("pointerenter", e => {
+      if (e.pointerType !== "mouse") return;
+      clearTimeout(dropTimer);
+      if (dropFor !== d.name) { hideDrop(); if (d.photos.length > 1) showDrop(t, d); }
+    });
+    t.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") leaveDrop(); });
+    return t;
+  }
+  // the photos of a disease dropped down under it (a list that closes once the mouse has left both)
+  function showDrop(t, d) {
+    const n = d.photos.length;
+    drop = el("div", {class: "xp-droplist"}, ...d.photos.map((p, k) => el("button", {
+      class: "xp-dropphoto" + (d.name === me.disease && me.sample?.key === p.key ? " on" : ""), "data-key": p.key,
+      onclick: () => { hideDrop(); pickSample(d.name, p.key); }},
+      el("img", {src: url("sample_file", {key: p.key, thumb: 1}), alt: "", loading: "lazy"}),
+      el("span", {}, el("b", {text: `${k + 1} / ${n}`}), el("br"), el("span", {class: "xp-dim", text: p.note || ""})))));
+    drop.addEventListener("pointerenter", () => clearTimeout(dropTimer));
+    drop.addEventListener("pointerleave", () => leaveDrop());
+    w.card.append(drop);
+    const r = t.getBoundingClientRect();
+    drop.style.left = Math.max(4, Math.min(r.left, innerWidth - drop.offsetWidth - 4)) + "px";
+    drop.style.top = (r.bottom + 2) + "px";
+    drop.style.maxHeight = Math.max(120, innerHeight - r.bottom - 8) + "px";
+    dropFor = d.name;
+  }
+  function leaveDrop() { clearTimeout(dropTimer); dropTimer = setTimeout(hideDrop, 160); }
+  function hideDrop() { clearTimeout(dropTimer); drop?.remove(); drop = null; dropFor = null; }
+  async function pickSample(name, key) {
+    await selectDisease(name, key);
+    setMode("compare");
+  }
+  function markTiles() {
+    for (const b of bar.children) b.classList.toggle("on", b.dataset.name === me.disease);
+    reveal(bar, [...bar.children].find(b => b.dataset.name === me.disease));
+  }
+  function diseaseMenu() {
+    const items = [["질환 추가…", () => addDisease()], ["이름 바꾸기…", () => renameDisease(), {disabled: !me.disease}],
+      ["이 질환 삭제…", () => removeDisease(), {disabled: !me.disease}], null, `보관 폴더: ${me.root || ""}`];
+    if (ctx.menu) ctx.menu(items, bMore);
+  }
+  function manageMenu() {
+    const r = bManage.getBoundingClientRect();
+    const items = [["사진 추가…", () => files.click(), {disabled: !me.disease}],
+      ["보고 있는 사진을 샘플로", () => take(), {disabled: !me.disease}],
+      ["이 샘플 삭제…", () => removeSample(), {disabled: !me.sample}], null,
+      ["병변 편집", () => setEditing(!me.editing), {on: me.editing, disabled: !me.sample}]];
+    if (ctx.menu) ctx.menu(items, [r.left, r.bottom + 2]);
+  }
+
+  // -- diseases -----------------------------------------------------------------------------------------
   async function fillDiseases(select, pick = null) {
     select = select || me.disease;
     const info = await get("samples");
     me.names = info.diseases;
-    where.textContent = `보관 폴더: ${info.root}`;
+    me.root = info.root;
     me.exts = info.exts;
+    me.marksMax = info.marks_max || PT.MARKS_MAX;
     files.accept = info.exts.join(",");
-    list.replaceChildren(...info.diseases.map(d => el("button", {text: d.count ? `${d.name}  (${d.count})` : d.name, "data-name": d.name,
-      onclick: () => selectDisease(d.name), ondblclick: () => renameDisease()})));
+    hideDrop();
+    bar.replaceChildren(...info.diseases.map(d => tile(d)));
     const names = info.diseases.map(d => d.name);
-    if (!names.length) { me.disease = null; return fillSamples(); }
+    if (!names.length) { me.disease = null; await fillSamples(); return fillWords(); }
     if (!names.includes(select)) select = (info.diseases.find(d => d.count) || info.diseases[0]).name;
     await selectDisease(select, pick);
   }
   async function selectDisease(name, pick = null) {
+    const changed = name !== me.disease;
     me.disease = name;
-    for (const b of list.children) b.classList.toggle("on", b.dataset.name === name);
-    if (me.mode === "explain") { explain.set(name).catch(e => w.error(e)); lastDisease = name; }   // (drawn only when looked at)
+    markTiles();
     await fillSamples(pick);
+    if (changed || !explain.disease) await fillWords();
+    if (me.mode === "explain") explain.refresh();
   }
   me.reload = select => fillDiseases(select).catch(e => w.error(e));
   async function ask(title, value = "") {
@@ -324,54 +504,161 @@ export async function samples(ctx, opts = {}) {
     await fillDiseases();
   }
 
-  // -- the disease's samples ------------------------------------------------------------------------
+  // -- the disease's samples ------------------------------------------------------------------------------
   async function fillSamples(select = null) {
     const disease = me.disease;
     const got = disease ? (await get("sample_photos", {disease})).photos : [];
     if (disease !== me.disease) return;
     me.paths = got;
-    strip.replaceChildren(...got.map((p, i) => el("button", {class: "xp-th", title: p.note || p.name, onclick: () => showSample(i)},
-      el("img", {src: url("sample_file", {key: p.key, thumb: 1}), alt: "", loading: "lazy"}), el("span", {text: p.n}))));
-    for (const b of [bFiles, bTake, bRename, bDel]) b.disabled = !disease;
-    if (got.length) {
-      const k = Math.max(0, got.findIndex(p => p.key === select));
-      await showSample(k);
-    } else await showSample(-1);
+    if (got.length) await showSample(Math.max(0, got.findIndex(p => p.key === select)));
+    else await showSample(-1);
   }
   async function showSample(i) {
     const disease = me.disease || "", p = me.paths[i] || null;
     me.sample = p; me.index = i;
-    [...strip.children].forEach((b, k) => b.classList.toggle("on", k === i));
-    reveal(strip, strip.children[i]);
-    bRemove.disabled = noteIn.disabled = !p;
+    me.marks = p ? (p.marks || []).map(m => ({...m})) : [];
+    me.drag = null;
+    tip.hide();
+    noteIn.disabled = !p;
     bPrev.disabled = !p || i <= 0;
     bNext.disabled = !p || i >= me.paths.length - 1;
     if (!p) {
       pSample.setImage(null);
       noteIn.value = "";
-      headSample.replaceChildren(...(disease ? [el("b", {text: disease}), " — 샘플 사진이 없습니다. [사진 추가…] · 파일을 끌어다 놓기 · [보고 있는 사진을 샘플로]로 등록하세요"] : ["샘플"]));
+      head(disease ? [el("b", {text: disease}), " — 샘플 사진이 없습니다. [사진 추가…] · 파일을 끌어다 놓기 · [보고 있는 사진을 샘플로]로 등록하세요"] : ["샘플"]);
       return;
     }
     noteIn.value = p.note;
-    headSample.replaceChildren(el("b", {text: disease}), `  ${i + 1} / ${me.paths.length}` + (p.note ? `  —  ${p.note}` : ""),
-      ...(p.credit ? [el("br"), el("span", {class: "xp-credit", text: `출처: ${p.credit}`})] : []));
+    head([el("b", {text: disease}), `  ${i + 1} / ${me.paths.length}` + (p.note ? `  —  ${p.note}` : ""),
+      ...(p.credit ? [el("br"), el("span", {class: "xp-credit", text: `출처: ${p.credit}`})] : [])]);
     try { await pSample.setImage(url("sample_file", {key: p.key})); }
     catch (e) {
       pSample.setImage(null);
-      headSample.replaceChildren(el("b", {text: disease}), ` — ${e.message}`);
+      head([el("b", {text: disease}), ` — 사진을 열 수 없습니다: ${e.message}`]);
     }
   }
+  function head(nodes) { me.head = nodes; showHead(); }
   function step(d) { const k = (me.index ?? -1) + d; if (k >= 0 && k < me.paths.length) showSample(k); }
   async function saveNote() {
     const p = me.sample;
     if (!p) return;
     try { const r = await post("sample_note", {key: p.key, note: noteIn.value}); p.note = r.note; } catch (e) { w.error(e); }
-    const b = strip.children[me.index];
-    if (b) b.title = p.note || p.name;
+    const d = me.names.find(x => x.name === me.disease), q = d?.photos?.find(x => x.key === p.key);
+    if (q) q.note = p.note;
     showSample(me.index);
   }
 
-  // -- registering ------------------------------------------------------------------------------------
+  // -- 병변 표시: the numbers beside the lesions, their words with the mouse on a number; 병변 편집 ---------------
+  const marksShown = () => (me.marksOn || me.editing) && !!pSample.img && !!me.sample;
+  function paintMarks(g, toScreen, p) {
+    if (marksShown()) PT.sampleMarks(g, me.marks, toScreen, p.W, p.H);
+  }
+  const markAt = q => {
+    if (!marksShown()) return -1;
+    const [X, Y] = pSample.toScreen(q[0], q[1]);
+    return PT.markAt(me.marks, X, Y, (x, y) => pSample.toScreen(x, y), pSample.W, pSample.H);
+  };
+  // the words shown with the mouse on mark ``k``: its number, its name, then what is after " — "
+  function markTip(k, x, y) {
+    const label = me.marks[k].label || "(이름 없음)";
+    const cut = label.indexOf(" — "), name = cut >= 0 ? label.slice(0, cut) : label, more = cut >= 0 ? label.slice(cut + 3) : "";
+    tip.show("mark", [el("div", {class: "xp-tip-title"}, el("span", {class: "xp-num", text: PT.MARK_NUMS[k] || String(k + 1)}), " " + name),
+      ...(more ? [el("div", {class: "xp-tip-text", text: more})] : [])], x + 14, y + 10);
+    tip.mark = k;
+  }
+  function hoverMark(q, e) {
+    if (me.drag) return;
+    const k = markAt(q);
+    if (k < 0) { tip.hide("mark"); return; }
+    if (tip.owner !== "mark" || tip.mark !== k) markTip(k, e.clientX, e.clientY);
+  }
+  function clickMark(q, e) {                    // (a finger: a tap on a number shows its words)
+    const k = markAt(q);
+    if (k < 0) tip.hide("mark"); else markTip(k, e.clientX, e.clientY);
+  }
+  function setEditing(on) {
+    me.editing = !!on && !!me.sample;
+    pSample.canvas.classList.toggle("xp-editing", me.editing);
+    sayEditing();
+    pSample.paint();
+  }
+  // (the hint under the window while editing — only with the photo in sight, not on 기전)
+  const sayEditing = () => w.say(me.editing && me.mode === "compare" ? "병변 편집 — 사진을 누르면 추가 · 끌면 이동 · 더블클릭: 이름 · 오른쪽 클릭: 삭제" : "");
+  me.setEditing = setEditing;
+  async function askMark(title, text = "") {
+    const s = ctx.ask ? await ctx.ask(title, text, "이 병변의 이름 · 설명 (환자에게 읽어 줄 말)")
+      : prompt(`${title}\n이 병변의 이름 · 설명 (환자에게 읽어 줄 말)`, text);
+    return s === null || s === undefined ? null : String(s).trim();
+  }
+  async function saveMarks() {
+    const p = me.sample;
+    if (!p) return;
+    try {
+      const r = await post("sample_marks", {key: p.key, marks: me.marks});
+      p.marks = r.marks;
+      if (me.sample === p && !me.drag) me.marks = r.marks.map(m => ({...m}));
+    } catch (e) { w.error(e); }
+    pSample.paint();
+  }
+  function dragMark(kind, q, e) {
+    if (kind === "start") {
+      if (!me.editing || !pSample.img) return false;     // (not editing: the photo moves)
+      tip.hide("mark");
+      me.drag = {k: markAt(q), x: e.clientX, y: e.clientY, moved: false};
+      return true;
+    }
+    const g = me.drag;
+    if (!g) return false;
+    if (kind === "cancel") { me.drag = null; return false; }
+    if (kind === "move") {
+      if (g.k >= 0 && (g.moved || Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) > 4)) {
+        const fx = q[0] / pSample.W, fy = q[1] / pSample.H;
+        if (fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1) {
+          g.moved = true;
+          me.marks[g.k].x = fx; me.marks[g.k].y = fy;
+          pSample.paint();
+        }
+      }
+      return true;
+    }
+    me.drag = null;                              // "end"
+    if (g.k >= 0) { if (g.moved) saveMarks(); return true; }
+    if (Math.abs(e.clientX - g.x) + Math.abs(e.clientY - g.y) > 4 || e.button !== 0) return true;
+    const fx = q[0] / pSample.W, fy = q[1] / pSample.H;
+    if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return true;
+    if (me.marks.length >= me.marksMax) { w.say(`병변 표시는 샘플마다 ${me.marksMax}개까지입니다`); return true; }
+    const p = me.sample;
+    askMark("병변 추가").then(s => {
+      if (s === null || me.sample !== p || me.marks.length >= me.marksMax) return;
+      me.marks.push({x: fx, y: fy, label: s});
+      saveMarks();
+    });
+    return true;
+  }
+  async function renameMark(k) {
+    const p = me.sample, s = await askMark("병변 이름", me.marks[k]?.label || "");
+    if (s === null || me.sample !== p || !me.marks[k]) return;
+    me.marks[k].label = s;
+    saveMarks();
+  }
+  function removeMark(k) {
+    if (!me.marks[k]) return;
+    me.marks.splice(k, 1);
+    saveMarks();
+  }
+  function dblMark(q) {
+    if (!me.editing) { pSample.fit(); return; }
+    const k = markAt(q);
+    if (k >= 0) renameMark(k);
+  }
+  function contextMark(q, e) {
+    if (!me.editing) return;
+    const k = markAt(q);
+    if (k < 0 || !ctx.menu) return;
+    ctx.menu([["이름 바꾸기…", () => renameMark(k)], ["이 병변 표시 삭제", () => removeMark(k)]], [e.clientX, e.clientY]);
+  }
+
+  // -- registering ----------------------------------------------------------------------------------------
   async function addFiles(list) {
     const disease = me.disease;
     if (!disease || !list.length) return 0;
@@ -419,7 +706,7 @@ export async function samples(ctx, opts = {}) {
     if (ok.length) addFiles(ok);
   });
 
-  // -- 함께 확대 · 이동: the other photo shows the same part of itself ---------------------------------------
+  // -- 함께 확대 · 이동: the other photo shows the same part of itself --------------------------------------
   function follow(src) {
     if (me.syncing || !sync) return;
     const dst = src === pPatient ? pSample : pPatient;
@@ -428,14 +715,15 @@ export async function samples(ctx, opts = {}) {
     const part = [(-src.tx / src.s) / src.W, (-src.ty / src.s) / src.H, (vw / src.s) / src.W, (vh / src.s) / src.H];
     me.syncing = true;
     try {
-      if (src.fitted) dst.fit();
+      if (src.fitted) dst.fit();             // the whole photo on one side: the whole photo on the other
       else dst.zoomRect(part[0] * dst.W, part[1] * dst.H, part[2] * dst.W, part[3] * dst.H);
     } finally { me.syncing = false; }
   }
 
-  w.onClose = () => { openSamples.delete(me); window.removeEventListener("fv-screen", onScreen); };
+  w.onClose = () => { openSamples.delete(me); window.removeEventListener("fv-screen", onScreen); hideDrop(); };
   openSamples.add(me);
-  setMode(opts.mode === "explain" ? "explain" : "compare", false);
+  me.explain = explain; me.pSample = pSample; me.tip = tip; root.xp = me;     // (the tests look in)
+  setMode(opts.mode === "explain" ? "explain" : "compare");
   refreshPatient();
   await fillDiseases(opts.disease || lastDisease);
   return me;

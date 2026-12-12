@@ -2,8 +2,8 @@
 // sizes, colours and words: the 질환 설명 그림 (ui/disease_view.py compose), the 기전 picture
 // (ui/mechanism_view.py compose_mechanism — its drawings as the server wrote them down, webtools/explain.py),
 // the 환자용 한 장 요약 page (ui/patient_views.py paint_handout) and its PDF, a 대기실 화면 slide
-// (ui/waiting_room.py), the numbered pins of a photo (ui/image_view.py set_pins) and 광각 비교's 45° field
-// opening out (ui/field_overlay.py). The server sends the
+// (ui/waiting_room.py), the numbered pins of a photo (ui/image_view.py set_pins), the 병변 표시 of a sample photo
+// (ui/sample_marks.py) and 광각 비교's 45° field opening out (ui/field_overlay.py). The server sends the
 // pictures numpy makes and the words; the letters are the browser's (the server may have no Korean font).
 // Used by t_explain.js and the patient's screen (t_explain_screen.js).
 
@@ -646,6 +646,50 @@ export function drawPins(ctx, pins, side, toScreen, s) {
     ctx.strokeStyle = rgba(0, 0, 0, 220);
     ctx.strokeText(text, lx, ly);
   });
+}
+
+// =====================================================================================================
+// 병변 표시 on a sample photo (ui/sample_marks.py, 0.13.44): a small open ring on the place, a short line and a
+// numbered yellow badge *beside* it — the lesion stays in sight — at one size whatever the zoom
+// =====================================================================================================
+export const MARK_R = 9, MARK_OFF = 19, MARK_GRAB = 12, MARKS_MAX = 12;
+export const MARK_NUMS = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫";
+// where the badge is from its place (screen pixels): to a corner that changes from mark to mark (badges of
+// places close together stay apart), turned inward near the photo's edge (_offset)
+export function markOffset(x, y, i = 0) {
+  let [dx, dy] = [[1, -1], [-1, -1], [1, 1], [-1, 1]][i % 4];
+  if (x > 0.85) dx = -1; else if (x < 0.15) dx = 1;
+  if (y < 0.15) dy = 1; else if (y > 0.85) dy = -1;
+  return [dx * MARK_OFF, dy * MARK_OFF];
+}
+// ``marks`` [{x, y}] (fractions of the photo) on a picture ``W`` × ``H`` drawn by ``toScreen`` (MarkItem.paint)
+export function sampleMarks(ctx, marks, toScreen, W, H) {
+  ctx.save();
+  marks.forEach((m, i) => {
+    const [x, y] = toScreen(m.x * W, m.y * H), [dx, dy] = markOffset(m.x, m.y, i);
+    const len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len;
+    for (const [color, width] of [[rgba(0, 0, 0, 170), 2.8], [rgba(255, 255, 255, 240), 1.3]]) {
+      line(ctx, x + ux * 5, y + uy * 5, x + dx - ux * MARK_R, y + dy - uy * MARK_R, color, width);
+      ellipse(ctx, x, y, 4.5, 4.5, null, color, width);              // the place: an open ring (the lesion shows in it)
+    }
+    ellipse(ctx, x + dx, y + dy, MARK_R, MARK_R, BADGE, rgba(0, 0, 0, 190), 1.5);
+    ctx.font = font(12, true);
+    ctx.fillStyle = "rgb(20,20,20)";
+    lineIn(ctx, x + dx - MARK_R, y + dy - MARK_R, 2 * MARK_R, 2 * MARK_R, String(i + 1), "center");
+  });
+  ctx.restore();
+}
+// the mark at a place of the screen (its ring or its badge, within MARK_GRAB), or -1 (_at)
+export function markAt(marks, X, Y, toScreen, W, H) {
+  let best = -1, near = MARK_GRAB;
+  marks.forEach((m, i) => {
+    const [x, y] = toScreen(m.x * W, m.y * H), [dx, dy] = markOffset(m.x, m.y, i);
+    for (const [cx, cy] of [[x, y], [x + dx, y + dy]]) {
+      const d = Math.hypot(X - cx, Y - cy);
+      if (d <= near) { best = i; near = d; }
+    }
+  });
+  return best;
 }
 
 // =====================================================================================================
