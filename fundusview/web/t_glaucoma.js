@@ -17,7 +17,7 @@ const DT_GRAB = 14, DT_CUP_DOT = 6, DT_LINE = 7, DT_TURN = 6;
 const ROCK_YAW = 16, ROCK_PITCH = 6, ROCK_S = 4, LIMIT = 65;
 const ZOOM = 0.86, S3_COMPARE_PX = 420, S3_GAP = 8;
 const BEND_USED = "rgb(63,224,255)", BEND_INNER = "rgb(255,92,200)";
-// (0.13.63: the column of picture buttons left of the picture, as the viewer's 0.13.55 — 2D · 3D · 전체, how the
+// (0.13.65: the column of picture buttons left of the picture, as the viewer's 0.13.55 — 2D · 3D · 전체, how the
 //  surface moves and looks, what is drawn over the photo, the nerve, and 설정 that brings out the cards)
 const DT_VIEWS = [["2d", "2D", "선 맞추기 — 초록 선은 디스크 경계(공막 고리 안쪽), 노란 선은 컵 경계(혈관이 꺾이는 곳).\n" +
                    "[C/D 선]을 켜고 점을 끌어 맞추고, 가운데 표시(바깥 고리 = 디스크 · 안쪽 점 = 컵)나 선을 끌면 통째로 옮겨집니다", "view2d"],
@@ -562,7 +562,7 @@ class DiscTab {
     this.disc = this.cup = null;
     this.state = {disc: "default", cup: "default"};
     this.side = 0; this.full = null; this.res = null;
-    // (0.13.63, as the viewer's 0.13.55: it opens on 3D rocking, the photo alone — the C/D lines, the lines of equal
+    // (0.13.65, as the viewer's 0.13.55: it opens on 3D rocking, the photo alone — the C/D lines, the lines of equal
     //  depth and the bends are off until asked for, the cards on the right hidden until 설정)
     this.mode = "3d";
     this.on = {contour: false, bends: false, auto: true, light: true, lines: false, ana: false, compare: false, flick: false,
@@ -988,7 +988,7 @@ class DiscTab {
         }
       });
     }
-    if (!this.on.lines) { g.restore(); return; }                // (0.13.63: off at first — the photo alone)
+    if (!this.on.lines) { g.restore(); return; }                // (0.13.65: off at first — the photo alone)
     for (const [key, col] of [["cup", YELLOW], ["disc", GREEN]]) {
       const c = curve(this[key]);
       g.strokeStyle = "rgba(0,0,0,0.51)"; g.lineWidth = 4.2 * k; path(c); g.stroke();
@@ -1248,7 +1248,7 @@ class DiscTab {
     return clamp(Math.round((this.cssScale || 1) * dpr * 4) / 4, 1, 2);
   }
 
-  // -- 3D: the points of the lines on the turned surface (0.13.63, as the viewer's 0.13.55) ----------------------
+  // -- 3D: the points of the lines on the turned surface (0.13.65, as the viewer's 0.13.55) ----------------------
   // they can be taken there: 3D, the C/D lines shown, one view of it (not 나란히 · 적청)
   grabbable3d() {
     return this.mode === "3d" && this.on.lines && !!this.disc && !this.comparing() && !this.on.ana && !!this.H.get(this.hKey());
