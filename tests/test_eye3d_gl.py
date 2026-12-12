@@ -507,7 +507,7 @@ def test_walking_in_sees_the_retina_through_the_pupil(eye):
 
 
 def test_pano3d_veil_darkens_the_edges_and_lights_the_middle(eye):
-    """0.13.58: the veil of 파노라마 3D's way in — ``fx_vignette`` darkens the corners and leaves the
+    """0.13.59: the veil of 파노라마 3D's way in — ``fx_vignette`` darkens the corners and leaves the
     middle, ``fx_glow`` brightens the middle; without them the picture is as it was."""
     v, app, errors = eye
     try:

@@ -980,7 +980,7 @@ void main() {
 }
 """
 
-# 파노라마 3D's way in (0.13.58): the edges of the picture darken (a tunnel through the pupil) and a warm
+# 파노라마 3D's way in (0.13.59): the edges of the picture darken (a tunnel through the pupil) and a warm
 # light blooms from the middle (through the lens, and once more on the retina). Premultiplied: the light
 # is added, the picture under it keeps 1 - alpha.
 VEIL_FRAG = """
@@ -1778,7 +1778,7 @@ class EyeView(QOpenGLWidget):
         return out
 
     def _cine_pose(self, j: float, f: dict) -> dict:
-        """파노라마 3D's way in (0.13.58): the same way as ``journey_pose``'s, as one unbroken move — the
+        """파노라마 3D's way in (0.13.59): the same way as ``journey_pose``'s, as one unbroken move — the
         camera swings down from where it is (above the 가로 단면, which closes meanwhile) and goes on in
         through the pupil without the stop before the cornea; it slows down in the lens and lands softly
         at the retina. With the veil: the edges dark through the pupil, a warm light through the lens."""

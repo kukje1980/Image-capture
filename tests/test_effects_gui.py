@@ -665,7 +665,7 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         show.playing = False
         show.finished.emit()
         assert show.direction == "down" and show.turn_after                    # as the viewer had it
-        # (0.13.58: one move from above the section into the eye — here, without motion, there at once)
+        # (0.13.59: one move from above the section into the eye — here, without motion, there at once)
         assert not w._tween.active() and eye.mode == "inside"
         assert eye.journey_on() and eye.section_axis == "v" and eye.half == 0.0
         assert eye.fx_vignette == 0.0 and eye.fx_glow == 0.0 and eye.dark == 0.0

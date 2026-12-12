@@ -246,7 +246,7 @@ def test_3d_flick_wheel_and_view_glides(app, live, monkeypatch):
 
 
 def test_pano3d_goes_in_as_one_move_with_a_veil(app, live, monkeypatch):
-    """0.13.58 파노라마 3D's way in (``journey_play(cine=True)``): from above the 가로 단면 the camera swings
+    """0.13.59 파노라마 3D's way in (``journey_play(cine=True)``): from above the 가로 단면 the camera swings
     down while the section closes and goes on in without a stop — it only ever comes nearer, never in a
     jump; the edges darken through the pupil and a light blooms through the lens, and both are gone at the
     retina. A touch on the way stops it there and the veil dies away; the ordinary way in has no veil."""
