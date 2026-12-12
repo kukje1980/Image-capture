@@ -2729,7 +2729,8 @@ class GlaucomaDialog(QDialog):
                  sheet=None):
         """``series``: the photos of this eye over time (``timeline.Shot`` — 시간별 비교), ``prefer``:
         those of them the user picked; ``start="timeline"`` · ``"stereo"`` · ``"disc"`` opens on that tab (``disc``:
-        디스크 C/D · 3D of ``current`` even with a pair — the photo of Detail).
+        디스크 C/D · 3D of ``current`` even with a pair — the photo of Detail; ``"whole"``: there in 전체 안저 3D
+        with [망막박리] on — the 박리 3D button).
         ``sheet(parent)``: opens the 청구용 한 장 of the two photos (스테레오 보기 → 보험 청구용). ``method``: how the
         디스크 C/D · 3D tab estimates one photo's shape at first (``disc3d.METHODS``; 설정 → 일반),
         ``stereo_method``: how it draws the stereo depth at first (``disc3d.STEREO_METHODS``; 설정 → 일반)."""
@@ -2772,8 +2773,12 @@ class GlaucomaDialog(QDialog):
             self.tabs.setCurrentWidget(self.timeline)
         elif start == "stereo":
             self.tabs.setCurrentWidget(self.stereo)
-        elif start == "disc":
+        elif start in ("disc", "whole"):
             self.tabs.setCurrentWidget(self.disc)
+            if start == "whole":    # 박리 3D (0.13.66): straight to 전체 안저 3D with the detached retina lifted
+                self.disc.set_mode("whole")
+                if self.disc.mode == "whole":
+                    self.disc.sw_rd.setChecked(True)
         if sheet is not None and candidates is not None:
             self.stereo.b_sheet.setEnabled(True)
             self.stereo.b_sheet.clicked.connect(lambda: sheet(self))

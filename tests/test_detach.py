@@ -344,3 +344,76 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app):
     none.sw_rd.setChecked(True)
     assert "찾지 못했습니다" in none.hint.text() and np.allclose(none.whole_heights()[0], Zn)
     assert disc3d.eye_radius_px(768, math.radians(TMAX), "equidistant") == pytest.approx(384 / math.radians(TMAX), rel=0.01)
+
+
+def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypatch):
+    """박리 3D (0.13.66): on the 영상 처리 toolbar — straight to 전체 안저 3D with [망막박리] on, or to the 3D
+    eye with 박리 입체 on; ▾ chooses, and the button opens the one chosen last."""
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.demo import write_demo_folder
+    from fundusview.ui import glaucoma_dialog
+    from fundusview.ui.main_window import MainWindow
+    from fundusview.ui.toolbars import MENUS, PROCBAR
+
+    app = QApplication.instance() or QApplication([])
+    keys = [spec[0] for spec in PROCBAR if spec]
+    assert keys[keys.index("wide_compare") + 1] == "rd3d"
+    assert [k for k, _label in MENUS["rd3d"]] == ["rd3d_whole", "rd3d_eye"]
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_on_startup=False, auto_detect=False)
+    assert s.rd3d_way == "whole"
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        w.resize(1400, 900)
+        w.show()
+        act, menu = w.acts["rd3d"], w.menus["rd3d"]
+        assert not act.icon().isNull() and w.tb_proc.widgetForAction(act).menu() is menu
+        assert [a.isChecked() for a in menu.actions()] == [True, False]
+        w.open_rd3d()                                   # no photo yet: said, nothing opened
+        assert "사진을 먼저" in w.lbl_status.text()
+        folder = tmp_path / "demo"
+        write_demo_folder(folder)
+        w.service.import_paths([str(folder / "RetiCam")])
+        t = time.time()
+        while time.time() - t < 30 and not db.list_patients():
+            app.processEvents()
+            time.sleep(0.02)
+        for _ in range(80):
+            app.processEvents()
+            time.sleep(0.01)
+        patient = db.list_patients()[0]
+        w._select_patient_ref(patient["id"])
+        w.patient_list.hide()
+        row = next(r for r in db.images_for_patient(patient["id"]) if r["circle_r"] and r["disc_x"] is not None)
+        w.open_large(row["id"])
+        app.processEvents()
+
+        opened = []
+        monkeypatch.setattr(glaucoma_dialog.GlaucomaDialog, "exec", lambda self: opened.append(self))
+        act.trigger()                                   # the way chosen last: the whole field
+        dlg = opened[-1]
+        assert dlg.tabs.currentWidget() is dlg.disc and dlg.disc.mode == "whole" and dlg.disc.sw_rd.isChecked()
+        assert dlg.disc.photo.image_id == row["id"]
+        dlg.deleteLater()
+
+        menu.actions()[1].trigger()                     # ▾ 안구 모형: the 3D page, 박리 입체 on — and kept
+        app.processEvents()
+        assert len(opened) == 1 and w._tab() == "3d" and w.c_rd3d.isChecked() and w.eye3d.detail == "detailed"
+        assert s.rd3d_way == "eye" and [a.isChecked() for a in menu.actions()] == [False, True]
+        w._go("2d")
+        w.c_rd3d.setChecked(False)
+        act.trigger()                                   # the button: the eye again
+        assert len(opened) == 1 and w._tab() == "3d" and w.c_rd3d.isChecked()
+        menu.actions()[0].trigger()
+        assert len(opened) == 2 and s.rd3d_way == "whole" and opened[-1].disc.mode == "whole"
+        opened[-1].deleteLater()
+    finally:
+        w.close()
+        w.deleteLater()
+        db.close()
