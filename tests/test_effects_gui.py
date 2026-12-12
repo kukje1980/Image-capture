@@ -535,9 +535,8 @@ def test_3d_wheel_always_zooms(app, tmp_path, demo_dir, import_and_wait):
         dlg = SettingsDialog(s, w)
         assert not hasattr(dlg, "wheel3d") and not hasattr(dlg, "walk_click3d")
         dlg.deleteLater()
-        # (0.13.57: no balloon over the eye — the text is its What's This)
-        assert "휠</b> 커서 쪽으로 확대" in w.keys3d.text() and not eye.toolTip() and "깊이 막대" in eye.whatsThis()
-        assert "각막 클릭" not in eye.whatsThis()
+        # (0.13.57: no balloon over the eye · 0.13.61: no What's This, no 조작 card)
+        assert not eye.toolTip() and not eye.whatsThis() and not hasattr(w, "keys3d")
         eye.reset_view()
         cut0, mag0 = w.s_cut.value(), eye.magnification
         _wheel(eye, centre, 2)
