@@ -185,6 +185,7 @@ class EyeWindow {
     this.look = {nerve: true, muscles: false, grid: false, fov: true, side: false, adj: false, black: false};
     this.pinUndo = []; this.changed = false; this.marking = null; this.relKey = ""; this.spanKey = "";
     this.rdNow = null; this.rdKey = ""; this.rdQueue = Promise.resolve(); this.rdBusy = false; this.rdLast = 0;
+    this.rdSeq = 0; this.rdShown = 0;   // (answers asked for in order, shown only if none later is shown)
     this.xrayOn = false; this.pop = null; this.pops = {};
     const tw = this.tw = new ToolWindow({title: "3D 안구", full: true, cls: "e3", onClose: () => this.dispose()});
     tw.say("준비하는 중…");
@@ -687,12 +688,15 @@ class EyeWindow {
     if (key === this.rdKey && !force) return;
     this.rdKey = key;
     try {
+      const seq = ++this.rdSeq;
       const r = await toolGet("eye3d", "rd", {...q, disc: q.disc ? q.disc.join(",") : "", fovea: q.fovea ? q.fovea.join(",") : ""});
       if (this.tw.closed || key !== this.rdKey) return;
+      r.seq = seq;
       await this.takeRd(r, true);
     } catch (e) { this.rdKey = ""; this.tw.error(e); }
   }
   async takeRd(r, withMask) {   // the server's answer: the grid, (the range,) the tears and the estimate
+    if (r.seq < this.rdShown) return;
     const g = {w: r.w, h: r.h, step: r.step, cx: r.cx, cy: r.cy, R: r.R, ppd: r.ppd};
     const was = this.rdNow;
     const mask = withMask || !was ? await maskOf(r.mask, r.w, r.h) : was.mask;
@@ -701,7 +705,8 @@ class EyeWindow {
       const [D, G] = await Promise.all([planeOf(r.est.D), planeOf(r.est.G)]);
       est = {D, G, w: r.w, h: r.h, step: r.est.step, info: r.est.info};
     }
-    if (this.tw.closed || !this.eye) return;
+    if (this.tw.closed || !this.eye || r.seq < this.rdShown) return;
+    this.rdShown = r.seq;
     this.rdNow = {g, mask, tears: r.tears.map(t => [t[0], t[1]]), est, brush: r.brush, eyeMm: r.eye_mm};
     this.eye.setDetachment(est, this.rdNow.tears);
     this.syncRd();
@@ -710,7 +715,8 @@ class EyeWindow {
     const st = this.rdNow;
     if (!st) return Promise.resolve(null);
     const q = this.rdQuery(), maskP = maskB64(st.mask), tears = st.tears.map(t => t.slice());
-    const run = async () => toolPost("eye3d", "rd_edit", {...q, op, mask: await maskP, tears, ...extra});
+    const seq = ++this.rdSeq;
+    const run = async () => ({...await toolPost("eye3d", "rd_edit", {...q, op, mask: await maskP, tears, ...extra}), seq});
     const p = this.rdQueue.then(run, run);
     this.rdQueue = p.catch(() => {});
     return p;
