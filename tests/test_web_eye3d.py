@@ -176,9 +176,9 @@ def test_the_detachment_is_estimated_and_kept_as_the_viewer_does(web_served):
         detach.brush(mask, g, (g.cx + g.R * (0.35 + 0.05 * k)) * g.step, g.cy * g.step)
     sent = detach.to_meta({}, mask, [])["rd"]["mask"]
     got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "set", "mask": sent, "tears": [], "store": True})
-    cam = placement.Camera(circle[0], circle[1], circle[2], row["fov_deg"] or get_profile(row["profile"]).fov_deg,
-                           row["fov_type"] or get_profile(row["profile"]).fov_type,
-                           row["projection"] or get_profile(row["profile"]).projection)
+    prof = get_profile(row["profile"])
+    cam = placement.Camera(circle[0], circle[1], circle[2], row["fov_deg"] or prof.fov_deg, row["fov_type"] or prof.fov_type,
+                           row["projection"] or prof.projection, float(prof.viewpoint), float(prof.radial_c))
     want = detach.estimate(mask, g, [], cam)
     D = np.frombuffer(zlib.decompress(base64.b64decode(got["est"]["D"])), "<u2").reshape(g.shape) / 65535.0
     assert np.abs(D - want.D).max() < 1e-4
@@ -188,7 +188,10 @@ def test_the_detachment_is_estimated_and_kept_as_the_viewer_does(web_served):
     # a tear where it is detached: marked — and at the same place again, taken away
     x, y = (g.cx + g.R * 0.5) * g.step, g.cy * g.step
     got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "tear", "mask": sent, "tears": [], "x": x, "y": y})
-    assert got["added"] and len(got["tears"]) == 1 and got["est"]["info"]["tears"][0][0] in (2, 3, 4, 8, 9, 10)
+    assert got["added"] and len(got["tears"]) == 1
+    want = detach.estimate(mask, g, [(x, y)], cam).info.tears       # (the hour and mm from the macula)
+    assert [t[0] for t in got["est"]["info"]["tears"]] == [h for h, _ in want]
+    assert got["est"]["info"]["tears"][0][1] == pytest.approx(want[0][1], abs=1e-6)
     assert detach.from_meta(photos.meta_of(c.db.get_image(row["id"])), g.shape)[1] == [(round(x, 1), round(y, 1))]
     got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "tear", "mask": sent, "tears": got["tears"], "x": x + 1, "y": y})
     assert not got["added"] and got["tears"] == []
