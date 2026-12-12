@@ -4,7 +4,8 @@
 // 크게 보기), the 깊이 막대 and 배율 막대 over the eye; or the photos of the screen side by side, each on its
 // own eye (여러 장 3D, pair3d.py).
 //
-// Entries (app.js TOOL_MENUS): view(ctx, {which: "current" | "shown", id}) · settings(ctx).
+// Entries (app.js TOOL_MENUS): view(ctx, {which: "current" | "shown", id}) · settings(ctx) · pano(ctx, {side})
+// (파노라마 3D: the 좌우 슬릿 스캔 on 가로 단면, then on into the eye) · pano_loop(ctx) (반복 재생 on / off).
 // For the other areas (진료실 설명 모드): mountEye(box, ctx, {id, detail, autoRotate, glass, cut}) → {eye, dispose()}.
 //
 // Where the photo lies on the eye comes from the server (webtools/eye3d.py: what the viewer gives the
@@ -13,7 +14,7 @@
 import { el, icon } from "./util.js";
 import { ToolWindow, loadCss, toolGet, toolPost, segmented, slider, check, download } from "./tools.js";
 import { createEye, SLIT, WALK_HINT, IN_DEPTH } from "./t_eye3d_eye.js";
-import { NoWebGL, NO_WEBGL, Camera, fitFov, deg, clamp } from "./t_eye3d_gl.js";
+import { NoWebGL, NO_WEBGL, Camera, fitFov, deg, clamp, Tween, ease } from "./t_eye3d_gl.js";
 import { loadSettings, saveSetting, resetSettings, photoPixels, heights, FloatBar, PhotoCanvas } from "./t_eye3d_ui.js";
 
 const MAX_PINS = 30, NOTE_MAX = 60;   // pins.py
@@ -21,6 +22,8 @@ const MAX_EYES = 9, BARS_MAX = 4;     // pair3d.py: eyes at most; each eye its o
 const ZOOM3D = [0.3, 16];             // the ends of the 배율 막대 (magnification relative to the start view)
 const RELIEF = 0.6, SPIN = 10, HEIGHT_MAX = 0.08;
 const INSIDE_DEPTH0 = 56;             // 내부 깊이 (0.13.53): 100 동공 … 0 망막, at first where the way in ends
+const PANO_IN_S = 9.0;                // 파노라마 3D: from above the section to the retina, one move (seconds)
+const PANO_LOOP_PAUSE_MS = 2500;      // 반복 재생: the retina seen from inside this long, then from the start again
 const DETAILS = [["simple", "간단히", "가벼운 기본 모형 — 느린 PC에서도 부드럽게 움직입니다"],
   ["detailed", "자세히", "실제 해부 구조 — 각막·홍채·수정체·공막 층·외안근"]];
 // the bar's segments: pictures, their names only when the mouse is on them (0.13.46)
@@ -222,8 +225,9 @@ class EyeWindow {
       walk: v => this.onWalk(v),
       where: t => this.where(t),
       scan: (s, dim, dir) => this.side.setScan(s, dim, dir),
-      scanStopped: () => this.scanEnded(),
-      scanFinished: () => this.scanEnded(),
+      scanStopped: () => { this.endIntro(); this.scanEnded(); this.eye?.setFovMarks(this.look.fov); },
+      scanFinished: () => { this.scanEnded(); if (this.endIntro()) this.introInside(); },
+      interacted: () => this.panoTouched(),
       viewSync: (mode, value) => this.syncView(mode, value),
       pinPlaced: (x, y) => this.addPin(x, y),
       pinPicked: i => this.dropPin(i),
@@ -653,6 +657,87 @@ class EyeWindow {
     this.ctx.menu([`핀 ${i + 1} — ${p.short}`, ["메모…", () => this.notePin(i)], ["이 핀 지우기", () => this.dropPin(i)]], at);
   }
 
+  // -- 파노라마 3D (0.13.49 · 0.13.53 · 0.13.59): from outside the eye cut across (가로 단면, seen from above)
+  // with its 좌우 field of view, the slit left to right — then the section closes and the view goes on in
+  // through the pupil and the lens to the retina, one unbroken move. A touch stops it where it is.
+  pano() {
+    if (!this.eye || !this.photo) { this.tw.say("파노라마 3D — 사진을 먼저 고르세요"); return; }
+    this.panoOn = true;
+    this.playIntro();
+  }
+  playIntro() {
+    const eye = this.eye;
+    if (!eye || this.tw.closed) return;
+    if (eye.scanPlaying()) eye.stopScan();
+    this.intro = {dir: this.s.slit_dir3d};
+    eye.setSlitDir("right");
+    eye.setScanTurn(false);
+    this.panoStarted = performance.now();
+    if (!this.toggleScan()) { this.endIntro(); return; }
+    if (!this.s.pano3d_side) this.setSide(false);   // 안구만: the eye on the whole page
+    this.tw.say("파노라마 3D" + (this.s.pano3d_loop ? " 반복 재생" : "") + " — 좌우 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)");
+  }
+  endIntro() {   // the intro's way of the slit and its end put back as they were; true when it was playing
+    const was = this.intro;
+    if (!was) return false;
+    this.intro = null;
+    this.eye?.setSlitDir(was.dir);
+    this.eye?.setScanTurn(true);
+    return true;
+  }
+  introInside() {
+    const eye = this.eye;
+    if (!eye || this.tw.closed) return;
+    eye.set({scan: null, scanBeam: 0});
+    this.side.setScan(null);
+    const started = this.panoStarted;
+    this.goingIn = true;
+    this.fovFade?.stop();
+    if (this.look.fov) eye.setFovMarks(true);   // (화각 표시 on: the marks stay)
+    else {                                      // the field of view's rays fade instead of going out
+      const a0 = eye.E.fovAlpha;
+      this.fovFade = new Tween(k => eye.set({fovAlpha: a0 * (1 - k)}), 0.9, ease, () => eye.setFovMarks(this.look.fov));
+      this.fovFade.start();
+    }
+    eye.journeyGo(1, {duration: PANO_IN_S, cine: true, done: () => {
+      this.goingIn = false;
+      eye.set({sectionAxis: "v"});
+      this.syncDepth();
+      this.panoLoopAfter(started);
+    }});
+  }
+  panoTouched() {   // the eye was touched: 반복 재생 ends with this round; the way in stops where it is
+    this.touchedAt = performance.now();
+    if (this.goingIn) { this.goingIn = false; setTimeout(() => this.syncDepth(), 400); }
+  }
+  panoLoopAfter(started) {   // at the retina: with 반복 재생, a pause, then the round again (through the dark)
+    if (!this.s.pano3d_loop || !this.panoOn || this.tw.closed) return;
+    this.tw.say("파노라마 3D 반복 재생 — 잠시 뒤 처음부터 다시 (안구를 누르면 멈춥니다)");
+    clearTimeout(this.loopTimer);
+    this.loopTimer = setTimeout(() => {
+      const eye = this.eye;
+      if (!eye || !this.s.pano3d_loop || this.tw.closed || eye.scanPlaying() || (this.touchedAt || 0) > started) return;
+      this.panoDark(0, 1, 0.45, () => {
+        if (this.tw.closed || (this.touchedAt || 0) > started || eye.scanPlaying()) { this.panoDark(1, 0, 0.4); return; }
+        eye.leaveJourney();
+        eye.setMode("outside");
+        eye.resetView(false);
+        this.playIntro();
+        this.panoDark(1, 0, 0.7);
+      });
+    }, PANO_LOOP_PAUSE_MS);
+  }
+  panoDark(d0, d1, seconds, done = null) {   // the 3D eye's picture fades to black (1) or back (0)
+    this.darkTween?.stop();
+    this.darkTween = new Tween(k => this.eye?.set({dark: d0 + (d1 - d0) * k}), seconds, ease, done);
+    this.darkTween.start();
+  }
+  setPanoLoop(on) {
+    this.s.pano3d_loop = !!on;
+    if (on && !(this.eye?.scanPlaying() || this.intro || this.goingIn)) this.pano();
+    else if (!on) this.tw.say("파노라마 3D 반복 재생을 껐습니다 — 이번 재생이 끝나면 멈춥니다");
+  }
+
   // -- 슬릿 스캔 · 한 장 | 두 장 · 크게 보기 · 화면 저장 ---------------------------------------------------
   scanClicked() {   // the bar's picture: while it plays it stops; else what comes up under it
     if (this.eye?.scanPlaying()) { this.eye.stopScan(); return; }
@@ -735,7 +820,8 @@ class EyeWindow {
     window.removeEventListener("fv-changed", this.onChanged);
     document.removeEventListener("fullscreenchange", this.onFull);
     if (fullscreenOf() === this.stage) document.exitFullscreen().catch(() => {});
-    clearTimeout(this.relTimer); clearTimeout(this.whereTimer);
+    clearTimeout(this.relTimer); clearTimeout(this.whereTimer); clearTimeout(this.loopTimer);
+    this.fovFade?.stop(); this.darkTween?.stop();
     this.depthBar?.dispose(); this.zoomBar?.dispose();
     this.side.dispose(); this.previewView?.dispose();
     this.eye?.dispose(); this.eye = null;
@@ -928,6 +1014,32 @@ export async function settings(ctx, opts = {}) {
   tw.button("처음 값으로", () => { resetSettings(); tw.close(); settings(ctx, opts); }, {title: "이 브라우저에서 바꾼 3D 보기 설정을 지우고 서버(뷰어)의 설정으로 되돌립니다"});
   tw.button("닫기", () => tw.close(), {primary: true});
   return tw;
+}
+
+// 파노라마 3D (0.13.49): the photo looked at alone on the 3D window — the 좌우 슬릿 스캔 on 가로 단면, then
+// on into the eye. {side}: 안저 사진 나란히 (true) or 안구만 (false), remembered (pano3d_side)
+let panoWin = null;
+export async function pano(ctx, opts = {}) {
+  loadCss("t_eye3d.css");
+  const sets = await loadSettings();
+  if (opts.side !== undefined) { sets.values.pano3d_side = !!opts.side; saveSetting("pano3d_side", !!opts.side); }
+  const ids = photosFor(ctx, {which: "current"});
+  if (!ids.length) { ctx.toast("파노라마 3D — 사진을 먼저 고르세요"); return null; }
+  let w = panoWin && !panoWin.tw.closed && panoWin.id === ids[0] ? panoWin : null;
+  if (w) w.s.pano3d_side = sets.values.pano3d_side;
+  else { w = panoWin = new EyeWindow(ctx, ids[0], sets); await w.open(); }
+  if (!w.tw.closed) setTimeout(() => w.pano(), 300);
+  return w;
+}
+// 파노라마 3D 반복 재생 (0.13.53): on — and it starts; off — the round ends there. Kept in this browser.
+export async function pano_loop(ctx) {
+  const sets = await loadSettings(), on = !sets.values.pano3d_loop;
+  saveSetting("pano3d_loop", on);
+  const w = panoWin && !panoWin.tw.closed ? panoWin : null;
+  if (w) { w.setPanoLoop(on); return w; }
+  if (on) return pano(ctx);
+  ctx.toast("파노라마 3D 반복 재생을 껐습니다");
+  return null;
 }
 
 // The 3D eye of photo opts.id inside ``box``, turnable (진료실 설명 모드 and the other areas):

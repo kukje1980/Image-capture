@@ -429,6 +429,59 @@ const { chromium } = require('playwright');
                 assert got["fit"] == pytest.approx(want, abs=0.05)
 
 
+def test_pano3d_scans_across_then_goes_into_the_eye(web_served, web_browser):
+    """파노라마 3D (0.13.49 · 0.13.59) from the main bar: the 3D window opens on the photo looked at, the slit
+    crosses the photo left to right on 가로 단면 (seen from above), then the view goes on into the eye — at
+    the retina the 깊이 막대 is where the eye point sits (동공 · 망막). ▾: 안저 사진 나란히 / 안구만 / 반복 재생."""
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click('[data-key="pano3d"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    out.menu = await page.$$eval('#menu button', t => t.map(x => x.textContent.trim()));
+    await page.keyboard.press('Escape');
+    await page.click('[data-key="pano3d"]');
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    out.nogl = await page.$$eval('.e3 .e3-nogl', t => t.length);
+    if (!out.nogl) {
+      await page.evaluate(() => {
+        window.__where = [];
+        const w = document.querySelector('.e3 .e3-where');
+        new MutationObserver(() => { if (!w.hidden && w.textContent && window.__where[window.__where.length - 1] !== w.textContent) window.__where.push(w.textContent); })
+          .observe(w, {childList: true, characterData: true, subtree: true, attributes: true});
+      });
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-bar:not(.lying) .e3-bar-start').textContent === '동공', null, {timeout: 90000});
+      out.where = await page.evaluate(() => window.__where);
+      out.side = await page.$eval('.e3 .e3-side', e => !e.hidden);
+      out.status = await page.$eval('.e3 .tw-status', e => e.textContent);
+      out.inside = await page.$eval('.e3 .e3-top button[aria-label="내부"]', e => e.classList.contains('on'));
+    }
+    await page.click('.e3 .sheet-head .x');
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", web_served.base)
+    assert not out["errors"], out["errors"]
+    assert [t.lstrip("✓ ").strip() for t in out["menu"]][:3] == ["안저 사진 나란히", "안구만", "반복 재생"], out["menu"]
+    if out["nogl"]:
+        return
+    assert "슬릿 — 왼쪽에서 오른쪽으로 · 가로 단면" in out["where"], out["where"]
+    assert any(w.startswith("망막 — 황반과 시신경 유두") for w in out["where"]), out["where"]
+    assert out["side"] and out["inside"]                       # (안저 사진 나란히: the photo beside the eye)
+
+
 def test_without_webgl2_the_page_says_so_in_korean(web_served, web_browser):
     """A browser without WebGL 2 (or with it turned off): the 3D window says why, in Korean."""
     out = web_browser(r"""

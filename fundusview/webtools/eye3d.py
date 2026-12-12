@@ -304,6 +304,7 @@ PROGRAMS = {          # as EyeView.initializeGL composes them
     "simple_eye": (("VERT",), ("MAPPING_LIB", "SIMPLE_EYE_FRAG")),
     "simple_solid": (("VERT",), ("SIMPLE_SOLID_FRAG",)),
     "fade": (("BG_VERT",), ("FADE_FRAG",)),
+    "veil": (("BG_VERT",), ("VEIL_FRAG",)),    # 파노라마 3D's way in: the dark edges and the light (0.13.59)
 }
 
 

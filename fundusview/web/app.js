@@ -150,6 +150,7 @@ const CMDS = [
   ["tools", "도구", "영상 처리 툴바 보이기/숨기기", "tools"],
   null,
   ["view3d", "3D", "광각 사진을 3D 안구 모형으로 보기 (Ctrl+3) — Simple에 사진이 두 장이면 두 장 모두 나란히 · ▾ 3D 보기 설정", "eye3d", true],
+  ["pano3d", "파노라마 3D", "파노라마 3D — 보고 있는 사진을 가로 단면에서 좌우 슬릿 스캔한 다음 안구 안으로 들어갑니다 (안구를 누르면 멈춤)\n▾ 안저 사진 나란히 · 안구만 · 반복 재생", "slit_scan", true],   // (t_eye3d.js pano)
   ["montage", "Montage", "몽타주 — 고른 사진(2장 이상, 같은 눈)을 자동 · 수동으로 맞춰 한 장으로\n반투명 겹치기 · 기준점 맞추기 · 3D 안구에서 보기", "montage", true],
   ["glaucoma", "Glaucoma", "녹내장 분석 — 보고 있는 사진의 디스크 C/D · 3D · 그린 필터 · 경과 비교(깜빡임)\n▾ 스테레오 보기 · 시간별 비교 · 변화 지도 · OD · OS 비교", "glaucoma", true],
   ["explain", "설명", "진료실 설명 모드 (F5) — 화면 전체에 사진 · 핀 → 3D 안구 → 질환 설명 → 환자가 보는 모습을 차례로\n▾ 환자용 한 장 요약 · 시야 시뮬레이션 · 질환 설명 그림 · 질환 샘플 · 환자 화면", "explain", true],
@@ -318,6 +319,7 @@ async function command(key, b) {
     case "view:detail": if (S.current) { S.mode = "detail"; S.multi = false; render(); } return;
     case "view:multi": return toggleMulti();
     case "view3d": return tool("eye3d", "view");
+    case "pano3d": return tool("eye3d", "pano");
     case "montage": return tool("montage", "montage");
     case "glaucoma": return tool("glaucoma", "analysis");
     case "explain": return tool("explain", "mode");
@@ -353,6 +355,11 @@ async function command(key, b) {
 const TOOL_MENUS = {
   view3d: [["3D — 보고 있는 사진", "eye3d", "view", {which: "current"}], ["3D — 화면의 사진 모두 (나란히)", "eye3d", "view", {which: "shown"}],
     null, ["3D 보기 설정…", "eye3d", "settings"]],
+  get pano3d() {   // 파노라마 3D ▾ (t_eye3d.js): the way chosen and 반복 재생 ticked, as this browser keeps them
+    let k = {}; try { k = JSON.parse(localStorage.getItem("fv.eye3d") || "{}") || {}; } catch (e) { /* none kept */ }
+    return [["안저 사진 나란히", "eye3d", "pano", {side: true}, {on: k.pano3d_side !== false}], ["안구만", "eye3d", "pano", {side: false}, {on: k.pano3d_side === false}],
+      null, ["반복 재생", "eye3d", "pano_loop", {}, {on: !!k.pano3d_loop}]];
+  },
   montage: [["몽타주 만들기 (고른 사진)…", "montage", "montage"], ["몽타주 다시 편집 (보고 있는 몽타주)…", "montage", "edit"],
     null, ["몽타주를 3D 안구에서 보기", "eye3d", "view", {which: "current"}]],
   glaucoma: [["녹내장 분석…", "glaucoma", "analysis"], ["스테레오 보기 (고른 두 사진)…", "stereo", "stereo"], null,

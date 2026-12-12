@@ -43,6 +43,27 @@ const lerpAngle = (a, b, t) => a + (((((b - a + 180) % 360) + 360) % 360) - 180)
 const lerpPose = (p0, p1, t) => ({yaw: ((lerpAngle(p0.yaw, p1.yaw, t) % 360) + 360) % 360, pitch: lerp(p0.pitch, p1.pitch, t),
   dist: lerp(p0.dist, p1.dist, t), target: [0, 1, 2].map(i => lerp(p0.target[i], p1.target[i], t))});
 const ramp = (t, t0, t1) => ease((t - t0) / (t1 - t0));
+// a smooth curve through pts ([x, y], x rising) that never overshoots (monotone cubic, Fritsch–Carlson),
+// level at both ends: it starts and lands softly and has no corner at a point (eye3d._pchip)
+export function pchip(pts, x) {
+  if (x <= pts[0][0]) return pts[0][1];
+  const n = pts.length;
+  if (x >= pts[n - 1][0]) return pts[n - 1][1];
+  const d = [];
+  for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]));
+  const m = [0];
+  for (let i = 0; i < d.length - 1; i++) m.push(d[i] * d[i + 1] <= 0 ? 0 : 2 * d[i] * d[i + 1] / (d[i] + d[i + 1]));
+  m.push(0);
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    if (x <= x1) {
+      const h = x1 - x0, t = (x - x0) / h, t2 = t * t, t3 = t2 * t;
+      return (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * y1 + (t3 - t2) * h * m[i + 1];
+    }
+  }
+  return pts[n - 1][1];
+}
+const smooth = (e0, e1, x) => ease((x - e0) / (e1 - e0));
 
 export async function createEye(box, on = {}) {
   await acquire();
@@ -73,6 +94,7 @@ function makeEye(box, on) {
     slitAxis: "v", scanSign: -1, sectionAxis: "v",   // (단면: along the vertical meridian, or the horizontal one)
     reliefOn: false, reliefAmount: 0.45 * 0.08, hmap: null, hmapTex: null, hmapVer: 0,   // 망막 높낮이
     relief: 0, glass: 0.8, dark: 0, autoRotate: 0, outFov: 38, wheelMode: "zoom",
+    fxVig: 0, fxGlow: 0,   // 파노라마 3D's way in: the dark edges through the pupil, the warm light of the lens
     yaw: 0, pitch: 0, dist: MD.dist0, target: [0, 0, 0], inYaw: 0, inPitch: 0, inFov: MD.fov0, inZ: JOURNEY_Z, inDepth: JOURNEY_Z,
     drag: null, dragKind: "", touched: now(), viewEnds: null, entering: false, enterEnd: null,
     walk: false, walkYaw: 0, walkPitch: 0, rlight: [0, 0.6, 0.8],
@@ -387,6 +409,7 @@ function makeEye(box, on) {
   // the vitreous to the retina — nothing goes dark on the way. j: 0 the whole eye … 1 the retina (내부).
   const journey = {
     j: 0, from: null, fromCut: 0.25, fromXray: 0, tween: null, playing: false,
+    cine: false, half0: 0, cut0: 1,   // 파노라마 3D (0.13.59): one unbroken move from the view as it is
     running() { return this.playing; },
     begin() {   // the path starts from the eye as it is now (or the start view)
       if (this.from) return;
@@ -394,11 +417,13 @@ function makeEye(box, on) {
       else { this.from = pose(); this.j = 0; E.walkYaw = 0; E.walkPitch = 0; }
       this.fromCut = E.cut < 0.999 ? E.cut : 0.25;
       this.fromXray = E.xray;
+      this.half0 = E.half; this.cut0 = E.cut;
       if (vt.active()) vt.finish();
-      E.half = 0;
+      if (!this.cine) E.half = 0;   // (파노라마 3D: the section closes on the way)
     },
     pose(j) {   // the camera and the eye at j
       const f = this.from, a = JOURNEY_FRONT;
+      if (this.cine) return this.cinePose(j, f);
       const out = {mode: j >= 1 ? "inside" : "outside", cut: lerp(this.fromCut, 1, ease(j / 0.12)), xray: lerp(this.fromXray, 0, ease(j / 0.12))};
       if (j <= a) {   // to the front of the closed eye, coming nearer
         const k = ease(j / a);
@@ -418,29 +443,84 @@ function makeEye(box, on) {
       }
       return out;
     },
+    // 파노라마 3D's way in (eye3d._cine_pose): the same way as one move — the camera swings down from where it
+    // is (above the 가로 단면, which closes meanwhile) and goes on in through the pupil; it slows down in the
+    // lens and lands softly at the retina. The veil: the edges dark through the pupil, a warm light in the lens
+    cinePose(j, f) {
+      const a = JOURNEY_FRONT, end = E.inDepth, pts = [[0, f.dist]];
+      for (const [x, z] of [[a, 1.9], [a + 0.2 * (1 - a), 1.12], [a + 0.78 * (1 - a), Math.max(0.45, end)], [1, end]])
+        if (z < pts[pts.length - 1][1] - 1e-3 || x >= 1) pts.push([x, z]);   // (only ever nearer; the end is the end)
+      const z = pchip(pts, j), k = ease(j / a);
+      const fov = 38 + (80 - 38) * ease((1.55 - z) / 0.5) + (E.FOV0 - 80) * ease((0.6 - z) / 0.25);
+      const vig = 0.8 * (1 - smooth(0.95, 2.3, z)) * (1 - ease((j - 0.70) / 0.26));
+      const glow = 0.40 * Math.exp(-(((z - 0.64) / 0.15) ** 2)) + 0.13 * ease((j - 0.88) / 0.12);
+      return {mode: j >= 1 ? "inside" : "outside", cut: lerp(this.cut0, 1, ease(j / 0.12)), xray: lerp(this.fromXray, 0, ease(j / 0.12)),
+        half: lerp(this.half0, 0, ease(j / (0.6 * a))), yaw: ((lerpAngle(f.yaw, 0, k) % 360) + 360) % 360, pitch: lerp(f.pitch, 0, k),
+        dist: z, target: f.target.map(x => x * (1 - k)), outFov: j <= a ? 38 : fov, veil: [vig, glow]};
+    },
     apply(j) {
       this.j = clamp(j, 0, 1);
       if (this.j <= 0) { E.walkYaw = 0; E.walkPitch = 0; }   // back at the start: the way in goes straight again
       const p = this.pose(this.j);
       Object.assign(E, {cut: p.cut, xray: p.xray, yaw: p.yaw, pitch: p.pitch, dist: p.dist, target: p.target, outFov: p.outFov});
+      if (p.veil) { E.half = p.half; [E.fxVig, E.fxGlow] = p.veil; }   // (파노라마 3D's way in)
       if (p.mode === "inside") Object.assign(E, {mode: "inside", inYaw: E.walkYaw, inPitch: E.walkPitch, inFov: E.FOV0, inZ: E.inDepth});
       else { E.mode = "outside"; if (E.walkYaw || E.walkPitch) turnGaze(); }
       fire("journey", this.j);
       viewChanged();
     },
     scrub(j) { this.stop(); this.begin(); this.apply(j); },
-    play(to, done = null) {   // glide to j = to (1 in, 0 out), slowly enough to see where it passes
-      this.stop(); this.begin();
-      const j0 = this.j, dur = Math.max(0.4, 7.5 * Math.abs(to - j0));
+    // glide to j = to (1 in, 0 out), slowly enough to see where it passes; cine (파노라마 3D, the way in from
+    // outside): one unbroken move from the view as it is, with the veil; duration: seconds for the whole way
+    play(to, done = null, duration = null, cine = false) {
+      this.stop();
+      fling.stop(); zoomGlide.stop(); viewGlide.stop();
+      if (cine && to >= 1 && E.mode === "outside") { fxTween.stop(); this.end(); this.cine = true; }
+      this.begin();
+      const j0 = this.j, dur = Math.max(0.4, (duration || 7.5) * Math.abs(to - j0));
       this.playing = true;
-      this.tween = new Tween(k => this.apply(lerp(j0, to, k)), dur, x => x, () => { this.playing = false; fire("journey", this.j); if (done) done(); });
+      this.tween = new Tween(k => this.apply(lerp(j0, to, k)), dur, x => x, () => {
+        this.playing = false;
+        if (this.cine) { this.cine = false; this.from = {...home()}; fadeVeil(1.6); }   // there: the ordinary way from now on
+        fire("journey", this.j);
+        if (done) done();
+      });
       this.tween.start();
     },
-    stop() { if (this.tween) this.tween.stop(); this.playing = false; },
+    stop() { if (this.tween) this.tween.stop(); this.playing = false; this.halt(); },
+    // the way in stops where it is; 파노라마 3D's becomes the ordinary way at the same place (the wheel goes on
+    // from there): the veil fades; before the cornea, still swinging down, the way is forgotten (eye3d._journey_halt)
+    halt() {
+      if (!this.cine) return;
+      this.cine = false;
+      if (!this.from) { fadeVeil(); return; }
+      if (E.mode === "inside" || this.j >= 1) this.from = {...home()};
+      else if (this.j > JOURNEY_FRONT) {   // on the axis: the same depth on the ordinary way
+        this.from = {...home()};
+        let lo = JOURNEY_FRONT, hi = 1;
+        for (let i = 0; i < 32; i++) { const mid = 0.5 * (lo + hi); if (this.pose(mid).dist > E.dist) lo = mid; else hi = mid; }
+        this.j = 0.5 * (lo + hi);
+      } else { this.j = 0; this.end(); }
+      fadeVeil();
+    },
     end() {   // back to the ordinary views: the path is forgotten, the wheel zooms again
       this.stop(); gazeTween.stop(); this.from = null; E.walkYaw = 0; E.walkPitch = 0; setWalk(false);
+      if (E.mode === "outside") { E.outFov = 38; redraw(); }
     },
   };
+  // the veil (and a section still closing) dies away from what it is now (eye3d._fade_veil)
+  let fxTween = new Tween(() => {}, 0);
+  function fadeVeil(duration = 0.35) {
+    const v0 = E.fxVig, g0 = E.fxGlow, h0 = E.half < 0.999 ? E.half : 0;
+    fxTween.stop();
+    if (v0 <= 0 && g0 <= 0 && h0 <= 0) return;
+    fxTween = new Tween(k => {
+      E.fxVig = v0 * (1 - k); E.fxGlow = g0 * (1 - k);
+      if (h0 > 0) { E.half = h0 * (1 - k); if (k >= 1) E.sectionAxis = "v"; }
+      redraw();
+    }, duration, easeOut);
+    fxTween.start();
+  }
   function leaveJourney(glide = false) {   // back to the ordinary outside view (the front cut as the 깊이 막대 says)
     setWalk(false);
     if (!journey.from) return;
@@ -612,8 +692,9 @@ function makeEye(box, on) {
     start() {
       stopMotion();
       journey.end();
+      fxTween.stop();
       const passes = this.passes(), first = SLIT[passes[0]];
-      Object.assign(E, {mode: "outside", dark: 0, outFov: 38});
+      Object.assign(E, {mode: "outside", dark: 0, outFov: 38, fxVig: 0, fxGlow: 0});
       this.startPose = pose(); this.startHalf = E.half; this.startXray = E.xray; this.startCut = E.cut;
       E.slitAxis = first.axis; E.scanSign = first.sign; E.sectionAxis = sectionAxisOf(first.stage);
       // the timeline: to the first stage, the field of view, the passes (a pause between two on one stage;
@@ -785,6 +866,16 @@ function makeEye(box, on) {
     drawMesh(R.meshes.bg);
     gl.disable(gl.BLEND);
   }
+  function drawVeil(w, h) {   // the dark edges and the light of 파노라마 3D's way in (eye3d._draw_veil)
+    if (E.fxVig <= 0.002 && E.fxGlow <= 0.002) return;
+    const gl = R.gl, p = R.prog.veil;
+    if (!p) return;
+    gl.useProgram(p); setU(p, {vig: clamp(E.fxVig, 0, 1), glow: clamp(E.fxGlow, 0, 1), aspect: w / Math.max(1, h)});
+    gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    drawMesh(R.meshes.bg);
+    gl.disable(gl.BLEND);
+  }
   const blendOn = () => {
     const gl = R.gl;
     gl.enable(gl.BLEND);
@@ -906,6 +997,7 @@ function makeEye(box, on) {
       drawSclera();
       blendOff();
     }
+    drawVeil(w, h);
     drawDark();
     return mvp;
   }
@@ -927,7 +1019,7 @@ function makeEye(box, on) {
     setU(p, {mvp, cut: closed || half ? 2 : E.cut, limbus: closed || half ? K.LIMBUS_Z : 2, inside: inside ? 1 : 0, light,
       side: half ? 1 : 0, xray: inside ? 0 : E.xray, hk: k, hoff: off, glass, campos, pass: glass > 0 ? 1 : 0, ...mappingUniforms()});
     drawMesh(ms.sclera);                           // glass: only the inner surface for now
-    if (inside) { drawDark(); return; }
+    if (inside) { drawVeil(w, h); drawDark(); return; }
     if (half) { setU(p, {side: 2}); drawMesh(ms.wall); }   // the retina on the anatomical inner wall
     const s = R.prog.simple_solid;
     gl.useProgram(s);
@@ -963,6 +1055,7 @@ function makeEye(box, on) {
       setU(s, {kind: 2, color: [1, 1, 1, 0.12]}); drawMesh(R.meshes.cornea);
       blendOff();
     }
+    drawVeil(w, h);
     drawDark();
   }
 
@@ -1406,7 +1499,14 @@ function makeEye(box, on) {
       const to = journey.j >= 0.999 ? 0 : 1;
       journey.play(to, () => { if (to === 0) leaveJourney(true); });
     },
-    journey: () => ({j: journey.j, running: journey.running(), on: !!journey.from}),
+    // 파노라마 3D: glide to ``to`` — {done, duration (s for the whole way), cine (the unbroken move with the veil)}
+    journeyGo(to, {done = null, duration = null, cine = false} = {}) {
+      show.stop();
+      if (E.detail === "simple" && to >= 1) E.detail = "detailed";
+      journey.play(to, done, duration, cine);
+    },
+    journey: () => ({j: journey.j, running: journey.running(), on: !!journey.from, cine: journey.cine}),
+    setScanTurn(v) { show.turnAfter = !!v; },
     onTheWay, opened, setView, onCut, setXray, setFovMarks, toggleScan,
     scanPlaying: () => show.playing, stopScan: () => show.stop(),
     setSlitDir(dir) { const was = show.playing; if (was) show.stop(); show.dir = dir; return was; },
