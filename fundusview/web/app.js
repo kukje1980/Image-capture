@@ -59,7 +59,7 @@ const S = {
   // 새 영상 자동 표시: a photo taken (or dropped in a watched folder) is opened at once — in this browser
   // only when asked for (off by default: tablets in other rooms would jump to another patient)
   follow: localStorage.getItem("fv.follow") === "1", newest: null, defaultPicks: [],
-  // 유두 3D (0.13.71, the viewer's 0.13.68): Detail's 시신경 유두 pane turned as a surface — kept in this browser
+  // 유두 3D (0.13.73, the viewer's 0.13.68): Detail's 시신경 유두 pane turned as a surface — kept in this browser
   disc3d: localStorage.getItem("fv.disc3d") === "1",
   // 사진 관리 (0.13.49 · 0.13.51): Simple's newest OD | OS (pair) and those of them kept beside a photo clicked in
   // the list (carried — not picked by hand: 삭제 · 내보내기 leave them), the photo a Shift+click counts from,
@@ -329,7 +329,7 @@ function commandMenu(key, b) {
       ["사진 목록에 마우스를 올리면 미리 보기", () => { S.peek = !S.peek; localStorage.setItem("fv.peek", S.peek ? "1" : "0"); }, {on: S.peek}],
       "미리 보기 배율", ...[1.5, 2, 2.5, 3].map(k => [`  ${k}배`, () => { S.peekScale = k; localStorage.setItem("fv.peekScale", String(k)); }, {on: S.peekScale === k}]),
       ["큰 사진에 마우스를 올리면 돋보기", () => { S.hoverLoupe = !S.hoverLoupe; localStorage.setItem("fv.hoverLoupe", S.hoverLoupe ? "1" : "0"); for (const v of allViews()) applyTool(v); }, {on: S.hoverLoupe}], null,
-      // 뷰어와 같은 화질 (0.13.71, view.js Exact): off for a slow connection — kept in this browser
+      // 뷰어와 같은 화질 (0.13.73, view.js Exact): off for a slow connection — kept in this browser
       ["뷰어와 같은 화질 — 사진이 멈추면 원본에서 화면 그대로 다시 그림 (느린 연결에서는 끄세요)", () => {
         setExact(!exactOn());
         for (const v of allViews()) { v.exact.drop(); v.paint(); }
@@ -1368,7 +1368,7 @@ function syncCloseups() {
   if (JSON.stringify(v.rois) !== JSON.stringify(rois)) { v.rois = rois; requestAnimationFrame(() => v.paint()); }
 }
 
-// -- 유두 3D (0.13.71, the viewer's 0.13.68: main_window._set_disc3d · _fill_disc3d · _disc_hit) --------------------
+// -- 유두 3D (0.13.73, the viewer's 0.13.68: main_window._set_disc3d · _fill_disc3d · _disc_hit) --------------------
 // Detail's 시신경 유두 pane flat ↔ the disc at a slant, as a surface (disc3d.js — loaded the first time it is asked
 // for: off, nothing of it is worked out). Kept in this browser.
 async function setDisc3d(on, save = true) {

@@ -856,7 +856,7 @@ class DiscTab(_Tab):
                               "(컵 경계), 분홍: 같은 혈관의 안쪽 꺾임")
         self.sw_nerve = _Chip("nerve", "시신경 다발", "망막 위 신경섬유가 유두로 모여 뒤로 나가는 모습 — 설명용 그림 (3D).\n"
                               "림이 얇은 방향은 가닥이 줄어듭니다. 섬유 수나 두께를 잰 것이 아닙니다 · 가닥 수는 [설정]에서")
-        self.sw_rd = _Chip("detach", "망막박리", "망막박리 (추정) — 사진에서 창백하게 들뜬 곳의 망막을 들어 올려 보여 줍니다 "
+        self.sw_rd = _Chip("detach", "망막박리", "망막박리 (추정) — 사진이 망막박리로 보이면 들뜬 곳의 망막을 들어 올려 보여 줍니다 "
                            "(전체 안저 3D · 적청 안경에서도).\n높이는 측정이 아니라 추정입니다 · 범위와 열공은 3D 탭의 "
                            "[망막박리 (추정)]에서 그린 것을 씁니다(없으면 자동으로 찾음)",
                            checked=photo is not None and isinstance((photo.meta or {}).get("rd"), dict))
@@ -1931,7 +1931,7 @@ class DiscTab(_Tab):
             circle, geo = self._whole_circle()
             tmax = math.degrees(geo.tmax) if b["fov"] else 45.0
             g = detach.grid(ph.rgb, circle, tmax, ph.disc if ph.disc_found else None, ph.fovea)
-            mask, tears = detach.from_meta(ph.meta or {}, g.shape)
+            mask, tears = detach.kept(ph.meta or {}, g)
             if mask is None:
                 mask, tears = detach.suggest(g), []
             est = detach.estimate(mask, g, tears) if mask is not None else None

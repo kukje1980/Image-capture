@@ -220,6 +220,12 @@ QToolButton#ovTool:hover { background: @FILL3@; border-color: @ACCENT_HI@; }
 QToolButton#ovDisc3d { background: rgba(28, 28, 30, 200); border: 1px solid @FILL2@; border-radius: 8px; padding: 1px; }
 QToolButton#ovDisc3d:hover { background: @FILL3@; border-color: @ACCENT_HI@; }
 QToolButton#ovDisc3d:checked { background: rgba(10, 132, 255, 95); border-color: @ACCENT_HI@; }
+/* 전체 안저 입체 on the photo (0.13.72): its own buttons, in the corner of the turned field */
+QWidget#field3dBar { background: rgba(14, 14, 16, 185); border: 1px solid rgba(255, 255, 255, 28); border-radius: 11px; }
+QToolButton#field3dTool { background: rgba(28, 28, 30, 200); border: 1px solid @FILL2@; border-radius: 8px; padding: 1px; }
+QToolButton#field3dTool:hover { background: @FILL3@; border-color: @ACCENT_HI@; }
+QToolButton#field3dTool:checked { background: rgba(10, 132, 255, 95); border-color: @ACCENT_HI@; }
+QLabel#field3dLabel { color: #c9ced6; font-size: 11px; background: transparent; padding-left: 3px; }
 QPushButton#ovOpen3d { background: #0c0c0d; color: @ACCENT_HI@; border: 1px dashed @FILL2@; font-size: 13px; }
 QPushButton#ovOpen3d:hover { background: @BG@; color: #ffffff; }
 

@@ -262,7 +262,7 @@ class WebService:
         return result
 
     def view_picture(self, image_id: int, channel: str = "rgb", ops=(), view=None, size=None) -> bytes:
-        """뷰어와 같은 화질 (0.13.71): a pane of the web page drawn as the viewer draws its photo — the photo through its
+        """뷰어와 같은 화질 (0.13.73): a pane of the web page drawn as the viewer draws its photo — the photo through its
         processing at its own size (:meth:`processed`, as the viewer's big photo before its tones) drawn into a
         picture of ``size`` (w, h) pixels through ``view``: six numbers (a, b, c, d, e, f) taking a point of the
         picture (pixel (i, j) the square from (i, j) to (i + 1, j + 1)) to the photo's, x = a·u + c·v + e,

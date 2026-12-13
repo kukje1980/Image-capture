@@ -12,7 +12,7 @@ const MIN_Z = 0.01, MAX_Z = 40;
 const YELLOW = "#ffd60a", CYAN = "#64d2ff", TEXT = "#f2f2f7";
 const dpr = () => window.devicePixelRatio || 1;
 
-// 뷰어와 같은 화질 (0.13.71): once a pane has stood still a moment the server draws it as the viewer draws its photo —
+// 뷰어와 같은 화질 (0.13.73): once a pane has stood still a moment the server draws it as the viewer draws its photo —
 // the photo through its processing at its own size, through the pane's very transform, every screen pixel sampled
 // bilinearly as Qt's SmoothPixmapTransform does (webapi.view_picture), sent without loss (PNG) — and the page puts that
 // on the screen pixel for pixel, the tones laid on as on the rest. While it moves (and until that comes) the photo sent
@@ -770,7 +770,7 @@ export class PhotoView {
 
 // 황반 · 시신경 유두 (Detail): a place of the big photo, enlarged — drawn from the big photo's own picture
 // Detail's 황반 · 시신경 유두 panes: the place of the big photo enlarged. What they draw is their own part of the photo
-// at its own size (0.13.71: /api/render with crop — before, they enlarged the big photo's copy, which was sent only as
+// at its own size (0.13.73: /api/render with crop — before, they enlarged the big photo's copy, which was sent only as
 // large as the big photo is on the screen, and so were blurred), the big photo's tones laid on it. Until it comes
 // (and beyond it) the big photo's copy is drawn.
 const CU_STEP = 16, CU_MARGIN = 0.15;

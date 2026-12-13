@@ -1,4 +1,4 @@
-// 유두 3D on the web page's Detail (0.13.71, the viewer's 0.13.68 · 0.13.70 — ui/disc3d_pane.py): the 시신경 유두
+// 유두 3D on the web page's Detail (0.13.73, the viewer's 0.13.68 · 0.13.70 — ui/disc3d_pane.py): the 시신경 유두
 // pane with the disc turned as a surface. The server sends the square of the photo round its disc (as shown:
 // Red-free, 선명 … — webtools/detail.py) and the shape worked out of the photo as taken (disc3d.height_one_photo,
 // 설정 → 유두 모양 한 장 추정); this page lays the big photo's tones on it (the same table) and turns it with WebGL as
