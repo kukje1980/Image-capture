@@ -390,17 +390,20 @@ const { chromium } = require('playwright');
       out.side.push(await page.$eval('.e3 .e3-side', e => e.hidden));
       await page.click('.e3 .e3-top button[aria-label="한 장"]');
       out.side.push(await page.$eval('.e3 .e3-side', e => e.hidden));
-      out.fovOn = await page.$eval('.e3 .e3-top button[aria-label="화각 표시"]', e => e.classList.contains('on'));
+      out.fovOn = await page.$$eval('.e3 .e3-top button[aria-label="화각 표시"]', t => t.length);   // (0.13.75: gone — always on)
       await page.click('.e3 .e3-top button[aria-label="사진 맞춤"]');
       out.open = await page.$$eval('.e3 .e3-pop:not([hidden]) h4', t => t.map(x => x.textContent));
       out.caption = await page.$eval('.e3 .e3-pop:not([hidden]) .e3-caption', e => e.textContent);
       await page.click('.e3 .e3-top button[aria-label="표시"]');
       out.open.push(...await page.$$eval('.e3 .e3-pop:not([hidden]) h4', t => t.map(x => x.textContent)));
       out.shows = await page.$$eval('.e3 .e3-pop:not([hidden]) label', t => t.map(x => x.textContent));
-      // 깊이 · 배율 막대 보기: off — no bar over the eye; on — both again
-      await page.click('.e3 .e3-top button[aria-label="깊이·배율 막대"]');
+      // 깊이 · 배율 막대 보기 (0.13.75: off at first — no bar over the eye); on — both; off — none; on again
       out.bars = [await page.$$eval('.e3 .e3-bar', t => t.filter(x => !x.hidden).length)];
       await page.click('.e3 .e3-top button[aria-label="깊이·배율 막대"]');
+      out.bars.push(await page.$$eval('.e3 .e3-bar', t => t.filter(x => !x.hidden).length));
+      await page.click('.e3 .e3-top button[aria-label="깊이·배율 막대"]');
+      out.bars.push(await page.$$eval('.e3 .e3-bar', t => t.filter(x => !x.hidden).length));
+      await page.click('.e3 .e3-top button[aria-label="깊이·배율 막대"]');   // (on again: the depth bar is used below)
       out.bars.push(await page.$$eval('.e3 .e3-bar', t => t.filter(x => !x.hidden).length));
       // the page's placement of each photo (t_eye3d_gl.js), to hold against the viewer's
       out.places = await page.evaluate(async ids => {
@@ -467,9 +470,9 @@ const { chromium } = require('playwright');
     assert not out["errors"], out["errors"]
     assert out["title"] == "3D 안구" and out["closed"]
     # (0.13.46) the bar all pictures, each named (only) when the mouse is on it — no panel beside the eye
-    assert [n for n, _svg, _first in out["bar"]] == ["외부", "내부", "한 장", "두 장", "자동 회전", "안구 모형", "사진", "사진 맞춤",
-                                                     "표시", "화각 표시", "깊이·배율 막대", "병변 핀", "망막박리 (추정)", "슬릿 스캔",
-                                                     "크게 보기"]
+    # (0.13.75: 안구 모형 · 사진 · 화각 표시 · 슬릿 스캔 left the bar, as in the viewer)
+    assert [n for n, _svg, _first in out["bar"]] == ["외부", "내부", "한 장", "두 장", "자동 회전", "사진 맞춤",
+                                                     "표시", "깊이·배율 막대", "병변 핀", "망막박리 (추정)", "크게 보기"]
     assert all(svg and first == n for n, svg, first in out["bar"]), out["bar"]
     if out["nogl"]:                                       # no WebGL 2 here: said in Korean, nothing broken
         assert out["nogl"] == [out["want"]] and "WebGL 2" in out["want"]
@@ -477,10 +480,10 @@ const { chromium } = require('playwright');
     assert out["drawn"] > 30
     assert out["cards"] == ["안구 모형", "사진", "사진 맞춤", "표시", "망막박리 (추정)", "슬릿 스캔"]
     assert out["open"] == ["사진 맞춤", "표시"]                   # (one at a time)
-    assert out["popsOpen"] == 0 and out["fovOn"]                   # 화각 표시: on from the start
+    assert out["popsOpen"] == 0 and out["fovOn"] == 0              # 화각 표시: no button (always on)
     assert out["side"] == [True, False, True]                      # 한 장 | 두 장
     assert out["shows"] == ["시신경", "외안근", "각도 격자", "영상 처리 적용", "깊이 · 배율 막대 보기", "막대 옮기기"]
-    assert out["bars"] == [0, 2]
+    assert out["bars"] == [0, 2, 0, 2]
     assert out["caption"].startswith("망막 범위: 사진 중심에서 ")
     assert out["depth"] == "닫힘" and out["mounted"]
     assert out["inside"] == ["동공", "망막"] and out["insideTop"] == "동공"

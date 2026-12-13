@@ -1212,7 +1212,7 @@ const { chromium } = require('playwright');
       const a = document.createElement('canvas'); a.width = a.height = n;
       const ga = a.getContext('2d', {willReadFrequently: true}); ga.drawImage(tex0, 0, 0, n, n);
       const A = ga.getImageData(0, 0, n, n).data;
-      const B = t.textureWhole(tex0, info, false, null, null, look).getContext('2d').getImageData(0, 0, n, n).data;
+      const B = t.textureWhole(tex0, info, false, null, look).getContext('2d').getImageData(0, 0, n, n).data;
       const f = info.frame, cx = (f.cx - f.x0 + 0.5) * f.k - 0.5, cy = (f.cy - f.y0 + 0.5) * f.k - 0.5, R = f.r * f.k;
       let din = 0, nin = 0, outside = 0;
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -1387,7 +1387,7 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     det = out["detail"]
     assert det["host"] == "detail" and det["id"] == od[-2]["id"] and det["reanalyse"] == "none" and det["windows"] == 0
     assert (det["rock"], det["section"], det["ana"], det["height"]) == (False, True, True, 80) and det["found"] is True
-    assert det["strip"] == min(260, max(130, round(0.30 * det["box"][1])))
+    assert det["strip"] == min(300, max(150, round(0.36 * det["box"][1])))
     dbl = out["dbl"]                                                 # (still Detail; 다시 분석 is back on the flat photo)
     assert dbl["lit"] is False and dbl["msg"] == "박리 3D — 평면 사진으로 돌아왔습니다" and dbl["mode"] is True
     assert dbl["reanalyse"] != "none"
