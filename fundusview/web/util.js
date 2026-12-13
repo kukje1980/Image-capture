@@ -163,6 +163,8 @@ const I = {
   // 녹내장 분석's column of picture buttons (the viewer's glyphs, glaucoma_dialog: icons._draw_glaucoma)
   view2d: `<rect x="2.3" y="3" width="19.5" height="18" rx="2.6"/><ellipse cx="12" cy="12.4" rx="5.6" ry="6" stroke="${P.green}"/><ellipse cx="12" cy="12.8" rx="2.6" ry="3" stroke="${P.yellow}"/><circle cx="12" cy="6.4" r="1.5" fill="${P.green}" stroke="none"/>`,
   view3d: `<path d="M1.5 17.3L6.8 6h15.7l-5.2 11.3z"/><ellipse cx="12" cy="11.3" rx="5.3" ry="2.8" stroke="${P.green}"/><path d="M7.5 11.6c1.1 7.2 7.9 7.2 9 0" stroke="${P.yellow}"/>`,
+  // 유두 3D (0.13.70, as icons.py disc3d): the disc on a tilted sheet of retina, its cup a hollow under it, and "3D"
+  disc3d: `<path d="M1.5 19.2L5.8 10.4h16.7l-4.3 8.8z" fill="${P.retina}" fill-opacity=".25"/><ellipse cx="12" cy="14.6" rx="5" ry="2.4" stroke="${P.green}"/><path d="M8.9 14.7c.6 5 5.6 5 6.2 0" stroke="${P.yellow}"/><text x="14.6" y="8.2" font-size="8.4" font-weight="700" font-family="system-ui, sans-serif" fill="${P.blue}" stroke="none">3D</text>`,
   view_whole: `<ellipse cx="12" cy="11.3" rx="10.1" ry="7.5" fill="${P.retina}" fill-opacity=".3"/><path d="M2.6 12.4c1.9 9.4 16.9 9.4 18.8 0"/><ellipse cx="15.8" cy="11.6" rx="2.3" ry="1.9" stroke="${P.green}"/><circle cx="15.8" cy="11.6" r=".9" fill="${P.yellow}" stroke="none"/><path d="M6.5 9.5c1.5-1.7 3.6-2.2 5.4-1.6" stroke="${P.red}"/>`,
   rock: `<path d="M20.5 10.2A9 7.5 0 0 0 3.5 10.2"/><path d="M19.2 7.4l1.3 2.8 2.6-1.3M4.8 7.4L3.5 10.2 .9 8.9"/><circle cx="12" cy="15.8" r="3.4"/>`,
   contour: `<ellipse cx="12" cy="12.4" rx="9.8" ry="8.6"/><ellipse cx="12" cy="12.4" rx="6.8" ry="6" stroke="${P.blue}"/><ellipse cx="12" cy="12.4" rx="3.8" ry="3.4" stroke="${P.blue}"/>`,

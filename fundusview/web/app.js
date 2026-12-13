@@ -59,6 +59,8 @@ const S = {
   // 새 영상 자동 표시: a photo taken (or dropped in a watched folder) is opened at once — in this browser
   // only when asked for (off by default: tablets in other rooms would jump to another patient)
   follow: localStorage.getItem("fv.follow") === "1", newest: null, defaultPicks: [],
+  // 유두 3D (0.13.70, the viewer's 0.13.68): Detail's 시신경 유두 pane turned as a surface — kept in this browser
+  disc3d: localStorage.getItem("fv.disc3d") === "1",
   // 사진 관리 (0.13.49 · 0.13.51): Simple's newest OD | OS (pair) and those of them kept beside a photo clicked in
   // the list (carried — not picked by hand: 삭제 · 내보내기 leave them), the photo a Shift+click counts from,
   // [★만], the photos of the last 삭제 (↩ 삭제 되돌리기), 광각 비교 (the photo it is on)
@@ -75,6 +77,8 @@ for (const e of document.querySelectorAll("[title]")) setTip(e, e.title, e.textC
 const APP = {title: "안저 사진 뷰어 (Fundus Viewer)", version: ""};
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;
+let disc3dPane = null, disc3dBtn = null, disc3dBox = null, disc3dLoading = null;
+const D3_FIELD = 3.5;             // 유두 3D: the square turned is this many disc diameters (disc3d.js FIELD)
 
 // the processing of a photo (kept while the patient is open, as the viewer keeps it for Simple's photos)
 function proc(id) {
@@ -1131,7 +1135,14 @@ function viewOptions() {
     measure, ask,
     onUnauthorized: showLogin,
     onSelect: v => { if (v.info && v.info.id !== S.current) { S.current = v.info.id; markCells(); renderStatus(); renderStrip(); syncBars(); } },
-    onOpen: v => { if (!v.info) return; if (S.mode === "simple") { S.current = v.info.id; S.mode = "detail"; } else { S.mode = "simple"; if (!S.picks.includes(v.info.id)) S.picks = [v.info.id]; } render(); },
+    onOpen: (v, pos) => {
+      if (!v.info) return;
+      // Detail: a double click on the disc of the big photo turns the 시신경 유두 pane to 3D (and back) — anywhere
+      // else, Simple (as before)
+      if (S.mode === "detail" && v === detailView && pos && discHit(v, pos)) { setDisc3d(!S.disc3d); return; }
+      if (S.mode === "simple") { S.current = v.info.id; S.mode = "detail"; } else { S.mode = "simple"; if (!S.picks.includes(v.info.id)) S.picks = [v.info.id]; }
+      render();
+    },
     onNav: d => step(d),
     onStatus: t => say(t),
     onPins: (v, list, text) => savePins(v.info.id, list, text),
@@ -1292,6 +1303,18 @@ async function renderDetail() {
     cuMacula = new Closeup("황반", "#64d2ff", () => focusCloseup("macula"));
     cuDisc = new Closeup("시신경 유두", "#ffd60a", () => focusCloseup("disc"));
     $("closeups").append(cuMacula.el, cuDisc.el);
+    detailView.el.view = detailView; cuMacula.el.closeup = cuMacula; cuDisc.el.closeup = cuDisc;   // (the page's tests reach them)
+    // [유두 3D] in the disc pane's heading (lit while on) — and a double click on the pane (the macula's: the big
+    // photo to the macula, as the viewer's)
+    disc3dBtn = el("button", {class: "cu-3d", "aria-label": "유두 3D", "aria-pressed": "false", tip: "유두 3D",
+      onclick: () => setDisc3d(!S.disc3d)});
+    disc3dBtn.innerHTML = icon("disc3d");
+    cuDisc.head.insertBefore(disc3dBtn, cuDisc.head.querySelector(".cu-go"));
+    disc3dBox = el("div", {class: "cu-d3", hidden: true});
+    cuDisc.body.append(disc3dBox);
+    cuDisc.canvas.addEventListener("dblclick", e => { e.preventDefault(); setDisc3d(true); });
+    cuMacula.canvas.addEventListener("dblclick", e => { e.preventDefault(); focusCloseup("macula"); });
+    if (S.disc3d) setDisc3d(true, false);
     const re = el("button", {class: "reanalyse", "aria-label": "다시 분석", onclick: () => reanalyseShown(),
       title: "다시 분석 — 이 사진의 원 · 시신경 유두 · 황반을 다시 찾습니다 (직접 지정한 위치는 지워집니다)"});
     re.innerHTML = icon("reanalyse");
@@ -1321,16 +1344,68 @@ function closeupTargets(info, W, H) {
 }
 function syncCloseups() {
   const v = detailView;
-  if (!v || !v.info || !cuMacula) return;
+  if (!v || !cuMacula) return;
+  if (!v.info) { disc3dPane?.clear(); return; }
   const t = closeupTargets(v.info, v.W, v.H), rois = {};
   for (const [key, cu] of [["macula", cuMacula], ["disc", cuDisc]]) {
-    const box = cu.canvas.parentElement, a = (box.clientHeight || 1) / (box.clientWidth || 1), g = t[key];
+    const box = cu.body, a = (box.clientHeight || 1) / (box.clientWidth || 1), g = t[key];
     rois[key] = {x: g.c[0], y: g.c[1], w: g.w, h: g.w * a};
     cu.rect = rois[key];
     if (cu.view !== v) cu.set(v, rois[key]);
     cu.head.querySelector(".cu-note").textContent = g.found ? "" : "(찾지 못함 — 사진 가운데)";
   }
+  if (S.disc3d) {                                  // 유두 3D: the frame is the square of the photo turned
+    disc3dPane?.set(v);
+    rois.disc = disc3dFrame(v);
+  }
   if (JSON.stringify(v.rois) !== JSON.stringify(rois)) { v.rois = rois; requestAnimationFrame(() => v.paint()); }
+}
+
+// -- 유두 3D (0.13.70, the viewer's 0.13.68: main_window._set_disc3d · _fill_disc3d · _disc_hit) --------------------
+// Detail's 시신경 유두 pane flat ↔ the disc at a slant, as a surface (disc3d.js — loaded the first time it is asked
+// for: off, nothing of it is worked out). Kept in this browser.
+async function setDisc3d(on, save = true) {
+  on = !!on;
+  S.disc3d = on;
+  if (save) localStorage.setItem("fv.disc3d", on ? "1" : "0");
+  if (disc3dBtn) { disc3dBtn.classList.toggle("on", on); disc3dBtn.setAttribute("aria-pressed", on ? "true" : "false"); }
+  if (!cuDisc) return;
+  if (on && !disc3dPane) {
+    disc3dLoading ||= import("./disc3d.js").then(m => {
+      disc3dPane = new m.Disc3DPane({onFlat: () => setDisc3d(false), onField: () => { if (S.mode === "detail") syncCloseups(); }});
+      disc3dBox.append(disc3dPane.el);
+    });
+    try { await disc3dLoading; } catch (e) { console.error(e); toast("유두 3D를 열 수 없습니다"); S.disc3d = false; disc3dBtn?.classList.remove("on"); return; }
+    if (!S.disc3d) return;                         // (turned off again while it loaded)
+  }
+  disc3dBox.hidden = !on;
+  cuDisc.canvas.hidden = on;
+  if (on) disc3dPane.draw(); else cuDisc.paint();
+  if (S.mode === "detail" && detailView?.info) {
+    if (!on && detailView.rois) delete detailView.rois.disc;
+    syncCloseups();
+  }
+}
+// the disc's size on the photo (px): as the turned square says it once it came, else as the photo's info says
+function discSize(info) {
+  const f = disc3dPane?.field(info.id);
+  return f ? f[2] / D3_FIELD : info.disc_px || 0.06 * Math.min(info.width || 1000, info.height || 1000);
+}
+// the yellow frame on the big photo while 유두 3D is on: the square of the photo turned (inside the photo)
+function disc3dFrame(v) {
+  const info = v.info;
+  if (!info.disc) return null;
+  const f = disc3dPane?.field(info.id), side = f ? f[2] : D3_FIELD * Math.max(discSize(info), 8);
+  const fx = f ? f[0] : info.disc[0] - side / 2, fy = f ? f[1] : info.disc[1] - side / 2;
+  const x0 = Math.max(fx, 0), y0 = Math.max(fy, 0), x1 = Math.min(fx + side, v.W), y1 = Math.min(fy + side, v.H);
+  return x1 > x0 && y1 > y0 ? {x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0} : null;
+}
+// is the point (X, Y) of the big photo's canvas on the photo's optic disc (as found or marked)?
+function discHit(v, [X, Y]) {
+  const info = v.info;
+  if (!info?.disc) return false;
+  const [x, y] = v.toImage(X, Y), reach = Math.max(0.75 * discSize(info), 12 / Math.max(v.s, 1e-6));
+  return Math.hypot(x - info.disc[0], y - info.disc[1]) <= reach;
 }
 function focusCloseup(key) {
   const v = detailView;

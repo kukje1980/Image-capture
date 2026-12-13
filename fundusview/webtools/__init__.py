@@ -2,7 +2,7 @@
 
 share.py routes ``/api/tool/<area>/<action>`` (GET and POST) here. Every area is a module of this
 package (``glaucoma.py``, ``stereo.py``, ``compare.py``, ``montage.py``, ``eye3d.py``, ``explain.py``,
-``admin.py``, ``manage.py``) whose actions
+``admin.py``, ``manage.py``, ``detail.py``) whose actions
 are registered with :func:`action`::
 
     from . import action, Reply
@@ -40,7 +40,7 @@ import numpy as np
 from PIL import Image
 
 # the areas, in the order the page's menus show them (each a module of this package)
-AREAS = ("glaucoma", "stereo", "compare", "montage", "eye3d", "explain", "admin", "manage")
+AREAS = ("glaucoma", "stereo", "compare", "montage", "eye3d", "explain", "admin", "manage", "detail")
 
 _ACTIONS: dict[tuple[str, str], "_Action"] = {}
 _loaded = False
