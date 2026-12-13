@@ -3080,9 +3080,13 @@ class MainWindow(QMainWindow):
         no control of the row — a place a double click means the window, as on a title bar."""
         child = obj.childAt(pos)
         if child is None:
-            # on the menu bar itself: not on a menu. (Only there — menus that did not fit, gone to », keep their places
-            # under the row right of the menus: in it, a point is judged by the row's own widgets alone)
-            return not (obj is self.menuBar() and self.menuBar().actionAt(pos) is not None)
+            # on the menu bar itself: not on a menu. Menus that did not fit (a narrow window, wide letters) are on »
+            # but keep their places right of it, under the row's empty part: there they are no menus
+            act = obj.actionAt(pos) if obj is self.menuBar() else None
+            if act is None:
+                return True
+            ext = obj.findChild(QToolButton, "qt_menubar_ext_button")
+            return bool(ext is not None and ext.isVisible() and obj.actionGeometry(act).right() >= ext.x())
         while child is not None and child is not obj:
             if isinstance(child, (QAbstractButton, QComboBox, QLineEdit, QAbstractSpinBox, QSlider)):
                 return False
