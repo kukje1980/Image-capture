@@ -686,7 +686,7 @@ export class PhotoView {
 
 // 황반 · 시신경 유두 (Detail): a place of the big photo, enlarged — drawn from the big photo's own picture
 // Detail's 황반 · 시신경 유두 panes: the place of the big photo enlarged. What they draw is their own part of the photo
-// at its own size (0.13.70: /api/render with crop — before, they enlarged the big photo's copy, which was sent only as
+// at its own size (0.13.71: /api/render with crop — before, they enlarged the big photo's copy, which was sent only as
 // large as the big photo is on the screen, and so were blurred), the big photo's tones laid on it. Until it comes
 // (and beyond it) the big photo's copy is drawn.
 const CU_STEP = 16, CU_MARGIN = 0.15;

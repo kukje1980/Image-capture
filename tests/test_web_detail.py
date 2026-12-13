@@ -1,6 +1,7 @@
-"""Detail on the web page (0.13.70): 유두 3D — the 시신경 유두 pane turned as a surface, as the viewer's 0.13.68
-(ui/disc3d_pane.py), the server's answers (webtools/detail.py) held to the viewer's pane itself — and the close-ups
-drawn from their own part of the photo at its own size (/api/render with crop), not from the big photo's copy."""
+"""Detail on the web page (0.13.71): 유두 3D — the 시신경 유두 pane turned as a surface, as the viewer's 0.13.68 · 0.13.70
+(ui/disc3d_pane.py: with its C/D lines), the server's answers (webtools/detail.py) held to the viewer's pane itself —
+and the close-ups drawn from their own part of the photo at its own size (/api/render with crop), not from the big
+photo's copy."""
 import base64
 import io
 import json
@@ -47,7 +48,7 @@ def test_the_numbers_are_the_viewers_pane():
     from fundusview.webtools import detail
 
     for name in ("FIELD", "TEX_PX", "YAW", "PITCH", "RELIEF", "LIMIT", "TURN", "ZOOM", "ZOOM_RANGE", "MAX_PX",
-                 "DELAY_MS", "SHAPES_KEPT", "BG", "NO_DISC", "BADGE"):
+                 "DELAY_MS", "SHAPES_KEPT", "BG", "NO_DISC", "BADGE", "GRAB_PX", "LINE_PX", "SIZE_RANGE", "CD_NONE"):
         assert getattr(detail, name) == getattr(viewer, name), name
 
 
@@ -81,6 +82,12 @@ def test_disc3d_answers_what_the_viewers_pane_turns(app, web_library):
         assert got["method"] == settings.disc3d_method and got["badge"] == "3D · 추정"
         view = got["view"]
         assert (view["yaw"], view["pitch"], view["zoom"]) == (detail.YAW, detail.PITCH, detail.ZOOM)
+        # C/D: the lines as the pane finds them (texture px), none set by hand
+        cd = got["cd"]
+        assert v._auto is not None and cd["found"] == v._auto["found"] and got["marks"] is None
+        for w in ("disc", "cup"):
+            assert np.allclose(cd[w], v._auto[w], atol=0.001), w
+        assert got["lines"] == {"grab_px": 10, "line_px": 7, "size_range": [0.3, 3.0], "none": detail.CD_NONE}
         # drawn by the server (a browser without WebGL): the viewer's own picture at that turn
         frame = _call(web, "disc3d_frame", "POST",
                       body={"id": row["id"], "ch": "redfree", "ops": "sharpen", "yaw": -10, "pitch": 40, "px": 240})
@@ -107,6 +114,39 @@ def test_disc3d_without_a_disc_says_so_and_frames_with_the_tones(web_library):
     assert _call(web, "disc3d", query={"id": row["id"]}) == {"note": detail.NO_DISC}
     with pytest.raises(LookupError):
         _call(web, "disc3d_frame", "POST", body={"id": row["id"]})
+
+
+def test_cd_lines_set_by_hand_are_the_photos(app, web_library):
+    """Lines set by hand on the web page are kept with the photo as the viewer keeps them (meta_json["cd"], photo px)
+    — sent with the photo again, and what the viewer's pane shows for it; null: as found again."""
+    from fundusview import glaucoma as G
+
+    db, web, _, _ = web_library
+    row = _colour_photo(db)
+    got = _call(web, "disc3d", query={"id": row["id"]})
+    x0, y0, side = got["field"]
+    k = side / got["n"]
+    photo = {w: [[(x + 0.5) * k + x0, (y + 0.5) * k + y0] for x, y in got["cd"][w]] for w in ("disc", "cup")}
+    c = np.mean(photo["cup"], axis=0)
+    photo["cup"] = [[c[0] + (x - c[0]) * 1.4, c[1] + (y - c[1]) * 1.4] for x, y in photo["cup"]]    # a larger cup
+    saved = _call(web, "disc3d_cd", "POST", body={"id": row["id"], "marks": photo})["marks"]
+    assert len(saved["disc"]) == len(saved["cup"]) == G.RING
+    meta = json.loads(db.get_image(row["id"])["meta_json"])
+    assert meta["cd"] == saved and np.allclose(saved["cup"], photo["cup"], atol=0.05)
+    again = _call(web, "disc3d", query={"id": row["id"]})
+    assert again["marks"] == saved and again["cd"] == got["cd"]          # (the lines as found: the same still)
+    for bad in ({"disc": [[1, 2]] * 8}, {"disc": [[1, 2]] * 7, "cup": [[1, 2]] * 8}, {"disc": [[1, "x"]] * 8, "cup": [[1, 2]] * 8},
+                [[1, 2]] * 8, "x"):
+        with pytest.raises(ValueError):
+            _call(web, "disc3d_cd", "POST", body={"id": row["id"], "marks": bad})
+    assert json.loads(db.get_image(row["id"])["meta_json"])["cd"] == saved        # (nothing kept of those)
+    meta["cd"] = {"disc": "?"}                                                    # (one the pane cannot read: as found)
+    db.update_image(row["id"], meta_json=meta)
+    assert _call(web, "disc3d", query={"id": row["id"]})["marks"] is None
+    db.update_image(row["id"], meta_json={**meta, "cd": saved})
+    assert _call(web, "disc3d_cd", "POST", body={"id": row["id"], "marks": None}) == {"marks": None}
+    assert "cd" not in json.loads(db.get_image(row["id"])["meta_json"])
+    assert _call(web, "disc3d", query={"id": row["id"]})["marks"] is None
 
 
 def test_the_shape_is_worked_out_once_a_photo(web_library, monkeypatch):
@@ -174,7 +214,7 @@ const { chromium } = require('playwright');
             gl: !!p && !p.gl.hidden, field: p && v.info ? p.field(v.info.id) : null,
             frame: d ? [d.x, d.y, d.w, d.h] : null, disc: v.info && v.info.disc, W: v.W, H: v.H,
             sharp: (document.querySelector('#closeups .cu').closeup.sharp || {}).box || null,
-            stored: localStorage.getItem('fv.disc3d')};
+            stored: localStorage.getItem('fv.disc3d'), zoom: p ? p.zoom : null, zoomKept: localStorage.getItem('fv.disc3d.zoom')};
   });
   const discAt = () => page.evaluate(() => {
     const v = document.querySelector('#detailMain .pv').view, r = v.canvas.getBoundingClientRect(), [x, y] = v.toScreen(...v.info.disc);
@@ -198,15 +238,70 @@ const { chromium } = require('playwright');
     out.on = await look();
     if (shot) await page.locator('.d3').screenshot({path: shot});
     const box = await page.locator('.d3').boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.85);     // (off the C/D lines: the disc turns)
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 20, {steps: 4});
+    await page.mouse.move(box.x + box.width * 0.9 + 60, box.y + box.height * 0.85 + 20, {steps: 4});
     await page.mouse.up();
     out.turned = await page.evaluate(() => { const p = document.querySelector('.d3').pane; return [p.yaw, p.pitch]; });
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, -200);
     out.zoom = await page.evaluate(() => document.querySelector('.d3').pane.zoom);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {button: 'right'});
     out.reset = await page.evaluate(() => { const p = document.querySelector('.d3').pane; return [p.yaw, p.pitch, p.zoom]; });
+    // C/D on the turned disc (the viewer's 0.13.70): where a point of a line (or of the curve between two) is on the
+    // screen, and the middle of that line
+    // (along: of the curve between two points, the place farthest on the screen from every point — on the line)
+    const at = (w, i, along) => page.evaluate(async ([w, i, along]) => {
+      const {curve} = await import('/web/t_glaucoma.js');
+      const p = document.querySelector('.d3').pane, r = p.el.getBoundingClientRect(), v = p.turned(), pts = p.lines[w];
+      const mid = pts.reduce((s, q) => [s[0] + q[0] / pts.length, s[1] + q[1] / pts.length], [0, 0]);
+      let pt = pts[i];
+      if (along) {
+        const dots = v.project([...p.lines.disc, ...p.lines.cup]), line = curve(pts), seen = v.project(line);
+        const far = j => Math.min(...dots.map(([x, y]) => Math.hypot(x - seen[j][0], y - seen[j][1])));
+        let best = 12;
+        for (let j = 12; j < line.length; j += 24) if (far(j) > far(best)) best = j;
+        pt = line[best];
+      }
+      const [[X, Y], [cx, cy]] = v.project([pt, mid]), k = r.width / v.g.W;
+      return [r.left + X * k, r.top + Y * k, r.left + cx * k, r.top + cy * k];
+    }, [w, i, along]);
+    const cdNow = () => page.evaluate(() => {
+      const p = document.querySelector('.d3').pane, c = p.over, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let drawn = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i]) drawn++;
+      return {v: p.vertical(), cd: p.cd, hand: p.hand, on: p.linesOn, text: p.cdV.textContent, more: p.cdMore.textContent,
+              shown: !p.cdBox.hidden, auto: p.auto, lines: p.lines, marks: p.marks(), id: p.data.id, drawn,
+              kept: localStorage.getItem('fv.disc3d.lines'), view: [p.yaw, p.pitch], d3: !document.querySelector('.cu-d3').hidden};
+    });
+    const drag = async ([x, y, cx, cy], by) => {               // outwards from the line's middle
+      const l = Math.hypot(x - cx, y - cy) || 1;
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.mouse.move(x + (x - cx) / l * by, y + (y - cy) / l * by, {steps: 5}); await page.mouse.up();
+      await page.waitForTimeout(400);
+    };
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -800);                               // (nearer — in this small window the disc is small)
+    await page.waitForTimeout(100);
+    out.cd0 = await cdNow();
+    await drag(await at('cup', 0, false), 14);                    // the cup's top point: the cup taller
+    out.cdPoint = await cdNow();
+    await drag(await at('disc', 0, true), 20);                    // the disc's line: the whole disc larger
+    out.cdSize = await cdNow();
+    out.cdSaved = await page.evaluate(async id => {
+      const {toolGet} = await import('/web/tools.js');
+      return (await toolGet('detail', 'disc3d', {id})).marks;
+    }, out.cdSize.id);
+    await page.click('.d3-more');                                  // [↺ 자동]
+    await page.waitForTimeout(400);
+    out.cdAuto = await cdNow();
+    await page.click('.d3-v');                                     // [C/D]: the lines hidden
+    out.cdHidden = await cdNow();
+    await page.dblclick('.d3-v');                                  // (on the chip: two clicks there, not flat)
+    out.cdTwice = await cdNow();
+    await page.click('.d3-v');
+    out.cdShown = await cdNow();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, {button: 'right'});      // (the first view again)
     await page.dblclick('.d3');                                    // the turned disc double-clicked: flat again
     await page.waitForTimeout(200);
     out.off = await look();
@@ -214,6 +309,11 @@ const { chromium } = require('playwright');
     await page.mouse.dblclick(dx, dy);                             // the disc of the big photo: 3D
     await page.waitForFunction(() => { const p = document.querySelector('.d3')?.pane; return p && !p.badge.hidden; }, null, {timeout: 60000});
     out.bigDisc = await look();
+    const box2 = await page.locator('.d3').boundingBox();
+    await page.mouse.move(box2.x + box2.width / 2, box2.y + box2.height / 2);
+    await page.mouse.wheel(0, -100);                               // nearer: kept in this browser too
+    await page.waitForTimeout(100);
+    out.wheeled = await look();
     await page.reload();                                           // kept in this browser
     await page.waitForSelector('#login:not([hidden]), #plw:not([hidden]), #detail:not([hidden])');
     out.reloaded = await page.evaluate(() => localStorage.getItem('fv.disc3d'));
@@ -273,14 +373,53 @@ def test_disc3d_in_a_browser(web_served, web_browser, tmp_path, gl):
     assert (np.abs(pane - [12, 12, 13]).sum(axis=2) > 30).mean() > 0.2       # a picture, not the empty pane
     yaw, pitch = got["turned"]
     assert yaw == pytest.approx(-24 + 60 * 0.35) and pitch == pytest.approx(30 - 20 * 0.35)
-    assert got["zoom"] > 0.92
-    assert got["reset"] == [-24, 30, 0.92]
+    assert got["zoom"] > 1.15
+    assert got["reset"] == [-24, 30, 1.15]
     off = got["off"]
     assert not off["on"] and off["flat"] and not off["shown"] and off["stored"] == "0"
     assert off["frame"] != on["frame"]                                       # the flat pane's frame again
     assert got["bigDisc"]["on"] and got["bigDisc"]["badge"]
     assert got["reloaded"] == "1" and got["again"]["on"] and got["again"]["badge"]
+    assert got["wheeled"]["zoomKept"] == "1.288" and got["again"]["zoom"] == pytest.approx(1.288)
     assert got["elsewhere"] == "simple"
     assert got["noDisc"] == {"note": "시신경 유두를 찾지 못했습니다\n큰 사진에서 오른쪽 클릭 → 시신경유두로 지정",
                              "badge": False, "frame": None}
     assert got["none"] == {"note": "", "badge": False, "data": None}
+    _cd_in_a_browser(got, web_served.db)
+
+
+def _cd_in_a_browser(got, db):
+    """유두 3D's C/D on the web page: the lines as found and the C/D measured as the viewer measures them; a point
+    dragged · the line between two dragged (the disc stays put); kept with the photo; [↺ 자동]; [C/D] hides the lines."""
+    from fundusview import glaucoma as G
+    from fundusview.webtools import detail
+
+    cd0 = got["cd0"]
+    assert cd0["shown"] and cd0["on"] and not cd0["hand"] and cd0["drawn"] > 200 and cd0["kept"] is None
+    assert cd0["lines"] == {"disc": cd0["auto"]["disc"], "cup": cd0["auto"]["cup"]}
+    want = G.cdr_metrics({"pts": cd0["auto"]["disc"]}, {"pts": cd0["auto"]["cup"]})
+    assert cd0["cd"]["vertical"] == pytest.approx(want["vertical"], abs=1e-6)
+    assert cd0["cd"]["horizontal"] == pytest.approx(want["horizontal"], abs=1e-6)
+    if cd0["auto"]["found"]["cup"]:
+        assert cd0["v"] == pytest.approx(want["vertical"]) and cd0["text"] == f"C/D {want['vertical']:.2f}"
+        assert cd0["more"] == f"자동 · 수평 {want['horizontal']:.2f}"
+    else:
+        assert cd0["v"] is None and cd0["text"] == "C/D –" and cd0["more"] == detail.CD_NONE
+    point = got["cdPoint"]
+    assert point["hand"] and point["more"] == "직접 · ↺ 자동" and point["view"] == [-24, 30]      # (not turned)
+    assert point["drawn"] > 200
+    assert point["lines"]["cup"][0] != cd0["lines"]["cup"][0] and point["lines"]["cup"][1:] == cd0["lines"]["cup"][1:]
+    assert point["lines"]["disc"] == cd0["lines"]["disc"]
+    assert point["v"] is not None and point["cd"]["vertical"] > cd0["cd"]["vertical"] + 0.02
+    size = got["cdSize"]
+    assert size["hand"] and size["view"] == [-24, 30] and size["lines"]["cup"] == point["lines"]["cup"]
+    assert all(a != b for a, b in zip(size["lines"]["disc"], point["lines"]["disc"]))
+    assert size["v"] < point["v"] - 0.02                                               # (the disc larger)
+    assert got["cdSaved"] == size["marks"]                                             # kept with the photo …
+    back = got["cdAuto"]
+    assert not back["hand"] and back["lines"] == cd0["lines"] and back["v"] == cd0["v"] and back["text"] == cd0["text"]
+    assert "cd" not in json.loads(db.get_image(size["id"])["meta_json"] or "{}")       # … until [↺ 자동]
+    hidden, twice, shown = got["cdHidden"], got["cdTwice"], got["cdShown"]
+    assert not hidden["on"] and hidden["kept"] == "0" and hidden["drawn"] == 0 and hidden["shown"]
+    assert not twice["on"] and twice["d3"]                                             # still turned
+    assert shown["on"] and shown["kept"] == "1" and shown["drawn"] > 200

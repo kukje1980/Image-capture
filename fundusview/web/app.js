@@ -59,7 +59,7 @@ const S = {
   // 새 영상 자동 표시: a photo taken (or dropped in a watched folder) is opened at once — in this browser
   // only when asked for (off by default: tablets in other rooms would jump to another patient)
   follow: localStorage.getItem("fv.follow") === "1", newest: null, defaultPicks: [],
-  // 유두 3D (0.13.70, the viewer's 0.13.68): Detail's 시신경 유두 pane turned as a surface — kept in this browser
+  // 유두 3D (0.13.71, the viewer's 0.13.68): Detail's 시신경 유두 pane turned as a surface — kept in this browser
   disc3d: localStorage.getItem("fv.disc3d") === "1",
   // 사진 관리 (0.13.49 · 0.13.51): Simple's newest OD | OS (pair) and those of them kept beside a photo clicked in
   // the list (carried — not picked by hand: 삭제 · 내보내기 leave them), the photo a Shift+click counts from,
@@ -1361,7 +1361,7 @@ function syncCloseups() {
   if (JSON.stringify(v.rois) !== JSON.stringify(rois)) { v.rois = rois; requestAnimationFrame(() => v.paint()); }
 }
 
-// -- 유두 3D (0.13.70, the viewer's 0.13.68: main_window._set_disc3d · _fill_disc3d · _disc_hit) --------------------
+// -- 유두 3D (0.13.71, the viewer's 0.13.68: main_window._set_disc3d · _fill_disc3d · _disc_hit) --------------------
 // Detail's 시신경 유두 pane flat ↔ the disc at a slant, as a surface (disc3d.js — loaded the first time it is asked
 // for: off, nothing of it is worked out). Kept in this browser.
 async function setDisc3d(on, save = true) {
