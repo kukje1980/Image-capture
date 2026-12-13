@@ -6,6 +6,8 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QPushButton, QSlider, QVBoxLayout, QWidget
 
+from .widgets import window_controls
+
 
 class _Chart(QWidget):
     def __init__(self, hist: np.ndarray, parent=None):
@@ -66,6 +68,7 @@ class HistogramDialog(QDialog):
         bb.rejected.connect(self.accept)
         bb.accepted.connect(self.accept)
         lay.addWidget(bb)
+        window_controls(self, 560, 420)  # (0.13.73) – □ ✕ · no larger than the screen
 
     def _changed(self, _=None) -> None:
         lo, hi = self.lo.value(), self.hi.value()

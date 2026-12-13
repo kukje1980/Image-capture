@@ -1021,7 +1021,7 @@ const { chromium } = require('playwright');
     out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
     await page.click('.menu:not(#menu):not([hidden]) button:has-text("전체 안저 입체")');
     step = 'whole';
-    // (0.13.72 · the page's 0.13.73: on the photo itself, where it is shown — no window)
+    // (0.13.72 · the page's 0.13.74: on the photo itself, where it is shown — no window)
     const f3 = () => page.evaluate(() => {
       const f = document.querySelector('.f3:not([hidden])');
       return {f3: !!f, on: f ? (f.closest('#detailMain') ? 'detail' : f.closest('.cell') ? 'cell' : 'other') : null,
@@ -1068,7 +1068,7 @@ const { chromium } = require('playwright');
 
 def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_browser):
     """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 shows the photo looked at — ▾ 전체
-    안저 입체 (0.13.72 · the page's 0.13.73: on the photo itself where it is shown, the button lit — another photo is
+    안저 입체 (0.13.72 · the page's 0.13.74: on the photo itself where it is shown, the button lit — another photo is
     turned in its turn, the button again shows the flat photo, another page ends it) or 안구 모형 (the 3D window's
     anatomical eye with 박리 입체 on); the way chosen is ticked and kept, the button shows it; the same two under 설명
     ▾ → 망막박리 입체로 보기 (추정); without a photo it says so."""
@@ -1093,7 +1093,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert sub and sub[0][2] and [m[0] for m in out["explain"]].index(sub[0][0]) == \
         [m[0] for m in out["explain"]].index("광각 비교 (초광각 사진 위에서)") + 1
     assert out["sub"] == [[whole, False], [eye, True]]
-    w = out["whole"]                    # (0.13.72 · 0.13.73: 전체 안저 입체 on the photo itself, not in a window)
+    w = out["whole"]                    # (0.13.72 · 0.13.74: 전체 안저 입체 on the photo itself, not in a window)
     assert w["windows"] == 0 and w["lit"] and w["way"] == "whole", w
     assert dict(w["tools"]) == {"rock": True, "section": False, "ana": False, "close": False}, w
     assert w["badge"].startswith("전체 안저 입체 · 추정") or not w["canvas"], w

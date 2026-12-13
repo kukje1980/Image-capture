@@ -7,8 +7,8 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QCompleter, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
-    QFormLayout, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-    QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QFormLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+    QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import edits
@@ -19,6 +19,7 @@ from ..extract.normalize import norm_date
 from ..models import FIELD_LABELS, META_FIELDS, MODALITY_LABELS, SOURCE_LABELS, source_label  # noqa: F401
 from ..profiles import AUTO, PROFILES, get_profile
 from . import brief_tips, theme
+from .widgets import window_controls
 
 EYES = [("", "-"), ("OD", "OD (우안)"), ("OS", "OS (좌안)"), ("OU", "OU (양안)")]
 SEXES = [("", "-"), ("M", "남"), ("F", "여"), ("O", "기타")]
@@ -303,6 +304,16 @@ class PatientInputDialog(QDialog):
         self.accept()
 
 
+def _scrolled(page: QWidget) -> QScrollArea:
+    """A page of 설정 in a scroll area of its own (0.13.73): the window can be made as small as a laptop's screen."""
+    area = QScrollArea()
+    area.setObjectName("settingsPage")
+    area.setWidget(page)
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    return area
+
+
 class SettingsDialog(QDialog):
     COLS = ("경로", "카메라 프로필", "하위 폴더", "처리 방식", "폴링(네트워크)", "사용")
 
@@ -310,7 +321,6 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.settings = settings
         self.setWindowTitle("설정")
-        self.resize(900, 560)
         tabs = QTabWidget()
 
         # -- watch folders ------------------------------------------------------
@@ -753,6 +763,13 @@ class SettingsDialog(QDialog):
         l4.addWidget(txt)
         tabs.addTab(w4, "카메라 프로필")
 
+        # (0.13.73) each page scrolls: the tallest (일반) needed 703 px — more than a laptop's screen (672 free at
+        # 150 %), so the window could not be made that small and [확인] · [취소] were under the taskbar
+        for i in range(tabs.count()):
+            text, page = tabs.tabText(i), tabs.widget(i)
+            tabs.removeTab(i)
+            tabs.insertTab(i, _scrolled(page), text)
+        tabs.setCurrentIndex(0)
         lay = QVBoxLayout(self)
         lay.addWidget(tabs)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -762,6 +779,7 @@ class SettingsDialog(QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
+        window_controls(self, 940, 760)  # (0.13.73) – □ ✕ · no larger than the screen
 
     def _add_row(self, f: WatchFolder) -> None:
         r = self.table.rowCount()
@@ -1139,7 +1157,7 @@ class FailedImportsDialog(QDialog):
         self.db, self.retry = db, retry
         self._Item = QTableWidgetItem
         self.setWindowTitle("가져오기 실패 목록")
-        self.resize(980, 460)
+        window_controls(self, 980, 460)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         self.lbl = QLabel("")
         self.lbl.setWordWrap(True)
