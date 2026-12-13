@@ -410,6 +410,19 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
         w.c_rd3d.setChecked(False)
         act.trigger()                                   # the button: the eye again
         assert len(opened) == 1 and w._tab() == "3d" and w.c_rd3d.isChecked()
+        # 0.13.69: the 3D page left, 박리 입체 is off — the plain [3D] shows the eye as it is, not a lifted retina
+        w._go("all")
+        app.processEvents()
+        assert not w.c_rd3d.isChecked() and not w.eye3d.rd_on and not s.rd3d
+        w._on_action("view3d")
+        app.processEvents()
+        assert w._tab() == "3d" and not w.c_rd3d.isChecked() and not w.eye3d.rd_on
+        w._go("all")
+        s.rd3d = True                                   # (kept on by an older version: not taken up at the start)
+        w2 = MainWindow(s, db)
+        assert not w2.c_rd3d.isChecked() and not w2.eye3d.rd_on
+        w2.close()
+        w2.deleteLater()
         menu.actions()[0].trigger()
         assert len(opened) == 2 and s.rd3d_way == "whole" and opened[-1].disc.mode == "whole"
         opened[-1].deleteLater()

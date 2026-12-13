@@ -1620,7 +1620,8 @@ class MainWindow(QMainWindow):
         self.c_rd3d = Switch("박리 입체")
         self.c_rd3d.setToolTip("사진에서 창백하게 들뜬 곳을 박리 범위로 잡고, 그곳의 망막을 추정한 높이만큼 들어 올립니다\n"
                                "높이는 박리 경계에서의 거리 · 사진의 창백한 정도 · 주름으로 추정한 것입니다 (측정 아님)")
-        self.c_rd3d.setChecked(bool(self.settings.rd3d))
+        self.settings.rd3d = False           # (0.13.69: on for one visit of the 3D page only — never kept)
+        self.c_rd3d.setChecked(False)
         self.c_rd3d.toggled.connect(self._on_rd)
         self.b_rd_auto = QPushButton("자동으로 찾기")
         self.b_rd_auto.setToolTip("사진에서 창백하고 회색으로 들뜬 곳을 찾아 박리 범위로 잡습니다 (제안 — 틀리면 그리기 · 지우개로 고칩니다)")
@@ -7110,6 +7111,10 @@ class MainWindow(QMainWindow):
         self._place_overview(key == "all")
         if key != "3d":
             self._show.stop()
+            # 박리 입체 (0.13.69): the 3D page left, it is off — [3D] opens the plain eye again, whether 박리 3D
+            # or the switch turned it on (before, it stayed on: every [3D] after it showed a lifted retina)
+            if getattr(self, "c_rd3d", None) is not None and self.c_rd3d.isChecked():
+                self.c_rd3d.setChecked(False)
             self._tween._finish()
         if self._3d_dirty and (key == "3d" or (key == "all" and self._ov_gl)):
             self._update_3d()

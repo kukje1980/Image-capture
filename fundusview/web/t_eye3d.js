@@ -182,6 +182,7 @@ export function rdText(info, amount, eyeMm = 12) {
 class EyeWindow {
   constructor(ctx, id, sets) {
     this.ctx = ctx; this.id = id; this.sets = sets; this.s = sets.values;
+    this.s.rd3d = false;   // 박리 입체 (0.13.69): off in every 3D window opened — on by its switch or 박리 3D, not kept
     this.look = {nerve: true, muscles: false, grid: false, fov: true, side: false, adj: false, black: false};
     this.pinUndo = []; this.changed = false; this.marking = null; this.relKey = ""; this.spanKey = "";
     this.rdNow = null; this.rdKey = ""; this.rdQueue = Promise.resolve(); this.rdBusy = false; this.rdLast = 0;
@@ -732,7 +733,7 @@ class EyeWindow {
   }
   async setRd(on) {   // 박리 입체
     on = !!on;
-    this.s.rd3d = on; saveSetting("rd3d", on);
+    this.s.rd3d = on;   // (0.13.69: for this window only — not kept, or every 3D window after it showed a lifted retina)
     setChecked(this.rdChk, on);
     this.eye?.set({rdOn: on});
     if (!on) { this.setRdTool(null); this.eye?.rdStop(); }
