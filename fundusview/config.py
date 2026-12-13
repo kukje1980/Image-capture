@@ -204,6 +204,9 @@ class Settings:
     # double click on it or on the disc of the big photo) or flat as photographed (처음 설정: nothing of the 3D
     # is worked out until it is asked for)
     detail_disc3d: bool = False
+    # … how near it is drawn (the wheel; disc3d_pane.ZOOM at first) and whether its C/D lines are drawn (0.13.69)
+    detail_disc3d_zoom: float = 1.15
+    detail_disc3d_lines: bool = True
     # 카메라 각도 보정 (calibrate.py): the lens curve measured from the photos, {camera profile: radial_c}
     lens_curves: dict[str, float] = field(default_factory=dict)
     montage_fast: bool = False      # 몽타주 빠르게: the saved picture at most 2400 px instead of 4000

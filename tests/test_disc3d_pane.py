@@ -183,3 +183,127 @@ def test_disc3d_comes_back_on_and_says_when_there_is_no_disc(app, tmp_path, demo
     finally:
         w.close()
         db.close()
+
+
+def test_cd_is_found_drawn_and_set_by_hand(app):
+    """0.13.69: the turned disc carries the C/D — found with the shape, its lines dragged by hand."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from fundusview import glaucoma as G
+    from fundusview import imaging
+    from fundusview.ui.disc3d_pane import ZOOM, Disc3DView
+
+    rgb = imaging.load_rgb(SAMPLE)
+    circle = imaging.detect_circle(rgb)
+    x, y, _ = imaging.detect_disc(rgb, circle)
+    told, looked = [], []
+    v = Disc3DView()
+    v.outlined.connect(lambda i, m: told.append((i, m)))
+    v.looked.connect(lambda: looked.append(1))
+    v.resize(520, 480)
+    try:
+        assert ZOOM > 1.0 and v.zoom == ZOOM                    # nearer than at first (0.13.68: 0.92)
+        v.show()
+        v.set_disc(3, rgb, rgb, (x, y), 0.22 * circle[2], "hybrid")
+        v.flush()
+        auto = v.cd()
+        assert auto is not None and 0.3 < auto < 0.9 and not v.by_hand()      # a cupped disc
+        m = v.marks()
+        assert len(m["disc"]) == len(m["cup"]) == G.RING
+        v.grab()
+        assert set(v._chips) == {"cd"}
+
+        def at(p):
+            return QPoint(int(round(p[0])), int(round(p[1])))
+
+        # a point of the cup dragged outwards: the cup is larger there, and it is told (the photo's own now)
+        seen = v._seen(v._lines["cup"])
+        top = int(np.argmin(seen[:, 1]))
+        QTest.mousePress(v, Qt.MouseButton.LeftButton, pos=at(seen[top]))
+        QTest.mouseMove(v, at(seen[top] + (0, -25)))
+        QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=at(seen[top] + (0, -25)))
+        assert v.by_hand() and v.cd() > auto + 0.02
+        assert told and told[-1][0] == 3 and told[-1][1] == v.marks()
+        assert (v.yaw, v.pitch) == (-24.0, 30.0)                # (the disc was not turned by it)
+        hand = v.cd()
+
+        # the line between two points dragged away from its middle: the whole cup larger
+        line = v._seen(G.curve({"pts": v._lines["cup"]}))
+        pts = v._seen(v._lines["cup"])
+        far = max(range(len(line)), key=lambda i: np.hypot(*(pts - line[i]).T).min())
+        mid = v._seen(np.asarray(G.centre({"pts": v._lines["cup"]}))[None, :])[0]
+        out = line[far] + (line[far] - mid) * 0.3
+        QTest.mousePress(v, Qt.MouseButton.LeftButton, pos=at(line[far]))
+        QTest.mouseMove(v, at(out))
+        QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=at(out))
+        assert v.cd() > hand + 0.03
+
+        # [↺ 자동]: as found again
+        v.grab()
+        assert "auto" in v._chips
+        QTest.mouseClick(v, Qt.MouseButton.LeftButton, pos=v._chips["auto"].center().toPoint())
+        assert not v.by_hand() and v.cd() == pytest.approx(auto) and told[-1] == (3, None)
+
+        # the C/D chip: the lines hidden / shown (the number stays) · hidden: a drag there turns the disc
+        QTest.mouseClick(v, Qt.MouseButton.LeftButton, pos=v._chips["cd"].center().toPoint())
+        assert not v.lines_on and looked and v.cd() == pytest.approx(auto)
+        assert v._under(*v._seen(v._lines["cup"])[0]) is None
+        v.show_lines(True)
+
+        # the photo's own lines handed in (as kept by the window): shown as set by hand
+        mine = v.marks()
+        mine["cup"] = [[x + (px - x) * 0.5, y + (py - y) * 0.5] for px, py in mine["disc"]]
+        v.set_disc(3, rgb, rgb, (x, y), 0.22 * circle[2], "hybrid", marks=mine)
+        assert v.by_hand() and v.cd() == pytest.approx(0.5, abs=0.02)
+        v.set_disc(3, rgb, rgb, (x, y), 0.22 * circle[2], "hybrid", marks={"disc": 1})     # (not lines: as found)
+        assert not v.by_hand() and v.cd() == pytest.approx(auto)
+    finally:
+        v.close()
+
+
+def test_hand_set_cd_is_kept_with_the_photo_and_the_zoom_remembered(app, tmp_path, demo_dir, import_and_wait):
+    import json
+
+    w, db = _window(tmp_path, demo_dir, detail_disc3d=True, detail_disc3d_zoom=1.4, detail_disc3d_lines=False)
+    try:
+        w.resize(1400, 900)
+        w.show()
+        assert w.ov_disc3d.zoom == pytest.approx(1.4) and not w.ov_disc3d.lines_on      # as left
+        import_and_wait(app, w, [demo_dir])
+        w._select_patient_ref(db.find_patient("20260115001")["id"])
+        w.patient_list.hide()
+        w._go("all")
+        _settle(app)
+        v = w.ov_disc3d
+        v.flush()
+        first = w.current["id"]
+        assert v.has_image() and not v.by_hand()
+        assert "cd" not in json.loads(db.get_image(first)["meta_json"] or "{}")
+
+        # the cup put by hand: kept with the photo — there again after another photo, and in a new shape
+        m = v.marks()
+        cx, cy = np.mean(m["disc"], axis=0)
+        v.set_lines(cup=[[cx + (px - cx) * 0.6, cy + (py - cy) * 0.6] for px, py in m["disc"]])
+        assert v.by_hand() and v.cd() == pytest.approx(0.6, abs=0.02)
+        kept = json.loads(db.get_image(first)["meta_json"])["cd"]
+        assert kept == v.marks() and w.current["meta_json"] == db.get_image(first)["meta_json"]
+        w._on_action("next")
+        v.flush()
+        assert w.current["id"] != first and not v.by_hand()
+        w._on_action("prev")
+        v.flush()
+        assert w.current["id"] == first and v.by_hand() and v.cd() == pytest.approx(0.6, abs=0.02)
+
+        # [↺ 자동]: the photo has none of its own any more
+        v.auto_lines()
+        assert not v.by_hand() and "cd" not in json.loads(db.get_image(first)["meta_json"])
+
+        # the zoom and the lines' switch are remembered
+        v.zoom = 1.25
+        v.show_lines(True)
+        w._save_disc3d_look()
+        assert w.settings.detail_disc3d_zoom == pytest.approx(1.25) and w.settings.detail_disc3d_lines
+    finally:
+        w.close()
+        db.close()
