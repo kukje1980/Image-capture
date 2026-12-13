@@ -344,6 +344,11 @@ def test_3d_depth_bar_beside_the_eye(app, tmp_path, demo_dir, import_and_wait):
         w._go("3d")
         app.processEvents()
         eye, bar = w.eye3d, w.depth_bar
+        # 0.13.75: hidden at first — the bar's 깊이·배율 막대 shows them (remembered)
+        assert s.bars_shown3d is False and not w.b_bars3d.isChecked() and not bar.isVisible()
+        w.b_bars3d.click()
+        app.processEvents()
+        assert s.bars_shown3d is True and w.b_bars3d.isChecked()
         # on the eye, at its right edge, half way down; it says what the depth is
         assert bar.parentWidget() is eye and bar.isVisible()
         g = bar.geometry()
@@ -440,6 +445,8 @@ def _window_on_3d(app, tmp_path, demo_dir, import_and_wait, **settings):
     w._select_patient_ref(db.find_patient("PID20260310-0A1B2C3D")["id"])
     w.patient_list.hide()
     w._go("3d")
+    app.processEvents()
+    w.b_bars3d.click()                       # (0.13.75: the 깊이 · 배율 막대 hidden until shown)
     app.processEvents()
     return s, db, w
 
