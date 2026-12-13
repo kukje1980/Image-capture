@@ -415,7 +415,7 @@ def rd_edit(req):
                     mask, tears = None, []
             else:
                 mask, tears = found, []
-        elif op == "pale":                # 창백한 곳 잡기: the pale part (자동으로 찾기 up to 0.13.68)
+        elif op == "pale":                # 창백한 곳 잡기: the pale part (자동으로 찾기 up to 0.13.70)
             found = detach.pale_patches(g)
             extra["found"] = found is not None
             if found is None:

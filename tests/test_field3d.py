@@ -1,4 +1,4 @@
-"""전체 안저 입체, 보고 있는 화면에서 (0.13.70 — ui/field3d_pane.py): 박리 3D's whole field turned on the photo
+"""전체 안저 입체, 보고 있는 화면에서 (0.13.72 — ui/field3d_pane.py): 박리 3D's whole field turned on the photo
 itself — Detail's big photo, the photo's cell in Simple · Multi — not in the 녹내장 분석 window."""
 import json
 import math

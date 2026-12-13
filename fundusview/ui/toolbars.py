@@ -126,7 +126,7 @@ PROCESSING = (
      "이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "explain_wide", "—"),
     # 0.13.66: 박리 3D — the detached retina lifted, straight from the photo looked at (before: the 3D tab's
     # 망막박리 ▾, or Glaucoma → 디스크 C/D · 3D → 전체 → 망막박리); ▾ which of the two ways
-    # 0.13.70: 전체 안저 입체 is drawn on the photo itself, where it is shown (before: the 녹내장 분석 window) —
+    # 0.13.72: 전체 안저 입체 is drawn on the photo itself, where it is shown (before: the 녹내장 분석 window) —
     # the button is lit while it is, and pressed again shows the flat photo
     ("rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보입니다 "
      "(▾ 로 고르기)\n· 전체 안저 입체: 보고 있는 화면에서 바로 — 사진 전체를 돌려 보기 · 적청 안경 · 단면 "

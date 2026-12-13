@@ -191,7 +191,7 @@ def gl_available() -> bool:
 
 
 BORDER_IN_FULL_SCREEN = "_q_has_border_in_fullscreen"   # read by Qt's Windows plugin as its window is made
-# 망막박리 자동으로 찾기 (0.13.69): what is said when the learned finder takes nothing
+# 망막박리 자동으로 찾기 (0.13.71): what is said when the learned finder takes nothing
 RD_NONE = "이 사진은 망막박리로 보이지 않습니다 — 박리가 맞다면 [창백한 곳 잡기]나 범위 그리기로 잡아 주세요"
 RD_NONE_OLD = ("이 사진은 망막박리로 보이지 않습니다 — 전 버전이 자동으로 잡아 둔 범위는 지웠습니다 "
                "(박리가 맞다면 [창백한 곳 잡기] · 범위 그리기)")
@@ -468,7 +468,7 @@ class MainWindow(QMainWindow):
                                              # OD | OS when [Simple] is pressed), numbered on Multi (16장 보기)
         self._field_fx = None                # 광각 비교 on the photo: (FieldOverlay, image id)
         self._field3d: Field3DView | None = None    # 전체 안저 입체 on the photo (made when first asked for)
-        self._field3d_on = False             # … and whether it is on (0.13.70)
+        self._field3d_on = False             # … and whether it is on (0.13.72)
         self._default_picks: list[int] = []  # the newest OD | OS Simple was given last (see show_simple)
         self._carried: list[int] = []        # that OD | OS kept beside a photo clicked in the list (0.13.49)
         self._default_exam: str | None = None   # … of this exam (None: the newest)
@@ -1629,7 +1629,7 @@ class MainWindow(QMainWindow):
         self.c_rd3d.setToolTip("사진이 망막박리로 보이면 박리 범위를 잡고, 그곳의 망막을 추정한 높이만큼 들어 올립니다 "
                                "(박리로 보이지 않으면 아무것도 들어 올리지 않습니다)\n"
                                "높이는 박리 경계에서의 거리 · 사진의 창백한 정도 · 주름으로 추정한 것입니다 (측정 아님)")
-        self.settings.rd3d = False           # (0.13.69: on for one visit of the 3D page only — never kept)
+        self.settings.rd3d = False           # (0.13.71: on for one visit of the 3D page only — never kept)
         self.c_rd3d.setChecked(False)
         self.c_rd3d.toggled.connect(self._on_rd)
         self.b_rd_auto = QPushButton("자동으로 찾기")
@@ -1639,7 +1639,7 @@ class MainWindow(QMainWindow):
         self.b_rd_auto.clicked.connect(lambda: self._rd_auto())
         self.b_rd_pale = QPushButton("창백한 곳 잡기")
         self.b_rd_pale.setToolTip("박리가 맞는데 자동으로 찾기가 잡지 못할 때 씁니다 — 사진에서 창백하고 회색인 곳을 범위로 "
-                                  "잡습니다 (0.13.68까지의 방식: 정상 사진에서는 밝은 가운데가 잡히므로, 박리가 아닌 곳은 "
+                                  "잡습니다 (0.13.70까지의 방식: 정상 사진에서는 밝은 가운데가 잡히므로, 박리가 아닌 곳은 "
                                   "지우개로 지워 주세요)")
         self.b_rd_pale.clicked.connect(self._rd_pale)
         self.rd_tools: dict[str, QPushButton] = {}
@@ -5146,7 +5146,7 @@ class MainWindow(QMainWindow):
         self._where.say("박리로 보이는 곳을 범위로 잡았습니다 (추정) — 범위 그리기 · 지우개로 고칩니다", hold=3.0)
 
     def _rd_pale(self) -> None:
-        """창백한 곳 잡기: the pale, grey part of the photo as the range (자동으로 찾기 up to 0.13.68) — for a
+        """창백한 곳 잡기: the pale, grey part of the photo as the range (자동으로 찾기 up to 0.13.70) — for a
         detachment the learned finder does not take; on a normal photo it is the bright middle."""
         st = self._rd_now
         if st is None:
@@ -6845,7 +6845,7 @@ class MainWindow(QMainWindow):
     def open_rd3d(self, way: str | None = None) -> None:
         """박리 3D (0.13.66): the detached retina of the photo looked at, lifted (an estimate — detach.py).
         ``way``: ``"whole"`` — 전체 안저 입체: the whole field turned · 적청 안경 · 단면, on the photo itself
-        where it is shown (0.13.70 — before, the 녹내장 분석 window opened at its 전체 안저 3D) · ``"eye"`` — the
+        where it is shown (0.13.72 — before, the 녹내장 분석 window opened at its 전체 안저 3D) · ``"eye"`` — the
         3D page's eye with 박리 입체 on. None: the one chosen last (the setting; ▾ ticks it) — the button, and
         pressed again while the whole field is turned on the screen it shows the flat photo again."""
         again = way is None
@@ -6868,7 +6868,7 @@ class MainWindow(QMainWindow):
             return
         self.toggle_field3d(False if again and self._field3d_on else True)
 
-    # -- 전체 안저 입체, on the screen (0.13.70 — field3d_pane.py): the photo looked at turned where it is shown --
+    # -- 전체 안저 입체, on the screen (0.13.72 — field3d_pane.py): the photo looked at turned where it is shown --
     FIELD3D_NOT = ("anterior", "disc", "glaucoma")     # (as 녹내장 분석: no fundus field to turn)
 
     def _sync_rd3d_lit(self) -> None:
@@ -6890,7 +6890,7 @@ class MainWindow(QMainWindow):
         return None
 
     def toggle_field3d(self, on: bool | None = None) -> bool:
-        """전체 안저 입체 (0.13.70: on the photo being looked at, no other window): the whole photographed
+        """전체 안저 입체 (0.13.72: on the photo being looked at, no other window): the whole photographed
         field turned as the inside of the eye — the disc's hollow, the vessels, the retina lifted where the
         photo looks detached (an estimate), 단면 and 적청 안경 in its corner. Simple · Multi: on the selected
         photo's cell; Detail: on the big photo; any other page: Detail first. It stays on from photo to photo
@@ -7268,7 +7268,7 @@ class MainWindow(QMainWindow):
         self._place_overview(key == "all")
         if key != "3d":
             self._show.stop()
-            # 박리 입체 (0.13.69): the 3D page left, it is off — [3D] opens the plain eye again, whether 박리 3D
+            # 박리 입체 (0.13.71): the 3D page left, it is off — [3D] opens the plain eye again, whether 박리 3D
             # or the switch turned it on (before, it stayed on: every [3D] after it showed a lifted retina)
             if getattr(self, "c_rd3d", None) is not None and self.c_rd3d.isChecked():
                 self.c_rd3d.setChecked(False)

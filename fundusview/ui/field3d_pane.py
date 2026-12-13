@@ -1,4 +1,4 @@
-"""전체 안저 입체, 보고 있는 화면에서 (0.13.70): the photo looked at turned as the inside of the eye — in its own
+"""전체 안저 입체, 보고 있는 화면에서 (0.13.72): the photo looked at turned as the inside of the eye — in its own
 place on the screen (``main_window.toggle_field3d``; the bottom bar's 박리 3D → 전체 안저 입체).
 
 Before, that way of 박리 3D opened the 녹내장 분석 window at its 전체 안저 3D. Now the same picture is drawn

@@ -967,7 +967,7 @@ const { chromium } = require('playwright');
   };
   const eye = async () => {                                // the 3D window 박리 3D opened: its 박리 입체 · 안구 모형
     await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
-    // (박리 입체 looks for the detachment first — the learned finder of 0.13.69 takes a moment — and then it is said)
+    // (박리 입체 looks for the detachment first — the learned finder of 0.13.71 takes a moment — and then it is said)
     await page.waitForFunction(() => document.querySelector('.e3 .e3-nogl') || /안구 모형: 높이/.test(document.querySelector('#stMsg').textContent), null, {timeout: 120000});
     await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
     await page.waitForTimeout(600);

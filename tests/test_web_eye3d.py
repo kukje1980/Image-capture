@@ -204,7 +204,7 @@ def test_the_detachment_is_estimated_and_kept_as_the_viewer_does(web_served, mon
     assert photos.meta_of(c.db.get_image(row["id"]))["rd"]["v"] == detach.KEPT_V              # (what was kept stays)
     got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "clear"})
     assert got["est"] is None and "rd" not in photos.meta_of(c.db.get_image(row["id"]))
-    # 0.13.69 — 창백한 곳 잡기 ("pale"): the pale part of the photo (자동으로 찾기 up to 0.13.68), kept when there is one
+    # 0.13.71 — 창백한 곳 잡기 ("pale"): the pale part of the photo (자동으로 찾기 up to 0.13.70), kept when there is one
     got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "pale"})
     pale = detach.pale_patches(g)
     assert got["found"] == (pale is not None)

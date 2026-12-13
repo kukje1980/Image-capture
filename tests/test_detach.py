@@ -27,7 +27,7 @@ def _grid(rgb):
 
 def test_the_made_up_detachment_is_the_pale_part_and_a_normal_photo_has_none():
     """The demo's painted detachment is no real one: its range is the pale part (detach.pale_patches — what
-    자동으로 찾기 took up to 0.13.68). The tests below take their range from it."""
+    자동으로 찾기 took up to 0.13.70). The tests below take their range from it."""
     assert detach.pale_patches(_grid(_photo(False))) is None
     g = _grid(_photo(True))
     mask = detach.pale_patches(g)
@@ -110,7 +110,7 @@ def test_the_relief_sheet_is_lifted_off_its_bed_and_open_at_the_tear():
     assert relief.sheet_mesh(H, g.step, CIRCLE, cam, np.eye(3), 0.0, 0.9, 96)[0].shape == flat[0].shape
 
 
-# -- 0.13.69: 자동으로 찾기 is a finder learned from photos of detached retinas (rdnet.py) ---------------------
+# -- 0.13.71: 자동으로 찾기 is a finder learned from photos of detached retinas (rdnet.py) ---------------------
 RD_PHOTO = Path(__file__).parent / "data" / "rd_jsiec.png"     # a rhegmatogenous detachment (JSIEC; 448 px, 45°):
 RD_CIRCLE, RD_TMAX = (224.0, 224.0, 224.0), 22.5                # the disc left, the folds down and right (one of the
 #                                                                 photos the model was fitted on: this is a test of the
@@ -228,7 +228,7 @@ def test_the_model_goes_into_the_windows_build():
 def test_a_range_the_old_rule_kept_by_itself_is_looked_for_anew():
     """0.13.68 kept what its 자동으로 찾기 took (the pale part) with the photo at once — on a normal photo the
     bright middle. Such a range, never corrected, is not shown any more (detach.stale); one the user corrected,
-    marked a tear on, or that 0.13.69 kept, stays."""
+    marked a tear on, or that 0.13.71 kept, stays."""
     g = _grid(_photo(True))
     pale = detach.pale_patches(g)
     now = detach.to_meta({}, pale, [])
@@ -300,7 +300,7 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
         w._update_3d()
         app.processEvents()
         eye = w.eye3d
-        # 0.13.69 — what 0.13.68 kept by itself for this photo (the pale part: on a normal photo the bright
+        # 0.13.71 — what 0.13.68 kept by itself for this photo (the pale part: on a normal photo the bright
         # middle) is not shown: 박리 입체 looks anew, and as the photo shows no detachment it is taken away;
         # 창백한 곳 잡기 takes the pale part when asked for
         from fundusview.ui import main_window as MW
@@ -327,7 +327,7 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
             app.processEvents()
             assert w._rd_now["est"] is None and eye._rd is None and MW.RD_NONE_OLD in said, said
             assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"] or "{}")
-            assert w.b_rd_pale.isEnabled() and "0.13.68" in w.b_rd_pale.toolTip()
+            assert w.b_rd_pale.isEnabled() and "0.13.70" in w.b_rd_pale.toolTip()
             w.b_rd_auto.click()
             assert said[-1] == MW.RD_NONE and w._rd_now["est"] is None        # (nothing left to take away)
             w.b_rd_pale.click()
@@ -424,7 +424,7 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app, monkeypatch):
     from fundusview import disc3d
     from fundusview.ui.glaucoma_dialog import GlaucomaDialog
 
-    # (the painted detachment is no real one — the learned finder of 0.13.69 rightly passes it by: here the
+    # (the painted detachment is no real one — the learned finder of 0.13.71 rightly passes it by: here the
     # finder is the pale rule the painting was made for)
     monkeypatch.setattr(detach, "suggest", detach.pale_patches)
     dlg = GlaucomaDialog(_whole_photo(True))
@@ -537,7 +537,7 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app, monkeypatch):
 
 
 def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypatch):
-    """박리 3D (0.13.66): on the 영상 처리 toolbar — 전체 안저 입체 (0.13.70: on the photo itself, where it is
+    """박리 3D (0.13.66): on the 영상 처리 toolbar — 전체 안저 입체 (0.13.72: on the photo itself, where it is
     shown — no 녹내장 분석 window any more), or the 3D eye with 박리 입체 on; ▾ chooses, and the button shows the
     one chosen last."""
     import time
@@ -607,7 +607,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
         w.c_rd3d.setChecked(False)
         act.trigger()                                   # the button: the eye again
         assert not opened and w._tab() == "3d" and w.c_rd3d.isChecked() and not act.isChecked()
-        # 0.13.69: the 3D page left, 박리 입체 is off — the plain [3D] shows the eye as it is, not a lifted retina
+        # 0.13.71: the 3D page left, 박리 입체 is off — the plain [3D] shows the eye as it is, not a lifted retina
         w._go("all")
         app.processEvents()
         assert not w.c_rd3d.isChecked() and not w.eye3d.rd_on and not s.rd3d

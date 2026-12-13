@@ -1,4 +1,4 @@
-"""학습한 망막박리 찾기 (0.13.69): whether a photo shows a detached retina, and where — learned from photos
+"""학습한 망막박리 찾기 (0.13.71): whether a photo shows a detached retina, and where — learned from photos
 of eyes with a retinal detachment, not read off a rule.
 
 Before, 자동으로 찾기 took the part of the fundus paler and less red than the rest (``detach.paleness``).

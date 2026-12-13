@@ -3,7 +3,7 @@
 A photo shows no height: this is an estimate, made for explaining (labelled 추정 · 참고용 where shown).
 The detached part is a mask on the analysis grid of the photo (every ``step``-th pixel) — suggested
 from the photo (:func:`suggest`: a model fitted on photos of detached retinas says whether the photo
-shows a detachment and where — ``rdnet.py``, 0.13.69; before, the pale, grey part of the fundus, which a
+shows a detachment and where — ``rdnet.py``, 0.13.71; before, the pale, grey part of the fundus, which a
 normal photo has too: the bright middle round the disc) or painted by hand
 (:func:`brush`). The height over it (:func:`estimate`) follows what a detachment looks like:
 
@@ -34,8 +34,8 @@ FOLD = 0.10             # the folds' ripple
 TEAR_DEG = 3.2          # a tear's radius
 BRUSH = 0.075           # the brush's radius, of the image circle's
 MIN_AREA = 0.012        # a patch smaller than this share of the image circle is no detachment
-Z = 3.2                 # how pale (robust z, paleness and loss of red summed) counted as detached (to 0.13.68)
-KEPT_V = 2              # a range kept with a photo from 0.13.69 on says so ("v") …
+Z = 3.2                 # how pale (robust z, paleness and loss of red summed) counted as detached (to 0.13.70)
+KEPT_V = 2              # a range kept with a photo from 0.13.71 on says so ("v") …
 SAME = 0.995            # … one without it that overlaps the photo's pale part this much (IoU) is 0.13.68's own guess
 SOFT = 0.62             # the lifted retina's normals, turned this far back to the sphere's (lit gently)
 CLOCK_MIN = 0.12        # of an hour's sector detached: that hour counts
@@ -107,7 +107,7 @@ def paleness(g: Grid) -> np.ndarray:
 
 def suggest(g: Grid) -> np.ndarray | None:
     """자동으로 찾기: the detached part of the photo as one or more large patches (a mask of 0 / 1) — or None
-    where the photo shows no detachment. 0.13.69: what a model fitted on photos of detached retinas says
+    where the photo shows no detachment. 0.13.71: what a model fitted on photos of detached retinas says
     (``rdnet.find``: first whether the photo shows one at all, then where) — a suggestion to correct by
     hand. (Before: the part paler and less red than the rest, :func:`paleness` — on a normal photo the
     bright middle.)"""
@@ -145,7 +145,7 @@ def finder_problem() -> str:
 
 def pale_patches(g: Grid) -> np.ndarray | None:
     """The part of the fundus paler and less red than the rest, as large patches (a mask of 0 / 1; None:
-    no such part) — what 자동으로 찾기 took for the detachment up to 0.13.68. Not a detachment finder (a
+    no such part) — what 자동으로 찾기 took for the detachment up to 0.13.70. Not a detachment finder (a
     normal photo's bright middle is such a part too): kept for the made-up detachment of the demo photo
     (``demo.paint_detachment``), which the tests take their range from, and the one-file web preview."""
     import cv2
@@ -341,7 +341,7 @@ def from_meta(meta: dict, shape) -> tuple[np.ndarray | None, list]:
 
 
 def stale(meta: dict, g: Grid) -> bool:
-    """Is the range kept with the photo only what 자동으로 찾기 took by itself up to 0.13.68 — the pale part
+    """Is the range kept with the photo only what 자동으로 찾기 took by itself up to 0.13.70 — the pale part
     (:func:`pale_patches`), with no tear marked and not corrected by hand? On a normal photo that was the
     bright middle; such a range is not shown any more but looked for anew (:func:`kept`)."""
     rd = (meta or {}).get("rd")

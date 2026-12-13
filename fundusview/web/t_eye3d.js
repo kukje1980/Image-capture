@@ -134,7 +134,7 @@ const RD_TIP = {
   auto: "실제 망막박리 사진으로 학습한 모델이 이 사진이 박리인지 먼저 판단하고, 박리로 보일 때만 그 범위를 잡습니다 " +
     "(제안 — 틀리면 그리기 · 지우개로 고칩니다 · 박리가 아니라고 보면 아무것도 잡지 않습니다)",
   pale: "박리가 맞는데 자동으로 찾기가 잡지 못할 때 씁니다 — 사진에서 창백하고 회색인 곳을 범위로 잡습니다 " +
-    "(0.13.68까지의 방식: 정상 사진에서는 밝은 가운데가 잡히므로, 박리가 아닌 곳은 지우개로 지워 주세요)",
+    "(0.13.70까지의 방식: 정상 사진에서는 밝은 가운데가 잡히므로, 박리가 아닌 곳은 지우개로 지워 주세요)",
   paint: "3D 안구의 망막 위를 끌어 박리된 곳을 칠합니다 (안구를 열거나 내부에서)",
   erase: "3D 안구의 망막 위를 끌어 박리가 아닌 곳을 지웁니다",
   tear: "망막에서 열공(찢어진 곳)을 눌러 표시합니다 — 그곳에서 망막이 열리고 아래가 드러납니다 · 다시 누르면 지워집니다",
@@ -186,7 +186,7 @@ export function rdText(info, amount, eyeMm = 12) {
 class EyeWindow {
   constructor(ctx, id, sets) {
     this.ctx = ctx; this.id = id; this.sets = sets; this.s = sets.values;
-    this.s.rd3d = false;   // 박리 입체 (0.13.69): off in every 3D window opened — on by its switch or 박리 3D, not kept
+    this.s.rd3d = false;   // 박리 입체 (0.13.71): off in every 3D window opened — on by its switch or 박리 3D, not kept
     this.look = {nerve: true, muscles: false, grid: false, fov: true, side: false, adj: false, black: false};
     this.pinUndo = []; this.changed = false; this.marking = null; this.relKey = ""; this.spanKey = "";
     this.rdNow = null; this.rdKey = ""; this.rdQueue = Promise.resolve(); this.rdBusy = false; this.rdLast = 0;
@@ -739,7 +739,7 @@ class EyeWindow {
   }
   async setRd(on) {   // 박리 입체
     on = !!on;
-    this.s.rd3d = on;   // (0.13.69: for this window only — not kept, or every 3D window after it showed a lifted retina)
+    this.s.rd3d = on;   // (0.13.71: for this window only — not kept, or every 3D window after it showed a lifted retina)
     setChecked(this.rdChk, on);
     this.eye?.set({rdOn: on});
     if (!on) { this.setRdTool(null); this.eye?.rdStop(); }
@@ -761,7 +761,7 @@ class EyeWindow {
     await this.takeRd(r, true);
     this.where("박리로 보이는 곳을 범위로 잡았습니다 (추정) — 범위 그리기 · 지우개로 고칩니다", 3.0);
   }
-  async rdPale() {   // 창백한 곳 잡기 (자동으로 찾기 up to 0.13.68): for a detachment the learned finder does not take
+  async rdPale() {   // 창백한 곳 잡기 (자동으로 찾기 up to 0.13.70): for a detachment the learned finder does not take
     if (!this.rdNow) return;
     let r;
     try { r = await this.tw.work("창백한 곳을 찾는 중…", () => this.rdEdit("pale")); } catch (e) { this.tw.error(e); return; }

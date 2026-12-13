@@ -134,9 +134,9 @@ class Settings:
                                     # off: the photo lies smooth on the retina, as taken)
     surface_height3d: int = 45      # … 높이 0 … 100
     rd3d: bool = False              # 3D 망막박리 (추정): 박리 입체 (the detached retina lifted, detach.py)
-                                    # (0.13.69: not kept — off when the program starts and when the 3D page is left)
+                                    # (0.13.71: not kept — off when the program starts and when the 3D page is left)
     rd_height3d: int = 55           # … 높이 5 … 100 (100: the highest place about 5 mm)
-    rd3d_way: str = "whole"         # 박리 3D 단추 (0.13.66): "whole" 전체 안저 입체 (0.13.70: on the photo) · "eye" 3D 안구 모형
+    rd3d_way: str = "whole"         # 박리 3D 단추 (0.13.66): "whole" 전체 안저 입체 (0.13.72: on the photo) · "eye" 3D 안구 모형
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
     pano3d_loop: bool = False  # 파노라마 3D 반복 재생 (0.13.53): over again until the eye is touched
     pano3d_side: bool = True  # 파노라마 3D (0.13.49): the fundus photo beside the eye (False: the eye alone)
