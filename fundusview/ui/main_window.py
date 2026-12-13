@@ -76,7 +76,7 @@ from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDia
 from .manage_dialogs import ActivityDialog, PatientPickDialog, TrashDialog
 from .dicom_dialogs import DicomSendDialog, WorklistDialog
 from .disc_pair import DiscPairDialog
-from .disc3d_pane import NO_DISC as DISC3D_NO_DISC, Disc3DView
+from .disc3d_pane import NO_DISC as DISC3D_NO_DISC, ZOOM_RANGE as DISC3D_ZOOM_RANGE, Disc3DView
 from .glaucoma_dialog import GlaucomaDialog, Photo
 from . import icons as icon_looks
 from .icons import icon as line_icon
@@ -7196,8 +7196,21 @@ class MainWindow(QMainWindow):
         # the turned disc: flat again
         self.ov_zoom.dblclick_leaves = True              # (a double click only says so: it does not fit the pane)
         self.ov_disc3d = Disc3DView()
-        self.ov_disc3d.setToolTip("유두 3D — 드래그: 돌리기 · 휠: 배율 · 오른쪽 클릭: 처음 각도 · 더블클릭: 평면으로")
+        self.ov_disc3d.setToolTip("유두 3D — 드래그: 돌리기 · 휠: 배율 · 오른쪽 클릭: 처음 각도 · 더블클릭: 평면으로\n"
+                                  "C/D (추정): 초록 선 = 디스크, 노란 선 = 컵 — 점을 끌면 그 점이, 선을 끌면 선 전체가 "
+                                  "커지거나 작아집니다 · [C/D] 누르기: 선 숨기기 / 보이기 · [↺ 자동]: 자동으로 되돌리기")
         self.ov_disc3d.activated.connect(lambda: self._set_disc3d(False))
+        # C/D on the turned disc (0.13.70): lines set by hand are the photo's (meta_json["cd"]); the zoom and
+        # whether the lines are drawn are remembered (설정)
+        self.ov_disc3d.zoom = min(max(float(self.settings.detail_disc3d_zoom), DISC3D_ZOOM_RANGE[0]),
+                                  DISC3D_ZOOM_RANGE[1])
+        self.ov_disc3d.lines_on = bool(self.settings.detail_disc3d_lines)
+        self.ov_disc3d.outlined.connect(self._store_disc_cd)
+        self._disc3d_look = QTimer(self)                 # (one save for a turn of the wheel)
+        self._disc3d_look.setSingleShot(True)
+        self._disc3d_look.setInterval(600)
+        self._disc3d_look.timeout.connect(self._save_disc3d_look)
+        self.ov_disc3d.looked.connect(self._disc3d_look.start)
         self._ov_disc_stack = QStackedWidget()
         self._ov_disc_stack.addWidget(self.ov_zoom)
         self._ov_disc_stack.addWidget(self.ov_disc3d)
@@ -7399,8 +7412,35 @@ class MainWindow(QMainWindow):
             src = self._disc_source(row, rgb)
             size = discpair.disc_diameter_px(src.geometry, src.disc, (rgb.shape[1], rgb.shape[0]))
             taken = self._cache.get(row["id"])         # the shape from the photo as taken (not its filter)
-            self.ov_disc3d.set_disc(row["id"], rgb, taken, src.disc, size, self.settings.disc3d_method)
+            marks = _row_meta(row).get("cd")           # the C/D lines set by hand on this photo
+            self.ov_disc3d.set_disc(row["id"], rgb, taken, src.disc, size, self.settings.disc3d_method,
+                                    marks=marks if isinstance(marks, dict) else None)
         self._ov_sync_roi()
+
+    def _store_disc_cd(self, image_id: int, marks) -> None:
+        """유두 3D's C/D lines set by hand are kept with the photo (``meta_json["cd"]``: the disc's and the cup's
+        points in the photo's pixels) — None ([↺ 자동]): as found again."""
+        fresh = self.db.get_image(image_id)
+        if fresh is None:
+            return
+        meta = _row_meta(fresh)
+        if marks is None:
+            if "cd" not in meta:
+                return
+            del meta["cd"]
+        else:
+            meta["cd"] = marks
+        self.db.update_image(image_id, meta_json=meta)
+        if self.current is not None and self.current["id"] == image_id:
+            self.current = self.db.get_image(image_id)
+
+    def _save_disc3d_look(self) -> None:
+        self.settings.detail_disc3d_zoom = round(float(self.ov_disc3d.zoom), 3)
+        self.settings.detail_disc3d_lines = bool(self.ov_disc3d.lines_on)
+        try:
+            self.settings.save()
+        except OSError:
+            pass
 
     def _disc_hit(self, pos) -> bool:
         """Detail: is ``pos`` (on the big photo's viewport) on the photo's optic disc (as found or marked)?"""
