@@ -370,7 +370,14 @@ async function command(key, b) {
     case "list": return openPatientList();
     case "prev": return step(-1);
     case "next": return step(1);
-    case "view:simple": S.mode = "simple"; S.multi = false; if (!S.picks.length && S.current) S.picks = [S.current]; return render();
+    case "view:simple":
+      S.mode = "simple"; S.multi = false;
+      if (!S.picks.length) {                       // (the empty page: the newest OD | OS, as the viewer)
+        restorePair();
+        if (!S.picks.length && S.current) S.picks = [S.current];
+        if (S.picks.length && !S.picks.includes(S.current)) S.current = S.picks[0];
+      }
+      return render();
     case "view:detail": if (S.current) { S.mode = "detail"; S.multi = false; render(); } return;
     case "view:multi": return toggleMulti();
     case "view3d": return tool("eye3d", "view");
@@ -1006,11 +1013,12 @@ async function openPatient(ref, {exam = null, keep = false} = {}) {
     // photos gone (deleted here or on another computer): nothing of theirs kept — the next photo imported may
     // get one of their numbers
     forgetPhotos([...new Set([...S.procs.keys(), ...S.infos.keys(), ...cells.keys()])].filter(id => !ids.has(id)));
+    const had = S.picks.length;
     S.picks = S.picks.filter(id => ids.has(id));
     S.defaultPicks = S.defaultPicks.filter(id => ids.has(id));
     S.carried = S.carried.filter(id => ids.has(id));
     if (!S.exams.some(x => x.date === S.pairExam)) S.pairExam = S.exams[0]?.date ?? null;
-    if (S.mode === "simple" && !S.picks.length) restorePair();
+    if (S.mode === "simple" && had && !S.picks.length) restorePair();   // (the photos picked deleted — not the empty page)
     if (!ids.has(S.current)) S.current = S.picks[0] || S.photos[0]?.id || null;
     if (!S.exams.some(x => x.date === S.book) && S.book !== "") S.book = S.exams[0]?.date ?? "";
   } else {
@@ -1109,6 +1117,10 @@ async function render() {
     return;
   }
   empty.hidden = true;
+  if (S.mode === "simple" && !S.picks.length) {    // nothing picked (the last one let go, 0.13.69): an empty page
+    empty.hidden = false;
+    empty.textContent = "아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다\n\n[Simple]: 최신 OD | OS";
+  }
   if (S.mode === "simple") await renderSimple(); else if (S.mode === "grid") renderGrid(); else await renderDetail();
   renderStatus();
   syncBars();
@@ -1174,11 +1186,13 @@ async function renderSimple() {
 function markCells() { for (const [id, c] of cells) c.el.classList.toggle("on", id === S.current && cells.size > 1); }
 // a photo joins the picked (pinned) photos, or leaves them. Simple's newest OD | OS are only what is shown while
 // nothing is pinned: the first photo pinned stands alone — unless clicked in the list (addToShown, 0.13.43): then
-// the two shown stay beside it (carried, not picked by hand); with the last one let go the newest OD | OS are back
+// the two shown stay beside it (carried, not picked by hand); with the last one let go nothing is picked — an empty
+// page (0.13.69; before, the newest OD | OS came back, numbered: the one photo of an exam with one eye could never be
+// let go). [Simple] puts the newest OD | OS up again
 function togglePick(id, addToShown = true) {
   const simple = S.mode !== "grid";
   if (simple && S.picks.length && sameList(S.picks, S.defaultPicks)) {
-    if (S.picks.includes(id) && S.picks.length > 1) S.defaultPicks = [];      // (picked already: it leaves, the other stays)
+    if (S.picks.includes(id)) S.defaultPicks = [];      // (picked already: it leaves, the other stays — the only one: none left)
     else if (addToShown && !S.picks.includes(id) && S.picks.length < MAX_PICKS) { S.carried = [...S.defaultPicks]; S.defaultPicks = []; }
     else { S.picks = []; S.defaultPicks = []; }
   }
@@ -1186,7 +1200,7 @@ function togglePick(id, addToShown = true) {
   const i = S.picks.indexOf(id);
   if (i >= 0) {
     S.picks.splice(i, 1);
-    if (!S.picks.length) { if (simple) restorePair(); }
+    if (!S.picks.length) { if (simple) { S.defaultPicks = []; S.carried = []; if (S.mode === "simple") S.multi = false; } }
     else if (simple && addToShown && sameList(S.picks, newestPair())) { S.defaultPicks = [...S.picks]; S.carried = []; }
   } else if (S.picks.length >= MAX_PICKS) { say(`한 번에 ${MAX_PICKS}장까지 고를 수 있습니다`); return false; }
   else S.picks.push(id);
@@ -1194,6 +1208,7 @@ function togglePick(id, addToShown = true) {
   else if (!S.picks.includes(S.current)) S.current = S.picks[Math.min(Math.max(0, i), S.picks.length - 1)] ?? S.current;
   render();
   if (simple && ownPicks()) say(`Simple ${S.picks.length}장 고정 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · 아래 사진을 더블클릭: 크게 보기 (Detail)`);
+  else if (S.mode === "simple" && !S.picks.length) say("선택을 모두 해제했습니다 — 아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다 · [Simple]: 최신 OD | OS");
   return true;
 }
 // several photos at once join the photos picked by hand (up to 16) and come up together — Ctrl+A · Shift+클릭 ·
@@ -1370,6 +1385,7 @@ function step(d) {
     return;
   }
   // Simple: the selected cell gets the previous / next photo of the same eye
+  if (!S.picks.length) return;                     // (the empty page: no cell)
   const cur = thumbOf(S.current);
   const same = S.photos.filter(p => (p.laterality || "") === (cur?.laterality || "")).map(p => p.id);
   const i = same.indexOf(S.current), j = i + d;
@@ -1402,13 +1418,14 @@ function renderStrip() {
     ["기타", shown.filter(p => p.laterality !== "OD" && p.laterality !== "OS")]];
   // the numbers: Simple's · 16장 보기's picks; on Detail those picked by hand (a click on the photo shown takes it out)
   const numbered = S.mode !== "detail" || ownPicks();
+  const blank = S.mode === "simple" && !S.picks.length;          // (the empty Simple page: no photo selected)
   for (const [eye, list] of groups) {
     if (!list.length && eye === "기타") continue;
     const row = el("div", {class: "srow"}, el("div", {class: "eye " + eye, text: eye}));
     const l = el("div", {class: "list"});
     for (const p of list) {
       const n = numbered ? S.picks.indexOf(p.id) : -1;
-      const t = el("div", {class: "th" + (p.id === S.current ? " cur" : "") + (n >= 0 ? " pick" : ""), "data-id": p.id,
+      const t = el("div", {class: "th" + (p.id === S.current && !blank ? " cur" : "") + (n >= 0 ? " pick" : ""), "data-id": p.id,
         tip: `${p.exam_date || ""} ${(p.exam_time || "").slice(0, 5)} · ${p.laterality || "눈 미상"} · ${p.modality_label || ""}${p.starred ? " · ★" : ""}${p.note ? " · " + p.note : ""}\n` +
           "클릭: Simple에 더하기 / 빼기 · 더블클릭: 크게 (Detail)\nShift+클릭: 사이의 사진 모두 고르기 · Ctrl+A: 이 날짜 모두 고르기 · Delete: 고른 사진 삭제 (휴지통)"},
         el("img", {src: `/api/file/${p.id}/thumb`, loading: "lazy", alt: ""}));
