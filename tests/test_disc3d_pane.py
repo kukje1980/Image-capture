@@ -186,7 +186,7 @@ def test_disc3d_comes_back_on_and_says_when_there_is_no_disc(app, tmp_path, demo
 
 
 def test_cd_is_found_drawn_and_set_by_hand(app):
-    """0.13.69: the turned disc carries the C/D — found with the shape, its lines dragged by hand."""
+    """0.13.70: the turned disc carries the C/D — found with the shape, its lines dragged by hand."""
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 

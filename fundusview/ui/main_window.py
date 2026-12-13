@@ -23,8 +23,8 @@ the photo list (thumbnails: OD row, OS row) lies under the photos, as low as its
   them: 1 · 2 · 4 · 6 · 9 · 16); [Multi] again — off: back to 16장 보기, the picks still numbered.
 * **Simple** (what a patient opens on): [Simple] puts the newest OD (left) and OS (right) on the
   same page; from there a click on the photo list pins a photo (numbered; the first one alone) or
-  lets it go and the layout fits the number pinned (``_click_pick``); with none pinned the newest
-  OD | OS again (multi_view.py).
+  lets it go and the layout fits the number pinned (``_click_pick``); the last one let go: nothing
+  picked, an empty page ([Simple]: the newest OD | OS again — multi_view.py).
 * **Detail** (a double click on a photo anywhere): that photo large, with its 황반 and 시신경 유두
   enlarged on the right (where they are is shown by a frame on the big photo) — the disc flat, or turned
   as a surface (유두 3D, disc3d_pane.py: its heading's button, a double click on it or on the big photo's
@@ -2722,14 +2722,18 @@ class MainWindow(QMainWindow):
         self._refill_multis()
         self._go("multi")
         self._fill_multi()
+        self._unselect_strip()
+        self._sync_views()
+        self.lbl_status.setText(f"Simple — {self.BLANK_SIMPLE} (다시 클릭하면 빠집니다 · [Simple]: 최신 OD | OS)")
+
+    def _unselect_strip(self) -> None:
+        """No photo of the photo list selected (the empty Simple page: nothing chosen)."""
         self._multi_lock = True
         try:
-            self.thumbs.setCurrentRow(-1)    # (nothing selected in the list either)
+            self.thumbs.setCurrentRow(-1)
             self.thumbs.clearSelection()
         finally:
             self._multi_lock = False
-        self._sync_views()
-        self.lbl_status.setText(f"Simple — {self.BLANK_SIMPLE} (다시 클릭하면 빠집니다 · [Simple]: 최신 OD | OS)")
 
     SIMPLE_HINT = ("Simple — 최신 OD | OS · 아래 사진에 마우스를 올리면 미리 보기, 클릭하면 고정(번호) · 다시 클릭: 빼기 · "
                    "휠: 날짜 책갈피 · 큰 사진이나 아래 사진을 더블클릭: 크게 보기 (Detail)")
@@ -2791,6 +2795,11 @@ class MainWindow(QMainWindow):
     def _own_picks(self) -> bool:
         """Photos picked by hand — not Simple's newest OD | OS as [Simple] put them."""
         return bool(self._picks) and self._picks != self._default_picks
+
+    def _numbered(self) -> bool:
+        """The photos picked carry their numbers in the photo list: those picked by hand, and (``OPEN_PICKED``,
+        0.13.53) Simple's newest OD | OS too — not on 16장 보기, where only the photos picked there are."""
+        return self._own_picks() or (self.OPEN_PICKED and bool(self._picks) and self._tab() != "grid")
 
     def toggle_multi(self) -> None:
         """[Multi]: on — the photos picked on 16장 보기, and only those, on the 다중 보기 page (one cell
@@ -3976,13 +3985,16 @@ class MainWindow(QMainWindow):
     def _toggle_pick(self, image_id: int, add_to_shown: bool = False) -> bool:
         """``image_id`` joins the picked (pinned) photos, or leaves them. Simple's newest OD | OS are
         only what is shown while nothing is pinned: the first photo pinned stands alone, and with
-        the last one let go the newest OD | OS are back. ``add_to_shown`` (a click on the photo list,
-        0.13.43): another photo clicked while the newest OD | OS are shown joins them — three photos,
-        the two pinned with it (one of the two clicked: that one alone, as before)."""
+        the last one let go nothing is picked — an empty page (0.13.69; before, the newest OD | OS came
+        back, numbered, so the one photo of an exam with one eye could never be let go). [Simple] puts the
+        newest OD | OS up again. ``add_to_shown`` (a click on the photo list, 0.13.43): another photo
+        clicked while the newest OD | OS are shown joins them — three photos, the two pinned with it
+        (one of the two clicked: that one leaves, the other stays)."""
         simple = self._tab() != "grid"
         if simple and self._picks and self._picks == self._default_picks:
-            if self.OPEN_PICKED and image_id in self._picks and len(self._picks) > 1:
-                self._default_picks = []               # (0.13.53: picked already — this one leaves, the other stays)
+            if self.OPEN_PICKED and image_id in self._picks:
+                self._default_picks = []               # (0.13.53: picked already — this one leaves, the other stays;
+                                                       #  0.13.69: the only one — none left)
             elif add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
                 self._carried = list(self._default_picks)   # (not clicked: 삭제 · 내보내기 leave them, 0.13.49)
                 self._default_picks = []               # (0.13.43: the two shown stay — the click adds to them)
@@ -3993,9 +4005,11 @@ class MainWindow(QMainWindow):
         if image_id in self._picks:
             self._picks.remove(image_id)
             if not self._picks:
-                self._multi_auto = True                # all clicked away: the newest OD | OS again
+                self._multi_auto = True                # all clicked away: nothing picked (0.13.69)
                 if simple:
-                    self._restore_pair()
+                    self._default_picks, self._carried = [], []
+                    if self._tab() == "multi":
+                        self._split_via = SIMPLE       # (from Multi too: the empty Simple page)
             elif simple and add_to_shown and self._picks == self._newest_pair(self._default_exam):
                 self._default_picks = list(self._picks)   # what was added let go: the two are only shown again
                 self._carried = []
@@ -4027,7 +4041,9 @@ class MainWindow(QMainWindow):
         not picked joins it as the selected cell, a picked one leaves it, and the layout fits the
         number picked (1 · 2 · 4 · 6 · 9 · 16; none: all the photos). On Detail another photo
         clicked goes to Simple with the two side by side (``_detail_to_simple``). On 3D another photo
-        clicked joins the 3D — each on its own eye (``_click_3d``, 0.13.39)."""
+        clicked joins the 3D — each on its own eye (``_click_3d``, 0.13.39). The last picked photo
+        clicked again: nothing picked — on Simple an empty page, nothing selected in the list either
+        (0.13.69)."""
         if self._tab() == "all" and self.current is not None and self.current["id"] != image_id:
             self._detail_to_simple(image_id)
             return
@@ -4035,11 +4051,11 @@ class MainWindow(QMainWindow):
             self._click_3d(image_id)
             return
         if self._tab() != "multi":
-            # 보고 있는(이미 선택된) 사진을 다시 클릭: 손으로 골라 번호가 붙은 사진이면 해제 —
+            # 보고 있는(이미 선택된) 사진을 다시 클릭: 번호가 붙은 사진이면 해제 —
             # Simple 밖(Detail·분석 화면)에서는 다시 클릭해도 번호가 남아 뺄 수 없던 문제.
-            # (Simple 이 알아서 보여 준 최신 OD|OS 는 손으로 고른 게 아니므로 기존 동작 유지)
+            # (0.13.69: Simple 이 처음 보여 준 최신 OD|OS 도 번호(①②)가 붙어 있으므로 똑같이 빠짐)
             if (self.current is not None and self.current["id"] == image_id
-                    and self._own_picks() and image_id in self._picks):
+                    and self._numbered() and image_id in self._picks):
                 self._toggle_pick(image_id)
                 n = len(self._picks)
                 self.lbl_status.setText(f"선택을 해제했습니다 — {n}장 고른 상태" if n else "선택을 모두 해제했습니다")
@@ -4057,9 +4073,15 @@ class MainWindow(QMainWindow):
             target = self._picks[min(before.index(image_id), len(self._picks) - 1)]
         else:
             target = None
-        if target is not None and (self.current is None or self.current["id"] != target):
+        if target is not None and (self.current is None or self.current["id"] != target
+                                   or self.thumbs.currentRow() < 0):    # (from the empty page: selected again)
             self._select_from_multi(target)
         n = len(self._picks)
+        if not n and self._blank_simple():             # the last one let go: nothing picked, nothing shown
+            self._unselect_strip()
+            self._sync_views()                         # (from Multi: Simple lit)
+            self.lbl_status.setText(f"선택을 모두 해제했습니다 — {self.BLANK_SIMPLE} · [Simple]: 최신 OD | OS")
+            return
         name = "Multi" if self._split_via == MULTI else "Simple"
         if not self._own_picks():
             self.lbl_status.setText(self.SIMPLE_HINT if n else self.MULTI_ALL_HINT)
@@ -4191,7 +4213,7 @@ class MainWindow(QMainWindow):
 
     def _mark_picks(self) -> None:
         """The photos picked are framed in the photo list and on Multi, with their pick number."""
-        own = self._own_picks() or (self.OPEN_PICKED and bool(self._picks) and self._tab() != "grid")
+        own = self._numbered()
         for i in range(self.thumbs.count()):
             it = self.thumbs.item(i)
             iid = it.data(Qt.ItemDataRole.UserRole)
@@ -4462,18 +4484,18 @@ class MainWindow(QMainWindow):
         on Detail another photo large there (its first click went to Simple: taken back), the photo
         shown itself Simple; anywhere else (3D, 16장 보기, Multi) Simple, as a double click on the view."""
         tab = self._tab()
-        if tab == "all":
-            self._to_simple()
-            return
         pre = self._pick_pre
         # (only the click of this double click: a click on the same photo a while ago stays done)
         recent = pre is not None and time.monotonic() - pre[3] <= QApplication.doubleClickInterval() / 1000.0 + 0.2
         if recent and pre[0] == image_id and (pre[1], pre[2]) != (self._picks, self._multi_auto):
             self._picks, self._multi_auto = list(pre[1]), pre[2]   # the first click of the double click
-            self._default_picks = list(pre[4])
+            self._default_picks = list(pre[4])                     # (Detail: the photo shown let go — 0.13.69)
             self._mark_picks()
             self._fit_multi_count()
         self._pick_pre = None
+        if tab == "all":
+            self._to_simple()
+            return
         if tab in ("grid", "3d", "3d2"):          # (3D: with the photos that were in 3D before the click)
             self._to_simple()
         elif tab == "multi" and self._split_via == MULTI:
@@ -7178,7 +7200,7 @@ class MainWindow(QMainWindow):
                                   "C/D (추정): 초록 선 = 디스크, 노란 선 = 컵 — 점을 끌면 그 점이, 선을 끌면 선 전체가 "
                                   "커지거나 작아집니다 · [C/D] 누르기: 선 숨기기 / 보이기 · [↺ 자동]: 자동으로 되돌리기")
         self.ov_disc3d.activated.connect(lambda: self._set_disc3d(False))
-        # C/D on the turned disc (0.13.69): lines set by hand are the photo's (meta_json["cd"]); the zoom and
+        # C/D on the turned disc (0.13.70): lines set by hand are the photo's (meta_json["cd"]); the zoom and
         # whether the lines are drawn are remembered (설정)
         self.ov_disc3d.zoom = min(max(float(self.settings.detail_disc3d_zoom), DISC3D_ZOOM_RANGE[0]),
                                   DISC3D_ZOOM_RANGE[1])

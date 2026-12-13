@@ -425,3 +425,70 @@ def test_the_page_works_in_a_browser(served, tmp_path):
     assert set(got["lit"]) >= {"chan:redfree", "tool:length"}
     pinned = [r for p in db.list_patients() for r in db.images_for_patient(p["id"]) if '"pins"' in (r["meta_json"] or "")]
     assert len(pinned) == 1
+
+
+LET_GO = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1280, height: 860}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  const look = () => page.evaluate(() => ({
+    cells: document.querySelectorAll('#simple .cell').length,
+    picks: [...document.querySelectorAll('#rows .th.pick')].map(t => +t.dataset.id),
+    cur: document.querySelectorAll('#rows .th.cur').length,
+    empty: document.querySelector('#empty').hidden ? null : document.querySelector('#empty').innerText,
+    msg: document.querySelector('#stMsg').innerText}));
+  const click = async id => { await page.click(`#rows .th[data-id="${id}"]`); await page.waitForTimeout(450); };
+  try {
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#key', '비밀 1234');
+    await page.click('#login button');
+    await page.waitForSelector('#plw:not([hidden])');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    out.opened = await look();
+    for (const id of out.opened.picks) await click(id);      // the newest OD | OS clicked away, one by one
+    out.none = await look();
+    const first = +(await page.$eval('#rows .th', t => t.dataset.id));
+    await click(first);
+    out.one = await look();
+    await click(first);                                       // the one photo picked, clicked again
+    out.again = await look();
+    await page.keyboard.press('Control+1');                   // [Simple]: the newest OD | OS
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    out.simple = await look();
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def test_the_last_photo_picked_clicked_again_leaves_nothing_picked_in_a_browser(served, tmp_path):
+    """As the viewer's 0.13.69: on Simple the last photo picked clicked again lets it go — nothing picked, nothing
+    selected, an empty page saying what to do (before, the newest OD | OS came back, numbered, at once); a click
+    puts a photo up again and [Simple] the newest OD | OS."""
+    node = _browser()
+    if node is None:
+        pytest.skip("node with playwright not installed")
+    script = tmp_path / "let_go.js"
+    script.write_text(LET_GO, encoding="utf-8")
+    out = subprocess.run([node, str(script), served[2]], capture_output=True, text=True, timeout=240,
+                         cwd=str(tmp_path))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert not got["errors"], got["errors"]
+    opened = got["opened"]
+    assert opened["picks"] and opened["cells"] == len(opened["picks"]) and opened["empty"] is None
+    for blank in (got["none"], got["again"]):
+        assert blank["cells"] == 0 and blank["picks"] == [] and blank["cur"] == 0
+        assert blank["empty"].startswith("아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다")
+        assert blank["msg"].startswith("선택을 모두 해제했습니다")
+    one = got["one"]
+    assert one["cells"] == 1 and len(one["picks"]) == 1 and one["cur"] == 1 and one["empty"] is None
+    simple = got["simple"]
+    assert simple["picks"] == opened["picks"] and simple["cells"] == len(opened["picks"]) and simple["empty"] is None

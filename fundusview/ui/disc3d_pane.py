@@ -13,7 +13,7 @@ without OpenGL (``disc3d.render``); going through the photos with ◀ ▶ waits 
 
 Drag: turn · wheel: nearer / farther · right click: the first slant again · double click: flat again.
 
-C/D (0.13.69): with the shape, the disc's margin (``glaucoma.find_disc_margin``) and the cup on the shape's line
+C/D (0.13.70): with the shape, the disc's margin (``glaucoma.find_disc_margin``) and the cup on the shape's line
 of equal depth (``disc3d.cup_from_surface``) are found as 녹내장 분석's C/D tab finds them, drawn on the turned
 disc (green · yellow) and the vertical C/D written in the corner. By hand: a point of a line is dragged where it
 belongs, the line between two points makes the whole line larger or smaller; what was set by hand is the
@@ -41,7 +41,7 @@ YAW, PITCH = -24.0, 30.0     # the first view: the disc at a slant, the cup's fa
 RELIEF = 1.5             # depth as 녹내장 분석's 깊이 과장 150 %: in a pane this small the hollow reads at a glance
 LIMIT = 65.0             # how far it turns (degrees)
 TURN = 0.35              # degrees per pixel dragged
-ZOOM, ZOOM_RANGE = 1.15, (0.55, 2.6)     # (0.13.69: nearer at first — the disc a third of the pane)
+ZOOM, ZOOM_RANGE = 1.15, (0.55, 2.6)     # (0.13.70: nearer at first — the disc a third of the pane)
 DRAG_PX = 420            # while dragged: drawn at most this large (sharp again when let go)
 MAX_PX = 900             # … and never larger than this
 DELAY_MS = 120           # a new photo: worked out once the photos stop changing this long
