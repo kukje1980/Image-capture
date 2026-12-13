@@ -107,6 +107,20 @@ def test_render_front_is_the_photo_and_turning_moves_the_deep_part():
     assert small.shape == (200, 200, 3)
     ana = disc3d.anaglyph(tex, H, 40, 0, 0)
     assert (ana[..., 1] == ana[..., 2]).all() and not (ana[..., 0] == ana[..., 1]).all()
+    # 입체 보기 (0.13.69): 평행 — the left eye's view on the left; 교차 — the two changed over; 적청 as anaglyph
+    n, gap = small.shape[0], disc3d.STEREO_GAP
+    left = disc3d.render(tex, H, 40, 20 - 3, -15, out_px=200)
+    right = disc3d.render(tex, H, 40, 20 + 3, -15, out_px=200)
+    assert not (left == right).all()
+    sbs = disc3d.stereo(tex, H, 40, 20, -15, "sbs", out_px=200)
+    cross = disc3d.stereo(tex, H, 40, 20, -15, "cross", out_px=200)
+    assert sbs.shape == cross.shape == (n, 2 * n + gap, 3) and not sbs[:, n:n + gap].any()
+    assert (sbs[:, :n] == left).all() and (sbs[:, n + gap:] == right).all()
+    assert (cross[:, :n] == right).all() and (cross[:, n + gap:] == left).all()
+    assert (disc3d.stereo(tex, H, 40, 0, 0, "ana") == ana).all()
+    assert (disc3d.stereo(tex, H, 40, 20, -15, None, out_px=200) == small).all()
+    assert disc3d.stereo_slots("sbs", 10) == [7, 13] and disc3d.stereo_slots("cross", 10) == [13, 7]
+    assert disc3d.stereo_slots("ana", 10) == disc3d.stereo_slots(None, 10) == [10]
 
 
 def test_a_camera_at_a_distance_draws_the_near_side_larger():
@@ -439,7 +453,22 @@ def test_tab_draws_the_lines_fitted_in_2d_on_the_surface_in_3d(app):
     tab._press(*tab._on_screen(tab.cup["pts"])[0])
     assert isinstance(tab._drag, tuple)
     tab._release()
-    tab.sw_ana.setChecked(False)
+    # 평행 · 교차 (0.13.69): one of the three at a time, two pictures side by side — turned only, not with 나란히
+    one = tab.compose()
+    tab.sw_sbs.setChecked(True)
+    assert tab.stereo_way() == "sbs" and not tab.sw_ana.isChecked() and not tab._grabbable3d()
+    two = tab.compose()
+    assert two.shape == (one.shape[0], 2 * one.shape[1] + disc3d.STEREO_GAP, 3)
+    tab.sw_cross.setChecked(True)
+    assert tab.stereo_way() == "cross" and not tab.sw_sbs.isChecked()
+    crossed = tab.compose()
+    w = one.shape[1]
+    assert (crossed[:, :w] == two[:, -w:]).all() and (crossed[:, -w:] == two[:, :w]).all()
+    tab.sw_compare.setChecked(True)                                  # 나란히: 평행 · 교차 off
+    assert tab.stereo_way() is None and tab.comparing()
+    tab.set_stereo("sbs")                                            # … and the other way round
+    assert not tab.sw_compare.isChecked() and tab.stereo_way() == "sbs"
+    tab.set_stereo(None)
     tab.sw_lines.setChecked(False)                                  # the lines off: nothing to take
     assert not tab._grabbable3d() and tab.badge() == ""
     tab._press(*tab._on_screen(tab.cup["pts"])[0])

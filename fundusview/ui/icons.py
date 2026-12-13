@@ -709,8 +709,8 @@ def _draw(name: str, g: _Glyph) -> None:
 
 
 # the buttons of 녹내장 분석 (glaucoma_dialog.py): drawn as the others, in the look "accent"
-_GLAUCOMA = ("view2d", "view3d", "view_whole", "autofit", "contour", "cup_contour", "bends", "rock", "anaglyph", "compare",
-             "flick", "front", "tilt", "nerve", "xray", "pulse", "flash", "follow", "sectors", "vfgrid", "fovea", "align",
+_GLAUCOMA = ("view2d", "view3d", "view_whole", "autofit", "contour", "cup_contour", "bends", "rock", "anaglyph", "stereo_sbs",
+             "stereo_cross", "compare", "flick", "front", "tilt", "nerve", "xray", "pulse", "flash", "follow", "sectors", "vfgrid", "fovea", "align",
              "timeline", "swap", "depth_flip")
 
 
@@ -790,6 +790,17 @@ def _draw_glaucoma(name: str, g: _Glyph) -> None:
         g.line(30, 30, 34, 30, w=3.5)
         g.line(6, 30, 2, 22, w=3.5)
         g.line(58, 30, 62, 22, w=3.5)
+    elif name in ("stereo_sbs", "stereo_cross"):   # 평행 · 교차 (0.13.69): two pictures, the eyes' lines to them
+        for x in (6.0, 36.0):
+            g.stroke(w=3)
+            p.setBrush(QBrush(g.hi(A_RETINA, _with_alpha(ink, 60), alpha=200)))
+            p.drawRoundedRect(QRectF(x, 8, 22, 22), 5, 5)
+        if name == "stereo_sbs":                     # straight ahead: each eye to its own
+            g.line(17, 34, 17, 56, blue, w=3.5)
+            g.line(47, 34, 47, 56, blue, w=3.5)
+        else:                                        # crossed: each eye to the other's
+            g.line(17, 34, 47, 56, blue, w=3.5)
+            g.line(47, 34, 17, 56, blue, w=3.5)
     elif name == "compare":      # three views side by side
         for i, x in enumerate((4.0, 23.0, 42.0)):
             g.stroke(w=3)

@@ -316,6 +316,18 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app):
     tab._release()
     assert tab.yaw == pytest.approx(-20 + 18) and tab._section_at == pytest.approx(want, abs=1.5)
     assert not tab.section_through(n + 40.0, 10.0) and not tab.section_through(2.0, 2.0)   # off the field: no
+    # 평행 · 교차 (0.13.69): the two eyes' pictures side by side, 단면 under both; a click on either cuts there
+    tab.sw_cross.setChecked(True)
+    pair = tab.compose()
+    assert pair.shape == (cut.shape[0], 2 * n + d3.STEREO_GAP, 3)
+    H, depth = tab._whole_shown
+    for slot, eye_yaw in enumerate(d3.stereo_slots("cross", tab.yaw)):
+        cx, cy = d3.project(np.float64([want]), H, depth, eye_yaw, tab.pitch, n, perspective=d3.VIEW_DIST)[0] + 0.5
+        tab._section_at = None
+        assert tab.section_through(float(cx) + slot * (n + d3.STEREO_GAP), float(cy))
+        assert tab._section_at == pytest.approx(want, abs=1.5)
+    assert not tab.section_through(n + d3.STEREO_GAP / 2, float(cy))          # the gap between: no
+    tab.sw_cross.setChecked(False)
     tab.sw_section.setChecked(False)
     assert tab._section_at is None and not tab.section_through(float(sx), float(sy))      # off: the middle next time
     assert tab.compose().shape == square.shape

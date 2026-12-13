@@ -919,6 +919,39 @@ def anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pi
     return G.anaglyph(left, right)
 
 
+# 입체 보기 (0.13.69): the views of the two eyes side by side — 평행 (left eye's on the left: 평행법 · 입체경) or 교차
+# (crossed: the right eye's on the left, 교차법) — beside 적청
+STEREO_WAYS = ("ana", "sbs", "cross")
+STEREO_GAP = 16           # the black between the two (px)
+
+
+def stereo_pair(left: np.ndarray, right: np.ndarray, way: str) -> np.ndarray:
+    """The two eyes' views as ``way`` shows them: ``"ana"`` red–cyan, ``"sbs"`` side by side, ``"cross"`` crossed."""
+    if way == "ana":
+        return G.anaglyph(left, right)
+    first, second = (left, right) if way == "sbs" else (right, left)
+    return G.side_by_side(first, second, STEREO_GAP)
+
+
+def stereo_slots(way: str | None, yaw_deg: float, eye_deg: float = 3.0) -> list[float]:
+    """The yaw drawn in each picture side by side, left to right — one for none or 적청."""
+    if way == "sbs":
+        return [yaw_deg - eye_deg, yaw_deg + eye_deg]
+    if way == "cross":
+        return [yaw_deg + eye_deg, yaw_deg - eye_deg]
+    return [yaw_deg]
+
+
+def stereo(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float, way: str | None,
+           eye_deg: float = 3.0, **kw) -> np.ndarray:
+    """:func:`render` for ``way`` (None: one view) — each eye ``eye_deg`` off, as :func:`anaglyph`."""
+    if way not in STEREO_WAYS:
+        return render(tex, H, depth_px, yaw_deg, pitch_deg, **kw)
+    left = render(tex, H, depth_px, yaw_deg - eye_deg, pitch_deg, **kw)
+    right = render(tex, H, depth_px, yaw_deg + eye_deg, pitch_deg, **kw)
+    return stereo_pair(left, right, way)
+
+
 
 # -- 전체 안저 3D (0.13.56): the whole photographed field turned as one surface ------------------------
 # The disc's own 3D shows 3.5 disc diameters. A wide-field photo (176°) shows nearly half the eye: seen
@@ -1067,6 +1100,17 @@ def whole_anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: flo
     left = whole_render(tex, H, depth_px, yaw_deg - eye_deg, pitch_deg, **kw)
     right = whole_render(tex, H, depth_px, yaw_deg + eye_deg, pitch_deg, **kw)
     return G.anaglyph(left, right)
+
+
+def whole_stereo(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float,
+                 way: str | None, eye_deg: float = 3.0, **kw) -> np.ndarray:
+    """:func:`stereo` of the whole field."""
+    if way not in STEREO_WAYS:
+        return whole_render(tex, H, depth_px, yaw_deg, pitch_deg, **kw)
+    left = whole_render(tex, H, depth_px, yaw_deg - eye_deg, pitch_deg, **kw)
+    right = whole_render(tex, H, depth_px, yaw_deg + eye_deg, pitch_deg, **kw)
+    return stereo_pair(left, right, way)
+
 
 # -- the nerve behind the disc (a picture to explain with) ----------------------------------------
 FIBRE_MAX = 300          # strands at most

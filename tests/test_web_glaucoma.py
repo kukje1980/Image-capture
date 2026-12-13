@@ -389,6 +389,11 @@ def test_the_whole_field_is_the_viewers(web_served, desk):
     status, data, _ = c.raw(T + "disc_render", {**ask, "anaglyph": True})
     tab.sw_ana.setChecked(True)
     assert np.array_equal(_picture(data), tab.compose())
+    for way, chip in (("sbs", tab.sw_sbs), ("cross", tab.sw_cross)):  # 평행 · 교차 (0.13.69): the two side by side
+        status, data, _ = c.raw(T + "disc_render", {**ask, "stereo": way})
+        chip.setChecked(True)
+        assert status == 200 and np.array_equal(_picture(data), tab.compose())
+    tab.set_stereo(None)
     assert c.post(T + "disc", {"op": "report", "ids": [row["id"]], **state})["notes"]["whole"] == tab.note()
     status, data, _ = c.raw(f"{T}disc_whole_tex?ids={row['id']}")
     assert status == 200 and np.abs(_picture(data) - tab._whole_base()["tex"]).mean() < 2.5
@@ -1062,3 +1067,101 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     w = out["whole"]
     assert w["mode"] == "whole" and w["rd"] is True and "망막박리" in w["on"] and "전체" in w["on"], w
     assert w["way"] == "whole" and w["sliders"] == [True, False]
+
+
+# -- 입체 보기 (0.13.69): 평행 · 교차 beside 적청 — the two eyes' pictures side by side, as the viewer draws them -------
+STEREO_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], console: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1});
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') out.console.push(m.text()); });
+  const d0 = () => document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+  // the picture WebGL drew against the server's (DiscTab.compose) for the same state: mean · share of big differences
+  const same = () => page.evaluate(async () => {
+    const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+    for (let k = 0; k < 60 && d.waiting; k++) await new Promise(r => setTimeout(r, 100));
+    await new Promise(r => setTimeout(r, 300));
+    const webgl = !!(d.surface && d.surface.gl);
+    d.draw3d();
+    const size = d.outSize(), p = d.renderParams(); p.png = true;
+    const res = {webgl, size, stereo: p.stereo, pair: d.pairWay(), chips: [d.chAna.on, d.chSbs.on, d.chCross.on, d.chCompare.on]};
+    if (!webgl) return res;
+    const load = async u => { const i = new Image(); i.src = u; await i.decode(); return i; };
+    const gi = await load(d.canvas3d.toDataURL('image/png'));
+    const resp = await fetch('/api/tool/glaucoma/disc_render', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(p)});
+    const srv = await createImageBitmap(await resp.blob());
+    const w = srv.width, h = srv.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'), k = gi.width / size[0];
+    g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
+    g.drawImage(gi, 0, 0, w * k, h * k, 0, 0, w, h);
+    const a = g.getImageData(0, 0, w, h).data;
+    g.clearRect(0, 0, w, h); g.drawImage(srv, 0, 0);
+    const s = g.getImageData(0, 0, w, h).data;
+    let sum = 0, big = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const e = (Math.abs(a[i] - s[i]) + Math.abs(a[i + 1] - s[i + 1]) + Math.abs(a[i + 2] - s[i + 2])) / 3;
+      sum += e; if (e > 40) big++;
+    }
+    return {...res, served: [w, h], mean: sum / (w * h), big: big / (w * h)};
+  });
+  // a chip of the 3D card (the cards on the right are hidden until 설정: pressed as a click on it would)
+  const press = ch => page.evaluate(k => document.querySelector('.sheet.tw').glaucoma.ctl.disc[k].click(), ch);
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForSelector('#ptable tbody tr');
+    await page.dblclick('#ptable tbody tr[data-ref]:has-text("김민수")');
+    await page.waitForSelector('#simple .cell');
+    await page.waitForTimeout(500);
+    await page.click('[data-key="glaucoma"]');
+    await page.waitForSelector('.gl .gl-split');
+    await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
+    await page.evaluate(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      d.on.auto = false; d.chAuto.set(false); d.setView(-22, 14); d.restart(); });
+    await page.waitForTimeout(1500);
+    out.one = await same();
+    await press('chSbs');
+    out.sbs = await same();
+    await press('chCross');
+    out.cross = await same();
+    await press('chCompare');        // (나란히: 평행 · 교차 off)
+    out.compare = await page.evaluate(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      return {pair: d.pairWay(), chips: [d.chAna.on, d.chSbs.on, d.chCross.on, d.chCompare.on]}; });
+    await press('chSbs');           // (… and the other way round)
+    out.back = await page.evaluate(() => { const d = document.querySelector('.sheet.tw').glaucoma.ctl.disc;
+      return {pair: d.pairWay(), chips: [d.chAna.on, d.chSbs.on, d.chCross.on, d.chCompare.on]}; });
+    await page.click('.gl .gl-tool[data-value="whole"]');
+    await page.waitForTimeout(2500);
+    out.whole = await same();
+    await press('chCross');
+    out.wholeCross = await same();
+  } catch (e) { out.errors.push(String(e && e.stack || e)); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def test_the_page_shows_the_two_eyes_side_by_side(web_served, web_browser):
+    """[평행] · [교차] on the page (3D and 전체): one of 적청 · 평행 · 교차 at a time, not with 나란히; the two eyes'
+    pictures side by side as wide as the server's (the viewer's) picture, and WebGL's picture is that picture."""
+    out = web_browser(STEREO_PAGE, web_served.base, timeout=300)
+    assert not out["errors"] and not out["console"], out
+    n, tex, gap = disc3d.WHOLE_PX, out["one"]["size"][1], disc3d.STEREO_GAP
+    assert out["one"]["size"] == [tex, tex] and out["one"]["stereo"] is None
+    assert out["sbs"]["size"] == [2 * tex + gap, tex] and out["sbs"]["stereo"] == "sbs"
+    assert out["sbs"]["chips"] == [False, True, False, False]
+    assert out["cross"]["size"] == out["sbs"]["size"] and out["cross"]["chips"] == [False, False, True, False]
+    assert out["compare"] == {"pair": None, "chips": [False, False, False, True]}
+    assert out["back"] == {"pair": "sbs", "chips": [False, True, False, False]}
+    assert out["whole"]["size"] == [2 * n + gap, n] and out["whole"]["pair"] == "sbs"
+    assert out["wholeCross"]["pair"] == "cross"
+    for key in ("one", "sbs", "cross", "whole", "wholeCross"):
+        r = out[key]
+        if r["webgl"]:
+            assert r["served"] == r["size"], (key, r)
+            assert r["mean"] < 4 and r["big"] < 0.03, (key, r)

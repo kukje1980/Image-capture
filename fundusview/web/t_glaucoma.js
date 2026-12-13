@@ -17,6 +17,11 @@ const DT_GRAB = 14, DT_CUP_DOT = 6, DT_LINE = 7, DT_TURN = 6;
 const CLICK_PX = 4;                // a press that moves no farther than this (screen px) is a click (전체 · 단면: the cut goes there)
 const ROCK_YAW = 16, ROCK_PITCH = 6, ROCK_S = 4, LIMIT = 65;
 const ZOOM = 0.86, S3_COMPARE_PX = 420, S3_GAP = 8;
+// 입체 보기 (0.13.69, as disc3d.STEREO_*): 적청 · 평행 · 교차 — each eye 3° off; 평행 · 교차 side by side, this far apart
+const STEREO_EYE = 3, STEREO_GAP = 16;
+// the yaw drawn in each picture, left to right (disc3d.stereo_slots) — one for none or 적청
+const stereoSlots = (way, yaw) => way === "sbs" ? [yaw - STEREO_EYE, yaw + STEREO_EYE]
+  : way === "cross" ? [yaw + STEREO_EYE, yaw - STEREO_EYE] : [yaw];
 const BEND_USED = "rgb(63,224,255)", BEND_INNER = "rgb(255,92,200)";
 // (0.13.67: the column of picture buttons left of the picture, as the viewer's 0.13.55 — 2D · 3D · 전체, how the
 //  surface moves and looks, what is drawn over the photo, the nerve, and 설정 that brings out the cards)
@@ -566,7 +571,7 @@ class DiscTab {
     // (0.13.67, as the viewer's 0.13.55: it opens on 3D rocking, the photo alone — the C/D lines, the lines of equal
     //  depth and the bends are off until asked for, the cards on the right hidden until 설정)
     this.mode = "3d";
-    this.on = {contour: false, bends: false, auto: true, light: true, lines: false, ana: false, compare: false, flick: false,
+    this.on = {contour: false, bends: false, auto: true, light: true, lines: false, ana: false, sbs: false, cross: false, compare: false, flick: false,
                nerve: false, rnfl: true, read: true, xray: false, pulse: true, wave: true, panel: false,
                rd: !!this.photo.rd, section: false};      // (망막박리: on at first where the photo keeps one drawn on the 3D tab)   // (0.13.57: the photo opaque at first)
     this.depth = 100; this.curve = 100; this.speed = 2; this.strands = DT_NERVE_STRANDS;
@@ -657,8 +662,14 @@ class DiscTab {
     this.sCurve = slider({label: "안구 곡면", min: 0, max: 100, step: 10, value: 100, format: v => `${fix(v, 0)}%`,
                           onInput: v => { this.curve = v; this.draw3d(); }});
     this.sCurve.title = "전체 안저 3D: 망막을 안구 안쪽처럼 오목하게 — 100%: 카메라의 화각 · 투영 그대로 · 0%: 평면";
-    this.chAna = chip("적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면", false, v => { this.on.ana = v; this.drag = null; this.draw3d(); });
-    this.chCompare = chip("나란히", "", false, v => { this.on.compare = v; this.drag = null; this.restart(); });
+    this.chAna = chip("적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면", false, v => this.setStereo(v ? "ana" : null));
+    this.chSbs = chip("평행", "평행법 · 입체경: 왼쪽 = 왼눈, 오른쪽 = 오른눈으로 보는 두 장", false, v => this.setStereo(v ? "sbs" : null));
+    this.chCross = chip("교차", "교차법: 눈을 모아 왼쪽 = 오른눈, 오른쪽 = 왼눈으로 보는 두 장", false, v => this.setStereo(v ? "cross" : null));
+    this.chCompare = chip("나란히", "", false, v => {
+      this.on.compare = v; this.drag = null;
+      if (v && (this.on.sbs || this.on.cross)) this.setStereo(null, false);      // (평행 · 교차 are two pictures each: not with 나란히)
+      this.restart();
+    });
     this.chFlick = chip("깜빡임", "같은 표면 위에서 사진 ①과 ②를 번갈아", false, v => { this.on.flick = v; this.restart(); });
     show(this.chFlick, this.info.pair);
     this.sSpeed = slider({label: "깜빡임 속도", min: 1, max: 6, step: 1, value: 2, format: v => `${fix(v, 0)} Hz`, onInput: v => { this.speed = v; }});
@@ -670,7 +681,7 @@ class DiscTab {
     this.sSection = slider({label: "단면 방향", min: 0, max: 175, step: 5, value: 0, format: v => `${fix(v, 0)}°`,
                             onInput: v => { this.sectionAngle = v; this.draw3d(); }});
     this.sSection.title = "단면: 자르는 선의 방향 — 0°: 가로 · 90°: 세로 (자르는 곳은 사진을 눌러 정합니다)";
-    this.card3d = card("3D", sDepth, this.sCurve, this.sRd, this.sSection, chips(3, this.chAna, this.chCompare, this.chFlick),
+    this.card3d = card("3D", sDepth, this.sCurve, this.sRd, this.sSection, chips(3, this.chAna, this.chSbs, this.chCross, this.chCompare, this.chFlick),
                        this.sSpeed, pairRow(bFront, bTilt));
     side.append(this.card3d);
     // the nerve behind the disc: a picture to explain with (off until asked for — [시신경 다발] in the column; its
@@ -1187,9 +1198,13 @@ class DiscTab {
     return c;
   }
   outSize() {
-    if (this.mode === "whole") return [this.info.whole_px, this.info.whole_px + (this.on.section ? SECTION_H : 0)];
+    const two = this.pairWay() ? 2 : 1;                          // (평행 · 교차: the two eyes' pictures side by side)
+    if (this.mode === "whole") {
+      const n = this.info.whole_px;
+      return [two * n + (two - 1) * STEREO_GAP, n + (this.on.section ? SECTION_H : 0)];
+    }
     const k = this.comparing() ? this.family().length : 1;
-    return k > 1 ? [k * S3_COMPARE_PX + (k - 1) * S3_GAP, S3_COMPARE_PX] : [this.TEX, this.TEX];
+    return k > 1 ? [k * S3_COMPARE_PX + (k - 1) * S3_GAP, S3_COMPARE_PX] : [two * this.TEX + (two - 1) * STEREO_GAP, this.TEX];
   }
   // the stage: the picture's own proportions, as large as the view allows
   fitStage(draw = true) {
@@ -1238,6 +1253,10 @@ class DiscTab {
         S.draw(x, 0, size, mesh, tex, {...o, R: rotation(yaw - 3, pitch), gray: true, mask: [true, false, false, true]});
         S.clearDepth();
         S.draw(x, 0, size, mesh, tex, {...o, R: rotation(yaw + 3, pitch), gray: true, mask: [false, true, true, true]});
+      } else if (this.pairWay()) {                                 // 평행 · 교차: each eye's picture in its place
+        const one = Math.round(this.TEX * q);
+        stereoSlots(this.pairWay(), yaw).forEach((y0, j) =>
+          S.draw(Math.round(j * (this.TEX + STEREO_GAP) * q), 0, one, mesh, tex, {...o, R: rotation(y0, pitch)}));
       } else {
         S.draw(x, 0, size, mesh, tex, {...o, R: rotation(yaw, pitch)});
       }
@@ -1251,10 +1270,22 @@ class DiscTab {
     return clamp(Math.round((this.cssScale || 1) * dpr * 4) / 4, 1, 2);
   }
 
+  // -- 입체 보기 (0.13.69): 적청 · 평행 · 교차 — one of them or none ---------------------------------------------------
+  stereoWay() { return this.on.ana ? "ana" : this.on.sbs ? "sbs" : this.on.cross ? "cross" : null; }
+  // 평행 · 교차: two pictures side by side (not with 나란히)
+  pairWay() { const w = this.stereoWay(); return (w === "sbs" || w === "cross") && !this.comparing() ? w : null; }
+  setStereo(way, draw = true) {
+    this.on.ana = way === "ana"; this.on.sbs = way === "sbs"; this.on.cross = way === "cross";
+    this.chAna.set(this.on.ana); this.chSbs.set(this.on.sbs); this.chCross.set(this.on.cross);
+    this.drag = null;
+    if (way && way !== "ana" && this.on.compare) { this.on.compare = false; this.chCompare.set(false); this.restart(); return; }
+    if (draw) this.draw3d();
+  }
+
   // -- 3D: the points of the lines on the turned surface (0.13.67, as the viewer's 0.13.55) ----------------------
   // they can be taken there: 3D, the C/D lines shown, one view of it (not 나란히 · 적청)
   grabbable3d() {
-    return this.mode === "3d" && this.on.lines && !!this.disc && !this.comparing() && !this.on.ana && !!this.H.get(this.hKey());
+    return this.mode === "3d" && this.on.lines && !!this.disc && !this.comparing() && !this.stereoWay() && !!this.H.get(this.hKey());
   }
   // the 3D view as it is on the screen: points of the picture (2D's pixels) ↔ its picture's pixels
   view3() {
@@ -1374,8 +1405,12 @@ class DiscTab {
   sectionThrough(x, y) {
     const d = this.W.get(this.wKey()), n = this.info.whole_px;
     if (this.mode !== "whole" || !this.on.section || !d || !this.shown) return false;
-    if (!(x + 0.5 >= 0 && x + 0.5 < n && y + 0.5 >= 0 && y + 0.5 < n)) return false;   // (the section's own picture, under it)
-    const [u, v] = turnedView(rotation(...this.shown), n, n, this.info.view_dist, this.wholeZ(d)).unproject(x, y);
+    const slots = stereoSlots(this.pairWay(), this.shown[0]);      // 평행 · 교차: the picture of either eye
+    const slot = x + 0.5 >= 0 ? Math.floor((x + 0.5) / (n + STEREO_GAP)) : -1;
+    x -= Math.max(slot, 0) * (n + STEREO_GAP);
+    if (!(slot >= 0 && slot < slots.length)) return false;
+    if (!(x + 0.5 >= 0 && x + 0.5 < n && y + 0.5 >= 0 && y + 0.5 < n)) return false;   // (the gap · the section, under it)
+    const [u, v] = turnedView(rotation(slots[slot], this.shown[1]), n, n, this.info.view_dist, this.wholeZ(d)).unproject(x, y);
     const c = (n - 1) / 2;
     if (!(Number.isFinite(u) && Number.isFinite(v)) || Math.hypot(u - c, v - c) > n / 2) return false;
     this.sectionAt = [u, v];
@@ -1464,13 +1499,14 @@ class DiscTab {
     }
     if (!d || !info || !tex0) return;
     this.drawnWhole = true;
-    const n = this.info.whole_px, q = this.quality(), W = Math.round(n * q);
-    const Hh = W + (this.on.section ? Math.round(SECTION_H * q) : 0);   // (단면: the side view under the field)
+    const n = this.info.whole_px, q = this.quality(), one = Math.round(n * q), slots = stereoSlots(this.pairWay(), 0);
+    const W = Math.round(this.outSize()[0] * q);                // (평행 · 교차: two pictures side by side)
+    const Hh = one + (this.on.section ? Math.round(SECTION_H * q) : 0);   // (단면: the side view under the field)
     const [yaw, pitch] = this.angles();
     this.shown = [yaw, pitch];
     const rd = this.rdShown(), S = this.surface;
     const mesh = rd ? S.mesh(`whole|${this.wKey()}|rd`, d.bowl, d.m, n, d.rel, rd.lift, rd.shade) : S.mesh(`whole|${this.wKey()}`, d.bowl, d.m, n, d.rel);
-    const inTex = this.on.lines && this.on.ana;                  // (for red–cyan glasses the lines are on the field itself)
+    const inTex = this.on.lines && !!this.stereoWay();           // (적청 · 평행 · 교차: the lines are on the field itself)
     const sec = this.on.section ? this.sectionAngle : null;
     const secAt = this.on.section ? this.sectionAt : null;
     const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec, secAt]),
@@ -1484,16 +1520,16 @@ class DiscTab {
       S.draw(0, 0, W, mesh, tex, {...o, R: rotation(yaw - 3, pitch), gray: true, mask: [true, false, false, true]});
       S.clearDepth();
       S.draw(0, 0, W, mesh, tex, {...o, R: rotation(yaw + 3, pitch), gray: true, mask: [false, true, true, true]});
-    } else {
-      S.draw(0, 0, W, mesh, tex, {...o, R: rotation(yaw, pitch)});
+    } else {                                                     // (평행 · 교차: each eye's picture in its place)
+      slots.forEach((dy, j) => S.draw(Math.round(j * (n + STEREO_GAP) * q), 0, one, mesh, tex, {...o, R: rotation(yaw + dy, pitch)}));
     }
     this.drawBehind(null, yaw, pitch, 0, W, Hh);
     const c = this.front3d;
     if (c.width !== W || c.height !== Hh) { c.width = W; c.height = Hh; }
     const g = c.getContext("2d");
     g.clearRect(0, 0, W, Hh);
-    if (this.on.lines && !this.on.ana) this.wholeLines(g, q, d, info, yaw, pitch);
-    if (this.on.section) this.drawSection(g, 0, W, n, SECTION_H, q, d);
+    if (this.on.lines && !this.stereoWay()) this.wholeLines(g, q, d, info, yaw, pitch);
+    if (this.on.section) this.drawSection(g, 0, one, this.outSize()[0], SECTION_H, q, d);
     this.nerveText(null);
   }
   textureWhole(img, info, lines, section = null, at = null) {
@@ -1551,12 +1587,15 @@ class DiscTab {
     g.fillStyle = "#000"; g.fillRect(0, 0, W, H);
     if (!nerve) return;
     const lw = Math.max(2, Math.round(W / 400));                   // (0.13.57: as the strands on the retina)
-    const eyes = this.on.ana ? [[yaw - 3, [1, 0, 0]], [yaw + 3, [0, 1, 1]]] : [[yaw, null]];
+    const pair = this.pairWay(), one = pair ? Math.round(this.TEX * this.quality()) : W;
+    const eyes = this.on.ana ? [[yaw - 3, [1, 0, 0], 0], [yaw + 3, [0, 1, 1], 0]]
+      : stereoSlots(pair, yaw).map((y0, j) => [y0, null, Math.round(j * (this.TEX + STEREO_GAP) * this.quality())]);
     if (this.on.ana) g.globalCompositeOperation = "lighter";
     const deep = !this.on.pulse ? [] : this.on.wave ? wavePulses(nerve.paths, t, this.on.rnfl)[1]
       : pulses(nerve.paths, t, this.on.rnfl)[1].map(d => [...d, 1]);
-    for (const [y0, tint] of eyes) {
-      const at = behindScreen(rotation(y0, pitch), this.TEX, W, this.info.view_dist);
+    for (const [y0, tint, x0] of eyes) {
+      const on = behindScreen(rotation(y0, pitch), this.TEX, one, this.info.view_dist);
+      const at = p => { const r = on(p); r[0] += x0; return r; };
       const col = c3 => {
         if (!tint) return `rgb(${c3.map(Math.round).join(",")})`;
         const v = Math.round(0.299 * c3[0] + 0.587 * c3[1] + 0.114 * c3[2]);
@@ -1672,11 +1711,11 @@ class DiscTab {
     const [yaw, pitch] = this.angles(), t = now() - this.t0;
     if (this.mode === "whole") {
       return this.body({whole: true, yaw, pitch, depth: this.depth, curve: this.curve, light: this.on.light, lines: this.on.lines,
-                        anaglyph: this.on.ana, rd: this.on.rd ? this.rdHeight : null, section: this.on.section ? this.sectionAngle : null,
+                        anaglyph: this.on.ana, stereo: this.stereoWay(), rd: this.on.rd ? this.rdHeight : null, section: this.on.section ? this.sectionAngle : null,
                         at: this.on.section && this.sectionAt ? this.sectionAt.map(v => Math.round(v * 1000) / 1000) : null});
     }
     return this.body({yaw, pitch, depth: this.depth, light: this.on.light, contours: this.on.contour, lines: this.on.lines,
-      bends: this.on.bends, anaglyph: this.on.ana, compare: this.comparing(), phase: this.flickering() ? this.phase : null,
+      bends: this.on.bends, anaglyph: this.on.ana, stereo: this.stereoWay(), compare: this.comparing(), phase: this.flickering() ? this.phase : null,
       nerve: this.nerveShown() ? {strands: this.strands, read: this.on.read, rnfl: this.on.rnfl, xray: this.on.xray, pulse: this.on.pulse, wave: this.on.wave, t} : null});
   }
   serverFrame() {
