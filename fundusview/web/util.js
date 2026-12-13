@@ -173,8 +173,6 @@ const I = {
   detach: `<circle cx="12" cy="12" r="9"/><path d="M4.9 7.5C11.3 8.3 12.8 15 7.9 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
   profile: `<path d="M3 6C3.8 23.3 20.3 23.3 21 6"/><path d="M4.1 9.8C8.3 11.3 9.8 16.5 13.5 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
   anaglyph: '<rect x="2.3" y="8.3" width="9" height="7.5" rx="2.6" fill="#ff5a50" fill-opacity=".75"/><rect x="12.8" y="8.3" width="9" height="7.5" rx="2.6" fill="#46d2e6" fill-opacity=".75"/><path d="M11.3 11.3h1.5M2.3 11.3L.8 8.3M21.7 11.3l1.5-3"/>',
-  // 닫기 (icons.py "close", 0.13.63): a cross — 전체 안저 입체's 평면으로
-  close: '<path d="M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" stroke-width="2.4"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
   // 사진 관리 (0.13.51 …): ★ · 다른 환자로 · 환자 입력 · 내보내기, and 샘플 · 광각 비교 · 모의 AF (0.13.43 · 0.13.58)
   star: `<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z" stroke="${P.yellow}"/>`,

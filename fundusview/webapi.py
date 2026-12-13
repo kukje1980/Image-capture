@@ -188,9 +188,8 @@ class WebService:
 
     def shown(self, row, channel: str = "rgb", ops=()) -> np.ndarray:
         """The photo ``row`` full size with the processing steps ``ops`` and the channel filter, as
-        :meth:`render` makes it before the tones (the page sets those itself) — what Detail's 유두 3D and
-        박리 3D's 전체 안저 입체 lay on their surface, as the viewer lays the photo as shown. The photo as
-        taken when nothing is applied. (No :attr:`_work` here: the caller holds it.)"""
+        :meth:`render` makes it before the tones (the page sets those itself) — what Detail's 유두 3D lays on
+        its surface, as the viewer lays the photo as shown. The photo as taken when nothing is applied. (No :attr:`_work` here: the caller holds it.)"""
         channel = channel if channel in CHANNELS else "rgb"
         ops = tuple(o for o in ops if o in imaging.OPS)[:12]
         rgb = self.load(row)

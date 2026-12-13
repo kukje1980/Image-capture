@@ -89,28 +89,6 @@ button.danger { color: var(--red); }
 .d3-pane.over { cursor: pointer; }
 .d3-pane.held { cursor: grabbing; }
 .d3-pane canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* 박리 3D → 전체 안저 입체 on the photo itself (t_field3d.js · the viewer's ui/field3d_pane.py, field3dBar …) */
-.f3 { position: absolute; inset: 0; background: #000; cursor: grab; touch-action: none; overflow: hidden; z-index: 1; }
-.f3:active { cursor: grabbing; }
-.f3-box { position: absolute; top: 0; left: 0; right: 0; overflow: hidden; }
-.f3 .gl-stage { position: absolute; }
-.f3 .gl-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
-.f3-strip { position: absolute; left: 0; bottom: 0; width: 100%; display: block; }
-.f3-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
-  color: rgb(170, 176, 186); font-size: 12px; white-space: pre-line; pointer-events: none; }
-.f3-badge { position: absolute; left: 8px; bottom: 6px; max-width: calc(100% - 16px); height: 22px; line-height: 22px;
-  padding: 0 8px; border-radius: 7px; background: rgba(0, 0, 0, .65); color: rgb(214, 219, 226); font-size: 12px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; box-sizing: border-box; }
-.f3-bar { position: absolute; top: 8px; right: 10px; display: flex; align-items: center; gap: 4px; padding: 4px;
-  background: rgba(14, 14, 16, .725); border: 1px solid rgba(255, 255, 255, .11); border-radius: 11px; z-index: 2; cursor: default; }
-.f3-tool { width: 34px; height: 30px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
-  background: rgba(28, 28, 30, .78); border: 1px solid var(--fill2); border-radius: 8px; color: var(--text); cursor: pointer; }
-.f3-tool:hover { background: var(--fill3); border-color: var(--accent-hi); }
-.f3-tool.on { background: rgba(10, 132, 255, .37); }
-.f3-tool .ic { width: 20px; height: 20px; }
-.f3-label { color: #c9ced6; font-size: 11px; padding: 0 2px 0 4px; }
-.f3-slider { width: 88px; }
-.f3 [hidden] { display: none !important; }
 .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text3); text-align: center;
   white-space: pre-line; padding: 20px; pointer-events: none; }
 

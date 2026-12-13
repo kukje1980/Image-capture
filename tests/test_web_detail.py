@@ -1,7 +1,7 @@
-"""Detail's 유두 3D and 박리 3D's 전체 안저 입체 on the web page (webtools/detail.py · web/t_disc3d.js ·
-web/t_field3d.js): the square turned, the shape, the C/D lines found and set by hand are the viewer's
-(disc_detail, ui/disc3d_pane.py); the surface carries the photo as the page shows it (its processing); the lines
-set by hand are kept with the photo as the viewer keeps them."""
+"""Detail's 유두 3D on the web page (webtools/detail.py · web/t_disc3d.js): the square turned, the shape, the C/D
+lines found and set by hand are the viewer's (disc_detail, ui/disc3d_pane.py); the surface carries the photo as the
+page shows it (its processing); the lines set by hand are kept with the photo as the viewer keeps them. Also the
+main screen's look as the viewer's (Simple's cells, the bookmarks, the 영상 처리 buttons' pictures)."""
 import io
 import json
 
@@ -107,17 +107,6 @@ def test_the_lines_set_by_hand_are_kept_as_the_viewer_keeps_them(web_served):
     assert status == 400
 
 
-def test_the_whole_field_carries_the_photo_as_shown(web_served):
-    """전체 안저 입체 in place: the whole field's texture with the page's filter — the same frame as taken."""
-    c = web_served
-    row = _disc_rows(c.db)[0]
-    plain = _picture(c.raw(f"/api/tool/glaucoma/disc_whole_tex?ids={row['id']}")[1])
-    green = _picture(c.raw(f"/api/tool/glaucoma/disc_whole_tex?ids={row['id']}&ch=green")[1])
-    assert plain.shape == green.shape == (disc3d.WHOLE_PX, disc3d.WHOLE_PX, 3)
-    assert np.abs(green[..., 1] - plain[..., 1]).mean() < 3        # (the same frame: green is green)
-    assert np.abs(green[..., 0] - green[..., 1]).max() <= 3
-
-
 def test_the_area_is_listed(web_served):
     assert {"disc", "disc_heights", "disc_tex", "disc_cd"} <= set(web_served.get("/api/tool")["areas"]["detail"])
     assert json.dumps(disc_detail.NO_DISC, ensure_ascii=False)
@@ -153,7 +142,6 @@ const { chromium } = require('playwright');
   const page = await b.newPage({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1});
   page.on('pageerror', e => out.errors.push(e.message));
   let step = 'start';
-  const msg = () => page.$eval('#stMsg', e => e.textContent);
   const pane = () => page.evaluate(() => {
     const p = document.querySelector('.d3-pane'), b = document.querySelector('.cu-3d');
     return {shown: !!(p && p.offsetParent), pressed: b && b.getAttribute('aria-pressed'), kept: localStorage.getItem('fv.disc3d'),
@@ -195,21 +183,6 @@ const { chromium } = require('playwright');
     await page.mouse.dblclick(r[0], r[1]);
     await page.waitForTimeout(300);
     out.flat = await pane();
-    step = 'field3d';                                      // 박리 3D: over the big photo; Esc: the flat photo
-    await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
-    await page.waitForSelector('#detailMain .f3:not([hidden])', {timeout: 30000});
-    await page.waitForFunction(() => { const f = document.querySelector('.f3'); return f.pane.hasPicture() || /WebGL|만들 수 없습니다/.test(f.pane.note); }, null, {timeout: 90000});
-    out.field = await page.evaluate(() => { const f = document.querySelector('.f3'); return {pic: f.pane.hasPicture(), id: f.pane.id, note: f.pane.note}; });
-    out.fieldMsg = await msg();
-    await page.click('#cmdbar [data-key="save"] .caret');
-    await page.waitForSelector('#menu:not([hidden])');
-    await page.click('#menu button:has-text("환자 기록")');
-    await page.waitForTimeout(300);
-    out.record = await msg();
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(300);
-    out.esc = await page.evaluate(() => !!document.querySelector('.f3:not([hidden])'));
   } catch (e) { out.errors.push(step + ': ' + String(e && e.stack || e)); }
   await b.close();
   console.log(JSON.stringify(out));
@@ -217,11 +190,10 @@ const { chromium } = require('playwright');
 """
 
 
-def test_detail_turns_the_disc_and_the_whole_field_as_the_viewer(web_served, web_browser):
+def test_detail_turns_the_disc_and_the_screen_looks_as_the_viewer(web_served, web_browser):
     """On the page as in the viewer: Simple's cells carry their title (OD/OS badge · when · kind) and the one worked
     on is framed; the bookmarks say how many photos; the 영상 처리 buttons show their pictures. Detail's 시신경 유두
-    close-up turns in 3D with its button (C/D worked out, kept for the next visit, a double click flat again); 박리 3D
-    turns the whole field over the big photo — not saved to the patient's record as a photo — and Esc ends it."""
+    close-up turns in 3D with its button (C/D worked out, kept for the next visit, a double click flat again)."""
     c = web_served
     out = web_browser(DETAIL_PAGE, c.base, timeout=400)
     assert not out["errors"], out
@@ -236,9 +208,3 @@ def test_detail_turns_the_disc_and_the_whole_field_as_the_viewer(web_served, web
     assert on["cd"] is None or 0 < on["cd"] < 1, on
     assert out["again"]["shown"] and out["again"]["pressed"] == "true"
     assert not out["flat"]["shown"] and out["flat"]["pressed"] == "false" and out["flat"]["kept"] == "0"
-    f = out["field"]
-    assert f["pic"] or f["note"], f
-    assert out["fieldMsg"].startswith("박리 3D — 전체 안저 입체")
-    if f["pic"]:
-        assert out["record"].startswith("전체 안저 입체는 환자 기록에 사진으로 저장하지 않습니다"), out["record"]
-    assert not out["esc"]

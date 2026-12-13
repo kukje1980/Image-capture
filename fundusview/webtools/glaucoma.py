@@ -838,7 +838,8 @@ class DiscCore:
                            borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
             eye_px = (n / 2.0 / math.radians(45.0) if flat else       # (flat: as a 90° field would have it)
                       disc3d.eye_radius_px(n, geo.tmax, geo.projection, geo.viewpoint, geo.radial_c))
-            return {"tex": tex, "k": k, "x0": x0, "y0": y0, "bowl": bowl, "vessels": vt, "eye_px": eye_px}
+            return {"tex": tex, "k": k, "x0": x0, "y0": y0, "bowl": bowl, "vessels": vt, "eye_px": eye_px,
+                    "size": (int(ph.rgb.shape[1]), int(ph.rgb.shape[0]))}     # (the photo it was cut from: w, h)
         return _cached(("whole", ph.key), make)
 
     # -- 망막박리 (추정) on the whole field (DiscTab._rd_*, 0.13.62): the retina lifted where the photo shows it detached
@@ -1222,39 +1223,28 @@ def disc_render(req):
 @action("glaucoma", "disc_whole", method="POST")
 def disc_whole(req):
     """전체 안저 3D: where the picture's points lie on the whole field (``to`` = k, sx, sy: p · k + (sx, sy)), the
-    field's angle (``fov``; None: not known) and why it is shown flat (``flat``; None: it is not)."""
+    field's angle (``fov``; None: not known) and why it is shown flat (``flat``; None: it is not). ``frame``: how
+    the field was cut from the photo (``disc3d.whole_square`` — a pixel p of the photo, ``w`` × ``h``, at
+    ``(p - (x0, y0)) · k`` of the texture; the field's circle ``cx, cy, r`` on the photo): the page cuts the photo
+    as its screen shows it (processed) the same way (전체 안저 입체 on the main screen, 0.13.74)."""
     with req.work():
         core = _disc_core(req)
         fov = core.whole_fov()
+        base = core.whole_base()
+        (cx, cy, r), _geo = core.whole_circle()
+        w, h = base["size"]
         return {"to": [float(v) for v in core.to_whole()], "fov": fov, "flat": core.whole_flat(), "n": disc3d.WHOLE_PX,
-                "mm": detach.EYE_RADIUS_MM / core.whole_base()["eye_px"] if fov else None}     # (단면: mm a texture pixel)
+                "mm": detach.EYE_RADIUS_MM / base["eye_px"] if fov else None,     # (단면: mm a texture pixel)
+                "frame": {"k": float(base["k"]), "x0": int(base["x0"]), "y0": int(base["y0"]), "cx": float(cx),
+                          "cy": float(cy), "r": float(r), "w": int(w), "h": int(h)}}
 
 
 @action("glaucoma", "disc_whole_tex")
 def disc_whole_tex(req):
-    """전체 안저 3D: the whole photographed field cut square (``disc3d.whole_square``), ``disc3d.WHOLE_PX`` square —
-    with ``ch`` · ``ops`` the photo as the page shows it (박리 3D's 전체 안저 입체: field3d_pane._Engine.lay), the
-    tones the page sets itself."""
-    ch, ops = req.str("ch", "rgb"), [o for o in str(req.get("ops") or "").split(",") if o]
+    """전체 안저 3D: the whole photographed field cut square (``disc3d.whole_square``), ``disc3d.WHOLE_PX`` square."""
     with req.work():
         photo = _photos(req, n=1)[0]
-        core = DiscCore(photo)
-        base = core.whole_base()
-        row = req.rows()[0]
-        shown = req.web.shown_key(row, ch, ops)
-        if not shown:
-            return Reply.jpeg(base["tex"], TEX_JPEG)
-
-        def make():
-            img = req.web.shown(row, ch, ops)
-            if img.ndim == 2:
-                img = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
-            th, tw = photo.rgb.shape[:2]
-            k = img.shape[1] / float(tw)
-            (cx, cy, r), _geo = core.whole_circle()
-            return disc3d.whole_square(np.ascontiguousarray(img[..., :3]), (cx * k, cy * k, r * k),
-                                       base["tex"].shape[0])[0]
-        return Reply.jpeg(_cached(("whole_shown", photo.key, shown), make), TEX_JPEG)
+        return Reply.jpeg(DiscCore(photo).whole_base()["tex"], TEX_JPEG)
 
 
 @action("glaucoma", "disc_whole_rd")
