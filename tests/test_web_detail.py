@@ -224,14 +224,17 @@ def test_a_pane_drawn_as_the_viewer_draws_it(app, web_served, ops, turn):
     p.drawPixmap(0, 0, to_pixmap(shown))
     p.end()
     want = from_qimage(img)[..., :3].astype(int)
-    inside = np.zeros((H, W), bool)                          # (the photo's own edge aside: Qt's is its own)
-    yy, xx = np.mgrid[0:H, 0:W] + 0.5
+    yy, xx = np.mgrid[0:H, 0:W] + 0.5                         # (the photo's own edge aside: Qt's is its own)
     px, py = inv[0] * xx + inv[2] * yy + inv[4], inv[1] * xx + inv[3] * yy + inv[5]
     inside = (px > 1.5) & (py > 1.5) & (px < shown.shape[1] - 1.5) & (py < shown.shape[0] - 1.5)
     assert inside.mean() > 0.2, inside.mean()
+    # Rounding only (Qt and OpenCV weigh the four pixels in fixed point, each its own way): every pixel within 3 levels, nearly
+    # all within 1 (the demo photos: max 2–3, ≥ 96 % within 1, mean 0.26–0.63 — which photo is first changes from
+    # run to run). Half a pixel off, the same photos differ by 28–189 levels somewhere.
     diff = np.abs(got - want)[inside]
     far = np.argwhere(inside & (np.abs(got - want).max(axis=2) > 3))
-    assert diff.mean() < 0.6 and diff.max() <= 3, (diff.mean(), diff.max(), len(far), far[:5].tolist(), shown.shape)
+    assert diff.max() <= 3 and (diff <= 1).mean() > 0.94 and diff.mean() < 0.8, \
+        (diff.mean(), diff.max(), (diff <= 1).mean(), len(far), far[:5].tolist(), shown.shape)
     assert (got[~inside & ((px < -2) | (py < -2))] == 0).all()                     # black off the photo
     for bad in ("view=1,0,0,1,0&size=10,10", "view=0,0,0,0,0,0&size=10,10", "view=1,0,0,1,0,0&size=0,10",
                 "view=1,0,0,1,0,0&size=5000,5000", "view=1,0,0,1,nan,0&size=10,10", "view=1,0,0,1,0,0"):
