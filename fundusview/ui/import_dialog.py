@@ -31,7 +31,7 @@ from ..importer import PreviewItem
 from ..models import PatientAssign
 from . import theme
 from .dialogs import SOURCE_LABELS
-from .widgets import filling
+from .widgets import filling, window_controls
 
 SEX_TEXT = {"M": "남", "F": "여", "O": "기타"}
 COLS = ("환자 ID", "이름", "생년월일", "성별", "사진", "검사일", "파일", "상태", "")
@@ -92,6 +92,7 @@ class ImportReviewDialog(QDialog):
         self._cancel = threading.Event()
         self.setWindowTitle("사진 가져오기 — 환자 정보 확인")
         self.setMinimumSize(1040, 480)
+        window_controls(self, 1180, 640)  # (0.13.70) – □ ✕ · no larger than the screen
 
         lay = QVBoxLayout(self)
         self.lbl_head = QLabel("사진에서 환자 정보를 읽는 중…")

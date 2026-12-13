@@ -50,8 +50,8 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSize, Qt, QT
 from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QCursor, QDesktopServices, QFont, QIcon, QImage, \
     QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractButton, QAbstractItemView, QApplication, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog,
-    QFrame, QGraphicsRectItem, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget,
+    QAbstractButton, QAbstractItemView, QAbstractSpinBox, QApplication, QComboBox, QDockWidget, QDoubleSpinBox,
+    QFileDialog, QFrame, QGraphicsRectItem, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QMainWindow, QMenu,
     QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QSplitter, QStackedWidget, QStatusBar, QStyle,
     QTabBar, QTableWidget,
@@ -102,7 +102,7 @@ from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SEC
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
 from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, OPTIONAL, PROCBAR, PROCESSING,
                        FitToolBar, GammaPopup, SliderPopup, icon_for, short_tip)
-from .widgets import ElidedLabel, FitScrollWidth, Segmented, Switch, card, segment
+from .widgets import ElidedLabel, FitScrollWidth, Segmented, Switch, card, fit_to_screen, segment
 from .widgets import row as setting_row
 
 THUMB_TEXT = Qt.ItemDataRole.UserRole + 1    # a thumbnail's text (date, kind) without the ② mark
@@ -497,6 +497,7 @@ class MainWindow(QMainWindow):
         self._list_shown = False             # the 환자 목록 window came up with the main window
         self.started = False                 # _startup and its folder search are through (_on_detected)
         self._full_from = "max"              # 화면 전체 left (F11): back to a maximised window, or a "normal" one
+        self._big_from = ""                  # a double click on the menu bar's row made it small from: "full" · "max"
         self.setWindowTitle(f"{APP_TITLE}  v{__version__}")
         self.resize(1600, 960)
         self.setAcceptDrops(True)
@@ -1097,7 +1098,8 @@ class MainWindow(QMainWindow):
         for key, text, tip, fn in (
                 ("min", "—", "최소화 — 작업 표시줄로 내립니다 (다시 누르면 화면 전체로)", self.showMinimized),
                 ("window", "❐", "창으로 (F11 — 다시 누르면 화면 전체)", lambda: self.set_full_screen(False)),
-                ("small", "❏", "작은 창으로 — 화면 일부만 차지하는 창이 됩니다 (F11: 다시 화면 전체)",
+                ("small", "❏", "작은 창으로 — 화면 일부만 차지하는 창이 됩니다 (메뉴 줄의 빈 곳 더블클릭도 같음 · "
+                               "다시 더블클릭하면 화면 전체)",
                  lambda: self._to_small_window()),
                 ("close", "✕", "프로그램 종료", lambda: self._on_action("exit"))):
             b = QToolButton(self.win_btns)
@@ -1236,6 +1238,7 @@ class MainWindow(QMainWindow):
             mb.installEventFilter(self)
         else:                                    # the system's menu bar (Mac): a row of its own
             self._centre_lay.insertWidget(0, self.top_w)
+            self.top_w.installEventFilter(self)  # (its empty part: a double click as on the title bar)
         self.acts["captions"].toggled.connect(self.view2d.toggle_captions)
         self.acts["overlay"].toggled.connect(self.view2d.toggle_overlays)
 
@@ -2183,7 +2186,8 @@ class MainWindow(QMainWindow):
             "글자가 그대로 써집니다<br>"
             "Ctrl+F: 환자 검색 · Ctrl+P: 인쇄 · Ctrl+T: 아래 사진 목록 내리기 / 올리기 (▾: 마우스를 올리면 보이기)<br>"
             "F11: 화면 전체 ↔ 창 (프로그램은 화면 전체로 켜집니다 — 메뉴 줄 오른쪽 끝의 — 최소화 · ❐ 창으로 · ✕ 종료, "
-            "설정 → 일반 → 켤 때 창)<br><br>"
+            "설정 → 일반 → 켤 때 창)<br>"
+            "메뉴 줄의 빈 곳 더블클릭: 창 제목 줄처럼 — 화면 전체 · 최대화 ↔ 작은 창<br><br>"
             "<b>환자 목록 (따로 뜨는 창, 처음에 나옴)</b><br>"
             "검색 조건: 환자 ID · 이름 · 생년월일 · 검사일(전체 · 오늘 · 최근 7일 · 기간) · 열 제목을 누르면 정렬<br>"
             "환자를 한 번 누르면 아래에 검사 목록, 오른쪽에 환자 정보 · 두 번 누르거나 Enter: 사진 보기 "
@@ -3006,6 +3010,10 @@ class MainWindow(QMainWindow):
         """The window as 설정 → 일반 → 켤 때 창 says: 화면 전체 (처음 설정) — no title bar, the taskbar covered —,
         최대화 or a window of 1600 × 960."""
         border_in_full_screen(self)              # (Windows: before the first show — F11 later has it too)
+        # the size it has as a window (창 · and what 최대화 / 화면 전체 go back to): 1600 × 960 where that fits — on a
+        # laptop (1280 × 672 free at 150 %) a window of 1600 × 960 came back larger than the screen, its bottom
+        # and its right under the taskbar and off the screen
+        fit_to_screen(self, 1600, 960)
         how = self.settings.start_window
         if how == "full":
             self._full_from = "max"              # F11 from there: a maximised window, not a small one
@@ -3039,12 +3047,59 @@ class MainWindow(QMainWindow):
         if self.isMaximized():
             self.showNormal()
         g = self.screen().availableGeometry()
-        # 전체 화면 geometry 가 남아 그대로 화면을 다 덮거나, 반대로 너무 작게 복원되는 경우 정돈
-        if self.width() >= g.width() - 8 or self.width() < 900 or self.height() < 600:
-            w = min(1600, int(g.width() * 0.8))
-            h = min(960, int(g.height() * 0.8))
-            self.resize(w, h)
-            self.move(g.x() + (g.width() - w) // 2, g.y() + (g.height() - h) // 2)
+        # 전체 화면 geometry 가 남아 그대로 화면을 다 덮거나, 반대로 너무 작게 복원되는 경우 정돈 — 크기는 창의 최소 크기
+        # 아래로 줄지 않으므로, 줄어든 뒤의 크기로 제목 줄까지 화면 안에 놓는다 (fit_to_screen)
+        if (self.width() >= g.width() - 8 or self.height() >= g.height() - 8
+                or self.width() < min(900, g.width() // 2) or self.height() < min(600, g.height() // 2)):
+            fit_to_screen(self, min(1600, int(g.width() * 0.8)), min(960, int(g.height() * 0.8)))
+        else:
+            self._keep_on_screen()
+
+    def _title_double_click(self) -> None:
+        """메뉴 줄의 빈 곳 더블클릭 — 화면 전체에는 창 제목 줄이 없으므로, 그 자리의 메뉴 줄이 제목 줄처럼:
+        화면 전체 · 최대화 → 작은 창 (❏), 작은 창 → 다시 원래대로 (화면 전체 또는 최대화). Windows에서 창 제목 줄을
+        더블클릭하면 최대화 ↔ 원래 크기를 오가는 것과 같다."""
+        if self.isMinimized():
+            return
+        if self.isFullScreen() or self.isMaximized():
+            self._big_from = "full" if self.isFullScreen() else "max"
+            self._to_small_window()
+            return
+        back = self._big_from or ("full" if self.settings.start_window == "full" else "max")
+        self._big_from = ""
+        if back == "max":
+            self._full_from = "max"
+            self.showMaximized()
+        else:
+            self._full_from = "max"              # F11 from there: a maximised window, as when it opened full
+            self.showFullScreen()
+        self._sync_full_screen()
+
+    def _on_title_row(self, obj, pos) -> bool:
+        """``pos`` (in ``obj``: the menu bar or, with the system's menu bar, the row right of it) is on no menu and
+        no control of the row — a place a double click means the window, as on a title bar."""
+        if obj is self.menuBar() and self.menuBar().actionAt(pos) is not None:
+            return False
+        child = obj.childAt(pos)
+        while child is not None and child is not obj:
+            if isinstance(child, (QAbstractButton, QComboBox, QLineEdit, QAbstractSpinBox, QSlider)):
+                return False
+            child = child.parentWidget()
+        return True
+
+    def _keep_on_screen(self) -> None:
+        """A window (not 최대화 · 화면 전체 · 최소화) back from 최대화 · 화면 전체 that is larger than its screen, or
+        whose title bar is out of reach — a size kept from a larger screen — is fitted to the screen again. (A window
+        the user put partly off the screen on purpose is left where it is.)"""
+        if self._closing or not self.isVisible() or self.windowState() & (
+                Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen | Qt.WindowState.WindowMinimized):
+            return
+        screen = self.screen() or QApplication.primaryScreen()
+        g = screen.availableGeometry()
+        frame = self.frameGeometry()
+        if (frame.width() > g.width() or frame.height() > g.height() or frame.top() < g.top()
+                or frame.top() > g.bottom() - 40 or frame.left() > g.right() - 80 or frame.right() < g.left() + 80):
+            fit_to_screen(self, min(self.width(), 1600), min(self.height(), 960))
 
     def _sync_full_screen(self) -> None:
         """보기 → 화면 전체 checked, and the window's own 최소화 · 창으로 · 닫기 in the menu bar's row, while the
@@ -3058,6 +3113,10 @@ class MainWindow(QMainWindow):
         super().changeEvent(e)
         if e.type() == QEvent.Type.WindowStateChange and hasattr(self, "act_full_screen"):
             self._sync_full_screen()
+            big = Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen
+            # back from 최대화 · 화면 전체 (the title bar's double click, ❐, F11): never larger than the screen
+            if e.oldState() & big and not self.windowState() & (big | Qt.WindowState.WindowMinimized):
+                QTimer.singleShot(0, self._keep_on_screen)     # (once the window has its size as a window)
 
     # =====================================================================
     # DICOM: 워크리스트 · PACS 전송 (dicomnet.py, 설정 → DICOM)
@@ -4387,6 +4446,13 @@ class MainWindow(QMainWindow):
             return False
         if obj is self.menuBar() and e.type() == QEvent.Type.Resize:
             self._fit_banner()
+        # the menu bar's row is the title bar of the whole screen: a double click on its empty part makes the
+        # window small, and once more as it was (_title_double_click)
+        if (e.type() == QEvent.Type.MouseButtonDblClick and e.button() == Qt.MouseButton.LeftButton
+                and obj in (self.menuBar(), getattr(self, "top_w", None))
+                and self._on_title_row(obj, e.position().toPoint())):
+            self._title_double_click()
+            return True
         if e.type() == QEvent.Type.Resize and obj is getattr(self, "ov_big", None):
             self._place_reanalyse()
         if (e.type() == QEvent.Type.Resize and self._dock_at is not None

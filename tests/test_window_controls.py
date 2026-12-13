@@ -253,3 +253,99 @@ def test_every_large_window_can_be_as_small_as_a_laptops_screen(app, tmp_path):
         for dlg in reversed(made):
             dlg.deleteLater()
         app.processEvents()
+
+
+def test_the_list_windows_have_them_too_and_fit_a_laptop(app, tmp_path):
+    """0.13.70: 설정 · 가져오기 실패 목록 · 지운 사진 · 작업 기록 · 환자 고르기 · 워크리스트 · PACS 전송 · 데이터베이스 관리 ·
+    사진 가져오기 확인 · 히스토그램 — – □ ✕ (a double click on the title bar: 화면 가득 ↔ 원래 크기) and no larger
+    than the screen. 설정 needed 703 px of height (its 일반 page) — more than a laptop's 672: its pages scroll now."""
+    import numpy as np
+
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.dbadmin_dialog import DatabaseDialog
+    from fundusview.ui.dialogs import FailedImportsDialog, SettingsDialog
+    from fundusview.ui.dicom_dialogs import DicomSendDialog, WorklistDialog
+    from fundusview.ui.histogram import HistogramDialog
+    from fundusview.ui.import_dialog import ImportReviewDialog
+    from fundusview.ui.manage_dialogs import ActivityDialog, PatientPickDialog, TrashDialog
+    from fundusview.watcher import ImportService
+
+    s = Settings(library_dir=str(tmp_path / "lib"))
+    db = Database(tmp_path / "lib" / "fundus.db")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    made = [SettingsDialog(s), FailedImportsDialog(db), TrashDialog(db), ActivityDialog(db), PatientPickDialog(db),
+            WorklistDialog(db, s), DicomSendDialog(db, s, []), DatabaseDialog(db, s),
+            ImportReviewDialog(ImportService(db, s), db, [str(empty)]),
+            HistogramDialog(np.ones((3, 256)), (0, 255))]
+    try:
+        for dlg in made:
+            _has_controls(dlg)
+            _fits_a_laptop(dlg)
+    finally:
+        for dlg in reversed(made):
+            dlg.close()
+            dlg.deleteLater()
+        app.processEvents()
+        db.close()
+
+
+def test_the_settings_pages_scroll(app, tmp_path):
+    """설정's pages are each in a scroll area, so the window is no taller than its tabs and buttons need — the
+    tests and the program still find every page by its tab and every setting by its name."""
+    from PySide6.QtWidgets import QScrollArea, QTabWidget
+
+    from fundusview.config import Settings
+    from fundusview.ui.dialogs import SettingsDialog
+
+    dlg = SettingsDialog(Settings(library_dir=str(tmp_path / "lib")))
+    try:
+        tabs = dlg.findChild(QTabWidget)
+        names = [tabs.tabText(i) for i in range(tabs.count())]
+        assert names[:2] == ["감시 폴더", "일반"] and "EMR 연동" in names and tabs.currentIndex() == 0
+        assert all(isinstance(tabs.widget(i), QScrollArea) for i in range(tabs.count()))
+        general = tabs.widget(names.index("일반")).widget()
+        assert general.isAncestorOf(dlg.start_window)
+    finally:
+        dlg.deleteLater()
+        app.processEvents()
+
+
+def test_the_patient_list_and_all_photos_open_whole_on_the_screen(app, tmp_path):
+    """환자 목록 · 전체 사진 보기 were centred by their contents alone: on a laptop their bottom came down past the
+    screen by the height of the title bar. Now as the other windows (fit_to_screen)."""
+    from PySide6.QtWidgets import QMainWindow
+
+    from fundusview.db import Database
+    from fundusview.ui.all_photos import AllPhotosWindow
+    from fundusview.ui.patient_list import PatientListWindow
+    from fundusview.ui.widgets import TITLE_BAR
+
+    db = Database(tmp_path / "fundus.db")
+    main = QMainWindow()
+    main.resize(700, 500)
+    main.show()
+    made = [PatientListWindow(db, main), AllPhotosWindow(db, main)]
+    try:
+        area = main.screen().availableGeometry()
+        for win in made:
+            win.place_over(main)
+            assert area.left() <= win.x() and win.x() + win.width() <= area.right() + 1, type(win).__name__
+            assert area.top() <= win.y() and win.y() + win.height() + TITLE_BAR <= area.bottom() + 1, type(win).__name__
+            flags = win.windowFlags()
+            assert flags & Qt_hint("WindowMaximizeButtonHint") and flags & Qt_hint("WindowMinimizeButtonHint")
+    finally:
+        for win in made:
+            win.close()
+            win.deleteLater()
+        main.close()
+        main.deleteLater()
+        app.processEvents()
+        db.close()
+
+
+def Qt_hint(name: str):
+    from PySide6.QtCore import Qt
+
+    return getattr(Qt.WindowType, name)

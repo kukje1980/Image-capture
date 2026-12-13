@@ -28,7 +28,7 @@ from .. import dicomnet
 from ..config import Settings
 from ..models import MODALITY_LABELS, ExtractedMeta
 from . import theme
-from .widgets import filling
+from .widgets import filling, window_controls
 
 SEX_TEXT = {"M": "남", "F": "여", "O": "기타"}
 
@@ -72,7 +72,7 @@ class WorklistDialog(QDialog):
         self.setWindowTitle("워크리스트")
         self.setWindowFlags(Qt.WindowType.Window)    # a window of its own, not modal (as 환자 목록)
         self.setModal(False)
-        self.resize(1040, 560)
+        window_controls(self, 1040, 560)  # (0.13.70) – □ ✕ · no larger than the screen
         self.db, self.settings = db, settings
         self.find = dicomnet.find_worklist           # tests put their own here
         self.orders: list[dicomnet.Order] = []       # as answered
@@ -317,6 +317,7 @@ class DicomSendDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("DICOM 전송 (PACS)")
         self.setMinimumSize(820, 420)
+        window_controls(self, 820, 480)  # (0.13.70) – □ ✕ · no larger than the screen
         self.db, self.settings = db, settings
         self.send = dicomnet.send                    # tests put their own here
         self.rows: list = []                         # the photos that can be sent …

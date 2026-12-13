@@ -31,7 +31,7 @@ from ..models import MODALITY_LABELS
 from . import motion, theme
 from .patient_list import SEX_LABEL, UNASSIGNED, age_on
 from .thumbs import paint_eye_badge
-from .widgets import Segmented, segment
+from .widgets import Segmented, fit_to_screen, segment
 
 # the size of a photo: (key, label, width of its cell in pixels)
 SIZES = (("small", "작게", 150), ("medium", "보통", 220), ("large", "크게", 320))
@@ -610,10 +610,6 @@ class AllPhotosWindow(QDialog):
         if self._placed:
             return
         self._placed = True
-        screen = (window.screen() or QApplication.primaryScreen()).availableGeometry()
-        w, h = min(1400, screen.width() - 40), min(900, screen.height() - 60)
-        self.resize(w, h)
-        centre = window.frameGeometry().center() if window.isVisible() else screen.center()
-        x = min(max(screen.left(), centre.x() - w // 2), screen.right() - w)
-        y = min(max(screen.top(), centre.y() - h // 2), screen.bottom() - h)
-        self.move(x, y)
+        # (0.13.70) as the other windows (fit_to_screen): its title bar counted, so its bottom is never under the
+        # taskbar — centred by its contents alone it came down past the screen by the height of the title bar
+        fit_to_screen(self, 1400, 900, over=window)
