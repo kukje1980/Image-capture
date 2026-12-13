@@ -552,9 +552,8 @@ def test_a_double_click_opens_detail_and_another_goes_back(win):
     # photo double clicked — back; a photo of the list double clicked — Detail; the big photo double
     # clicked — back, the three photos as they were, that photo selected
     _all(w)
-    for iid in (od3, os3, od2):
-        _click(app, w, iid)
-    assert w.picks() == [od3, os3, od2]
+    _click(app, w, od2)                                    # (joins the newest OD | OS shown: three, 0.13.43)
+    assert w.picks() == [od3, os3, od2] and w._own_picks()
     dclick(next(c for c in w.multi.cells if c.image_id == os3).view)
     assert w._tab() == "all" and w.current["id"] == os3 and _lit(w) == ["view:all"]
     dclick(w.view2d)
