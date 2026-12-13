@@ -3078,9 +3078,11 @@ class MainWindow(QMainWindow):
     def _on_title_row(self, obj, pos) -> bool:
         """``pos`` (in ``obj``: the menu bar or, with the system's menu bar, the row right of it) is on no menu and
         no control of the row — a place a double click means the window, as on a title bar."""
-        if obj is self.menuBar() and self.menuBar().actionAt(pos) is not None:
-            return False
         child = obj.childAt(pos)
+        if child is None:
+            # on the menu bar itself: not on a menu. (Only there — menus that did not fit, gone to », keep their places
+            # under the row right of the menus: in it, a point is judged by the row's own widgets alone)
+            return not (obj is self.menuBar() and self.menuBar().actionAt(pos) is not None)
         while child is not None and child is not obj:
             if isinstance(child, (QAbstractButton, QComboBox, QLineEdit, QAbstractSpinBox, QSlider)):
                 return False

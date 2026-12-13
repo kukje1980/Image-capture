@@ -258,3 +258,41 @@ def test_the_window_opens_and_comes_back_no_larger_than_the_screen(window):
     m.showNormal()                                                  # the title bar's double click on a maximised one
     _settle(app)
     assert not m.isMaximized() and _on_screen(m)
+
+
+def test_the_row_right_of_the_menus_is_the_title_bar_also_when_the_menus_do_not_fit(window):
+    """A narrow window or wider letters (Windows' fonts on the 800 px screen of the tests; a small window on a laptop):
+    the menus that do not fit go to » but keep their places under the row right of the menus — that row's empty
+    part is still the title bar, » still a button."""
+    make, app = window
+    w = make()
+    w.show_at_start()
+    _settle(app)
+    mb = w.menuBar()
+    font = mb.font()
+    font.setPointSizeF(font.pointSizeF() * 1.6)
+    mb.setFont(font)
+    _settle(app)
+    from PySide6.QtCore import QRect, Qt
+    from PySide6.QtTest import QTest
+
+    bar = w.view_bar
+    empty = QRect(bar.mapTo(mb, bar.rect().topLeft()), bar.size())             # the row's empty part, in the menu bar
+    under = [mb.actionGeometry(a).intersected(empty) for a in mb.actions() if a.isVisible()]
+    under = [r for r in under if not r.isEmpty()]
+    assert under                                                       # a menu gone to » lies under the empty part
+    spot = under[0].center()
+    assert mb.actionAt(spot) is not None and bar.childAt(bar.mapFrom(mb, spot)) is None
+    assert w._on_title_row(mb, spot)
+    ext = mb.findChild(QToolButton_type(), "qt_menubar_ext_button")
+    assert ext is not None and ext.isVisible()
+    assert not w._on_title_row(mb, ext.geometry().center())                            # »: a button
+    QTest.mouseDClick(bar, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, bar.mapFrom(mb, spot))
+    _settle(app)
+    assert not w.isFullScreen() and not w.isMaximized()
+
+
+def QToolButton_type():
+    from PySide6.QtWidgets import QToolButton
+
+    return QToolButton
