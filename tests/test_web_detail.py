@@ -192,6 +192,71 @@ def test_a_part_of_the_photo_at_its_own_size(web_served):
         assert web_served.raw(f"/api/render/{row['id']}?crop={bad}")[0] == 400, bad
 
 
+
+@pytest.mark.parametrize("ops,turn", [((), (0.62, 0.0, 0.0, 0.62, 17.4, -9.25)),      # smaller than it is, a part off
+                                      (("sharpen",), (0.0, 1.62, -1.62, 0.0, 300.5, -60.3)),   # turned 90°, nearer
+                                      (("enhance",), (-0.7, 0.0, 0.0, 0.7, 330.2, -40.9))])     # flipped
+def test_a_pane_drawn_as_the_viewer_draws_it(app, web_served, ops, turn):
+    """뷰어와 같은 화질 (/api/view): the photo through its processing at its own size, drawn through the pane's own
+    transform as Qt draws the viewer's big photo (QPainter, SmoothPixmapTransform) — the same picture, to rounding —
+    and without loss (PNG)."""
+    from PySide6.QtGui import QColor, QImage, QPainter, QTransform
+
+    from fundusview import imaging
+    from fundusview.ui.image_view import from_qimage, to_pixmap
+
+    db, web = web_served.db, web_served.web
+    row = _colour_photo(db)
+    shown = imaging.channel_image(imaging.apply_ops(web.load(row), ops), "green")
+    W, H = 420, 300                                          # (the photo: some 540 × 410)
+    a, b, c, d, e, f = turn                                  # the photo → the pane (canvas order)
+    det = a * d - b * c
+    inv = (d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det)
+    status, data, head = web_served.raw(f"/api/view/{row['id']}?ch=green&ops={','.join(ops)}"
+                                        f"&view={','.join(repr(v) for v in inv)}&size={W},{H}")
+    assert status == 200 and head["Content-Type"] == "image/png" and data[:8] == b"\x89PNG\r\n\x1a\n"
+    got = np.asarray(Image.open(io.BytesIO(data)).convert("RGB")).astype(int)
+    img = QImage(W, H, QImage.Format.Format_RGB32)
+    img.fill(QColor(0, 0, 0))
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    p.setTransform(QTransform(a, b, c, d, e, f))
+    p.drawPixmap(0, 0, to_pixmap(shown))
+    p.end()
+    want = from_qimage(img)[..., :3].astype(int)
+    inside = np.zeros((H, W), bool)                          # (the photo's own edge aside: Qt's is its own)
+    yy, xx = np.mgrid[0:H, 0:W] + 0.5
+    px, py = inv[0] * xx + inv[2] * yy + inv[4], inv[1] * xx + inv[3] * yy + inv[5]
+    inside = (px > 1.5) & (py > 1.5) & (px < shown.shape[1] - 1.5) & (py < shown.shape[0] - 1.5)
+    assert inside.mean() > 0.2, inside.mean()
+    diff = np.abs(got - want)[inside]
+    far = np.argwhere(inside & (np.abs(got - want).max(axis=2) > 3))
+    assert diff.mean() < 0.6 and diff.max() <= 3, (diff.mean(), diff.max(), len(far), far[:5].tolist(), shown.shape)
+    assert (got[~inside & ((px < -2) | (py < -2))] == 0).all()                     # black off the photo
+    for bad in ("view=1,0,0,1,0&size=10,10", "view=0,0,0,0,0,0&size=10,10", "view=1,0,0,1,0,0&size=0,10",
+                "view=1,0,0,1,0,0&size=5000,5000", "view=1,0,0,1,nan,0&size=10,10", "view=1,0,0,1,0,0"):
+        assert web_served.raw(f"/api/view/{row['id']}?{bad}")[0] == 400, bad
+
+
+
+def test_a_pane_drawn_without_opencv_is_the_same(monkeypatch):
+    """imaging.warp_affine without OpenCV (PIL): the same map, the same bilinear picture (to rounding)."""
+    from fundusview import imaging
+
+    cv2 = pytest.importorskip("cv2")
+    a = cv2.GaussianBlur((np.random.default_rng(1).random((200, 260, 3)) * 255).astype(np.uint8), (0, 0), 2)
+    for m in ([[1 / 0.62, 0, 3.3], [0, 1 / 0.62, -2.1]], [[0, 0.4, 5.2], [-0.4, 0, 150.7]], [[-1.3, 0, 240.0], [0, 1.3, 10.0]]):
+        m = np.array(m)
+        want = imaging.warp_affine(a, m, (150, 110)).astype(int)
+        with monkeypatch.context() as mp:
+            mp.setattr(imaging, "cv2", None)
+            got = imaging.warp_affine(a, m, (150, 110)).astype(int)
+        yy, xx = np.mgrid[0:110, 0:150]
+        sx, sy = m[0, 0] * xx + m[0, 1] * yy + m[0, 2], m[1, 0] * xx + m[1, 1] * yy + m[1, 2]
+        inside = (sx > 1) & (sy > 1) & (sx < a.shape[1] - 2) & (sy < a.shape[0] - 2)
+        assert got.shape == want.shape and np.abs(got - want)[inside].max() <= 1
+
+
 DETAIL = r"""
 const { chromium } = require('playwright');
 (async () => {
@@ -202,7 +267,7 @@ const { chromium } = require('playwright');
   const ctx = await b.newContext({viewport: {width: 960, height: 680}});
   const page = await ctx.newPage();
   page.on('pageerror', e => out.errors.push(e.message));
-  page.on('request', r => { if (r.url().includes('crop=')) out.crops.push(r.url()); });
+  page.on('request', r => { if (r.url().includes('crop=') || r.url().includes('/api/view/')) out.crops.push(r.url()); });
   const look = () => page.evaluate(() => {
     const v = document.querySelector('#detailMain .pv').view, p = document.querySelector('.d3')?.pane;
     const d = v.rois && v.rois.disc;
@@ -213,7 +278,7 @@ const { chromium } = require('playwright');
             badge: !!p && !p.badge.hidden, note: p ? p.note.textContent : null,
             gl: !!p && !p.gl.hidden, field: p && v.info ? p.field(v.info.id) : null,
             frame: d ? [d.x, d.y, d.w, d.h] : null, disc: v.info && v.info.disc, W: v.W, H: v.H,
-            sharp: (document.querySelector('#closeups .cu').closeup.sharp || {}).box || null,
+            sharp: (() => { const c = document.querySelector('#closeups .cu').closeup; return c.exact.got ? 'exact' : (c.sharp || {}).box || null; })(),
             stored: localStorage.getItem('fv.disc3d'), zoom: p ? p.zoom : null, zoomKept: localStorage.getItem('fv.disc3d.zoom')};
   });
   const discAt = () => page.evaluate(() => {
@@ -230,7 +295,7 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
     await page.keyboard.press('Control+5');
     await page.waitForSelector('#detail:not([hidden])');
-    await page.waitForFunction(() => document.querySelector('#closeups .cu').closeup.sharp, null, {timeout: 30000});
+    await page.waitForFunction(() => { const c = document.querySelector('#closeups .cu').closeup; return c.sharp || c.exact.got; }, null, {timeout: 30000});
     out.flat = await look();
     await page.click('.cu-3d');                                   // [유두 3D]
     await page.waitForFunction(() => { const p = document.querySelector('.d3')?.pane; return p && !p.badge.hidden; }, null, {timeout: 60000});
@@ -360,7 +425,7 @@ def test_disc3d_in_a_browser(web_served, web_browser, tmp_path, gl):
     assert not got["errors"], got["errors"]
     flat = got["flat"]
     assert flat["mode"] == "detail" and not flat["on"] and flat["flat"] and not flat["shown"]
-    assert got["crops"] and flat["sharp"]                                     # the close-ups: their own part
+    assert got["crops"] and flat["sharp"] == "exact"                          # the close-ups: as the viewer draws them
     on = got["on"]
     assert on["on"] and on["shown"] and not on["flat"] and on["badge"] and on["note"] == "" and on["stored"] == "1"
     assert on["gl"] is (gl == "gl")
@@ -423,3 +488,104 @@ def _cd_in_a_browser(got, db):
     assert not hidden["on"] and hidden["kept"] == "0" and hidden["drawn"] == 0 and hidden["shown"]
     assert not twice["on"] and twice["d3"]                                             # still turned
     assert shown["on"] and shown["kept"] == "1" and shown["drawn"] > 200
+
+
+EXACT = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], off = process.argv[3] === 'off', out = {errors: [], views: 0, renders: 0};
+  const b = await chromium.launch();
+  // (on: a screen at 150 % — the canvas has more pixels than the page has points; off: at 100 %, the big photo sent
+  // smaller than it is, so the close-ups ask for their part of it)
+  const ctx = await b.newContext({viewport: {width: 1000, height: 700}, deviceScaleFactor: off ? 1 : 1.5});
+  const page = await ctx.newPage();
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('request', r => { if (r.url().includes('/api/view/')) out.views++; if (r.url().includes('/api/render/')) out.renders++;
+                            if (r.url().includes('crop=')) out.crops = (out.crops || 0) + 1; });
+  if (off) await page.addInitScript(() => localStorage.setItem('fv.exact', '0'));
+  // what a pane put on its canvas where the photo is, and how the photo lies on it (photo → canvas pixels)
+  const grab = which => page.evaluate(which => {
+    const big = document.querySelector('#detailMain .pv').view, cu = document.querySelector('#closeups .cu').closeup;
+    const r = window.devicePixelRatio, p = which === 'big' ? big : cu, v = which === 'big' ? big : cu.view;
+    const ex = p.exact.got;
+    if (!ex) return null;
+    const A = which === 'big' ? big.matrix().map(q => q * r) : cu._matrix(cu.body.clientWidth || 1, cu.body.clientHeight || 1).map(q => q * r);
+    const c = document.createElement('canvas');
+    c.width = ex.c.width; c.height = ex.c.height;
+    c.getContext('2d').drawImage(p.canvas, ex.X0, ex.Y0, c.width, c.height, 0, 0, c.width, c.height);
+    return {A, X0: ex.X0, Y0: ex.Y0, id: v.info.id, png: c.toDataURL('image/png'), sig: ex.sig === p.exact.want, r};
+  }, which);
+  try {
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.keyboard.press('Control+5');
+    await page.waitForSelector('#detail:not([hidden])');
+    if (off) {                                   // (the close-ups: their own part of the photo at its own size, as before)
+      await page.waitForFunction(() => document.querySelector('#closeups .cu').closeup.sharp, null, {timeout: 30000});
+      await page.waitForTimeout(1000);
+      out.got = await page.evaluate(() => [document.querySelector('#detailMain .pv').view.exact.got, document.querySelector('#closeups .cu').closeup.exact.got]);
+    } else {
+      await page.waitForFunction(() => document.querySelector('#detailMain .pv').view.exact.got && document.querySelector('#closeups .cu').closeup.exact.got,
+                                 null, {timeout: 30000});
+      await page.waitForTimeout(300);
+      out.big = await grab('big');
+      out.cu = await grab('cu');
+      const box = await page.locator('#detailMain .pv').boundingBox();       // nearer: drawn again once it stands still
+      await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.55);
+      for (let i = 0; i < 6; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(40); }
+      out.moving = await page.evaluate(() => { const v = document.querySelector('#detailMain .pv').view; return !!(v.exact.got && v.exact.got.sig === v.exact.want); });
+      await page.waitForFunction(() => { const v = document.querySelector('#detailMain .pv').view; return v.exact.got && v.exact.got.sig === v.exact.want; }, null, {timeout: 30000});
+      await page.waitForTimeout(300);
+      out.near = await grab('big');
+      out.s = await page.evaluate(() => document.querySelector('#detailMain .pv').view.s);
+    }
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+@pytest.mark.parametrize("way", ["on", "off"])
+def test_the_page_draws_its_photos_as_the_viewer(app, web_served, web_browser, way):
+    """뷰어와 같은 화질 in a browser (a screen at 150 %): once Detail stands still, what its big photo and its 황반 pane
+    put on the screen is what the viewer's Qt draws for that very view — pixel for pixel, the processing worked out
+    on the photo at its own size; again after a zoom (drawn from the photo sent smaller while it moves). Off (보기 메뉴):
+    nothing of it is asked for."""
+    import base64
+
+    from PySide6.QtGui import QColor, QImage, QPainter, QTransform
+
+    from fundusview.ui.image_view import from_qimage, to_pixmap
+
+    got = web_browser(EXACT, web_served.base, way)
+    assert not got["errors"], got["errors"]
+    assert got["renders"] > 0
+    if way == "off":
+        assert got["views"] == 0 and got["got"] == [None, None] and got["crops"] > 0
+        return
+    assert got["views"] >= 3 and not got["moving"] and got["s"] > 0
+    for name in ("big", "cu", "near"):
+        g = got[name]
+        assert g and g["sig"] and g["r"] == 1.5, name
+        shown = np.asarray(Image.open(io.BytesIO(base64.b64decode(g["png"].split(",", 1)[1]))).convert("RGB")).astype(int)
+        h, w = shown.shape[:2]
+        photo = web_served.web.load(web_served.db.get_image(g["id"]))
+        a, b, c, d, e, f = g["A"]
+        img = QImage(w, h, QImage.Format.Format_RGB32)
+        img.fill(QColor(0, 0, 0))
+        p = QPainter(img)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        p.setTransform(QTransform(a, b, c, d, e - g["X0"], f - g["Y0"]))
+        p.drawPixmap(0, 0, to_pixmap(photo))
+        p.end()
+        want = from_qimage(img)[..., :3].astype(int)
+        diff = np.abs(shown - want).max(axis=2)
+        # (the frames · marks drawn over the photo aside: they are few pixels)
+        assert (diff <= 3).mean() > 0.97, (name, (diff <= 3).mean())
+        assert np.median(diff) <= 1, name

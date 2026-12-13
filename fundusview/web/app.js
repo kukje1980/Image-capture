@@ -5,7 +5,7 @@
 // worked out by the program's own code (webapi.py).
 import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS, setTip, shortTip } from "./util.js";
 import { PhotoView, Closeup, newState, copyState, sameState, turn, orientation, drawMarks, tableOf, toneIsIdentity,
-  LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel } from "./view.js";
+  LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel, exactOn, setExact } from "./view.js";
 import { openTool, windowOpen, tabOf, toolGet, toolPost, toolUrl } from "./tools.js";
 
 // =====================================================================================================
@@ -329,6 +329,13 @@ function commandMenu(key, b) {
       ["사진 목록에 마우스를 올리면 미리 보기", () => { S.peek = !S.peek; localStorage.setItem("fv.peek", S.peek ? "1" : "0"); }, {on: S.peek}],
       "미리 보기 배율", ...[1.5, 2, 2.5, 3].map(k => [`  ${k}배`, () => { S.peekScale = k; localStorage.setItem("fv.peekScale", String(k)); }, {on: S.peekScale === k}]),
       ["큰 사진에 마우스를 올리면 돋보기", () => { S.hoverLoupe = !S.hoverLoupe; localStorage.setItem("fv.hoverLoupe", S.hoverLoupe ? "1" : "0"); for (const v of allViews()) applyTool(v); }, {on: S.hoverLoupe}], null,
+      // 뷰어와 같은 화질 (0.13.71, view.js Exact): off for a slow connection — kept in this browser
+      ["뷰어와 같은 화질 — 사진이 멈추면 원본에서 화면 그대로 다시 그림 (느린 연결에서는 끄세요)", () => {
+        setExact(!exactOn());
+        for (const v of allViews()) { v.exact.drop(); v.paint(); }
+        for (const c of [cuMacula, cuDisc]) { c?.exact.drop(); c?.paint(); }
+        toast(exactOn() ? "뷰어와 같은 화질로 그립니다" : "빠르게 그립니다 (화면 크기로 줄여 받은 사진)");
+      }, {on: exactOn()}], null,
       ["새 영상 자동 표시 — 새 사진이 들어오면 그 환자와 사진을 바로 엽니다", () => {
         S.follow = !S.follow; S.newest = null; localStorage.setItem("fv.follow", S.follow ? "1" : "0");
         toast(S.follow ? "새 사진이 들어오면 이 화면에 바로 엽니다" : "새 영상 자동 표시를 껐습니다");

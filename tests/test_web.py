@@ -283,7 +283,8 @@ def test_the_page_and_only_its_files_are_served(served):
 def test_the_page_asks_with_the_password_only(served):
     db, _, base, head, _ = served
     row = _color_photo(db)
-    for path in (f"/api/photo/{row['id']}", f"/api/render/{row['id']}", "/api/patients", "/api/exams/none"):
+    for path in (f"/api/photo/{row['id']}", f"/api/render/{row['id']}", f"/api/view/{row['id']}?view=1,0,0,1,0,0&size=8,8",
+                 "/api/patients", "/api/exams/none"):
         with pytest.raises(urllib.error.HTTPError) as he:
             _get(base + path)
         assert he.value.code == 401, path

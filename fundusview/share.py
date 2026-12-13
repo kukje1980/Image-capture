@@ -597,6 +597,11 @@ class _Handler(BaseHTTPRequestHandler):
                 extra = {"X-Crop": ",".join(str(v) for v in levels["crop"])} if "crop" in levels else {}
                 self._send(200, data, "image/jpeg", {"Cache-Control": "private, no-cache", "ETag": tag,
                                                      "X-Source-Size": f"{size[0]},{size[1]}", **extra})
+        elif m := re.fullmatch(r"/api/view/(\d+)", path):
+            # 뷰어와 같은 화질: a pane drawn as the viewer draws it (webapi.view_picture) — made for this view only
+            data = web.view_picture(int(m.group(1)), q("ch", "rgb"), [o for o in q("ops").split(",") if o],
+                                    q("view").split(","), q("size").split(","))
+            self._send(200, data, "image/png", {"Cache-Control": "no-store"})
         elif path == "/api/patients":
             self._json(web.patients(q("start") or None, q("end") or None))
         elif m := re.fullmatch(r"/api/exams/(\d+|none)", path):

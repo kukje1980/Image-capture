@@ -37,8 +37,10 @@ COMPOSED = ("montage", "disc", "glaucoma")      # pictures the viewer made: no r
 EYE_TEXT = {"OD": "OD (우안)", "OS": "OS (좌안)", "OU": "OU"}
 RGB_CACHE = 3                                   # full-size photos kept in memory (a 25 MP photo: 75 MB)
 OUT_CACHE = 24                                  # rendered pictures kept
-FULL_CACHE = 1                                  # … a full-size photo through its processing (Detail's close-ups · 유두 3D)
+FULL_CACHE = 2                                  # … a full-size photo through its processing (close-ups · 유두 3D · view)
 CROP_MAX = 4096                                 # a part of a photo (crop): sent at most this long
+VIEW_MAX_PX = 4096 * 4096                       # a pane's picture as the viewer draws it (view): at most this many pixels
+VIEW_PNG_LEVEL = 1                              # … sent as a PNG (nothing lost): quick to make, a little larger
 UPLOAD_TTL = 30 * 60                            # an uploaded photo not imported is dropped after this
 UPLOAD_MAX = 400 * 1024 ** 2
 
@@ -258,6 +260,32 @@ class WebService:
             while len(self._out) > OUT_CACHE:
                 self._out.popitem(last=False)
         return result
+
+    def view_picture(self, image_id: int, channel: str = "rgb", ops=(), view=None, size=None) -> bytes:
+        """뷰어와 같은 화질 (0.13.71): a pane of the web page drawn as the viewer draws its photo — the photo through its
+        processing at its own size (:meth:`processed`, as the viewer's big photo before its tones) drawn into a
+        picture of ``size`` (w, h) pixels through ``view``: six numbers (a, b, c, d, e, f) taking a point of the
+        picture (pixel (i, j) the square from (i, j) to (i + 1, j + 1)) to the photo's, x = a·u + c·v + e,
+        y = b·u + d·v + f — every pixel's centre sampled bilinearly, as Qt draws a pixmap with SmoothPixmapTransform
+        (ui/image_view.py); black off the photo. A PNG: nothing lost on the way. The page lays the tones on it and
+        puts it on the screen pixel for pixel."""
+        row = self._row(image_id)
+        try:
+            a, b, c, d, e, f = (float(v) for v in view)
+            w, h = (int(v) for v in size)
+        except (TypeError, ValueError):
+            raise ValueError("view") from None
+        if not all(math.isfinite(v) for v in (a, b, c, d, e, f)) or abs(a * d - b * c) < 1e-12:
+            raise ValueError("view")
+        if not (0 < w <= 16384 and 0 < h <= 16384 and w * h <= VIEW_MAX_PX):
+            raise ValueError("size")
+        with self._work:
+            rgb = self.processed(row, channel, ops)
+            m = np.array([[a, c, 0.5 * (a + c) + e - 0.5], [b, d, 0.5 * (b + d) + f - 0.5]], np.float64)
+            out = imaging.warp_affine(np.ascontiguousarray(rgb), m, (w, h))
+        buf = io.BytesIO()
+        Image.fromarray(np.ascontiguousarray(out[..., :3])).save(buf, "PNG", compress_level=VIEW_PNG_LEVEL)
+        return buf.getvalue()
 
     def render_tag(self, image_id: int, channel: str = "rgb", ops=(), max_side: int = 0, crop=None) -> str:
         """What :meth:`render` would answer, in a few letters (the page's browser keeps the picture under
