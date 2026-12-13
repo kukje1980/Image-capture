@@ -1021,15 +1021,44 @@ const { chromium } = require('playwright');
     out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
     await page.click('.menu:not(#menu):not([hidden]) button:has-text("전체 안저 입체")');
     step = 'whole';
-    await page.waitForSelector('.gl .gl-split');
-    await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
-    await page.waitForFunction(() => /망막박리 범위|박리로 보이는 곳을 찾지 못했습니다/.test(document.querySelector('.sheet.tw').glaucoma.ctl.disc.hint.textContent), null, {timeout: 90000});
-    out.whole = await page.evaluate(() => {
-      const w = document.querySelector('.sheet.tw'), d = w.glaucoma.ctl.disc;
-      const on = [...d.strip.querySelectorAll('.gl-tool')].filter(x => x.classList.contains('on')).map(x => x.textContent.trim());
-      return {mode: d.mode, rd: d.on.rd, on, tab: w.querySelector('.tw-tabs .on, [role="tab"][aria-selected="true"]')?.textContent.trim() || null,
-              way: localStorage.getItem('fv.rd3dWay'), sliders: [!d.sRd.hidden, !d.sSection.hidden], drawn: !!d.drawnWhole};
+    // (0.13.72 · the page's 0.13.73: on the photo itself, where it is shown — no window)
+    const f3 = () => page.evaluate(() => {
+      const f = document.querySelector('.f3:not([hidden])');
+      return {f3: !!f, on: f ? (f.closest('#detailMain') ? 'detail' : f.closest('.cell') ? 'cell' : 'other') : null,
+              lit: document.querySelector('#procbar [data-key="rd3d"]').classList.contains('on')};
     });
+    await page.waitForSelector('.f3:not([hidden])', {timeout: 30000});
+    await page.waitForFunction(() => /박리로 보이는 곳|망막박리 범위|높이|이 브라우저는 WebGL/.test((document.querySelector('.f3-badge:not([hidden])') || document.querySelector('.f3-note') || {}).textContent || ''), null, {timeout: 120000});
+    out.whole = await page.evaluate(() => {
+      const f = document.querySelector('.f3');
+      return {windows: document.querySelectorAll('.sheet.tw').length, lit: document.querySelector('#procbar [data-key="rd3d"]').classList.contains('on'),
+              badge: (f.querySelector('.f3-badge').textContent || ''),
+              tools: [...f.querySelectorAll('.f3-tool')].map(x => [x.dataset.key, x.classList.contains('on')]),
+              way: localStorage.getItem('fv.rd3dWay'), canvas: !!f.querySelector('.gl-stage canvas')};
+    });
+    out.wholeMsg = await msg();
+    step = 'whole next photo';                             // another photo: it stays on, that photo turned
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(1200);
+    out.next = await f3();
+    step = 'whole off';                                     // the button again: the flat photo
+    await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
+    await page.waitForTimeout(300);
+    out.off = await f3();
+    out.offMsg = await msg();
+    step = 'whole simple';                                  // on Simple: over the photo's cell; another page: off
+    await page.click('[data-key="view:simple"]');
+    await page.waitForSelector('#simple .cell');
+    await page.waitForTimeout(500);
+    const cell = await page.$eval('#simple .cell:last-child', e => { const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+    await page.mouse.click(cell[0], cell[1]);              // (the photo of a cell: the one looked at)
+    await page.waitForTimeout(400);
+    await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
+    await page.waitForSelector('.cell .f3:not([hidden])', {timeout: 30000});
+    out.simple = await f3();
+    await page.click('[data-key="view:detail"]');
+    await page.waitForTimeout(500);
+    out.paged = await f3();
   } catch (e) { out.errors.push(step + ': ' + String(e && e.stack || e)); }
   await b.close();
   console.log(JSON.stringify(out));
@@ -1038,10 +1067,11 @@ const { chromium } = require('playwright');
 
 
 def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_browser):
-    """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 opens the photo looked at — ▾ 전체
-    안저 입체 (녹내장 분석 straight on 전체 안저 3D with [망막박리] on) or 안구 모형 (the 3D window's anatomical eye
-    with 박리 입체 on); the way chosen is ticked and kept, the button opens it; the same two under 설명 ▾ →
-    망막박리 입체로 보기 (추정); without a photo it says so."""
+    """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 shows the photo looked at — ▾ 전체
+    안저 입체 (0.13.72 · the page's 0.13.73: on the photo itself where it is shown, the button lit — another photo is
+    turned in its turn, the button again shows the flat photo, another page ends it) or 안구 모형 (the 3D window's
+    anatomical eye with 박리 입체 on); the way chosen is ticked and kept, the button shows it; the same two under 설명
+    ▾ → 망막박리 입체로 보기 (추정); without a photo it says so."""
     from fundusview.webtools import admin as A
     c = web_served
     out = web_browser(RD3D_PAGE, c.base, timeout=400)
@@ -1052,7 +1082,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert procbar[procbar.index("wide_compare") + 1] == "rd3d"                 # (설정 → 화면 · 툴바: it can be taken off)
     assert out["button"] == ["박리 3D", "박리 3D", True, True] and all(out["clear"]), out["clear"]
     assert out["none"] == "박리 3D — 사진을 먼저 고르세요"
-    whole, eye = "전체 안저 입체 — 사진 전체를 돌려 보기 · 적청 안경 · 단면", "안구 모형 — 3D 안구 안에서 들뜬 망막"
+    whole, eye = "전체 안저 입체 — 보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면", "안구 모형 — 3D 안구 안에서 들뜬 망막"
     assert [m[:2] for m in out["menu"]] == [[whole, True], [eye, False]]
     if not out["eye"]["nogl"]:
         assert out["eye"]["rd"] is True and out["eye"]["detailed"] is True and out["eye"]["n"] == 1
@@ -1063,6 +1093,12 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert sub and sub[0][2] and [m[0] for m in out["explain"]].index(sub[0][0]) == \
         [m[0] for m in out["explain"]].index("광각 비교 (초광각 사진 위에서)") + 1
     assert out["sub"] == [[whole, False], [eye, True]]
-    w = out["whole"]
-    assert w["mode"] == "whole" and w["rd"] is True and "망막박리" in w["on"] and "전체" in w["on"], w
-    assert w["way"] == "whole" and w["sliders"] == [True, False]
+    w = out["whole"]                    # (0.13.72 · 0.13.73: 전체 안저 입체 on the photo itself, not in a window)
+    assert w["windows"] == 0 and w["lit"] and w["way"] == "whole", w
+    assert dict(w["tools"]) == {"rock": True, "section": False, "ana": False, "close": False}, w
+    assert w["badge"].startswith("전체 안저 입체 · 추정") or not w["canvas"], w
+    assert out["wholeMsg"].startswith("박리 3D — 전체 안저 입체: 끌어서 돌리기")
+    assert out["next"]["f3"] and out["next"]["lit"], out["next"]
+    assert out["off"] == {"f3": False, "on": None, "lit": False} and out["offMsg"] == "박리 3D — 평면 사진으로 돌아왔습니다"
+    assert out["simple"] == {"f3": True, "on": "cell", "lit": True}, out["simple"]
+    assert out["paged"] == {"f3": False, "on": None, "lit": False}, out["paged"]

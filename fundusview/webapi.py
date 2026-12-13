@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import edits, imaging, measure, photos, pins, pseudo_af, review
+from . import discpair, edits, imaging, measure, photos, pins, pseudo_af, review
 from .config import Settings, WatchFolder, config_dir
 from .models import MODALITY_LABELS, PatientAssign, source_label
 from .profiles import get_profile
@@ -186,6 +186,31 @@ class WebService:
                 self._out.popitem(last=False)
         return result
 
+    def shown(self, row, channel: str = "rgb", ops=()) -> np.ndarray:
+        """The photo ``row`` full size with the processing steps ``ops`` and the channel filter, as
+        :meth:`render` makes it before the tones (the page sets those itself) — what Detail's 유두 3D and
+        박리 3D's 전체 안저 입체 lay on their surface, as the viewer lays the photo as shown. The photo as
+        taken when nothing is applied. (No :attr:`_work` here: the caller holds it.)"""
+        channel = channel if channel in CHANNELS else "rgb"
+        ops = tuple(o for o in ops if o in imaging.OPS)[:12]
+        rgb = self.load(row)
+        if rgb is None:
+            raise LookupError("file")
+        if channel == "rgb" and not ops:
+            return rgb
+        if channel == "af":
+            return self._pseudo_af(row, rgb, imaging.apply_ops(rgb, ops), (int(rgb.shape[1]), int(rgb.shape[0])))
+        return imaging.channel_image(imaging.apply_ops(rgb, ops), channel)
+
+    @staticmethod
+    def shown_key(row, channel: str = "rgb", ops=()) -> tuple:
+        """What :meth:`shown` is made with (a picture made of it is kept under this)."""
+        channel = channel if channel in CHANNELS else "rgb"
+        ops = tuple(o for o in ops if o in imaging.OPS)[:12]
+        if channel == "rgb" and not ops:
+            return ()
+        return (channel, ops) + (WebService._af_key(row) if channel == "af" else ())
+
     def render_tag(self, image_id: int, channel: str = "rgb", ops=(), max_side: int = 0) -> str:
         """What :meth:`render` would answer, in a few letters (the page's browser keeps the picture under
         it: a photo number given to a new photo — after 삭제 — is another picture, never the old one)."""
@@ -292,12 +317,25 @@ class WebService:
             "width": row["width"], "height": row["height"],
             "circle": list(circle) if circle else None, "disc": list(disc) if disc else None,
             "fovea": list(fovea) if fovea else None,
+            "disc_px": self._disc_px(row, disc),
             "disc_manual": photos.by_hand(row, "disc"), "fovea_manual": photos.by_hand(row, "fovea"),
             "pins": pin_list, "note": row["note"], "sources": sources, "file_name": name,
             "measurable": geo, "derived": "derived_from" in meta,
             "info": "  ·  ".join(x for x in (eye or "눈 미상", mod, device, fov,
                                              f"{row['width']}×{row['height']}" if row["width"] else "") if x),
         }
+
+    @staticmethod
+    def _disc_px(row, disc) -> float | None:
+        """The disc's diameter (px) as Detail's 유두 3D and a double click on the disc go by
+        (main_window._disc_hit: ``discpair.disc_diameter_px``) — None without a disc or an image circle."""
+        if disc is None or not row["circle_r"] or not (row["width"] and row["height"]):
+            return None
+        prof = get_profile(row["profile"])
+        geo = measure.Geometry(row["circle_cx"], row["circle_cy"], row["circle_r"], fov_deg=row["fov_deg"] or prof.fov_deg,
+                               fov_type=row["fov_type"] or prof.fov_type, projection=row["projection"] or prof.projection,
+                               viewpoint=prof.viewpoint, radial_c=prof.radial_c)
+        return round(float(discpair.disc_diameter_px(geo, disc, (int(row["width"]), int(row["height"])))), 2)
 
     # -- measurements -------------------------------------------------------------------------------
     def _geometry(self, row) -> measure.Geometry | None:

@@ -1232,10 +1232,29 @@ def disc_whole(req):
 
 @action("glaucoma", "disc_whole_tex")
 def disc_whole_tex(req):
-    """전체 안저 3D: the whole photographed field cut square (``disc3d.whole_square``), ``disc3d.WHOLE_PX`` square."""
+    """전체 안저 3D: the whole photographed field cut square (``disc3d.whole_square``), ``disc3d.WHOLE_PX`` square —
+    with ``ch`` · ``ops`` the photo as the page shows it (박리 3D's 전체 안저 입체: field3d_pane._Engine.lay), the
+    tones the page sets itself."""
+    ch, ops = req.str("ch", "rgb"), [o for o in str(req.get("ops") or "").split(",") if o]
     with req.work():
         photo = _photos(req, n=1)[0]
-        return Reply.jpeg(DiscCore(photo).whole_base()["tex"], TEX_JPEG)
+        core = DiscCore(photo)
+        base = core.whole_base()
+        row = req.rows()[0]
+        shown = req.web.shown_key(row, ch, ops)
+        if not shown:
+            return Reply.jpeg(base["tex"], TEX_JPEG)
+
+        def make():
+            img = req.web.shown(row, ch, ops)
+            if img.ndim == 2:
+                img = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
+            th, tw = photo.rgb.shape[:2]
+            k = img.shape[1] / float(tw)
+            (cx, cy, r), _geo = core.whole_circle()
+            return disc3d.whole_square(np.ascontiguousarray(img[..., :3]), (cx * k, cy * k, r * k),
+                                       base["tex"].shape[0])[0]
+        return Reply.jpeg(_cached(("whole_shown", photo.key, shown), make), TEX_JPEG)
 
 
 @action("glaucoma", "disc_whole_rd")

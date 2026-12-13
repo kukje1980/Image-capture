@@ -308,7 +308,8 @@ export function surfaceMesh(H, m, n, H2 = null, H3 = null, R3 = null) {
   return {xy, h, g, h2, g2, h3, g3, r3, idx};
 }
 
-class Surface {
+// (Detail's 유두 3D and 박리 3D's 전체 안저 입체 draw with it too: t_disc3d.js · t_field3d.js — o.zoom: the size, ZOOM at first)
+export class Surface {
   constructor(canvas) {
     this.c = canvas;
     this.meshes = new Map(); this.texs = new Map();
@@ -404,7 +405,7 @@ class Surface {
       v = [v[0] / xy * s, v[1] / xy * s, 0.5];
     }
     gl.uniform1f(this.u.u_depth, o.depth); gl.uniform1f(this.u.u_n, o.n); gl.uniform1f(this.u.u_pn, o.P * o.n);
-    gl.uniform1f(this.u.u_zoom, ZOOM); gl.uniform2f(this.u.u_zc, zc[0], zc[1]);
+    gl.uniform1f(this.u.u_zoom, o.zoom ?? ZOOM); gl.uniform2f(this.u.u_zc, zc[0], zc[1]);
     gl.uniform1f(this.u.u_light, o.light); gl.uniform1f(this.u.u_contours, o.contours ? 1 : 0);
     gl.uniform1f(this.u.u_alpha, o.alpha); gl.uniform1f(this.u.u_gray, o.gray ? 1 : 0);
     gl.uniform3f(this.u.u_v, v[0], v[1], v[2]);
@@ -552,7 +553,9 @@ function signalDot(g, x, y, r, rim, k, col = c => `rgb(${c.map(Math.round).join(
 // =====================================================================================================
 // 디스크 C/D · 3D
 // =====================================================================================================
-class DiscTab {
+// (박리 3D's 전체 안저 입체 on the photo itself — t_field3d.js — draws with one of these, never shown: its own section strip
+//  (sectionApart), the photo as the page shows it laid on the field (WT "tex", wtv its version), onDrawn after each picture)
+export class DiscTab {
   constructor(box, host, info, opts = {}) {
     this.host = host; this.info = info;
     this.ids = info.photos.map(p => p.id);
@@ -1187,7 +1190,7 @@ class DiscTab {
     return c;
   }
   outSize() {
-    if (this.mode === "whole") return [this.info.whole_px, this.info.whole_px + (this.on.section ? SECTION_H : 0)];
+    if (this.mode === "whole") return [this.info.whole_px, this.info.whole_px + (this.on.section && !this.sectionApart ? SECTION_H : 0)];
     const k = this.comparing() ? this.family().length : 1;
     return k > 1 ? [k * S3_COMPARE_PX + (k - 1) * S3_GAP, S3_COMPARE_PX] : [this.TEX, this.TEX];
   }
@@ -1465,7 +1468,7 @@ class DiscTab {
     if (!d || !info || !tex0) return;
     this.drawnWhole = true;
     const n = this.info.whole_px, q = this.quality(), W = Math.round(n * q);
-    const Hh = W + (this.on.section ? Math.round(SECTION_H * q) : 0);   // (단면: the side view under the field)
+    const Hh = W + (this.on.section && !this.sectionApart ? Math.round(SECTION_H * q) : 0);   // (단면: the side view under the field)
     const [yaw, pitch] = this.angles();
     this.shown = [yaw, pitch];
     const rd = this.rdShown(), S = this.surface;
@@ -1473,7 +1476,7 @@ class DiscTab {
     const inTex = this.on.lines && this.on.ana;                  // (for red–cyan glasses the lines are on the field itself)
     const sec = this.on.section ? this.sectionAngle : null;
     const secAt = this.on.section ? this.sectionAt : null;
-    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec, secAt]),
+    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec, secAt, this.wtv || 0]),
                           () => this.textureWhole(tex0, info, inTex, sec, secAt));
     const cb = this.curve / 100;
     const o = {depth: 1, n, P: this.info.view_dist, light: this.on.light ? 1 : 0, contours: false, alpha: 1,
@@ -1493,8 +1496,9 @@ class DiscTab {
     const g = c.getContext("2d");
     g.clearRect(0, 0, W, Hh);
     if (this.on.lines && !this.on.ana) this.wholeLines(g, q, d, info, yaw, pitch);
-    if (this.on.section) this.drawSection(g, 0, W, n, SECTION_H, q, d);
+    if (this.on.section && !this.sectionApart) this.drawSection(g, 0, W, n, SECTION_H, q, d);
     this.nerveText(null);
+    this.onDrawn?.(d);
   }
   textureWhole(img, info, lines, section = null, at = null) {
     const n = this.info.whole_px, c = this.wholeCanvas || (this.wholeCanvas = el("canvas", {width: n, height: n}));

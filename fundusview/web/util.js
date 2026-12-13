@@ -162,6 +162,8 @@ const I = {
   profile: '<path d="M3 20h18"/><path d="M3 16l4-6 3 3 4-8 3 6 4-3"/>',
   // 녹내장 분석's column of picture buttons (the viewer's glyphs, glaucoma_dialog: icons._draw_glaucoma)
   view2d: `<rect x="2.3" y="3" width="19.5" height="18" rx="2.6"/><ellipse cx="12" cy="12.4" rx="5.6" ry="6" stroke="${P.green}"/><ellipse cx="12" cy="12.8" rx="2.6" ry="3" stroke="${P.yellow}"/><circle cx="12" cy="6.4" r="1.5" fill="${P.green}" stroke="none"/>`,
+  // 유두 3D (Detail, icons.py "disc3d"): the disc seen from the side — the retina a tilted sheet, the cup a hollow under it, "3D"
+  disc3d: `<path d="M1.1 18.8L5.6 10.1h17.3l-4.5 8.7z" fill="${P.retina}" fill-opacity=".45"/><ellipse cx="12" cy="14.3" rx="5.3" ry="2.4" stroke="${P.green}" fill="${P.yellow}" fill-opacity=".3"/><path d="M9 14.3c.6 6.3 4.8 6.3 6 0" stroke="${P.yellow}"/><text x="16.9" y="7.7" text-anchor="middle" font-size="8.2" font-weight="700" fill="${P.blue}" stroke="none" font-family="system-ui, sans-serif">3D</text>`,
   view3d: `<path d="M1.5 17.3L6.8 6h15.7l-5.2 11.3z"/><ellipse cx="12" cy="11.3" rx="5.3" ry="2.8" stroke="${P.green}"/><path d="M7.5 11.6c1.1 7.2 7.9 7.2 9 0" stroke="${P.yellow}"/>`,
   view_whole: `<ellipse cx="12" cy="11.3" rx="10.1" ry="7.5" fill="${P.retina}" fill-opacity=".3"/><path d="M2.6 12.4c1.9 9.4 16.9 9.4 18.8 0"/><ellipse cx="15.8" cy="11.6" rx="2.3" ry="1.9" stroke="${P.green}"/><circle cx="15.8" cy="11.6" r=".9" fill="${P.yellow}" stroke="none"/><path d="M6.5 9.5c1.5-1.7 3.6-2.2 5.4-1.6" stroke="${P.red}"/>`,
   rock: `<path d="M20.5 10.2A9 7.5 0 0 0 3.5 10.2"/><path d="M19.2 7.4l1.3 2.8 2.6-1.3M4.8 7.4L3.5 10.2 .9 8.9"/><circle cx="12" cy="15.8" r="3.4"/>`,
@@ -171,6 +173,8 @@ const I = {
   detach: `<circle cx="12" cy="12" r="9"/><path d="M4.9 7.5C11.3 8.3 12.8 15 7.9 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
   profile: `<path d="M3 6C3.8 23.3 20.3 23.3 21 6"/><path d="M4.1 9.8C8.3 11.3 9.8 16.5 13.5 19.1" stroke="${P.retina}" stroke-width="1.9"/>`,
   anaglyph: '<rect x="2.3" y="8.3" width="9" height="7.5" rx="2.6" fill="#ff5a50" fill-opacity=".75"/><rect x="12.8" y="8.3" width="9" height="7.5" rx="2.6" fill="#46d2e6" fill-opacity=".75"/><path d="M11.3 11.3h1.5M2.3 11.3L.8 8.3M21.7 11.3l1.5-3"/>',
+  // 닫기 (icons.py "close", 0.13.63): a cross — 전체 안저 입체's 평면으로
+  close: '<path d="M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4" stroke-width="2.4"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="1.5"/><path d="M16 8V4H4v12h4"/>',
   // 사진 관리 (0.13.51 …): ★ · 다른 환자로 · 환자 입력 · 내보내기, and 샘플 · 광각 비교 · 모의 AF (0.13.43 · 0.13.58)
   star: `<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z" stroke="${P.yellow}"/>`,

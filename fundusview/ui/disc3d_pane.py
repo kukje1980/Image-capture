@@ -24,57 +24,18 @@ from __future__ import annotations
 import math
 from collections import OrderedDict
 
-import cv2
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
-from .. import disc3d
+from .. import disc3d, disc_detail
 from .. import glaucoma as G
+# the numbers, the words and the work are disc_detail's (Qt-free: the web page's 유두 3D takes the same)
+from ..disc_detail import (BADGE, BG, CD_NONE, DELAY_MS, DRAG_PX, FIELD, GRAB_PX, LIMIT, LINE_PX, MAX_PX, NO_DISC,
+                           PITCH, SHAPES_KEPT, SIZE_RANGE, TEX_PX, TURN, YAW, ZOOM, ZOOM_RANGE, ZOOM_STEP, auto_outlines)
 from . import theme
 from .image_view import to_qimage
-
-FIELD = 3.5              # the picture is this many disc diameters across (녹내장 분석's 보통)
-TEX_PX = 512             # … cut to this many pixels a side (the pane is small: 640 is not needed)
-YAW, PITCH = -24.0, 30.0     # the first view: the disc at a slant, the cup's far wall in sight
-RELIEF = 1.5             # depth as 녹내장 분석's 깊이 과장 150 %: in a pane this small the hollow reads at a glance
-LIMIT = 65.0             # how far it turns (degrees)
-TURN = 0.35              # degrees per pixel dragged
-ZOOM, ZOOM_RANGE = 1.15, (0.55, 2.6)     # (0.13.70: nearer at first — the disc a third of the pane)
-DRAG_PX = 420            # while dragged: drawn at most this large (sharp again when let go)
-MAX_PX = 900             # … and never larger than this
-DELAY_MS = 120           # a new photo: worked out once the photos stop changing this long
-SHAPES_KEPT = 6          # the shapes of the last photos, kept
-BG = (12, 12, 13)        # the pane's own black (style.qss: QFrame#ovPane)
-NO_DISC = "시신경 유두를 찾지 못했습니다\n큰 사진에서 오른쪽 클릭 → 시신경유두로 지정"
-BADGE = "3D · 추정"
-GRAB_PX = 10             # C/D: a point of a line is taken this near (px on screen) …
-LINE_PX = 7              # … and the line itself this near
-SIZE_RANGE = (0.3, 3.0)  # a line dragged: the whole line this much smaller / larger at most
-CD_NONE = "컵을 찾지 못함 — 노란 선을 끌어 맞추세요"
-
-
-def auto_outlines(src: np.ndarray, H: np.ndarray, info: dict | None = None) -> dict:
-    """The disc's margin and the cup of the picture ``src`` (cut round the disc, ``FIELD`` disc diameters
-    wide) with the shape ``H``, as 녹내장 분석's 자동 맞춤 puts them: ``{"disc", "cup"`` — ``G.RING`` points each,
-    pixels of ``src`` — ``"found": {"disc", "cup"}}``. What is not found is an oval of the size expected."""
-    n = float(src.shape[0])
-    r, c = n / FIELD / 2.0, (n - 1) / 2.0
-    margin = G.find_disc_margin(src, 1.0 / FIELD)
-    disc = (np.asarray(margin["pts"], np.float64) if margin is not None
-            else G.ring({"cx": c, "cy": c, "rx": r * 0.95, "ry": r * 1.05}))
-    cup = None
-    if (info or {}).get("cup", True):
-        kh = H.shape[0] / n
-        got = disc3d.cup_from_surface(H, G.moved({"pts": disc}, kh, 0.5 * kh - 0.5, 0.5 * kh - 0.5))
-        if got is not None:
-            cup = G.ring({"poly": (got[1].astype(np.float64) + 0.5) / kh - 0.5})
-    found = {"disc": margin is not None, "cup": cup is not None}
-    if cup is None:
-        o = G.centre({"pts": disc})
-        cup = o + (disc - o) * 0.5
-    return {"disc": disc, "cup": np.asarray(cup, np.float64), "found": found}
 
 
 class Disc3DView(QWidget):
@@ -131,11 +92,11 @@ class Disc3DView(QWidget):
         method = method if method in disc3d.METHODS else "hybrid"
         if shape_from is None or shape_from.shape[:2] != texture.shape[:2]:
             shape_from = texture
-        side = FIELD * max(float(disc_px), 8.0)
+        self._field = disc_detail.field_of(disc, disc_px)
+        side = self._field[2]
         key = (image_id, round(float(disc[0]), 1), round(float(disc[1]), 1), round(side, 1), method)
         self.method = method
         self._note = ""
-        self._field = (float(disc[0]) - side / 2.0, float(disc[1]) - side / 2.0, side)
         self._job = dict(key=key, texture=texture, shape_from=shape_from, disc=disc, side=side,
                          tex_id=(id(texture), texture.shape), marks=marks)
         if self._shown_key == (key, self._job["tex_id"]):
@@ -211,12 +172,7 @@ class Disc3DView(QWidget):
         kept = self._shapes.get(job["key"])
         if kept is None:
             src = tex if job["shape_from"] is job["texture"] else self._cut(job["shape_from"], cx, cy, job["side"])
-            info: dict = {}
-            H = disc3d.height_one_photo(src, 1.0 / FIELD, job["key"][-1], info=info)
-            try:
-                auto = auto_outlines(src, H, info)
-            except Exception:                # (the lines are an extra: the turned disc is shown without)
-                auto = None
+            H, auto = disc_detail.shape(src, job["key"][-1])
             self._shapes[job["key"]] = (H, auto)
             while len(self._shapes) > SHAPES_KEPT:
                 self._shapes.popitem(last=False)
@@ -227,7 +183,7 @@ class Disc3DView(QWidget):
         self._image_id, self._auto = job["key"][0], auto
         self._drag = None
         self._take_marks(job["marks"])
-        self._depth = RELIEF * disc3d.DEPTH_DD * TEX_PX / FIELD
+        self._depth = disc_detail.depth_px()
         self._shown_key = (job["key"], job["tex_id"])
         self._render()
 
@@ -238,13 +194,7 @@ class Disc3DView(QWidget):
         if self._auto is None or self._field is None:
             self._cd = None
             return
-        x0, y0, side = self._field
-        k = TEX_PX / side
-        try:
-            hand = {w: (np.asarray(marks[w], np.float64).reshape(G.RING, 2) - (x0, y0)) * k - 0.5
-                    for w in ("disc", "cup")} if marks else None
-        except (KeyError, TypeError, ValueError):
-            hand = None
+        hand = disc_detail.from_photo(marks, self._field)
         if hand is not None:
             self._lines, self._hand = hand, True
         else:
@@ -270,10 +220,7 @@ class Disc3DView(QWidget):
         """The lines as they stand in the photo's pixels (``{"disc", "cup"}``: lists of ``G.RING`` points)."""
         if self._lines is None or self._field is None:
             return None
-        x0, y0, side = self._field
-        k = side / TEX_PX
-        return {w: [[round(float(x), 1), round(float(y), 1)] for x, y in (self._lines[w] + 0.5) * k + (x0, y0)]
-                for w in ("disc", "cup")}
+        return disc_detail.to_photo(self._lines, self._field)
 
     def set_lines(self, disc=None, cup=None) -> None:
         """A line (or both) put by hand — ``G.RING`` points each, in the photo's pixels — and told (``outlined``)."""
@@ -355,17 +302,8 @@ class Disc3DView(QWidget):
 
     @staticmethod
     def _cut(rgb: np.ndarray, cx: float, cy: float, side: float) -> np.ndarray:
-        """The square of ``side`` px round ``(cx, cy)`` (black beyond the photo, as ``glaucoma.crop_square``)
-        at ``TEX_PX`` — cut from the array itself: a 25-megapixel photo is not copied whole for it."""
-        n = max(8, int(round(side)))
-        x0, y0 = int(round(cx - n / 2.0)), int(round(cy - n / 2.0))
-        h, w = rgb.shape[:2]
-        ax0, ay0, ax1, ay1 = max(x0, 0), max(y0, 0), min(x0 + n, w), min(y0 + n, h)
-        out = np.zeros((n, n, 3), np.uint8)
-        if ax1 > ax0 and ay1 > ay0:
-            part = rgb[ay0:ay1, ax0:ax1]
-            out[ay0 - y0:ay1 - y0, ax0 - x0:ax1 - x0] = part[..., :3] if part.ndim == 3 else part[..., None]
-        return cv2.resize(out, (TEX_PX, TEX_PX), interpolation=cv2.INTER_AREA if n > TEX_PX else cv2.INTER_LINEAR)
+        """The square of ``side`` px round ``(cx, cy)`` at ``TEX_PX`` (``disc_detail.cut``)."""
+        return disc_detail.cut(rgb, cx, cy, side)
 
     def _side(self) -> int:
         """The picture's side in device pixels: the pane's shorter side."""
@@ -530,7 +468,7 @@ class Disc3DView(QWidget):
     def wheelEvent(self, e) -> None:
         steps = e.angleDelta().y() / 120.0
         if steps and self._tex is not None:
-            self.zoom = max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], self.zoom * 1.12 ** steps))
+            self.zoom = max(ZOOM_RANGE[0], min(ZOOM_RANGE[1], self.zoom * ZOOM_STEP ** steps))
             self._redraw.start()
             self.looked.emit()
         e.accept()
@@ -553,4 +491,4 @@ class Disc3DView(QWidget):
         return QSize(320, 300)
 
 
-__all__ = ["Disc3DView", "FIELD", "YAW", "PITCH", "auto_outlines"]
+__all__ = ["Disc3DView", "FIELD", "YAW", "PITCH", "NO_DISC", "ZOOM_RANGE", "auto_outlines"]

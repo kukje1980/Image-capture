@@ -123,13 +123,16 @@ export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, cd 
     if (info.disc) { const c = P(info.disc); ctx.strokeStyle = YELLOW; ctx.beginPath(); ctx.arc(c[0], c[1], radius(R * 0.06), 0, 7); ctx.stroke(); }
     if (info.fovea) { const c = P(info.fovea); ctx.strokeStyle = CYAN; ctx.beginPath(); ctx.arc(c[0], c[1], radius(R * 0.025), 0, 7); ctx.stroke(); }
   }
-  if (rois) {
+  if (rois) {          // Detail: where its two panes look — thin dashed frames, as the viewer's (_ov_rois)
+    ctx.save();
+    ctx.lineWidth = u; ctx.setLineDash([4 * u, 2 * u]); ctx.lineCap = "butt";
     for (const [key, r] of Object.entries(rois)) {
       if (!r) continue;
       const pts = [[r.x - r.w / 2, r.y - r.h / 2], [r.x + r.w / 2, r.y - r.h / 2], [r.x + r.w / 2, r.y + r.h / 2], [r.x - r.w / 2, r.y + r.h / 2]].map(P);
-      ctx.strokeStyle = key === "macula" ? CYAN : YELLOW;
+      ctx.strokeStyle = key === "macula" ? "rgb(80,220,255)" : "rgb(255,214,10)";
       ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.stroke();
     }
+    ctx.restore();
   }
   const line = (a, b, color) => {
     const p = P(a), q = P(b);
@@ -380,7 +383,7 @@ export class PhotoView {
   paint() {
     const ctx = this.ctx, r = dpr();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = "#000";
+    ctx.fillStyle = "#111316";              // (the viewer's ImageView background)
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     if (this.info && this.src.width && this.W) {
       const T = this.matrix(), kx = this.W / this.src.width, ky = this.H / this.src.height;
@@ -499,7 +502,7 @@ export class PhotoView {
     c.addEventListener("dblclick", e => {
       if (this.tool === "cd_area") { e.preventDefault(); this.closePolygon(); return; }
       if (this.tool !== "pan" && this.tool !== "zoom") return;
-      e.preventDefault(); this.opts.onOpen?.(this);
+      e.preventDefault(); this.opts.onOpen?.(this, e);
     });
     c.addEventListener("contextmenu", e => {
       if (!this.info) return;
@@ -685,31 +688,39 @@ export class PhotoView {
 }
 
 // 황반 · 시신경 유두 (Detail): a place of the big photo, enlarged — drawn from the big photo's own picture
+// Detail's two enlarged panes (main_window's ovPane): a heading that zooms the big photo there ("황반   ⤢" — the
+// viewer's ovHead), the photo as the big one shows it, round the place. A double click: onDouble (황반: the big photo
+// zoomed there · 시신경 유두: 유두 3D).
 export class Closeup {
-  constructor(title, color, onFocus) {
+  constructor(title, color, onFocus, onDouble) {
     this.title = title;
-    this.head = el("div", {class: "cu-head"}, el("span", {class: "cu-dot", style: `background:${color}`}), el("b", {text: title}),
-      el("span", {class: "cu-note"}), el("button", {class: "cu-go", title: "큰 사진을 여기로 확대", text: "⤢", onclick: () => onFocus?.()}));
+    this.go = el("button", {class: "cu-go", title: `큰 사진을 ${title} 쪽으로 확대 (큰 사진 전체로: 0 키)`, onclick: () => onFocus?.()},
+      el("span", {class: "cu-name", text: title}), el("span", {class: "cu-note"}), el("span", {class: "cu-arrow", text: "⤢"}));
+    this.head = el("div", {class: "cu-head", style: `--cu:${color}`}, this.go);
     this.canvas = el("canvas");
-    this.el = el("div", {class: "cu"}, this.head, el("div", {class: "cu-body"}, this.canvas));
+    this.body = el("div", {class: "cu-body"}, this.canvas);
+    this.el = el("div", {class: "cu"}, this.head, this.body);
     this.ctx = this.canvas.getContext("2d");
     this.view = null; this.rect = null;
-    new ResizeObserver(() => this.paint()).observe(this.canvas.parentElement);
+    if (onDouble) this.canvas.addEventListener("dblclick", e => { e.preventDefault(); onDouble(); });
+    new ResizeObserver(() => this.paint()).observe(this.body);
   }
+  setNote(note) { this.head.querySelector(".cu-note").textContent = note ? `  ${note}` : ""; }
   set(view, rect, note) {
     this.view = view; this.rect = rect;
-    this.head.querySelector(".cu-note").textContent = note || "";
+    this.setNote(note);
     if (view && !view.followers.includes(this)) view.followers.push(this);
     this.paint();
   }
   paint() {
-    const box = this.canvas.parentElement, w = box.clientWidth || 1, h = box.clientHeight || 1, r = dpr();
+    if (this.canvas.hidden) return;
+    const box = this.body, w = box.clientWidth || 1, h = box.clientHeight || 1, r = dpr();
     if (this.canvas.width !== Math.round(w * r) || this.canvas.height !== Math.round(h * r)) {
       this.canvas.width = Math.round(w * r); this.canvas.height = Math.round(h * r);
     }
     const ctx = this.ctx, v = this.view;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.fillStyle = "#111316"; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     if (!v || !v.info || !this.rect || !v.src.width) return;
     const {m} = orientation(v.st, v.W, v.H), R = this.rect;
     const cx = m[0] * R.x + m[2] * R.y + m[4], cy = m[1] * R.x + m[3] * R.y + m[5];
