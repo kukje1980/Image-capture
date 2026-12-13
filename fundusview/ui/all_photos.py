@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QApplication, QDialog, QHBox
 from .. import review
 from ..models import MODALITY_LABELS
 from . import motion, theme
+from .thumbs import FRAME_PX
 from .patient_list import SEX_LABEL, UNASSIGNED, age_on
 from .thumbs import paint_eye_badge
 from .widgets import Segmented, fit_to_screen, segment
@@ -409,8 +410,9 @@ class PhotoSheet(QAbstractScrollArea):
                    p.fontMetrics().elidedText(caption(t.row), Qt.TextElideMode.ElideRight, int(cap.width())))
         if current:                                        # the photo selected: framed in the accent
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(theme.ACCENT), 3))
-            p.drawRoundedRect(cell.adjusted(1.5, 1.5, -1.5, -1.5), ROUND - 1.5, ROUND - 1.5)
+            h = FRAME_PX / 2                               # (0.13.75: thinner)
+            p.setPen(QPen(QColor(theme.ACCENT), FRAME_PX))
+            p.drawRoundedRect(cell.adjusted(h, h, -h, -h), ROUND - h, ROUND - h)
 
     # -- mouse and keys ------------------------------------------------------------------------------
     def _tile_at(self, pos) -> _Tile | None:
