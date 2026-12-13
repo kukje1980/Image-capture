@@ -105,10 +105,19 @@ def test_the_pane_draws_the_dialogs_own_whole_field_over_its_host(app, monkeypat
         strip = pane._strip
         assert strip is not None and strip.width() == pane.width() and F.STRIP[1] <= strip.height() <= F.STRIP[2]
         assert not pane.s_turn.isHidden() and pane.s_turn.value() * 5 == eng.s_section.value() >= 95   # through the top
+        # 0.13.75: the field nearer, the stretch 단면 enlarges in the middle of it (the field never over 단면)
+        room = pane.height() - strip.height()
+        assert pane.zoom == F.FOCUS_ZOOM and pane._focused
+        sec, found = eng.section(), eng.whole_heights()
+        from fundusview import disc3d
+        px, py = disc3d.project(np.float64([sec["focus"]]), found[0], found[1], *eng._shown, disc3d.WHOLE_PX,
+                                perspective=disc3d.VIEW_DIST)[0] + 0.5
         f = pane._frame()
-        assert f[1] + 768 * f[2] <= pane.height() - strip.height() + 1         # the field above 단면, whole
+        assert f[0] + px * f[2] == pytest.approx(pane.width() / 2, abs=2) and f[1] + py * f[2] == pytest.approx(room / 2, abs=2)
+        assert eng._section_at is not None                       # (through the highest lift, as it was turned on)
+        eng.section_reset()
         mid = QPoint(int(f[0] + 384 * f[2]), int(f[1] + 384 * f[2]))
-        assert eng._section_at is None
+        assert 0 <= mid.y() < room and eng._section_at is None
         QTest.mouseClick(pane, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, mid + QPoint(60, -40))
         assert eng._section_at is not None and pane.angles() == (-20.0, 12.0)   # (a click turns nothing)
         at = eng._section_at
@@ -119,9 +128,11 @@ def test_the_pane_draws_the_dialogs_own_whole_field_over_its_host(app, monkeypat
         assert eng.s_section.value() == 30 and pane.s_turn.value() == 6
         pane.b_section.click()
         assert not pane.section and pane._strip is None and pane.picture().shape == (768, 768, 3)
+        assert pane.zoom == 1.0 and not pane._focused            # (the field as it was before 단면)
 
         # the mouse: a drag turns · the wheel brings it nearer · a right click: the first view · a double click: flat
         f = pane._frame()
+        mid = QPoint(int(f[0] + 384 * f[2]), int(f[1] + 384 * f[2]))
         QTest.mousePress(pane, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, mid)
         for dx in (20, 40, 60):
             QTest.mouseMove(pane, mid + QPoint(dx, -dx // 2))

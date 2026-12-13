@@ -123,7 +123,7 @@ class Settings:
     depth_bar3d: str = ""
     zoom_bar3d: str = ""
     bars_movable3d: bool = False    # 3D 막대 옮기기: 깊이 · 배율 막대 dragged / laid down by hand (off: fixed)
-    bars_shown3d: bool = True       # 3D 막대 보기 (0.13.53): the 깊이 · 배율 막대 over the eye (off: none at all)
+    bars_shown3d: bool = False      # 3D 막대 보기 (0.13.53): the 깊이 · 배율 막대 over the eye (off: none — 0.13.75 at first)
     # Motion and 3D effects (보기 → 부드러운 움직임; 3D 안구: 입체 조명, 자동 회전)
     smooth_motion: bool = True
     relief3d: bool = False          # 3D 입체 조명 (off: the photo keeps its own brightness, as taken)
@@ -155,7 +155,6 @@ class Settings:
     # … 일/월 순서를 알 수 없는 날짜 (03/10/2026): "auto" 읽지 않음 (처음 설정) · "dmy" 일/월/연 · "mdy" 월/일/연
     date_order: str = "auto"
     last_patient: str = ""
-    recent_patients: list[str] = field(default_factory=list)   # 최근 본 환자 (patient IDs, the latest first)
     # 환자 목록의 정렬 (0.13.52): "열 번호:오름차순(1/0)" — "0:1" 환자 ID순 · "5:0" 최근 방문순 · "1:1" 이름순
     patient_sort: str = "0:1"
     # Photo list under the views: 1 = one line; otherwise by eye — OD row on top, OS row under it

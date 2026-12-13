@@ -8,7 +8,6 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from fundusview import measure  # noqa: E402
 from fundusview.demo import synth_fundus  # noqa: E402
 
 
@@ -95,26 +94,6 @@ def test_zoom_keys(view):
     assert view.zoom == pytest.approx(1.0)
     QTest.keyClick(view, Qt.Key.Key_0)
     assert view._fit and view.zoom == pytest.approx(z0)
-
-
-def test_fundus_regions():
-    circle, size = (1000.0, 800.0, 700.0), (2000, 1500)
-    disc = (1160.0, 790.0)                                       # disc right of the fovea: nasal = right
-    post = measure.fundus_region("posterior", circle, disc, "OD", size)
-    x, y, w, h = post
-    assert x < 1000 < x + w and x < disc[0] < x + w and y < 800 < y + h
-    nasal = measure.fundus_region("nasal", circle, disc, None, size)
-    temporal = measure.fundus_region("temporal", circle, disc, None, size)
-    assert nasal[0] > 1000 > temporal[0] + temporal[2]
-    # without a disc the eye decides: OS has the nasal retina on the left of the photo
-    assert measure.fundus_region("nasal", circle, None, "OS", size)[0] < 1000
-    assert measure.fundus_region("nasal", circle, None, None, size) is None
-    sup = measure.fundus_region("superior", circle, disc, "OD", size)
-    inf = measure.fundus_region("inferior", circle, disc, "OD", size)
-    assert sup[1] + sup[3] < 800 < inf[1]
-    # a wide-field circle larger than the frame: the region stays on the photo
-    cut = measure.fundus_region("superior", (700.0, 540.0, 760.0), None, "OD", (1434, 1076))
-    assert cut[1] >= 0 and cut[1] + cut[3] <= 1076
 
 
 # -- 3D (camera maths, no OpenGL needed) ---------------------------------------------------

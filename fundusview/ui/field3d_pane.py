@@ -20,7 +20,8 @@ second), then the detachment (the finder: one to two seconds, once a photo). The
 surface is cut again.
 
 Drag: turn · wheel: nearer / farther · right click: the first view again · double click · Esc: flat again ·
-단면 on: a click puts the cut through that place.
+단면 on: a click puts the cut through that place. (0.13.75) 단면 shows the detached stretch enlarged, from the side, under
+the field — no line across the photo — and the turned field comes nearer round it.
 """
 from __future__ import annotations
 
@@ -50,10 +51,11 @@ FINDING = "망막박리로 보이는 곳을 찾는 중…"
 FAILED = "이 사진은 입체로 만들 수 없습니다"
 KEYS = "끌기: 돌리기 · 휠: 확대 · 오른쪽 클릭: 처음 모습 · 더블클릭: 평면으로"
 SMALL = 520              # a pane narrower than this (a cell of many): the buttons alone, no sliders
-STRIP = (0.30, 130, 260) # 단면 under the field: this part of the pane's height, between these (pixels)
+STRIP = (0.36, 150, 300) # 단면 under the field: this part of the pane's height, between these (pixels)
+FOCUS_ZOOM = 2.0         # 단면 turned on where the retina is lifted: the turned field this much nearer, round it
 TIPS = {
     "rock": "흔들기 — 저절로 좌우로 조금씩 돌립니다 (끌면 멈춥니다)",
-    "section": "단면 — 자른 옆모습을 아래에: 사진을 누르면 그곳을 지나게 자릅니다",
+    "section": "단면 — 박리된 곳을 확대한 옆모습 (추정) · 사진을 누르면 그곳",
     "ana": "적청 안경 — 왼쪽 빨강 · 오른쪽 청록 안경으로 보는 입체",
     "height": "박리 높이 (추정) — 들뜬 망막을 얼마나 높게 보일지",
     "turn": "단면 방향 — 자르는 선을 돌립니다",
@@ -133,6 +135,7 @@ class Field3DView(QWidget):
         self.view: tuple[float, float] | None = None             # (yaw, pitch) once turned by hand
         self.zoom = 1.0
         self._pan = QPointF(0.0, 0.0)        # the picture's middle off the pane's (pixels)
+        self._focused = False                # nearer round the detachment because 단면 was turned on
         self._held = False                   # the left button down on the picture
         self._work = QTimer(self)
         self._work.setSingleShot(True)
@@ -430,6 +433,8 @@ class Field3DView(QWidget):
             eng._draw()
         finally:
             QApplication.restoreOverrideCursor()
+        if self.section:
+            self._focus()
         self._run()
 
     def _run(self) -> None:
@@ -509,7 +514,33 @@ class Field3DView(QWidget):
         eng = self._engine
         if eng is not None and eng.sw_rd.isChecked():
             eng.sw_section.setChecked(self.section)
+        if self.section:
+            self._focus()
+        elif self._focused:                                      # (the field as it was before 단면)
+            self.zoom, self._pan, self._focused = 1.0, QPointF(0.0, 0.0), False
+            self.update()
         self._sync()
+
+    def _focus(self) -> None:
+        """단면 on, the retina lifted on this photo: the turned field nearer (``FOCUS_ZOOM``), the stretch the
+        enlarged section shows in the middle of it (0.13.75)."""
+        eng = self._engine
+        if eng is None or not eng.sw_section.isChecked() or eng._rd_lift() is None:
+            return
+        s, found = eng.section(), eng.whole_heights()
+        if s is None or found is None or not ((s["retina"] - s["wall"]) > 0.75).any():
+            return
+        yaw, pitch = eng._shown if eng._shown is not None else (eng.yaw, eng.pitch)
+        n = float(disc3d.WHOLE_PX)
+        px, py = disc3d.project(np.float64([s["focus"]]), found[0], found[1], yaw, pitch, disc3d.WHOLE_PX,
+                                perspective=disc3d.VIEW_DIST)[0] + 0.5
+        room = max(self.height() - self._strip_h(), 1)
+        self.zoom = FOCUS_ZOOM
+        k = min(self.width() / n, room / n) * self.zoom
+        self._pan = QPointF(self.width() / 2.0 - px * k - (self.width() - n * k) / 2.0,
+                            room / 2.0 - py * k - (room - n * k) / 2.0)
+        self._focused = True
+        self.update()
 
     def set_anaglyph(self, on: bool) -> None:
         self.ana = bool(on)
@@ -554,7 +585,7 @@ class Field3DView(QWidget):
 
     def reset_view(self) -> None:
         """The first view (a right click): the whole picture, the first slant."""
-        self.zoom, self._pan = 1.0, QPointF(0.0, 0.0)
+        self.zoom, self._pan, self._focused = 1.0, QPointF(0.0, 0.0), False
         self.set_view(*self._first)
 
     # -- drawing -----------------------------------------------------------------------------------------
@@ -595,7 +626,8 @@ class Field3DView(QWidget):
             line = BADGE + (f"  —  {said}" if said else "")
             fm = p.fontMetrics()
             line = fm.elidedText(line, Qt.TextElideMode.ElideRight, max(self.width() - 40, 40))
-            box = QRectF(8, self.height() - 28, min(fm.horizontalAdvance(line) + 16, self.width() - 16), 22)
+            low = self.height() - (strip.height() if strip is not None else 0)       # (over 단면, not on it)
+            box = QRectF(8, low - 28, min(fm.horizontalAdvance(line) + 16, self.width() - 16), 22)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(0, 0, 0, 165))                     # (on the photo too: on a dark backing)
             p.drawRoundedRect(box, 7, 7)

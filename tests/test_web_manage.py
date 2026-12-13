@@ -424,12 +424,24 @@ const { chromium } = require('playwright');
     out.placeholders = await page.$$eval('#fId, #fName, #fBirth', t => t.map(x => x.getAttribute('placeholder') || ''));
     out.words = await page.$eval('#plw', e => e.innerText);
     out.sortTips = await page.$$eval('#plSorts button', t => t.map(x => x.getAttribute('title') || ''));
-    out.noPatient = await page.$eval('#exList', e => e.innerText.trim());
-    // the patient with the most photos: its exams, then [3D] on the selected exam
+    out.noPatient = await page.$eval('#exNone', e => e.innerText.trim());
+    out.gone = await page.$$eval('#plCount, #fClear, #recent, #pl3d, #exHead', t => t.length);
+    out.headInputs = await page.$$eval('#plw .sheet-head input', t => t.map(x => x.id));
+    // the patient with the most photos: its exams under 검사일 ▾, the list dropping out when pressed
     const best = await page.$$eval('#ptable tbody tr[data-ref]:not([data-ref="none"])',
       t => t.map(r => [r.dataset.ref, +r.cells[7].textContent]).sort((a, b) => b[1] - a[1])[0]);
     await page.click(`#ptable tbody tr[data-ref="${best[0]}"]`);
-    await page.waitForSelector('#exList table');
+    await page.waitForSelector('#exPick:not([hidden])');
+    out.exam0 = await page.$eval('#exPick', e => e.textContent);
+    out.popShut = await page.$eval('#exList', e => e.hidden);
+    await page.click('#exPick');
+    out.popOpen = await page.$eval('#exList', e => !e.hidden);
+    out.dates = await page.$$eval('#exList tr[data-date]', t => t.map(r => r.dataset.date));
+    await page.click('#exList tr[data-date]:last-child');
+    out.picked = {text: await page.$eval('#exPick', e => e.textContent), shut: await page.$eval('#exList', e => e.hidden)};
+    await page.click('#exPick');
+    await page.click('#ptable thead th');
+    out.outside = await page.$eval('#exList', e => e.hidden);
     out.shown = await page.$$eval('#plw .pl-act', t => t.filter(x => !x.hidden).map(x => x.id));
     // Ctrl+L with the patient list in front: 워크리스트 (a big window: – □ ✕ → □ here)
     await page.keyboard.press('Control+l');
@@ -443,12 +455,9 @@ const { chromium } = require('playwright');
     out.size2 = await card();
     await page.click('.sheet.tw .sheet-head .x');
     out.plStill = await page.$eval('#plw', e => !e.hidden);
-    await page.click('#pl3d');
-    await page.waitForSelector('.e3 .sheet-head b');
-    out.e3 = await page.$eval('.e3 .sheet-head b', e => e.textContent);
-    out.e3max = await page.$$eval('.e3 .tw-maxbtn', t => t.length);           // (3D fills the page already)
-    out.plGone = await page.$eval('#plw', e => e.hidden);
-    await page.click('.e3 .sheet-head .x');
+    await page.click('#plOpen');                                          // (the exam picked: its photos)
+    await page.waitForFunction(() => document.querySelector('#plw').hidden);
+    out.plGone = true;
   } catch (e) { out.errors.push('step: ' + e.message); }
   console.log(JSON.stringify(out));
   await b.close();
@@ -459,14 +468,18 @@ const { chromium } = require('playwright');
 def test_the_patient_list_buttons_are_pictures_with_their_names(served, tmp_path):
     """As the viewer's 0.13.63: every button of the patient list a picture with its name under it, the balloon
     the name (and key) only, no words in the search boxes, no line of instructions, one short line when there is
-    nothing to show; Ctrl+L (워크리스트) with the list in front; [3D] the selected exam in 3D — and 0.13.64's □ on
-    a big window: the whole page and back (also a double click on its title)."""
+    nothing to show; Ctrl+L (워크리스트) with the list in front — and 0.13.64's □ on a big window: the whole page and
+    back (also a double click on its title). 0.13.75, as the viewer's: the search boxes beside the title, no count ·
+    [지우기] · 최근 본 환자 · [3D], smaller pictures, and 검사일 ▾ dropping the patient's exams out of it."""
     import subprocess
 
     node = _browser()
     if node is None:
         pytest.skip("node with playwright not installed")
-    _db, _, base, _ = served
+    db, _, base, _ = served
+    # the patient with the most photos seen twice: one of its photos on an earlier day (검사일 ▾ has two exams)
+    best = max(db.list_patients(), key=lambda p: len(db.images_for_patient(p["id"])))
+    db.update_image(db.images_for_patient(best["id"])[-1]["id"], exam_date="2025-01-02")
     script = tmp_path / "list.js"
     script.write_text(LIST_PAGE, encoding="utf-8")
     out = subprocess.run([node, str(script), base], capture_output=True, text=True, timeout=300, cwd=str(tmp_path),
@@ -476,19 +489,23 @@ def test_the_patient_list_buttons_are_pictures_with_their_names(served, tmp_path
     assert not got["errors"], got["errors"]
     want = [("plInput", "환자 입력", "환자 입력 (Ctrl+N)"), ("plWorklist", "워크리스트", "워크리스트 (Ctrl+L)"),
             ("plEdit", "정보 수정", "정보 수정"), ("plMerge", "환자 합치기", "환자 합치기"), ("plDelete", "환자 삭제", "환자 삭제"),
-            ("plImport", "사진 가져오기", "사진 가져오기"), ("plAll", "전체 보기", "전체 보기"), ("pl3d", "3D", "3D"),
+            ("plImport", "사진 가져오기", "사진 가져오기"), ("plAll", "전체 보기", "전체 보기"),
             ("plOpen", "사진 보기", "사진 보기"), ("plClose", "닫기", "닫기 (Esc)")]
     assert [tuple(x[:3]) for x in got["buttons"]] == want
     for bid, _n, _t, svg, px in got["buttons"]:
         assert svg, bid
         if bid not in ("plEdit", "plMerge", "plDelete"):                # (hidden until a patient is chosen)
-            assert px >= 28, (bid, px)
+            assert 20 <= px <= 24, (bid, px)                             # (0.13.75: smaller)
     assert got["placeholders"] == ["", "", ""] and got["sortTips"] == ["", "", ""]
     for hint in ("일부만", "초성 (예", "예: 1958", "한 번 누르기", "Esc: 닫기"):
         assert hint not in got["words"], hint
     assert got["noPatient"] == "환자를 선택하세요"
+    assert got["gone"] == 0 and got["headInputs"] == ["fId", "fName", "fBirth"]
+    assert got["exam0"].startswith(got["dates"][0]) and " · 최근" in got["exam0"] and got["popShut"]
+    assert got["popOpen"] and len(got["dates"]) >= 2 and got["dates"] == sorted(got["dates"], reverse=True)
+    assert got["picked"]["text"].startswith(got["dates"][-1]) and got["picked"]["shut"] and got["outside"]
     assert got["shown"] == [b[0] for b in want]                          # (a patient chosen: all of them)
     assert got["worklist"][-1] == "워크리스트" and got["plStill"]
     assert got["size0"][:2] == [1400, 900] and got["size1"][:2] == [1600, 1000] and got["size2"] == got["size0"]
     assert got["maxTip"] == "원래 크기"
-    assert got["e3"] and got["e3max"] == 0 and got["plGone"]
+    assert got["plGone"]

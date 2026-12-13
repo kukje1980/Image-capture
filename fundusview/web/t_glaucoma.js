@@ -33,7 +33,44 @@ const DT_HANDLE = 5.5;          // a point of the lines on the turned surface (p
 const DT_NERVE_STRANDS = 12, DT_NERVE_STEP = 6;
 // 전체 안저 3D · 망막박리 (추정) and 단면 (0.13.62): 박리 높이 at first, how much the lifted retina's slope lights the photo,
 // and the height of the side view under the turned field
-const RD_HEIGHT = 55, RD_SHADE = 0.24, SECTION_H = 260;    // 시신경 다발: strands at first, and the slider's steps (6 … 300)
+const RD_HEIGHT = 55, RD_SHADE = 0.24, SECTION_H = 260;
+// 단면, enlarged (0.13.75 — disc3d.section_stretch): the retina this far (texture px) off the wall is detached there;
+// the detached run and at least SECTION_PAD_MM either side — none: SECTION_SPAN_MM round the place; the retina drawn
+// SECTION_RETINA_MM thick
+const SECTION_OFF_PX = 0.75, SECTION_PAD_MM = 1.5, SECTION_SPAN_MM = 8.0, SECTION_RETINA_MM = 0.25;
+// [lo, hi, mark]: the indices along the line to show and the one its height is told at (disc3d.section_stretch)
+function sectionStretch(x, gap, at, mm) {
+  const k = x.length;
+  let iAt = Math.floor(k / 2);
+  if (at !== null) { iAt = x.findIndex(v => v >= at); if (iAt < 0) iAt = k; iAt = Math.min(Math.max(iAt, 0), k - 1); }
+  const runs = [];
+  for (let i = 0; i < k;) {
+    if (!(gap[i] > SECTION_OFF_PX)) { i++; continue; }
+    let j = i;
+    while (j + 1 < k && gap[j + 1] > SECTION_OFF_PX) j++;
+    runs.push([i, j]); i = j + 1;
+  }
+  let lo, hi, pad;
+  if (runs.length) {
+    const most = r => { let m = -Infinity; for (let i = r[0]; i <= r[1]; i++) m = Math.max(m, gap[i]); return m; };
+    let run = runs.find(r => r[0] <= iAt && iAt <= r[1]);
+    if (!run) run = runs.reduce((a, b) => (most(b) > most(a) ? b : a));
+    [lo, hi] = run;
+    pad = Math.max(0.35 * (hi - lo), mm ? SECTION_PAD_MM / mm : 0.04 * k, 6);
+  } else {
+    lo = hi = iAt;
+    pad = mm ? SECTION_SPAN_MM / 2 / mm : 0.12 * k;
+  }
+  lo = Math.max(Math.trunc(lo - pad), 0); hi = Math.min(Math.trunc(hi + pad), k - 1);
+  if (hi - lo < 8) { lo = Math.max(0, iAt - 4); hi = Math.min(k - 1, iAt + 4); }
+  let mark = Math.trunc((lo + hi) / 2);
+  if (at !== null && lo <= iAt && iAt <= hi) mark = iAt;
+  else if (runs.some(r => r[1] >= lo && r[0] <= hi)) {
+    mark = lo;
+    for (let i = lo; i <= hi; i++) if (gap[i] > gap[mark]) mark = i;
+  }
+  return [lo, hi, mark];
+}    // 시신경 다발: strands at first, and the slider's steps (6 … 300)
 const EYES = [["", "눈 미상"], ["OD", "OD (우안)"], ["OS", "OS (좌안)"]];
 const DISC_FIELDS = [["near", "가깝게"], ["normal", "보통"], ["wide", "넓게"]];
 const DT_SOURCES = [["a", "사진 한 장", "보고 있는 사진 한 장의 밝기 · 혈관으로 모양을 추정"],
@@ -625,9 +662,7 @@ class DiscTab {
     this.chRd = tool("detach", "망막박리", "망막박리 (추정) — 사진이 망막박리로 보이면 들뜬 곳의 망막을 들어 올려 보여 줍니다 " +
                      "(전체 안저 3D · 적청 안경에서도).\n높이는 측정이 아니라 추정입니다 · 범위와 열공은 3D 탭의 " +
                      "[망막박리 (추정)]에서 그린 것을 씁니다(없으면 자동으로 찾음)", this.on.rd, v => { this.on.rd = v; this.rdToggled(); });
-    this.chSection = tool("profile", "단면", "단면 (전체 안저 3D) — 사진 가운데를 지나는 선으로 자른 옆모습을 사진 아래에 " +
-                          "그립니다: 안구 벽과 그 위의 망막, 박리된 곳은 벽에서 떨어져 보입니다.\n사진의 원하는 곳을 누르면 " +
-                          "그곳을 지나게 자릅니다 · 방향은 [설정]의 [단면 방향] 막대로 · 높이는 추정입니다", false, v => { this.on.section = v; this.sectionToggled(); });
+    this.chSection = tool("profile", "단면", "단면 — 박리된 곳을 확대한 옆모습 (추정) · 사진을 누르면 그곳", false, v => { this.on.section = v; this.sectionToggled(); });
     this.chPanel = tool("settings", "설정", "오른쪽에 설정과 수치 (C/D · 모양 · 3D · 림) 보이기 / 숨기기", false, v => this.showPanel(v));
     const gap = () => el("div", {class: "gl-gap"});
     this.strip.append(this.cViews, gap(), this.chAuto, this.chLight, gap(), this.chLines, this.chContour, this.chBends, gap(),
@@ -1345,6 +1380,7 @@ class DiscTab {
         const a = ((Math.atan2(-(y - c), x - c) * 180 / Math.PI) % 180 + 180) % 180;
         this.sectionAngle = Math.min(175, Math.round(a / 5) * 5 % 180);
         this.sSection.set(this.sectionAngle);
+        this.sectionAt = [x, y];                                  // (0.13.75: the enlarged section is round it)
       }
     }
     if (!this.on.section) this.sectionAt = null;                  // (next time: through the middle again)
@@ -1365,15 +1401,35 @@ class DiscTab {
     return pts;
   }
   // DiscTab.section: the retina and the wall under it along the line (texture px towards the viewer), x along it,
-  // `at`: the place pressed as a distance along the line (null: none)
+  // `at`: the place pressed as a distance along the line (null: none), `rgb`: the photo along it — and (0.13.75) the
+  // stretch shown enlarged lo … hi, `mark` · `spot` where its height is told (along the line · on the texture),
+  // `focus`: its middle on the texture
   section(d) {
     let pts = this.sectionPoints(this.sectionAngle, this.info.whole_px, this.sectionAt);
     if (pts[0][0] > pts[pts.length - 1][0]) pts = pts.reverse();
     const top = this.wholeZ(d), under = this.wholeZ(d, true), r = this.WR.get("rd"), p = this.sectionAt;
     const retina = pts.map(([x, y]) => top(x, y));
-    return {x: pts.map(([x, y]) => Math.hypot(x - pts[0][0], y - pts[0][1])), retina,
-            wall: pts.map(([x, y], i) => Math.min(under(x, y), retina[i])), mm: r ? r.mm : (this.WI.get(this.wiKey()) || {}).mm,
-            at: p ? Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) : null};
+    const x = pts.map(([u, v]) => Math.hypot(u - pts[0][0], v - pts[0][1]));
+    const wall = pts.map(([u, v], i) => Math.min(under(u, v), retina[i]));
+    const mm = r ? r.mm : (this.WI.get(this.wiKey()) || {}).mm, at = p ? Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) : null;
+    const [lo, hi, mark] = sectionStretch(x, retina.map((v, i) => v - wall[i]), at, mm);
+    const px = this.texPixels(), n = this.info.whole_px, mid = Math.trunc((lo + hi) / 2);
+    const rgb = pts.map(([u, v]) => {
+      if (!px) return [150, 90, 60];
+      const i = (Math.min(n - 1, Math.max(0, Math.round(v))) * n + Math.min(n - 1, Math.max(0, Math.round(u)))) * 4;
+      return [px[i], px[i + 1], px[i + 2]];
+    });
+    return {x, retina, wall, mm, at, rgb, lo, hi, mark, focus: pts[mid].slice(), spot: pts[mark].slice()};
+  }
+  // the photo laid on the whole field, its pixels (단면: its colours along the line)
+  texPixels() {
+    const img = this.WT.get("tex"), n = this.info.whole_px;
+    if (!img) return null;
+    if (this.texPx && this.texPx.img === img) return this.texPx.data;
+    const c = el("canvas", {width: n, height: n}), g = c.getContext("2d", {willReadFrequently: true});
+    g.drawImage(img, 0, 0, n, n);
+    this.texPx = {img, data: g.getImageData(0, 0, n, n).data};
+    return this.texPx.data;
   }
   // DiscTab.section_through: 단면 on, the whole field shown — the cut goes through the place seen at (x, y) of the
   // picture (its pixels, pixel centres; its direction kept). False where that is not on the field (or 단면 is off).
@@ -1389,69 +1445,104 @@ class DiscTab {
     return true;
   }
   sectionReset() { this.sectionAt = null; this.draw3d(); }
-  // DiscTab.section_picture: the wall, the retina over it (orange where it is off the wall, the space under it
-  // filled), the viewer's side up — at (x0, y0) of g, `width` × `height`, q canvas px a pixel
+  // DiscTab.section_picture (0.13.75): the stretch section() chose, from the side and laid flat on the eye wall — the
+  // wall (맥락막 · 공막) at the bottom, the retina over it in the photo's colours, the fluid under it where it is off the
+  // wall, a yellow line with the height where it is told — at (x0, y0) of g, `width` × `height`, q canvas px a pixel
   drawSection(g, x0, y0, width, height, q, d) {
     g.save();
     g.translate(x0, y0); g.scale(q, q);
-    g.fillStyle = "rgb(15,18,21)"; g.fillRect(0, 0, width, height);
-    const s = this.section(d), x = s.x, top = s.retina, wall = s.wall, last = x[x.length - 1];
-    const zmin = Math.min(...wall), zmax = Math.max(Math.max(...top), Math.max(...wall)), m = 34;
-    const k = Math.min((width - 2 * m) / Math.max(last, 1), (height - 2 * m) / Math.max(zmax - zmin, 1));
-    const ox = (width - k * last) / 2, oy = m + (height - 2 * m + k * (zmax - zmin)) / 2;
-    const at = (a, z) => [ox + k * a, oy - k * (z - zmin)];
-    const path = (lo, hi, zs, close = false) => {
-      g.beginPath();
-      for (let i = lo; i < hi; i++) { const [X, Y] = at(x[i], zs[i]); if (i === lo) g.moveTo(X, Y); else g.lineTo(X, Y); }
-      if (close) for (let i = hi - 1; i >= lo; i--) { const [X, Y] = at(x[i], wall[i]); g.lineTo(X, Y); }
-    };
-    const off = top.map((v, i) => v - wall[i] > 0.75), any = off.some(Boolean);
-    g.lineJoin = "round"; g.lineCap = "round";
-    if (any) { path(0, x.length, top, true); g.closePath(); g.fillStyle = "rgba(70,120,170,0.588)"; g.fill(); }
-    path(0, x.length, wall); g.strokeStyle = "#8d99a4"; g.lineWidth = 3; g.stroke();
-    path(0, x.length, top); g.strokeStyle = "#e8e2d8"; g.lineWidth = 2; g.stroke();
-    if (any) {                                                    // the detached stretches, in orange over it
-      g.strokeStyle = ORANGE; g.lineWidth = 3;
-      for (let i = 0; i < x.length;) {
+    g.fillStyle = "rgb(12,14,17)"; g.fillRect(0, 0, width, height);
+    const s = this.section(d), mm = s.mm;
+    if (width < 40 || height < 40) { g.restore(); return; }
+    const x = s.x.slice(s.lo, s.hi + 1), rgb = s.rgb.slice(s.lo, s.hi + 1), k = x.length;
+    const gap = x.map((_, j) => { const v = Math.max(s.retina[s.lo + j] - s.wall[s.lo + j], 0); return v > SECTION_OFF_PX ? v : 0; });
+    const off = gap.map(v => v > 0), any = off.some(Boolean);
+    const span = Math.max(x[k - 1] - x[0], 1), ml = 16, mr = 16, mt = 34, mb = 24;
+    const kx = (width - ml - mr) / span, unit = mm ? 1 / mm : span / 20, room = height - mt - mb;
+    const wallPx = Math.min(Math.max(22, 0.2 * room), 40), retinaPx = Math.max(SECTION_RETINA_MM * unit * kx, 4);
+    const base = height - mb - wallPx, up = Math.max(base - mt - retinaPx - 20, 8), rise = Math.max(...gap);
+    let kz = kx;
+    if (rise > 0) { if (rise * kz < 0.35 * up) kz = 0.35 * up / rise; kz = Math.min(kz, up / rise); }
+    const stretch = kz / kx, X = i => ml + kx * (x[i] - x[0]), Y = z => base - kz * z;
+    const top = x.map((_, i) => [X(i), Y(gap[i]) - retinaPx]), face = x.map((_, i) => [X(i), Y(gap[i])]);
+    const poly = (pts, fill) => { g.beginPath(); pts.forEach(([u, v], i) => (i ? g.lineTo(u, v) : g.moveTo(u, v))); g.closePath(); g.fillStyle = fill; g.fill(); };
+    // the wall: 맥락막 (dark red) over 공막 (pale), the pigment layer its face
+    g.fillStyle = "rgb(176,166,152)"; g.fillRect(0, base, width, wallPx);
+    g.fillStyle = "rgb(104,36,24)"; g.fillRect(0, base, width, 0.38 * wallPx);
+    g.strokeStyle = "rgb(52,24,14)"; g.lineWidth = 2; g.beginPath(); g.moveTo(0, base); g.lineTo(width, base); g.stroke();
+    if (any) poly([...face, [X(k - 1), base], [X(0), base]], "rgba(74,128,178,0.588)");   // the fluid under the lifted retina
+    const step = Math.max(1, Math.trunc(k / 320));               // the retina: a band in the photo's colours (a little lighter)
+    for (let i = 0; i < k - 1; i += step) {
+      const j = Math.min(i + step, k - 1), c = rgb[i].map(v => Math.min(255, Math.max(0, Math.trunc(v * 1.15 + 12))));
+      poly([top[i], top[j], face[j], face[i]], `rgb(${c[0]},${c[1]},${c[2]})`);
+    }
+    if (any) {                                                    // the detached stretches: their outer face in orange
+      g.strokeStyle = ORANGE; g.lineWidth = 2; g.lineJoin = "round";
+      for (let i = 0; i < k;) {
         if (!off[i]) { i++; continue; }
         let j = i;
-        while (j + 1 < x.length && off[j + 1]) j++;
-        path(Math.max(i - 1, 0), Math.min(j + 2, x.length), top); g.stroke();
+        while (j + 1 < k && off[j + 1]) j++;
+        g.beginPath();
+        for (let t = Math.max(i - 1, 0); t < Math.min(j + 2, k); t++) (t === Math.max(i - 1, 0) ? g.moveTo : g.lineTo).call(g, ...top[t]);
+        g.stroke();
         i = j + 1;
       }
     }
-    g.font = "13px system-ui, sans-serif"; g.fillStyle = "#c9d1d9"; g.textBaseline = "middle"; g.textAlign = "left";
-    let text = `단면 ${fix(this.sectionAngle, 0)}°  ·  위: 눈 안쪽(보는 쪽)  ·  회색: 안구 벽  ·  흰색: 망막`;
-    if (any) {
-      const gap = Math.max(...top.map((v, i) => v - wall[i]));
-      text += "  ·  주황: 떨어진 망막" + (s.mm ? ` (가장 높은 곳 약 ${(gap * s.mm).toFixed(1)} mm — 추정)` : " (추정)");
+    const taken = [];                                             // words where they are free (one over another: left out)
+    const say = (r, text, colour, align = "center") => {
+      if (r[0] < 2 || r[0] + r[2] > width - 2 || r[1] < 0 || r[1] + r[3] > height) return false;
+      if (taken.some(t => r[0] < t[0] + t[2] && t[0] < r[0] + r[2] && r[1] < t[1] + t[3] && t[1] < r[1] + r[3])) return false;
+      taken.push([r[0] - 4, r[1] - 2, r[2] + 8, r[3] + 4]);
+      g.fillStyle = colour; g.textAlign = align; g.textBaseline = "middle";
+      g.fillText(text, align === "left" ? r[0] : align === "right" ? r[0] + r[2] : r[0] + r[2] / 2, r[1] + r[3] / 2);
+      return true;
+    };
+    const fluid = r => {                                          // wholly in the fluid, under the lifted retina
+      const cols = [];
+      for (let j = 0; j < k; j++) if (X(j) >= r[0] && X(j) <= r[0] + r[2]) cols.push(j);
+      return cols.length > 0 && r[1] + r[3] <= base - 2 && cols.every(j => off[j] && face[j][1] <= r[1] - 2);
+    };
+    g.font = "13px system-ui, sans-serif";
+    let title = "단면 (추정)";
+    title += any ? (mm ? `  ·  박리 높이 약 ${(rise * mm).toFixed(1)} mm` : "  ·  박리") : "  ·  여기는 망막이 붙어 있습니다";
+    if (any && Math.abs(stretch - 1) > 0.15) title += `  ·  높이 ×${stretch.toFixed(1)}`;
+    say([10, 6, Math.min(g.measureText(title).width + 4, width - 20), 22], title, "#c9d1d9", "left");
+    g.font = "12px system-ui, sans-serif";
+    if (mm) {                                                     // a scale along the line: 1 · 2 · 5 · 10 mm
+      const bar = [1, 2, 5, 10].find(v => v * unit * kx >= 0.12 * width) || 10, wb = bar * unit * kx, y = height - 8;
+      g.strokeStyle = "#c9d1d9"; g.lineWidth = 2; g.beginPath(); g.moveTo(width - 16 - wb, y); g.lineTo(width - 16, y); g.stroke();
+      say([width - 16 - wb, y - 17, wb, 15], `${bar} mm`, "#c9d1d9");
     }
-    g.fillText(text, 10, 16, width - 20);
-    if (s.at !== null) {                                          // the place pressed: a yellow mark, its height said
-      let i = x.findIndex(v => v >= s.at);
-      if (i < 0) i = x.length - 1;
-      const [X, Y] = at(x[i], top[i]);
-      g.save();
-      g.strokeStyle = "rgba(255,214,10,0.667)"; g.lineWidth = 1.5; g.setLineDash([6, 3]); g.lineCap = "butt";
-      g.beginPath(); g.moveTo(X, 30); g.lineTo(X, height - 6); g.stroke();
-      g.restore();
-      g.fillStyle = "rgb(255,214,10)";
-      g.beginPath(); g.arc(X, Y, 4.5, 0, TAU); g.fill();
-      const gapAt = top[i] - wall[i];
-      if (s.mm && gapAt > 0.75) {
-        const right = X < width - 150;
-        g.textAlign = right ? "left" : "right";
-        g.fillText(`여기 약 ${(gapAt * s.mm).toFixed(1)} mm (추정)`, right ? X + 8 : X - 8, 39, 140);
-        g.textAlign = "left";
+    const i = Math.min(Math.max(s.mark - s.lo, 0), k - 1), yellow = "rgb(255,214,10)";
+    if (off[i]) {                                                 // the height told: a yellow line, wall to retina
+      g.save(); g.strokeStyle = yellow; g.lineWidth = 2; g.setLineDash([6, 4]);
+      g.beginPath(); g.moveTo(X(i), base); g.lineTo(...face[i]); g.stroke(); g.restore();
+    }
+    g.fillStyle = yellow; g.beginPath(); g.arc(top[i][0], top[i][1], 4.5, 0, TAU); g.fill();
+    if (off[i] && mm) {
+      let iAt = s.at === null ? -1 : s.x.findIndex(v => v >= s.at);
+      if (s.at !== null && iAt < 0) iAt = s.x.length - 1;
+      const text = `${iAt === s.mark ? "여기 " : ""}약 ${(gap[i] * mm).toFixed(1)} mm`, tw = g.measureText(text).width + 6;
+      const ym = base - 0.3 * (base - face[i][1]);
+      if (![[X(i) + 8, ym - 9, tw, 18], [X(i) - 8 - tw, ym - 9, tw, 18]].some(r => fluid(r) && say(r, text, yellow)))
+        say([X(i) + 9, top[i][1] - 20, tw, 18], text, yellow);
+    }
+    if (any) {                                                    // the parts named where they are
+      let it = 0, high = 0;
+      for (let j = 0; j < k; j++) { if (gap[j] > gap[high]) high = j; }
+      let best = -1;
+      for (let j = 0; j < k; j++) if (Math.abs(X(j) - X(i)) > 150 && gap[j] > best) { best = gap[j]; it = j; }
+      if (!(best > 0)) it = high;
+      const r = [X(it) - 32, (Y(gap[it]) + base) / 2 - 9, 64, 18];
+      if (fluid(r)) say(r, "망막하액", "rgb(214,232,250)");
+      for (const j of [it, high, i]) {
+        let near = Infinity;
+        for (const p of top) if (Math.abs(p[0] - X(j)) <= 54) near = Math.min(near, p[1]);
+        if (say([X(j) - 50, near - 24, 100, 18], "떨어진 망막", ORANGE)) break;
       }
-      g.fillStyle = "#c9d1d9";
     }
-    if (s.mm) {                                                   // 5 mm, at the picture's own scale
-      const w5 = 5 / s.mm * k, y = height - 12;
-      g.strokeStyle = "#c9d1d9"; g.lineWidth = 2;
-      g.beginPath(); g.moveTo(width - 16 - w5, y); g.lineTo(width - 16, y); g.stroke();
-      g.textAlign = "center"; g.fillText("5 mm", width - 16 - w5 / 2, y - 11);
-    }
+    const sclera = base + 0.38 * wallPx;
+    say([ml, sclera, 120, height - mb - sclera], "안구 벽", "rgb(70,52,40)", "left");
     g.restore();
   }
   drawWhole() {
@@ -1477,11 +1568,10 @@ class DiscTab {
     const rd = this.rdShown(), S = this.surface;
     const mesh = rd ? S.mesh(`whole|${this.wKey()}|rd`, d.bowl, d.m, n, d.rel, rd.lift, rd.shade) : S.mesh(`whole|${this.wKey()}`, d.bowl, d.m, n, d.rel);
     const inTex = this.on.lines && this.on.ana;                  // (for red–cyan glasses the lines are on the field itself)
-    const sec = this.on.section ? this.sectionAngle : null;
-    const secAt = this.on.section ? this.sectionAt : null;
+    const spot = this.on.section ? this.section(d).spot.map(v => Math.round(v * 100) / 100) : null;   // (단면: where it is told)
     const look = this.field?.look?.() || null;                   // (the photo as the screen shows it: its processing)
-    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec, secAt, look ? look.key : ""]),
-                          () => this.textureWhole(tex0, info, inTex, sec, secAt, look));
+    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", spot, look ? look.key : ""]),
+                          () => this.textureWhole(tex0, info, inTex, spot, look));
     const cb = this.curve / 100;
     const o = {depth: 1, n, P: this.info.view_dist, light: this.on.light ? 1 : 0, contours: false, alpha: 1,
                whole: {cb, cr: this.depth / 100, cl: rd ? this.rdPx(rd) : 0, off: 0.5 * cb * d.top,
@@ -1507,7 +1597,7 @@ class DiscTab {
   // `look`: {key, canvas} — the photo as the screen shows it (processed, perhaps a smaller copy), laid on the field
   // instead of the photo as taken: the same frame is cut from it (`info.frame`, disc3d.whole_square), so the surface
   // under it fits (the viewer's field3d_pane._Engine.lay)
-  textureWhole(img, info, lines, section = null, at = null, look = null) {
+  textureWhole(img, info, lines, spot = null, look = null) {
     const n = this.info.whole_px, c = this.wholeCanvas || (this.wholeCanvas = el("canvas", {width: n, height: n}));
     const g = c.getContext("2d");
     g.drawImage(img, 0, 0, n, n);
@@ -1520,18 +1610,10 @@ class DiscTab {
       g.drawImage(look.canvas, -f.x0 * f.k, -f.y0 * f.k, f.w * f.k, f.h * f.k);
       g.restore();
     }
-    if (section !== null) {                                       // (DiscTab._section_texture: the line it is cut along)
-      const [a, b] = this.sectionPoints(section, 2, at);
-      g.save(); g.lineCap = "round";
-      for (const [col, w] of [["rgb(20,20,20)", 4], ["#ffffff", 2]]) {
-        g.beginPath(); g.moveTo(a[0] + 0.5, a[1] + 0.5); g.lineTo(b[0] + 0.5, b[1] + 0.5); g.strokeStyle = col; g.lineWidth = w; g.stroke();
+    if (spot) {                                                   // (DiscTab._section_texture — 0.13.75: no line, a dot
+      for (const [col, r] of [["rgb(20,20,20)", 7], ["rgb(255,214,10)", 5]]) {   // where the enlarged section tells the height)
+        g.beginPath(); g.arc(spot[0] + 0.5, spot[1] + 0.5, r, 0, TAU); g.fillStyle = col; g.fill();
       }
-      if (at) {                                                   // the place pressed: a dot on the line
-        for (const [col, r] of [["rgb(20,20,20)", 6], ["rgb(255,214,10)", 4]]) {
-          g.beginPath(); g.arc(at[0] + 0.5, at[1] + 0.5, r, 0, TAU); g.fillStyle = col; g.fill();
-        }
-      }
-      g.restore();
     }
     if (lines) {
       const [k, sx, sy] = info.to;
@@ -2216,10 +2298,10 @@ export async function tab_disc(box, ctx, opts = {}) {
 // What is chosen stays from photo to photo: 흔들기 · 단면 · 적청 안경 · 박리 높이 · how it is turned · how near.
 const F3 = {badge: "전체 안저 입체 · 추정", making: "입체로 만드는 중…", finding: "망막박리로 보이는 곳을 찾는 중…",
             failed: "이 사진은 입체로 만들 수 없습니다", delay: 150, lift: 30, zoom: [1, 6], step: 1.15, small: 520,
-            strip: [0.30, 130, 260], first: [-22, 14]};
+            strip: [0.36, 150, 300], first: [-22, 14], focus: 2};
 const F3_TIPS = {
   rock: "흔들기 — 저절로 좌우로 조금씩 돌립니다 (끌면 멈춥니다)",
-  section: "단면 — 자른 옆모습을 아래에: 사진을 누르면 그곳을 지나게 자릅니다",
+  section: "단면 — 박리된 곳을 확대한 옆모습 (추정) · 사진을 누르면 그곳",
   ana: "적청 안경 — 왼쪽 빨강 · 오른쪽 청록 안경으로 보는 입체",
   height: "박리 높이 (추정) — 들뜬 망막을 얼마나 높게 보일지",
   turn: "단면 방향 — 자르는 선을 돌립니다",
@@ -2351,6 +2433,21 @@ class FieldPane {
     await tab.sectionToggled();                                   // (at first through where the retina stands highest)
     if (tab !== this.tab) return;
     this.layout(); this.cut(); this.sync();
+    if (on) this.focus();
+    else if (this.focused) { this.focused = false; this.zoom = 1; this.pan = [0, 0]; this.place(); }   // (as before 단면)
+  }
+  // 단면 on, the retina lifted: the field nearer (F3.focus), the stretch the enlarged section shows in its middle
+  focus() {
+    const t = this.tab, d = t ? t.W.get(t.wKey()) : null;
+    if (!t || !d || !t.on.section || !t.rdShown() || !t.shown) return;
+    const s = t.section(d);
+    if (!s.retina.some((v, i) => v - s.wall[i] > SECTION_OFF_PX)) return;
+    const n = t.info.whole_px, [px, py] = turnedView(rotation(...t.shown), n, n, t.info.view_dist, t.wholeZ(d)).project([s.focus])[0];
+    const [ow, oh] = t.outSize(), w = t.stage.clientWidth, h = t.stage.clientHeight, z = F3.focus;
+    this.zoom = z;
+    this.pan = [-z * ((px + 0.5) / ow * w - w / 2), -z * ((py + 0.5) / oh * h - h / 2)];
+    this.focused = true;
+    this.place();
   }
   // what is said under the picture: the detachment as estimated, or that none was found
   text() {
@@ -2408,7 +2505,7 @@ class FieldPane {
   }
   // the first view (a right click): the whole picture, the first slant
   resetView() {
-    this.zoom = 1; this.pan = [0, 0];
+    this.zoom = 1; this.pan = [0, 0]; this.focused = false;
     this.place();
     this.setView(...F3.first);
   }

@@ -39,6 +39,16 @@ def test_3d_on_the_two_photo_view_shows_both_eyes(tmp_path, demo_dir, import_and
         assert eyes == {"OD", "OS"} and all(e.glass == pytest.approx(0.4) for e in pair.eyes)
         assert all(e.wheel_mode == "zoom" and e.detail == w.eye3d.detail for e in pair.eyes)
         assert all(("OD" in t or "OS" in t) for t in (lab.text() for lab in pair.labels))
+        # 0.13.75: each photo named over its eye at the top left; no 처음 보기 · 정면 · how-to line; the bars hidden
+        assert all(lab.parentWidget() is e and lab.isVisible() and lab.x() < 20 and lab.y() < 20
+                   for lab, e in zip(pair.labels, pair.eyes))
+        assert not hasattr(pair, "b_home") and not hasattr(pair, "b_front") and not hasattr(pair, "hint")
+        assert not s.bars_shown3d and not pair.bars_shown
+        assert not any(b.isVisible() for b in pair.depth_bars + pair.zoom_bars)
+        assert all(e.wheel_mode == "zoom" for e in pair.eyes)
+        w.set_bars_shown3d(True)                              # (the 3D bar's 깊이·배율 막대: shown on these too)
+        assert pair.bars_shown and all(b.isVisible() for b in pair.depth_bars + pair.zoom_bars)
+        assert all(lab.y() >= z.geometry().bottom() for lab, z in zip(pair.labels, pair.zoom_bars))
         assert w._last_view == "multi"                        # where the 3D icon goes back to
 
         # zooming / turning one eye moves the other the same way (함께 움직이기)
@@ -57,7 +67,7 @@ def test_3d_on_the_two_photo_view_shows_both_eyes(tmp_path, demo_dir, import_and
         pair.c_link.setChecked(False)                         # off: each on its own
         assert not pair._follow.isActive()
         pair.c_link.setChecked(True)
-        pair.b_home.click()
+        pair.reset_views()
         assert all(e.magnification == pytest.approx(1.0) for e in pair.eyes)
 
         # 깊이 막대 at each eye's right edge, from the 3D tab's depth; with 함께 움직이기 all eyes are cut
@@ -87,7 +97,7 @@ def test_3d_on_the_two_photo_view_shows_both_eyes(tmp_path, demo_dir, import_and
         pair._sync()
         assert a.magnification == pytest.approx(2.0, rel=0.02) and b.magnification == pytest.approx(a.magnification)
         assert zooms[0].text() == "×2.0" and zooms[1].text() == "×2.0"
-        pair.b_home.click()
+        pair.reset_views()
         assert all(z.value() == 0 for z in pair.zooms)
         # ☑ 휠 on a 깊이 막대: the wheel over the eyes cuts deeper (both eyes); back on 배율 it magnifies
         from PySide6.QtCore import Qt
@@ -217,6 +227,10 @@ def test_3d_with_more_photos_picked_asks_one_or_all(tmp_path, demo_dir, import_a
         # magnifies, and one 깊이 막대 lying above the eyes cuts all of them
         from fundusview.ui.pair3d import BARS_MAX
         assert BARS_MAX == 4
+        w._open_pair3d((photos * 5)[:5])                                  # (0.13.75: no bars at first — none above)
+        app.processEvents()
+        assert not pair.top_strip.isVisible() and not any(b.isVisible() for b in pair.depth_bars + pair.zoom_bars)
+        w.set_bars_shown3d(True)
         w._open_pair3d((photos * 4)[:4])
         app.processEvents()
         assert all(bar.isVisible() for bar in pair.depth_bars[:4] + pair.zoom_bars[:4])

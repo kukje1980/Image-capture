@@ -123,8 +123,7 @@ class ImageDialog(QDialog):
         form.addRow("메모", self.note)
 
         lay = QVBoxLayout(self)
-        hint = QLabel("파일에서 추출한 값입니다. 환자 ID를 비우면 '미분류'로 남습니다.\n"
-                      "기존 환자 ID를 고르면 그 환자의 기록으로 들어갑니다.")
+        hint = QLabel("환자 ID를 비우면 ★ 미분류로 남습니다.")
         hint.setStyleSheet(f"color:{theme.TEXT3}")
         lay.addWidget(hint)
         lay.addLayout(form)
@@ -207,8 +206,7 @@ class PatientDialog(QDialog):
         except edits.PatientConflict as exc:
             ok = QMessageBox.question(
                 self, "환자 병합",
-                f"환자 ID '{pid}' ({exc.other['name'] or '이름 없음'})가 이미 있습니다.\n"
-                f"이 환자의 영상을 모두 그 환자로 옮기고 합칠까요?")
+                f"환자 ID '{pid}' ({exc.other['name'] or '이름 없음'})가 이미 있습니다. 그 환자와 합칠까요?")
             if ok != QMessageBox.StandardButton.Yes:
                 return
             self.merged_into = edits.edit_patient(self.db, self.patient["id"], **values, merge=True)
@@ -923,11 +921,10 @@ class SettingsDialog(QDialog):
         from .. import APP_TITLE, emrlink
         titles = [t for t, _r, _x in emrlink.window_texts("", controls=False) if APP_TITLE not in t]
         if not titles:
-            QMessageBox.information(self, "EMR 창", "열려 있는 창을 찾지 못했습니다 (Windows에서만 됩니다). "
-                                                 "EMR 창 제목의 일부를 직접 적으세요.")
+            QMessageBox.information(self, "EMR 창", "창을 찾지 못했습니다. EMR 창 제목의 일부를 직접 적으세요.")
             return
-        title, ok = QInputDialog.getItem(self, "EMR 창", "EMR 프로그램의 창을 고르세요 — 제목에서 환자마다 바뀌는 부분은 "
-                                                       "지우고, 늘 같은 부분만 남기세요", titles, 0, False)
+        title, ok = QInputDialog.getItem(self, "EMR 창", "EMR 창을 고르세요 (환자마다 바뀌는 부분은 지우기)",
+                                         titles, 0, False)
         if ok and title:
             self.emr_window.setText(title)
 

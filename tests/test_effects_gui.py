@@ -97,7 +97,7 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         w._view_buttons["front"].click()
         w._tween._finish()
         assert w.c_view3d.currentData() == "front" and eye.half == 0.0
-        # 0.13.46: nothing beside the eye — 설정 → 3D 보기 설정… opens 안구 모형 under its picture
+        # 0.13.46: nothing beside the eye — 설정 → 3D 보기 설정… opens 안구 모형 (0.13.75: under the bar's pictures)
         assert not w.inspector.isVisible() and not w.b_inspector.isVisible()
         w._open_3d_settings()
         assert w.pop_model3d.isVisible() and w.pop_model3d.isAncestorOf(w.seg_detail) and not w.inspector.isVisible()
@@ -107,10 +107,13 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         from PySide6.QtWidgets import QAbstractButton, QWidget
         bar, body = w.findChild(QWidget, "bar3d"), w.inspector.widget()
         shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
-        assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시", "화각 표시",
-                                                       "깊이·배율 막대", "병변 핀", "망막박리 (추정)", "슬릿 스캔",
-                                                       "크게 보기", "안구 모형", "사진",
+        assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시",
+                                                       "깊이·배율 막대", "병변 핀", "망막박리 (추정)",
+                                                       "크게 보기",
                                                        "한 장", "두 장"}   # (0.13.53: 한 장 | 두 장 · 0.13.60: 망막박리)
+        # 0.13.75: 안구 모형 · 사진 · 화각 표시 · 슬릿 스캔 off the bar — kept, unseen, at what they are
+        for gone in (w.b_model3d, w.b_photo3d, w.b_fov3d, w.b_scan):
+            assert bar.isAncestorOf(gone) and not gone.isVisibleTo(bar)
         # 0.13.46: 설정 holds 안구 모형 · 사진 (황반 · 유두 지정) · 시점 only; 표시 · 사진 맞춤 · 슬릿 스캔 come up
         # under their pictures; 화각 표시 is on from the start
         for gone in (w.c_device3d, w.c_autofind3d, w.c_surface3d, w.b_journey, w.s_journey, w.seg_view, w.s_glass,
