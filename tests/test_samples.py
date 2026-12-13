@@ -404,15 +404,33 @@ def test_on_a_laptop_screen_every_disease_and_every_title_is_in_sight(tmp_path):
     assert SB._break_word("고혈압망막병증", fm, room) == "고혈압" + SB.ZWSP + "망막병증"
     # the titles over the sample, all in sight (the English name gives way first)
     words = dlg.words.viewport()
-    for lb in dlg.word_cols:
-        if lb.isVisible():
-            assert QRect(lb.mapTo(words, QPoint(0, 0)), lb.size()).right() <= words.width(), lb.text()
-    assert "치료" in dlg.word_cols[3].text() and dlg.word_cols[3].isVisible()
+
+    def titles_in_sight():
+        for lb in dlg.word_cols:
+            if lb.isVisible():
+                assert QRect(lb.mapTo(words, QPoint(0, 0)), lb.size()).right() <= words.width(), lb.text()
+        assert "치료" in dlg.word_cols[3].text() and dlg.word_cols[3].isVisible()
+
+    def as_full_as_fits():
+        """The line over the sample gave way no more than it had to (how much goes in, the fonts decide)."""
+        level, room = dlg.words_level, words.width()
+        for k in range(level):
+            assert dlg._words_at(k) > room, (k, room)
+        assert level == dlg.WORDS_LEVELS - 1 or dlg._words_at(level) <= room, (level, room)
+        dlg._fit_words()
+        assert dlg.words_level == level
+        assert ("Retinal vein occlusion" in dlg.lbl_words.text()) == (level == 0)
+        assert ("분지 정맥폐쇄" in dlg.word_cols[0].text()) == (level < 2)
+        return level, room
+
+    titles_in_sight()
+    narrow = as_full_as_fits()
 
     tiles = at(1920, 1040)                               # wide: the tiles as large as they were
     assert bar.fits and all(t.photo == SB.TILE for t in tiles)
-    assert "Retinal vein occlusion" in dlg.lbl_words.text()          # (room for the English name)
-    assert "분지 정맥폐쇄" in dlg.word_cols[0].text()
+    titles_in_sight()
+    wide = as_full_as_fits()
+    assert wide[1] > narrow[1] and wide[0] <= narrow[0]  # (a wider window: as much of the line, or more)
 
     tiles = at(900, 640)                                 # too narrow: TILE_MIN, and the row scrolls
     assert not bar.fits and all(t.photo == SB.TILE_MIN for t in tiles)

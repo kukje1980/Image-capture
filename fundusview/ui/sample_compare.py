@@ -303,6 +303,7 @@ class SampleCompareDialog(QDialog):
         self.words.setFrameShape(QScrollArea.Shape.NoFrame)
         self.words.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._stage_title = ""
+        self.words_level = 0                          # how much of the line over the sample gave way (_fit_words)
         self.words.installEventFilter(self)           # (narrower: fewer words in the titles — _fit_words)
         self.lbl_words.setContentsMargins(4, 2, 8, 2)
         self.stage_box = QWidget()                    # (the disease's photos as a list, out of sight: the row
@@ -428,25 +429,34 @@ class SampleCompareDialog(QDialog):
         self._stage_title = cols[0][0]
         self._fit_words()
 
+    WORDS_LEVELS = 3
+
     def _fit_words(self, room: int | None = None) -> None:
         """The disease's name and the titles of its words on one line over the sample, every title in sight
         (0.13.69): where the line is too narrow (a laptop's screen), the English name goes first, then the
         stage's name after 지금 단계 (it is in the words under that title). ``room``: the line's width (its
         viewport's, unless it is being resized to that)."""
-        d = D.find(self.current_disease())
-        if d is None:
+        if D.find(self.current_disease()) is None:
             return
         room = self.words.viewport().width() if room is None else room
-        for level in range(3):
-            english = (f"&nbsp; <span style='color:{theme.TEXT3}; font-size:13px'>{d.english}</span>"
-                       if level < 1 else "")
-            self.lbl_words.setText(f"<b style='font-size:16px'>{d.name}</b>{english}")
-            self.lbl_words.setToolTip("" if english else d.english)
-            if self._stage_title:
-                self.word_cols[0].setText(f"{self._stage_title if level < 2 else '지금 단계'} ▾")
-            self.word_row.invalidate()                # (its size as the new words make it, now)
-            if self.words.widget().sizeHint().width() <= room:
+        for level in range(self.WORDS_LEVELS):
+            if self._words_at(level) <= room:
                 break
+        self.words_level = level
+
+    def _words_at(self, level: int) -> int:
+        """The line over the sample set as at ``level`` — 0: all of it · 1: without the English name · 2: and
+        지금 단계 without its stage's name —, and how wide it is then."""
+        d = D.find(self.current_disease())
+        if d is None:
+            return 0
+        english = f"&nbsp; <span style='color:{theme.TEXT3}; font-size:13px'>{d.english}</span>" if level < 1 else ""
+        self.lbl_words.setText(f"<b style='font-size:16px'>{d.name}</b>{english}")
+        self.lbl_words.setToolTip("" if english else d.english)
+        if self._stage_title:
+            self.word_cols[0].setText(f"{self._stage_title if level < 2 else '지금 단계'} ▾")
+        self.word_row.invalidate()                    # (its size as the new words make it, now)
+        return self.words.widget().sizeHint().width()
 
     def eventFilter(self, obj, e) -> bool:
         if obj is self.words and e.type() == QEvent.Type.Resize:
