@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu,
                                QListView, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea, QSplitter,
@@ -295,12 +295,15 @@ class SampleCompareDialog(QDialog):
             cols.addWidget(lb)
         cols.addStretch(1)
         wv.addLayout(cols)
+        self.word_row = cols
         self.words = QScrollArea()
         self.words.setObjectName("sampleWords")
         self.words.setWidget(words_box)
         self.words.setWidgetResizable(True)
         self.words.setFrameShape(QScrollArea.Shape.NoFrame)
         self.words.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._stage_title = ""
+        self.words.installEventFilter(self)           # (narrower: fewer words in the titles — _fit_words)
         self.lbl_words.setContentsMargins(4, 2, 8, 2)
         self.stage_box = QWidget()                    # (the disease's photos as a list, out of sight: the row
         gb = QVBoxLayout(self.stage_box)              # at the top chooses them)
@@ -422,8 +425,33 @@ class SampleCompareDialog(QDialog):
         for lb, (title, text) in zip(self.word_cols, cols):
             lb.setVisible(bool(text))
             lb.set_words(title, f"{body}{head}{title}</span><br>{text}</div>")
-        self.lbl_words.setText(f"<b style='font-size:16px'>{d.name}</b>&nbsp; "
-                               f"<span style='color:{theme.TEXT3}; font-size:13px'>{d.english}</span>")
+        self._stage_title = cols[0][0]
+        self._fit_words()
+
+    def _fit_words(self, room: int | None = None) -> None:
+        """The disease's name and the titles of its words on one line over the sample, every title in sight
+        (0.13.69): where the line is too narrow (a laptop's screen), the English name goes first, then the
+        stage's name after 지금 단계 (it is in the words under that title). ``room``: the line's width (its
+        viewport's, unless it is being resized to that)."""
+        d = D.find(self.current_disease())
+        if d is None:
+            return
+        room = self.words.viewport().width() if room is None else room
+        for level in range(3):
+            english = (f"&nbsp; <span style='color:{theme.TEXT3}; font-size:13px'>{d.english}</span>"
+                       if level < 1 else "")
+            self.lbl_words.setText(f"<b style='font-size:16px'>{d.name}</b>{english}")
+            self.lbl_words.setToolTip("" if english else d.english)
+            if self._stage_title:
+                self.word_cols[0].setText(f"{self._stage_title if level < 2 else '지금 단계'} ▾")
+            self.word_row.invalidate()                # (its size as the new words make it, now)
+            if self.words.widget().sizeHint().width() <= room:
+                break
+
+    def eventFilter(self, obj, e) -> bool:
+        if obj is self.words and e.type() == QEvent.Type.Resize:
+            self._fit_words(e.size().width())      # (its viewport is not yet resized: NoFrame, the same width)
+        return super().eventFilter(obj, e)
 
     def _pick_stage(self, k: int) -> None:
         self.explain.set_stage(k)

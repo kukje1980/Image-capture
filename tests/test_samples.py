@@ -347,3 +347,75 @@ def test_the_diseases_in_a_row_drop_their_photos_and_the_tabs_show_photo_or_mech
     dlg.seg_compare.click()
     assert dlg.mode_key() == "compare" and dlg.b_prev.isVisible()
     dlg.close()
+
+
+def test_on_a_laptop_screen_every_disease_and_every_title_is_in_sight(tmp_path):
+    """0.13.69: the row of diseases shares the window's width — on a window 1280 × 720 (a 1920 × 1080 laptop at
+    150 %) all 14 are in sight, no scrolling; on a wide one the tiles are as large as before; only on a window
+    too narrow for TILE_MIN does the row scroll. A name's word too wide for its tile is broken where it reads
+    well, never cut. Over the sample, the disease's titles (지금 단계 · 증상 · 어떤 병인가요 · 치료 · 관리) all show."""
+    from pathlib import Path
+
+    from PySide6.QtCore import QPoint, QRect, Qt
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview import samples as samples_mod
+    from fundusview.ui import sample_bar as SB
+    from fundusview.ui.sample_compare import SampleCompareDialog
+    qapp = QApplication.instance() or QApplication([])
+    lib = samples_mod.SampleLibrary(tmp_path / "samples")
+    lib.install_builtin(Path(samples_mod.__file__).with_name("sample_photos"))
+    dlg = SampleCompareDialog(lib)
+    dlg.show()
+    dlg.select_disease("망막정맥폐쇄")                     # (its titles the longest: 지금 단계 — 분지 정맥폐쇄)
+    bar = dlg.bar
+
+    def at(w, h):
+        dlg.resize(w, h)
+        for _ in range(3):
+            qapp.processEvents()
+        bar.fit()
+        qapp.processEvents()
+        return bar.tiles()
+
+    tiles = at(1280, 720)
+    assert len(tiles) == len(lib.diseases()) == 14 and bar.fits
+    view = bar.scroll.viewport()
+    assert bar.scroll.horizontalScrollBar().maximum() == 0
+    for t in tiles:                                      # every tile wholly in sight
+        assert QRect(t.mapTo(view, QPoint(0, 0)), t.size()).right() <= view.width(), t.name
+        assert SB.TILE_MIN.width() <= t.photo.width() < SB.TILE.width()
+    assert bar.scroll.height() < SB.TILE.height() + 56 + 12          # (the row is lower: the photos larger)
+    # every name in its tile: on at most two lines, no wider than the tile (a long word broken, not cut)
+    flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignHCenter)
+    for t in tiles:
+        tail = f" {len(t.paths)}" if len(t.paths) > 1 else ""
+        fm = SB._name_metrics(t.name_px)
+        r = fm.boundingRect(QRect(0, 0, t.lbl.width(), 10_000), flags, t.name_text + tail)
+        assert r.width() <= t.lbl.width() and r.height() <= min(t.lbl.height(), 2 * SB._line_h(fm, t.name) + 1), t.name
+        assert t.name_text.replace(SB.ZWSP, "") == t.name
+    # a word too wide for a line breaks before a part of its own where both parts fit
+    fm = SB._name_metrics(12)
+    room = max(fm.horizontalAdvance("고혈압"), fm.horizontalAdvance("망막병증")) + 1
+    assert SB._break_word("고혈압망막병증", fm, room) == "고혈압" + SB.ZWSP + "망막병증"
+    # the titles over the sample, all in sight (the English name gives way first)
+    words = dlg.words.viewport()
+    for lb in dlg.word_cols:
+        if lb.isVisible():
+            assert QRect(lb.mapTo(words, QPoint(0, 0)), lb.size()).right() <= words.width(), lb.text()
+    assert "치료" in dlg.word_cols[3].text() and dlg.word_cols[3].isVisible()
+
+    tiles = at(1920, 1040)                               # wide: the tiles as large as they were
+    assert bar.fits and all(t.photo == SB.TILE for t in tiles)
+    assert "Retinal vein occlusion" in dlg.lbl_words.text()          # (room for the English name)
+    assert "분지 정맥폐쇄" in dlg.word_cols[0].text()
+
+    tiles = at(900, 640)                                 # too narrow: TILE_MIN, and the row scrolls
+    assert not bar.fits and all(t.photo == SB.TILE_MIN for t in tiles)
+    hbar = bar.scroll.horizontalScrollBar()
+    assert hbar.maximum() > 0
+    dlg.select_disease(lib.diseases()[-1])               # (the chosen disease is brought into sight)
+    qapp.processEvents()
+    last = tiles[-1]
+    assert QRect(last.mapTo(view, QPoint(0, 0)), last.size()).right() <= view.width()
+    dlg.close()
