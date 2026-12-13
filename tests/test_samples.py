@@ -353,7 +353,7 @@ def test_on_a_laptop_screen_every_disease_and_every_title_is_in_sight(tmp_path):
     """0.13.69: the row of diseases shares the window's width — on a window 1280 × 720 (a 1920 × 1080 laptop at
     150 %) all 14 are in sight, no scrolling; on a wide one the tiles are as large as before; only on a window
     too narrow for TILE_MIN does the row scroll. A name's word too wide for its tile is broken where it reads
-    well, never cut. Over the sample, the disease's titles (지금 단계 · 증상 · 어떤 병인가요 · 치료 · 관리) all show."""
+    well, never cut; every name shows whole. Over the sample, the disease's titles (지금 단계 · 증상 · 어떤 병인가요 · 치료 · 관리) all show."""
     from pathlib import Path
 
     from PySide6.QtCore import QPoint, QRect, Qt
@@ -386,13 +386,17 @@ def test_on_a_laptop_screen_every_disease_and_every_title_is_in_sight(tmp_path):
         assert QRect(t.mapTo(view, QPoint(0, 0)), t.size()).right() <= view.width(), t.name
         assert SB.TILE_MIN.width() <= t.photo.width() < SB.TILE.width()
     assert bar.scroll.height() < SB.TILE.height() + 56 + 12          # (the row is lower: the photos larger)
-    # every name in its tile: on at most two lines, no wider than the tile (a long word broken, not cut)
+    # every name wholly in its tile: no wider than it (a long word broken, not cut), on two lines — a third only
+    # at 11 px, for a name that goes in two at neither size (the fonts decide: 녹내장 (시신경 유두) 2 on Windows)
     flags = int(Qt.TextFlag.TextWordWrap) | int(Qt.AlignmentFlag.AlignHCenter)
     for t in tiles:
         tail = f" {len(t.paths)}" if len(t.paths) > 1 else ""
         fm = SB._name_metrics(t.name_px)
+        line = SB._line_h(fm, t.name)
         r = fm.boundingRect(QRect(0, 0, t.lbl.width(), 10_000), flags, t.name_text + tail)
-        assert r.width() <= t.lbl.width() and r.height() <= min(t.lbl.height(), 2 * SB._line_h(fm, t.name) + 1), t.name
+        assert r.width() <= t.lbl.width() and r.height() <= t.lbl.height(), t.name
+        assert r.height() <= SB.NAME_LINES * line + 1, t.name
+        assert r.height() <= 2 * line + 1 or t.name_px == SB.NAME_PX[-1], t.name
         assert t.name_text.replace(SB.ZWSP, "") == t.name
     # a word too wide for a line breaks before a part of its own where both parts fit
     fm = SB._name_metrics(12)
