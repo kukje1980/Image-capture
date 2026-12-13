@@ -537,8 +537,9 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app, monkeypatch):
 
 
 def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypatch):
-    """박리 3D (0.13.66): on the 영상 처리 toolbar — straight to 전체 안저 3D with [망막박리] on, or to the 3D
-    eye with 박리 입체 on; ▾ chooses, and the button opens the one chosen last."""
+    """박리 3D (0.13.66): on the 영상 처리 toolbar — 전체 안저 입체 (0.13.70: on the photo itself, where it is
+    shown — no 녹내장 분석 window any more), or the 3D eye with 박리 입체 on; ▾ chooses, and the button shows the
+    one chosen last."""
     import time
 
     from PySide6.QtWidgets import QApplication
@@ -586,20 +587,26 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
 
         opened = []
         monkeypatch.setattr(glaucoma_dialog.GlaucomaDialog, "exec", lambda self: opened.append(self))
-        act.trigger()                                   # the way chosen last: the whole field
-        dlg = opened[-1]
-        assert dlg.tabs.currentWidget() is dlg.disc and dlg.disc.mode == "whole" and dlg.disc.sw_rd.isChecked()
-        assert dlg.disc.photo.image_id == row["id"]
-        dlg.deleteLater()
+        assert act.isCheckable() and not act.isChecked()
+        act.trigger()                                   # the way chosen last: the whole field — on the photo
+        app.processEvents()
+        pane = w._field3d
+        assert not opened and w._tab() == "all" and w._field3d_on and act.isChecked()
+        assert pane.host() is w.view2d and pane.isVisible() and pane.geometry() == w.view2d.rect()
+        pic = pane.picture()                            # (worked out now, not after the delays)
+        eng = pane._engine
+        assert pic.shape == (768, 768, 3) and eng.mode == "whole" and eng.sw_rd.isChecked()
+        assert eng.photo.image_id == row["id"] and "망막박리" in pane.text()
 
         menu.actions()[1].trigger()                     # ▾ 안구 모형: the 3D page, 박리 입체 on — and kept
         app.processEvents()
-        assert len(opened) == 1 and w._tab() == "3d" and w.c_rd3d.isChecked() and w.eye3d.detail == "detailed"
+        assert not opened and w._tab() == "3d" and w.c_rd3d.isChecked() and w.eye3d.detail == "detailed"
+        assert not w._field3d_on and pane.host() is None and not act.isChecked()    # (the page changed: off the photo)
         assert s.rd3d_way == "eye" and [a.isChecked() for a in menu.actions()] == [False, True]
         w._go("2d")
         w.c_rd3d.setChecked(False)
         act.trigger()                                   # the button: the eye again
-        assert len(opened) == 1 and w._tab() == "3d" and w.c_rd3d.isChecked()
+        assert not opened and w._tab() == "3d" and w.c_rd3d.isChecked() and not act.isChecked()
         # 0.13.69: the 3D page left, 박리 입체 is off — the plain [3D] shows the eye as it is, not a lifted retina
         w._go("all")
         app.processEvents()
@@ -613,9 +620,12 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
         assert not w2.c_rd3d.isChecked() and not w2.eye3d.rd_on
         w2.close()
         w2.deleteLater()
-        menu.actions()[0].trigger()
-        assert len(opened) == 2 and s.rd3d_way == "whole" and opened[-1].disc.mode == "whole"
-        opened[-1].deleteLater()
+        menu.actions()[0].trigger()                     # ▾ 전체 안저 입체: from the 3D page — Detail, the photo turned
+        app.processEvents()
+        assert not opened and s.rd3d_way == "whole" and w._tab() == "all" and w._field3d_on and act.isChecked()
+        assert pane.host() is w.view2d and pane.picture().shape == (768, 768, 3)
+        act.trigger()                                   # the button again: the flat photo
+        assert not w._field3d_on and pane.host() is None and not act.isChecked() and "평면" in w.lbl_status.text()
     finally:
         w.close()
         w.deleteLater()

@@ -77,6 +77,7 @@ from .manage_dialogs import ActivityDialog, PatientPickDialog, TrashDialog
 from .dicom_dialogs import DicomSendDialog, WorklistDialog
 from .disc_pair import DiscPairDialog
 from .disc3d_pane import NO_DISC as DISC3D_NO_DISC, Disc3DView
+from .field3d_pane import Field3DView
 from .glaucoma_dialog import GlaucomaDialog, Photo
 from . import icons as icon_looks
 from .icons import icon as line_icon
@@ -466,6 +467,8 @@ class MainWindow(QMainWindow):
         self._picks: list[int] = []          # the photos picked, in pick order: on the Simple page (the newest
                                              # OD | OS when [Simple] is pressed), numbered on Multi (16장 보기)
         self._field_fx = None                # 광각 비교 on the photo: (FieldOverlay, image id)
+        self._field3d: Field3DView | None = None    # 전체 안저 입체 on the photo (made when first asked for)
+        self._field3d_on = False             # … and whether it is on (0.13.70)
         self._default_picks: list[int] = []  # the newest OD | OS Simple was given last (see show_simple)
         self._carried: list[int] = []        # that OD | OS kept beside a photo clicked in the list (0.13.49)
         self._default_exam: str | None = None   # … of this exam (None: the newest)
@@ -4820,11 +4823,13 @@ class MainWindow(QMainWindow):
             self._mark_pair()
         if row is None:
             self._clear_image_views(patient=True)
+            self._sync_field3d()
             return
         if self._load(row) is None:
             self._clear_image_views()
             self._refill_multis()
             self.lbl_info.setText("<span style='color:#ff6961'>파일을 찾을 수 없음</span>")
+            self._sync_field3d()
             return
         # processing steps (sharpen, enhance ...) belong to the photo on screen
         self._ops, self._levels, self._history = [], (0, 255), []
@@ -4844,6 +4849,7 @@ class MainWindow(QMainWindow):
             self._fill_multi()
         if self._tab() == "all":
             self._fill_overview(multi=not self._multi_lock)
+        self._sync_field3d()                  # 전체 안저 입체 on the screen: this photo turned in its turn
         self._preload_timer.start(180)        # once the browsing pauses: read the neighbours ahead
 
     # -- 병변 핀 (pins.py): places marked on the photo — "11시 · 유두에서 9 mm" — kept with the photo -----
@@ -5348,6 +5354,7 @@ class MainWindow(QMainWindow):
                 self._fill_multi()
         if self._tab() == "all":
             self._fill_overview()
+        self._sync_field3d()                  # (전체 안저 입체: the photo as processed laid on it)
 
     # -- undo / original (VK-2 [UNDO] / [ORIGINAL]) --------------------------------------
     def _snapshot(self) -> dict:
@@ -5765,9 +5772,16 @@ class MainWindow(QMainWindow):
         super().keyPressEvent(e)
 
     # -- output: clipboard / file / patient record / print -----------------------------------
+    def _field3d_shown(self) -> bool:
+        """전체 안저 입체 is what the screen shows of the photo looked at (its picture worked out)."""
+        pane = self._field3d
+        return bool(self._field3d_on and pane is not None and pane.host() is not None and pane.has_picture())
+
     def _rendered(self) -> QImage | None:
         if self.current is None or not self.view2d.has_image():
             return None
+        if self._field3d_shown():               # 전체 안저 입체 on the screen: that picture, as it is turned
+            return self._field3d.image().copy()
         roi = self._ov_roi.isVisible()          # the 확대 화면 frames are for the screen only
         for item in self._ov_rois.values():
             item.setVisible(False)
@@ -5795,6 +5809,10 @@ class MainWindow(QMainWindow):
             self.lbl_status.setText(f"저장했습니다: {path}")
 
     def _save_view_record(self) -> None:
+        if self._field3d_shown():             # (an estimate drawn for explaining: not a photo of the record)
+            self.lbl_status.setText("전체 안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 "
+                                    "(평면 사진으로 돌아가면 저장됩니다)")
+            return
         if self._channel == "af":             # (it would be a photo of the patient's record among the real ones)
             self.lbl_status.setText("모의 AF는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 "
                                     "(사진에 「모의 AF」가 적혀 나갑니다)")
@@ -5887,6 +5905,13 @@ class MainWindow(QMainWindow):
         return self._toned(src, st)
 
     def _fill_multi(self, target: MultiView | None = None) -> None:
+        """Fill the 다중 보기 page, or ``target`` (``_lay_multi``) — and 전체 안저 입체, while it is on, lies on
+        the cell the photo looked at has now (the cells were laid out again)."""
+        self._lay_multi(target)
+        if target is None:
+            self._sync_field3d()
+
+    def _lay_multi(self, target: MultiView | None = None) -> None:
         """Fill the 다중 보기 page, or ``target``: Simple's two photos (OD | OS) or the photos picked
         for Multi, each with its own processing; with none, consecutive photos from the shown one
         (VK-2: all of them when 화면 분할 fits the list)."""
@@ -6819,9 +6844,11 @@ class MainWindow(QMainWindow):
 
     def open_rd3d(self, way: str | None = None) -> None:
         """박리 3D (0.13.66): the detached retina of the photo looked at, lifted (an estimate — detach.py).
-        ``way``: ``"whole"`` — 전체 안저 3D (the whole field turned · 적청 안경 · 단면: the 녹내장 분석 window
-        opened straight there) · ``"eye"`` — the 3D page's eye with 박리 입체 on. None: the one chosen last
-        (the setting; ▾ ticks it)."""
+        ``way``: ``"whole"`` — 전체 안저 입체: the whole field turned · 적청 안경 · 단면, on the photo itself
+        where it is shown (0.13.70 — before, the 녹내장 분석 window opened at its 전체 안저 3D) · ``"eye"`` — the
+        3D page's eye with 박리 입체 on. None: the one chosen last (the setting; ▾ ticks it) — the button, and
+        pressed again while the whole field is turned on the screen it shows the flat photo again."""
+        again = way is None
         if way in self.RD3D_WAYS and way != self.settings.rd3d_way:
             self.settings.rd3d_way = way
             self.settings.save()
@@ -6829,6 +6856,7 @@ class MainWindow(QMainWindow):
         way = self.settings.rd3d_way if self.settings.rd3d_way in self.RD3D_WAYS else "whole"
         if self.current is None:
             self.lbl_status.setText("박리 3D — 사진을 먼저 고르세요")
+            self._sync_rd3d_lit()
             return
         if way == "eye":
             self._go_3d()
@@ -6836,12 +6864,98 @@ class MainWindow(QMainWindow):
                 self._set_3d_detail("detailed", save=False)
             self.c_rd3d.setChecked(True)
             self.lbl_status.setText("박리 3D — 안구 모형: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)")
+            self._sync_rd3d_lit()
             return
-        dlg, why = self._build_glaucoma(start="whole", first_id=self.current["id"])
-        if dlg is None:
-            QMessageBox.information(self, "박리 3D", why)
+        self.toggle_field3d(False if again and self._field3d_on else True)
+
+    # -- 전체 안저 입체, on the screen (0.13.70 — field3d_pane.py): the photo looked at turned where it is shown --
+    FIELD3D_NOT = ("anterior", "disc", "glaucoma")     # (as 녹내장 분석: no fundus field to turn)
+
+    def _sync_rd3d_lit(self) -> None:
+        """The 박리 3D button: lit while the whole field is turned on the screen."""
+        act = getattr(self, "acts", {}).get("rd3d")
+        if act is not None and act.isChecked() != self._field3d_on:
+            act.setChecked(self._field3d_on)
+
+    def _field3d_host(self, row):
+        """Where the photo is shown on this page — ``(its view, its ◀ ▶, what stays over the turned field)``:
+        Detail's big photo, or the photo's cell in Simple · Multi. None: nowhere (another page)."""
+        key = self._tab()
+        if key == "all":
+            return self.view2d, self.nav2d, ()
+        if key == "multi" and row is not None:
+            cell = next((c for c in self.multi.cells if c.image_id == row["id"] and c.isVisible()), None)
+            if cell is not None:
+                return cell.view, cell.nav, (cell.label,)
+        return None
+
+    def toggle_field3d(self, on: bool | None = None) -> bool:
+        """전체 안저 입체 (0.13.70: on the photo being looked at, no other window): the whole photographed
+        field turned as the inside of the eye — the disc's hollow, the vessels, the retina lifted where the
+        photo looks detached (an estimate), 단면 and 적청 안경 in its corner. Simple · Multi: on the selected
+        photo's cell; Detail: on the big photo; any other page: Detail first. It stays on from photo to photo
+        (each is turned in its turn) until the button is pressed again (✕ · a double click · Esc) or the page
+        changes. True while it is on."""
+        if on is None:
+            on = not self._field3d_on
+        if not on:
+            self._end_field3d()
+            self.lbl_status.setText("박리 3D — 평면 사진으로 돌아왔습니다")
+            return False
+        row = self.current
+        why = ""
+        if row is None:
+            why = "사진을 먼저 고르세요"
+        elif row["modality"] in self.FIELD3D_NOT:
+            why = f"{MODALITY_LABELS[row['modality']]} 사진은 입체로 볼 수 없습니다"
+        elif self._load(row) is None:
+            why = "영상을 열 수 없습니다"
+        if why:
+            self._end_field3d()
+            self.lbl_status.setText(f"박리 3D — {why}")
+            return False
+        if self._field3d_host(row) is None:       # 16장 보기 · 3D: the photo large first
+            self._go("all")
+        self._end_field_fx()                      # (광각 비교 was on the same photo)
+        self._field3d_on = True
+        self._sync_field3d()
+        self._sync_rd3d_lit()
+        if self._field3d_on:
+            self.lbl_status.setText("박리 3D — 전체 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
+                                    "(높이는 추정 · 참고용)")
+        return self._field3d_on
+
+    def _sync_field3d(self) -> None:
+        """전체 안저 입체, while it is on: over the photo looked at where this page shows it, that photo handed
+        to it (as taken: the shape and the detachment — as shown: what is laid on the surface). A photo that
+        cannot be turned is seen flat (the next one is turned again); no place for it on this page: off."""
+        if not self._field3d_on or self._closing:
             return
-        dlg.exec()
+        row = self.current
+        host = self._field3d_host(row)
+        if row is None or host is None:
+            self._end_field3d()
+            return
+        view, nav, above = host
+        if self._field3d is None:
+            self._field3d = Field3DView()
+            self._field3d.closed.connect(lambda: self.toggle_field3d(False))
+        pane = self._field3d
+        taken = self._load(row) if row["modality"] not in self.FIELD3D_NOT else None
+        if taken is None or not view.has_image():
+            pane.detach()
+            return
+        method = self.settings.disc3d_method
+        key = (row["id"], self._analysis_source_version(row), method)
+        pane.attach(view, nav, above)
+        pane.set_photo(key, lambda row=row, taken=taken: (self._glaucoma_photo(row, taken), method), view._rgb)
+
+    def _end_field3d(self) -> None:
+        """전체 안저 입체 off the photo (the button again, another page): the flat photo is seen again."""
+        was, self._field3d_on = self._field3d_on, False
+        if self._field3d is not None and (was or self._field3d.host() is not None):
+            self._field3d.detach()
+        self._sync_rd3d_lit()
 
     def _sync_pano3d_menu(self) -> None:
         """파노라마 3D ▾: the way chosen ticked."""
@@ -7026,6 +7140,7 @@ class MainWindow(QMainWindow):
         self.view2d.set_overlays(*self._marks_of(self.current))
         self._push_mapping()
         self._fill_overview()
+        self._sync_field3d()                  # (전체 안저 입체: the disc's hollow where it is marked now)
 
     def _on_cell_marked(self, image_id: int, what: str, fx: float, fy: float) -> None:
         """시신경유두 · 황반 in the right-click menu of a photo of Simple · Multi. The cell shows the photo
@@ -7136,6 +7251,7 @@ class MainWindow(QMainWindow):
         if key != self._shown_view:
             self._pick_pre = None             # (a click before another view is no double click's first)
         self._shown_view = key
+        self._end_field3d()                   # (전체 안저 입체 was on the photo of the page before)
         self._end_peek()                      # (미리 보기 was over the view before — and the mouse resting on
         QTimer.singleShot(0, self._grow_under_resting_mouse)    # the list, it grows on this one at once)
         if key and key not in ("3d", "3d2"):
@@ -8877,6 +8993,10 @@ class MainWindow(QMainWindow):
                 pass
         self.emr.stop()
         self._show.stop()
+        if self._field3d is not None:         # (전체 안저 입체: off the photo, what it worked out let go)
+            self._field3d_on = False
+            self._field3d.detach()
+            self._field3d.clear()
         if self._explain is not None:
             self._explain.close()
         if getattr(self, "_waiting", None) is not None:
