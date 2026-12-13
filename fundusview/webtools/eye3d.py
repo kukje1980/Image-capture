@@ -385,19 +385,19 @@ def rd(req):
     row = req.row("id")
     with req.work():
         g, cam = _rd_grid(req, row)
-        mask, tears = detach.from_meta(photos.meta_of(row), g.shape)
+        mask, tears = detach.kept(photos.meta_of(row), g)        # (not what 0.13.68 took by itself: detach.stale)
         return _rd_reply(g, mask, tears, cam, found=mask is not None)
 
 
 @action("eye3d", "rd_edit", method="POST", write=True)
 def rd_edit(req):
     """POST {id, tmax, disc, fovea, fov_deg, fov_type, projection, roll, op, mask, tears, x, y, store} — 자동으로
-    찾기 ("auto"), 모두 지우기 ("clear"), the range painted (``mask``, "set") or a tear at (x, y) ("tear":
+    찾기 ("auto"), 창백한 곳 잡기 ("pale"), 모두 지우기 ("clear"), the range painted (``mask``, "set") or a tear at (x, y) ("tear":
     marked, or taken away when one is there). Kept with the photo (``store``, as at the end of a stroke)."""
     row = req.row("id")
     op = req.str("op")
-    if op not in ("auto", "clear", "set", "tear"):
-        raise ValueError("op: auto, clear, set or tear")
+    if op not in ("auto", "pale", "clear", "set", "tear"):
+        raise ValueError("op: auto, pale, clear, set or tear")
     extra = {}
     with req.work():
         g, cam = _rd_grid(req, row)
@@ -405,6 +405,18 @@ def rd_edit(req):
         store = req.bool("store", True)
         if op == "auto":
             found = detach.suggest(g)
+            extra["found"] = found is not None
+            if found is None:
+                extra["no_model"] = bool(detach.finder_problem())     # (not "no detachment": it could not look)
+                # what 0.13.68 kept by itself for this photo goes away (the page shows none of it: ``rd``)
+                extra["dropped"] = not extra["no_model"] and detach.stale(photos.meta_of(req.db.get_image(row["id"])), g)
+                store = extra["dropped"]
+                if store:
+                    mask, tears = None, []
+            else:
+                mask, tears = found, []
+        elif op == "pale":                # 창백한 곳 잡기: the pale part (자동으로 찾기 up to 0.13.68)
+            found = detach.pale_patches(g)
             extra["found"] = found is not None
             if found is None:
                 store = False

@@ -2,11 +2,12 @@
 and the 3D tab's controls."""
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from fundusview import demo, detach, placement, relief
+from fundusview import demo, detach, placement, rdnet, relief
 from fundusview import projection as proj
 
 SIZE, CIRCLE = (1180, 886), (590.0, 443.0, 443.0 * 0.97)
@@ -24,10 +25,12 @@ def _grid(rgb):
     return detach.grid(rgb, CIRCLE, TMAX, disc=(722.0, 434.0), fovea=(590.0, 440.0))
 
 
-def test_the_pale_part_is_suggested_and_a_normal_photo_has_none():
-    assert detach.suggest(_grid(_photo(False))) is None
+def test_the_made_up_detachment_is_the_pale_part_and_a_normal_photo_has_none():
+    """The demo's painted detachment is no real one: its range is the pale part (detach.pale_patches — what
+    자동으로 찾기 took up to 0.13.68). The tests below take their range from it."""
+    assert detach.pale_patches(_grid(_photo(False))) is None
     g = _grid(_photo(True))
-    mask = detach.suggest(g)
+    mask = detach.pale_patches(g)
     assert mask is not None and set(np.unique(mask)) <= {0.0, 1.0}
     share = mask[g.inside()].mean()
     assert 0.15 < share < 0.40
@@ -39,7 +42,7 @@ def test_the_pale_part_is_suggested_and_a_normal_photo_has_none():
 
 def test_the_height_rises_from_the_edge_and_is_said_as_an_estimate():
     g = _grid(_photo(True))
-    mask = detach.suggest(g)
+    mask = detach.pale_patches(g)
     cam = placement.Camera(*CIRCLE, 176.0, "internal", "radial")
     est = detach.estimate(mask, g, [TEAR], cam)
     D = est.D
@@ -90,7 +93,7 @@ def test_brush_tears_and_what_is_kept_with_the_photo():
 
 def test_the_relief_sheet_is_lifted_off_its_bed_and_open_at_the_tear():
     g = _grid(_photo(True))
-    mask = detach.suggest(g)
+    mask = detach.pale_patches(g)
     est = detach.estimate(mask, g, [TEAR])
     cam = placement.Camera(*CIRCLE, 176.0, "internal", "radial")
     H = np.zeros(g.shape, np.float32)
@@ -107,10 +110,153 @@ def test_the_relief_sheet_is_lifted_off_its_bed_and_open_at_the_tear():
     assert relief.sheet_mesh(H, g.step, CIRCLE, cam, np.eye(3), 0.0, 0.9, 96)[0].shape == flat[0].shape
 
 
+# -- 0.13.69: 자동으로 찾기 is a finder learned from photos of detached retinas (rdnet.py) ---------------------
+RD_PHOTO = Path(__file__).parent / "data" / "rd_jsiec.png"     # a rhegmatogenous detachment (JSIEC; 448 px, 45°):
+RD_CIRCLE, RD_TMAX = (224.0, 224.0, 224.0), 22.5                # the disc left, the folds down and right (one of the
+#                                                                 photos the model was fitted on: this is a test of the
+#                                                                 program's path, not of how good the model is —
+#                                                                 docs/detach_learn.md has that)
+RD_DISC, RD_FOVEA = (66.0, 220.0), (210.0, 228.0)
+SAMPLES = Path(rdnet.__file__).parent / "sample_photos"
+
+
+def _real() -> np.ndarray:
+    from PIL import Image
+    return np.asarray(Image.open(RD_PHOTO).convert("RGB"))
+
+
+def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
+    import io
+
+    from PIL import Image
+
+    from fundusview import imaging
+    assert rdnet.problem() == "" and rdnet.MODEL.stat().st_size < 4_000_000
+    rgb = _real()
+    found = rdnet.find(rgb, RD_CIRCLE, RD_TMAX)
+    assert found is not None and found.score > rdnet.SCORE + 0.5
+    assert found.score == pytest.approx(rdnet.photo_score(rgb, RD_CIRCLE, RD_TMAX))
+    n = found.cells.shape[0]
+    assert n == rdnet.WINDOW
+    ys, xs = np.nonzero(found.cells)
+    assert xs.mean() > 0.55 * n and ys.mean() > 0.55 * n                  # the folds: down and to the right
+    # 자동으로 찾기 (detach.suggest): that range on the photo's grid — the upper left and the disc are on
+    g = detach.grid(rgb, RD_CIRCLE, RD_TMAX, disc=RD_DISC, fovea=RD_FOVEA)
+    mask = detach.suggest(g)
+    assert mask is not None and set(np.unique(mask)) <= {0.0, 1.0} and 0.05 < mask[g.inside()].mean() < 0.55
+    at = lambda x, y: mask[int(y / g.step), int(x / g.step)]
+    assert at(350, 350) == 1.0 and at(330, 300) == 1.0 and at(120, 120) == 0.0 and at(*RD_DISC) == 0.0
+    info = detach.estimate(mask, g).info
+    assert 1 <= info.hours <= 9 and info.text(0.55).endswith("추정 · 참고용")
+    # the photo as a camera keeps it (JPEG), and turned over: still found, the range with it
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, format="JPEG", quality=80)
+    packed = np.asarray(Image.open(io.BytesIO(buf.getvalue())).convert("RGB"))
+    assert rdnet.find(packed, RD_CIRCLE, RD_TMAX) is not None
+    turned = rdnet.find(np.ascontiguousarray(rgb[::-1]), RD_CIRCLE, RD_TMAX)
+    assert turned is not None and np.nonzero(turned.cells)[0].mean() < 0.45 * n
+    # photos without a detachment: nothing — a normal eye, other diseases (photos the model was not fitted
+    # on: Wikimedia's), the drawn fundus with and without its painted "detachment"
+    for name in ("normal_od.jpg", "normal_os.jpg", "dr_proliferative.jpg", "dr_prp_laser.jpg", "amd_soft_drusen.jpg",
+                 "rvo_central.jpg", "rao_cherry_red_1.jpg", "htn_retinopathy.jpg"):
+        photo = np.asarray(Image.open(SAMPLES / name).convert("RGB"))
+        c = imaging.detect_circle(photo)
+        assert detach.suggest(detach.grid(photo, c, 22.5)) is None, name
+        assert rdnet.photo_score(photo, c, 22.5) < rdnet.SCORE - 1.0, name
+    assert detach.suggest(_grid(_photo(False))) is None
+    assert detach.suggest(_grid(_photo(True))) is None                       # (a drawing of one: not learned)
+
+
+def _wide(at=None):
+    """A drawn 176° fundus (a normal one) with the real detachment's photo laid in, its middle ``at`` (parts of
+    the image circle's radius from the middle) — at the size it has on such a photo."""
+    import cv2
+    size, circle = (2360, 1772), (1180.0, 886.0, 860.0)
+    rgb = demo.synth_fundus(eye="OD", fov_deg=176.0, fov_type="internal", projection="radial", size=size, seed=21,
+                            tint=(0.82, 0.45, 0.24), circle=circle)
+    if at is not None:
+        side = int(round(rdnet.SIDE * 2.0 * circle[2] / (2.0 * TMAX * rdnet.PPD)))
+        tile = cv2.resize(_real(), (side, side), interpolation=cv2.INTER_AREA)
+        lit = cv2.erode((tile.mean(axis=2) > 20).astype(np.uint8), np.ones((9, 9), np.uint8))
+        a = cv2.GaussianBlur(lit.astype(np.float32), (0, 0), 4)[..., None]
+        x0 = int(round(circle[0] + at[0] * circle[2] - side / 2))
+        y0 = int(round(circle[1] + at[1] * circle[2] - side / 2))
+        part = rgb[y0:y0 + side, x0:x0 + side].astype(np.float32)
+        rgb[y0:y0 + side, x0:x0 + side] = (part * (1.0 - a) + tile * a).astype(np.uint8)
+    return rgb, circle
+
+
+def test_on_a_wide_photo_the_detachment_is_looked_for_in_every_part_but_not_taken_from_the_middle_alone():
+    """A 176° photo is read in 45° windows (the field the model learned): a detachment in the periphery is
+    found where it is; a normal wide photo has none — and what looks like one in the posterior pole alone is
+    not taken (0.13.68 lifted the bright middle of a normal photo)."""
+    fovea, disc = (1180.0, 880.0), (1444.0, 868.0)
+    rgb, circle = _wide()
+    assert detach.suggest(detach.grid(rgb, circle, TMAX, disc=disc, fovea=fovea)) is None
+    for at in ((-0.50, 0.38), (0.30, -0.55)):
+        rgb, circle = _wide(at)
+        g = detach.grid(rgb, circle, TMAX, disc=disc, fovea=fovea)
+        mask = detach.suggest(g)
+        assert mask is not None, at
+        ys, xs = np.nonzero(mask)
+        # the folds lie down and right of the laid-in photo's middle, within it
+        mx, my = (xs.mean() - g.cx) / g.R, (ys.mean() - g.cy) / g.R
+        assert at[0] < mx < at[0] + 0.26 and at[1] < my < at[1] + 0.26, (at, mx, my)
+        assert 0.008 < mask[g.inside()].mean() < 0.06
+        assert mask[int(g.fovea[1]), int(g.fovea[0])] == 0.0 and detach.estimate(mask, g).info.macula == "on"
+    rgb, circle = _wide((0.0, 0.0))                                           # in the posterior pole only
+    assert rdnet.photo_score(rgb, circle, TMAX) > rdnet.SCORE
+    assert detach.suggest(detach.grid(rgb, circle, TMAX, disc=disc, fovea=fovea)) is None
+
+
+def test_without_the_model_nothing_is_found_and_it_is_said_why(monkeypatch, tmp_path):
+    assert detach.finder_problem() == ""
+    monkeypatch.setattr(rdnet, "_net", None)
+    monkeypatch.setattr(rdnet, "_error", "")
+    monkeypatch.setattr(rdnet, "MODEL", tmp_path / "none.onnx")
+    assert "FileNotFoundError" in rdnet.problem() and detach.finder_problem() == rdnet.problem()
+    rgb = _real()
+    assert rdnet.find(rgb, RD_CIRCLE, RD_TMAX) is None
+    assert detach.suggest(detach.grid(rgb, RD_CIRCLE, RD_TMAX)) is None
+
+
+def test_the_model_goes_into_the_windows_build():
+    spec = (Path(__file__).parents[1] / "fundus_viewer.spec").read_text(encoding="utf-8")
+    assert '("fundusview/rd_model", "fundusview/rd_model")' in spec and rdnet.MODEL.parent.name == "rd_model"
+
+
+def test_a_range_the_old_rule_kept_by_itself_is_looked_for_anew():
+    """0.13.68 kept what its 자동으로 찾기 took (the pale part) with the photo at once — on a normal photo the
+    bright middle. Such a range, never corrected, is not shown any more (detach.stale); one the user corrected,
+    marked a tear on, or that 0.13.69 kept, stays."""
+    g = _grid(_photo(True))
+    pale = detach.pale_patches(g)
+    now = detach.to_meta({}, pale, [])
+    assert now["rd"]["v"] == detach.KEPT_V and not detach.stale(now, g)
+    assert np.array_equal(detach.kept(now, g)[0], pale)
+
+    def before(mask, tears=()):                                            # as 0.13.68 kept it
+        meta = detach.to_meta({"pins": [1]}, mask, list(tears))
+        del meta["rd"]["v"]
+        return meta
+
+    assert detach.stale(before(pale), g) and detach.kept(before(pale), g) == (None, [])
+    assert detach.from_meta(before(pale), g.shape)[0] is not None          # (it is still in the photo's data)
+    assert not detach.stale(before(pale, [TEAR]), g)                        # a tear marked on it: the user's
+    fixed = pale.copy()
+    detach.brush(fixed, g, CIRCLE[0] - 0.6 * CIRCLE[2], CIRCLE[1] - 0.6 * CIRCLE[2], erase=True)   # one dab of 지우개
+    assert not detach.stale(before(fixed), g) and np.array_equal(detach.kept(before(fixed), g)[0], fixed)
+    drawn = np.zeros(g.shape, np.float32)
+    detach.brush(drawn, g, 300.0, 300.0)
+    assert not detach.stale(before(drawn), g)
+    assert not detach.stale({}, g) and not detach.stale(before(drawn), _grid(_photo(False)))
+    assert not detach.stale(before(pale), _grid(_photo(False)))            # (a photo without a pale part)
+
+
 pytest.importorskip("PySide6")
 
 
-def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path):
+def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
     import time
 
     from PySide6.QtWidgets import QApplication
@@ -154,6 +300,46 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path):
         w._update_3d()
         app.processEvents()
         eye = w.eye3d
+        # 0.13.69 — what 0.13.68 kept by itself for this photo (the pale part: on a normal photo the bright
+        # middle) is not shown: 박리 입체 looks anew, and as the photo shows no detachment it is taken away;
+        # 창백한 곳 잡기 takes the pale part when asked for
+        from fundusview.ui import main_window as MW
+        with monkeypatch.context() as m:
+            w.c_rd3d.setChecked(True)
+            g0 = eye.detach_grid()[0]
+            w.c_rd3d.setChecked(False)
+            blob = np.zeros(g0.shape, np.float32)
+            for k in range(7):
+                detach.brush(blob, g0, (g0.cx + (0.1 * k - 0.3) * g0.R) * g0.step, (g0.cy - 0.3 * g0.R) * g0.step)
+            m.setattr(detach, "pale_patches", lambda g: blob.copy() if g.shape == blob.shape else None)
+            was = detach.to_meta({}, blob, [])
+            del was["rd"]["v"]
+            db.update_image(row["id"], meta_json=json.dumps(was))
+            other = next(r for r in db.images_for_patient(ref) if r["id"] != row["id"] and r["circle_r"])
+            for i in (other["id"], row["id"]):                              # (away and back: read again)
+                w.open_large(i)
+                w._update_3d()
+                app.processEvents()
+            assert "rd" in json.loads(w.current["meta_json"])
+            said = []
+            m.setattr(w._where, "say", lambda text, hold=0.0: said.append(text))
+            w.c_rd3d.setChecked(True)
+            app.processEvents()
+            assert w._rd_now["est"] is None and eye._rd is None and MW.RD_NONE_OLD in said, said
+            assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"] or "{}")
+            assert w.b_rd_pale.isEnabled() and "0.13.68" in w.b_rd_pale.toolTip()
+            w.b_rd_auto.click()
+            assert said[-1] == MW.RD_NONE and w._rd_now["est"] is None        # (nothing left to take away)
+            w.b_rd_pale.click()
+            assert w._rd_now["est"] is not None and np.array_equal(w._rd_now["mask"], blob) and "창백한 곳" in said[-1]
+            kept = json.loads(db.get_image(row["id"])["meta_json"])["rd"]
+            assert kept["v"] == detach.KEPT_V and not detach.stale({"rd": kept}, g0)
+            m.setattr(detach, "finder_problem", lambda: "FileNotFoundError: detach.onnx")
+            w.b_rd_auto.click()
+            assert said[-1] == MW.RD_NO_MODEL and w._rd_now["est"] is not None   # (the range stays)
+            w.b_rd_clear.click()
+            w.c_rd3d.setChecked(False)
+            assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"] or "{}")
         # off at first: nothing is drawn, the tools wait
         assert not w.c_rd3d.isChecked() and not eye.rd_on and not w.rd_tools["paint"].isEnabled()
         assert w.pop_rd3d is not None and w.b_rd3d.toolTip() == "망막박리 (추정)"
@@ -232,12 +418,15 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def test_the_whole_field_3d_lifts_the_detached_retina(app):
+def test_the_whole_field_3d_lifts_the_detached_retina(app, monkeypatch):
     """0.13.62 — 녹내장 분석 → 전체 (전체 안저 3D): [망막박리] lifts the detached part towards the viewer, with the
     range kept with the photo (else the one the photo suggests); the red–cyan picture shows it too."""
     from fundusview import disc3d
     from fundusview.ui.glaucoma_dialog import GlaucomaDialog
 
+    # (the painted detachment is no real one — the learned finder of 0.13.69 rightly passes it by: here the
+    # finder is the pale rule the painting was made for)
+    monkeypatch.setattr(detach, "suggest", detach.pale_patches)
     dlg = GlaucomaDialog(_whole_photo(True))
     tab = dlg.disc
     assert not tab.sw_rd.isChecked() and not tab.sw_rd.isEnabled()         # nothing kept: off · 전체 only
@@ -325,7 +514,7 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app):
 
     # the range and a tear kept with the photo (drawn on the 3D tab): on from the start, the tear down on the wall
     g = _grid(_photo(True))
-    meta = detach.to_meta({}, detach.suggest(g), [TEAR])
+    meta = detach.to_meta({}, detach.pale_patches(g), [TEAR])
     dlg2 = GlaucomaDialog(_whole_photo(True, meta))
     kept = dlg2.disc
     assert kept.sw_rd.isChecked()
@@ -336,7 +525,8 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app):
     tx = int(round((TEAR[0] - k["x0"]) * k["k"])); ty = int(round((TEAR[1] - k["y0"]) * k["k"]))
     assert lift[ty, tx] == pytest.approx(0.0, abs=1e-3) and lift[ty - 60:ty + 60, tx - 60:tx + 60].max() > 0.2
 
-    # a normal photo: nothing found — said so, the surface as it was
+    # a normal photo: nothing found (by the finder itself) — said so, the surface as it was
+    monkeypatch.undo()
     dlg3 = GlaucomaDialog(_whole_photo(False))
     none = dlg3.disc
     none.set_mode("whole")

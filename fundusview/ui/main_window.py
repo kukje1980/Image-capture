@@ -190,6 +190,11 @@ def gl_available() -> bool:
 
 
 BORDER_IN_FULL_SCREEN = "_q_has_border_in_fullscreen"   # read by Qt's Windows plugin as its window is made
+# 망막박리 자동으로 찾기 (0.13.69): what is said when the learned finder takes nothing
+RD_NONE = "이 사진은 망막박리로 보이지 않습니다 — 박리가 맞다면 [창백한 곳 잡기]나 범위 그리기로 잡아 주세요"
+RD_NONE_OLD = ("이 사진은 망막박리로 보이지 않습니다 — 전 버전이 자동으로 잡아 둔 범위는 지웠습니다 "
+               "(박리가 맞다면 [창백한 곳 잡기] · 범위 그리기)")
+RD_NO_MODEL = "박리 판별 모델을 읽지 못해 자동으로 찾을 수 없습니다 — [창백한 곳 잡기]나 범위 그리기로 잡아 주세요"
 
 
 def border_in_full_screen(window: QWidget, platform: str = "") -> bool:
@@ -1618,14 +1623,22 @@ class MainWindow(QMainWindow):
                        "사진에서 박리된 범위를 잡고 그곳의 망막을 추정한 높이만큼 들어 올려 보여 줍니다 — 사진 한 장에는 "
                        "높이가 없으므로 설명을 위한 추정입니다 (자세히 보기)")
         self.c_rd3d = Switch("박리 입체")
-        self.c_rd3d.setToolTip("사진에서 창백하게 들뜬 곳을 박리 범위로 잡고, 그곳의 망막을 추정한 높이만큼 들어 올립니다\n"
+        self.c_rd3d.setToolTip("사진이 망막박리로 보이면 박리 범위를 잡고, 그곳의 망막을 추정한 높이만큼 들어 올립니다 "
+                               "(박리로 보이지 않으면 아무것도 들어 올리지 않습니다)\n"
                                "높이는 박리 경계에서의 거리 · 사진의 창백한 정도 · 주름으로 추정한 것입니다 (측정 아님)")
         self.settings.rd3d = False           # (0.13.69: on for one visit of the 3D page only — never kept)
         self.c_rd3d.setChecked(False)
         self.c_rd3d.toggled.connect(self._on_rd)
         self.b_rd_auto = QPushButton("자동으로 찾기")
-        self.b_rd_auto.setToolTip("사진에서 창백하고 회색으로 들뜬 곳을 찾아 박리 범위로 잡습니다 (제안 — 틀리면 그리기 · 지우개로 고칩니다)")
+        self.b_rd_auto.setToolTip("실제 망막박리 사진으로 학습한 모델이 이 사진이 박리인지 먼저 판단하고, 박리로 보일 때만 "
+                                  "그 범위를 잡습니다 (제안 — 틀리면 그리기 · 지우개로 고칩니다 · 박리가 아니라고 보면 "
+                                  "아무것도 잡지 않습니다)")
         self.b_rd_auto.clicked.connect(lambda: self._rd_auto())
+        self.b_rd_pale = QPushButton("창백한 곳 잡기")
+        self.b_rd_pale.setToolTip("박리가 맞는데 자동으로 찾기가 잡지 못할 때 씁니다 — 사진에서 창백하고 회색인 곳을 범위로 "
+                                  "잡습니다 (0.13.68까지의 방식: 정상 사진에서는 밝은 가운데가 잡히므로, 박리가 아닌 곳은 "
+                                  "지우개로 지워 주세요)")
+        self.b_rd_pale.clicked.connect(self._rd_pale)
         self.rd_tools: dict[str, QPushButton] = {}
         for key, label, tip in (("paint", "범위 그리기", "3D 안구의 망막 위를 끌어 박리된 곳을 칠합니다 (안구를 열거나 내부에서)"),
                                 ("erase", "지우개", "3D 안구의 망막 위를 끌어 박리가 아닌 곳을 지웁니다"),
@@ -1923,14 +1936,15 @@ class MainWindow(QMainWindow):
                                        setting_row("화각 기준", self.c_fovtype), setting_row("투영", self.c_proj),
                                        setting_row("회전", self.sp_roll), self.b_fit_fov, b_save_map)
         self.b_scan2.clicked.connect(self.pop_scan3d.hide)
-        rd_range, rd_tear = QWidget(), QWidget()
-        for box, buttons in ((rd_range, (self.b_rd_auto, self.rd_tools["paint"], self.rd_tools["erase"])),
+        rd_find, rd_range, rd_tear = QWidget(), QWidget(), QWidget()
+        for box, buttons in ((rd_find, (self.b_rd_auto, self.b_rd_pale)),
+                             (rd_range, (self.rd_tools["paint"], self.rd_tools["erase"])),
                              (rd_tear, (self.rd_tools["tear"], self.b_rd_clear))):
             bl2 = QHBoxLayout(box)
             bl2.setContentsMargins(0, 0, 0, 0)
             for b in buttons:
                 bl2.addWidget(b, 1)
-        self.pop_rd3d = self._popup3d(self.b_rd3d, "망막박리 (추정)", self.c_rd3d, rd_range, rd_tear,
+        self.pop_rd3d = self._popup3d(self.b_rd3d, "망막박리 (추정)", self.c_rd3d, rd_find, rd_range, rd_tear,
                                       setting_row("높이", self.s_rd_height), self.b_rd_play, self.lbl_rd)
         self._sync_rd()
         self.pop_model3d = self._popup3d(self.b_model3d, "안구 모형", self.seg_detail)
@@ -5036,8 +5050,10 @@ class MainWindow(QMainWindow):
             meta = json.loads(row["meta_json"] or "{}")
         except (TypeError, ValueError):
             meta = {}
-        mask, tears = detach.from_meta(meta, g.shape)
-        self._rd_now = {"id": row["id"], "grid": g, "camera": cam, "est": None, "tears": list(tears),
+        # (a range 0.13.68 took by itself and nobody corrected is not shown: looked for anew — detach.stale)
+        old = detach.stale(meta, g)
+        mask, tears = (None, []) if old else detach.from_meta(meta, g.shape)
+        self._rd_now = {"id": row["id"], "grid": g, "camera": cam, "est": None, "tears": list(tears), "stale": old,
                         "mask": mask if mask is not None else np.zeros(g.shape, np.float32)}
         self._rd_estimate()
 
@@ -5054,6 +5070,7 @@ class MainWindow(QMainWindow):
         st = self._rd_now
         if st is None:
             return
+        st["stale"] = False                       # (whatever 0.13.68 kept by itself is written over)
         fresh = self.db.get_image(st["id"])
         if fresh is not None:
             try:
@@ -5067,7 +5084,7 @@ class MainWindow(QMainWindow):
 
     def _sync_rd(self) -> None:
         on, st = self.c_rd3d.isChecked(), self._rd_now
-        for w in (self.b_rd_auto, self.b_rd_clear, self.s_rd_height, *self.rd_tools.values()):
+        for w in (self.b_rd_auto, self.b_rd_pale, self.b_rd_clear, self.s_rd_height, *self.rd_tools.values()):
             w.setEnabled(on and st is not None)
         est = st["est"] if st is not None else None
         self.b_rd_play.setEnabled(on and est is not None)
@@ -5103,14 +5120,38 @@ class MainWindow(QMainWindow):
         st = self._rd_now
         if st is None:
             return
-        mask = detach.suggest(st["grid"])
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)     # (a wide photo: a second or two)
+        try:
+            mask = detach.suggest(st["grid"])
+        finally:
+            QApplication.restoreOverrideCursor()
         if mask is None:
-            self._where.say("박리로 보이는 곳을 찾지 못했습니다 — 범위 그리기로 망막 위에 직접 칠해 주세요", hold=3.0)
+            if detach.finder_problem():
+                self._where.say(RD_NO_MODEL, hold=3.5)
+            elif st.get("stale"):               # what 0.13.68 kept by itself for this photo: away
+                self._rd_store()
+                self._where.say(RD_NONE_OLD, hold=4.5)
+            else:
+                self._where.say(RD_NONE, hold=3.5)
             self._sync_rd()
             return
-        st["mask"], st["tears"] = mask, []
+        st["mask"], st["tears"], st["stale"] = mask, [], False
         self._rd_store()
-        self._where.say("창백하게 들뜬 곳을 박리 범위로 잡았습니다 (추정) — 범위 그리기 · 지우개로 고칩니다", hold=3.0)
+        self._where.say("박리로 보이는 곳을 범위로 잡았습니다 (추정) — 범위 그리기 · 지우개로 고칩니다", hold=3.0)
+
+    def _rd_pale(self) -> None:
+        """창백한 곳 잡기: the pale, grey part of the photo as the range (자동으로 찾기 up to 0.13.68) — for a
+        detachment the learned finder does not take; on a normal photo it is the bright middle."""
+        st = self._rd_now
+        if st is None:
+            return
+        mask = detach.pale_patches(st["grid"])
+        if mask is None:
+            self._where.say("창백한 곳을 찾지 못했습니다 — 범위 그리기로 망막 위에 직접 칠해 주세요", hold=3.0)
+            return
+        st["mask"], st["tears"], st["stale"] = mask, [], False
+        self._rd_store()
+        self._where.say("창백한 곳을 범위로 잡았습니다 — 박리가 아닌 곳(밝은 가운데 등)은 지우개로 지워 주세요", hold=3.5)
 
     def _rd_clear(self) -> None:
         st = self._rd_now

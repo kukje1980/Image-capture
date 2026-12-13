@@ -853,7 +853,7 @@ class DiscCore:
             circle, geo = self.whole_circle()
             tmax = math.degrees(geo.tmax) if self.whole_fov() else 45.0
             g = detach.grid(ph.rgb, circle, tmax, ph.disc if ph.disc_found else None, ph.fovea)
-            mask, tears = detach.from_meta(ph.meta or {}, g.shape)
+            mask, tears = detach.kept(ph.meta or {}, g)
             if mask is None:
                 mask, tears = detach.suggest(g), []
             est = detach.estimate(mask, g, tears) if mask is not None else None

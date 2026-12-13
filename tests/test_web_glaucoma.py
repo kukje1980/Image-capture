@@ -280,10 +280,11 @@ def test_the_nerve_picture_is_the_viewers(web_served, desk, monkeypatch, wave):
 
 
 
-def test_the_detachment_on_the_whole_field_is_the_viewers(web_library, desk):
+def test_the_detachment_on_the_whole_field_is_the_viewers(web_library, desk, monkeypatch):
     """전체 안저 3D · 망막박리 (추정) and 단면 (0.13.62): the lift the page lays on the whole field, the photo lit along
     its slopes, the line of 단면 on it, the side view along it, what is said of it and the picture saved — the viewer's."""
-    from fundusview import demo
+    from fundusview import demo, detach
+    monkeypatch.setattr(detach, "suggest", detach.pale_patches)      # (a painted detachment: the pale rule finds it)
     db, web, _, _ = web_library
     req = Req(web, {})
     row = _kim(db)[-1]
@@ -889,11 +890,12 @@ const { chromium } = require('playwright');
 """
 
 
-def test_the_page_lifts_the_detachment_and_cuts_the_section(web_served, web_browser):
+def test_the_page_lifts_the_detachment_and_cuts_the_section(web_served, web_browser, monkeypatch):
     """전체 안저 3D · [망막박리] · [단면] on the page: the lift WebGL turns is the server's (the viewer's) picture, the
     side view along the line is DiscTab.section, the words under the picture are the viewer's, and what is saved
     has 단면 under the field."""
-    from fundusview import demo
+    from fundusview import demo, detach
+    monkeypatch.setattr(detach, "suggest", detach.pale_patches)      # (a painted detachment: the pale rule finds it)
     c = web_served
     req = Req(c.web, {})
     for row in _patient_rows(c.db, "20260115001"):              # (김민수's photos, a detachment painted on each)
@@ -965,6 +967,8 @@ const { chromium } = require('playwright');
   };
   const eye = async () => {                                // the 3D window 박리 3D opened: its 박리 입체 · 안구 모형
     await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    // (박리 입체 looks for the detachment first — the learned finder of 0.13.69 takes a moment — and then it is said)
+    await page.waitForFunction(() => document.querySelector('.e3 .e3-nogl') || /안구 모형: 높이/.test(document.querySelector('#stMsg').textContent), null, {timeout: 120000});
     await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
     await page.waitForTimeout(600);
     const r = await page.evaluate(() => {

@@ -2,7 +2,9 @@
 
 A photo shows no height: this is an estimate, made for explaining (labelled 추정 · 참고용 where shown).
 The detached part is a mask on the analysis grid of the photo (every ``step``-th pixel) — suggested
-from the photo (:func:`suggest`: the pale, grey part of the fundus) or painted by hand
+from the photo (:func:`suggest`: a model fitted on photos of detached retinas says whether the photo
+shows a detachment and where — ``rdnet.py``, 0.13.69; before, the pale, grey part of the fundus, which a
+normal photo has too: the bright middle round the disc) or painted by hand
 (:func:`brush`). The height over it (:func:`estimate`) follows what a detachment looks like:
 
 * it rises away from its edge — the retina is held at the edge and at the ora serrata;
@@ -22,7 +24,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import imaging, relief
+from . import imaging, rdnet, relief
 
 MAX_LIFT = 0.42         # 높이 100: the highest place in eye radii (≈ 5 mm)
 EYE_RADIUS_MM = 12.0
@@ -32,7 +34,9 @@ FOLD = 0.10             # the folds' ripple
 TEAR_DEG = 3.2          # a tear's radius
 BRUSH = 0.075           # the brush's radius, of the image circle's
 MIN_AREA = 0.012        # a patch smaller than this share of the image circle is no detachment
-Z = 3.2                 # how pale (robust z, paleness and loss of red summed) counts as detached
+Z = 3.2                 # how pale (robust z, paleness and loss of red summed) counted as detached (to 0.13.68)
+KEPT_V = 2              # a range kept with a photo from 0.13.69 on says so ("v") …
+SAME = 0.995            # … one without it that overlaps the photo's pale part this much (IoU) is 0.13.68's own guess
 SOFT = 0.62             # the lifted retina's normals, turned this far back to the sphere's (lit gently)
 CLOCK_MIN = 0.12        # of an hour's sector detached: that hour counts
 MAX_TEARS = 6
@@ -50,6 +54,7 @@ class Grid:
     ppd: float                      # pixels of the grid per degree, near the centre
     disc: tuple | None = None       # (x, y) on the grid
     fovea: tuple | None = None
+    src: tuple | None = None        # (rgb, circle, tmax_deg): the photo itself, for 자동으로 찾기 (rdnet.find)
 
     @property
     def shape(self):
@@ -69,7 +74,8 @@ def grid(rgb: np.ndarray, circle, tmax_deg: float, disc=None, fovea=None) -> Gri
     cx, cy, R = (float(v) / step for v in circle)
     return Grid(lum, red, float(step), cx, cy, R, R / max(float(tmax_deg), 1.0),
                 None if disc is None else (disc[0] / step, disc[1] / step),
-                None if fovea is None else (fovea[0] / step, fovea[1] / step))
+                None if fovea is None else (fovea[0] / step, fovea[1] / step),
+                (rgb, tuple(float(v) for v in circle), float(tmax_deg)))
 
 
 def _disc_zone(g: Grid) -> np.ndarray:
@@ -100,8 +106,48 @@ def paleness(g: Grid) -> np.ndarray:
 
 
 def suggest(g: Grid) -> np.ndarray | None:
-    """자동으로 찾기: the pale, grey part of the fundus as one or more large patches (a mask of 0 / 1) —
-    a suggestion to correct by hand. None where nothing looks detached."""
+    """자동으로 찾기: the detached part of the photo as one or more large patches (a mask of 0 / 1) — or None
+    where the photo shows no detachment. 0.13.69: what a model fitted on photos of detached retinas says
+    (``rdnet.find``: first whether the photo shows one at all, then where) — a suggestion to correct by
+    hand. (Before: the part paler and less red than the rest, :func:`paleness` — on a normal photo the
+    bright middle.)"""
+    import cv2
+    if g.src is None:
+        return None
+    rgb, circle, tmax = g.src
+    fovea = None if g.fovea is None else (g.fovea[0] * g.step, g.fovea[1] * g.step)
+    disc = None if g.disc is None else (g.disc[0] * g.step, g.disc[1] * g.step,
+                                        2.0 * relief.DISC_R_DEG * g.ppd * g.step)
+    found = rdnet.find(rgb, circle, tmax, centre=fovea, avoid=disc)
+    if found is None:
+        return None
+    mask = found.on_grid(g.shape, g.step)
+    mask[~(g.inside(0.985) & ~_disc_zone(g))] = 0.0
+    n, labels, stats, _ = cv2.connectedComponentsWithStats((mask > 0.5).astype(np.uint8), connectivity=4)
+    keep = MIN_AREA * math.pi * g.R * g.R
+    mask = np.zeros(g.shape, np.float32)
+    for i in range(1, n):
+        if stats[i, cv2.CC_STAT_AREA] >= keep:
+            mask[labels == i] = 1.0
+    if not mask.any():
+        return None
+    # a place inside it that the model passed over (a tear's bare bed, a vessel) is detached too: holes are filled
+    n, labels = cv2.connectedComponents((mask < 0.5).astype(np.uint8), connectivity=4)
+    outer = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    mask[(mask < 0.5) & ~np.isin(labels, outer)] = 1.0
+    return mask
+
+
+def finder_problem() -> str:
+    """Why 자동으로 찾기 cannot look ("" when it can): the model's file missing, or not read by this OpenCV."""
+    return rdnet.problem()
+
+
+def pale_patches(g: Grid) -> np.ndarray | None:
+    """The part of the fundus paler and less red than the rest, as large patches (a mask of 0 / 1; None:
+    no such part) — what 자동으로 찾기 took for the detachment up to 0.13.68. Not a detachment finder (a
+    normal photo's bright middle is such a part too): kept for the made-up detachment of the demo photo
+    (``demo.paint_detachment``), which the tests take their range from, and the one-file web preview."""
     import cv2
     b = (paleness(g) > Z).astype(np.float32)
     r = int(np.clip(round(1.2 * g.ppd), 1, 6))
@@ -115,7 +161,6 @@ def suggest(g: Grid) -> np.ndarray | None:
             mask[labels == i] = 1.0
     if not mask.any():
         return None
-    # a place inside it that is not pale (a tear's bare bed, a vessel) is detached too: holes are filled
     n, labels = cv2.connectedComponents((mask < 0.5).astype(np.uint8), connectivity=4)
     outer = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
     mask[(mask < 0.5) & ~np.isin(labels, outer)] = 1.0
@@ -271,7 +316,7 @@ def to_meta(meta: dict, mask: np.ndarray | None, tears) -> dict:
         return out
     h, w = mask.shape
     bits = np.packbits(mask > 0.5)
-    out["rd"] = {"w": int(w), "h": int(h),
+    out["rd"] = {"w": int(w), "h": int(h), "v": KEPT_V,
                  "mask": base64.b64encode(zlib.compress(bits.tobytes(), 9)).decode("ascii"),
                  "tears": [[round(float(x), 1), round(float(y), 1)] for x, y in tears]}
     return out
@@ -293,3 +338,30 @@ def from_meta(meta: dict, shape) -> tuple[np.ndarray | None, list]:
     except (KeyError, ValueError, TypeError, zlib.error):
         return None, []
     return mask, tears
+
+
+def stale(meta: dict, g: Grid) -> bool:
+    """Is the range kept with the photo only what 자동으로 찾기 took by itself up to 0.13.68 — the pale part
+    (:func:`pale_patches`), with no tear marked and not corrected by hand? On a normal photo that was the
+    bright middle; such a range is not shown any more but looked for anew (:func:`kept`)."""
+    rd = (meta or {}).get("rd")
+    mask, tears = from_meta(meta, g.shape)
+    if mask is None or tears:
+        return False
+    try:
+        if int(rd.get("v", 1)) >= KEPT_V:
+            return False
+    except (TypeError, ValueError):
+        return False
+    old = pale_patches(g)
+    if old is None:
+        return False
+    a, b = mask > 0.5, old > 0.5
+    return float((a & b).sum()) >= SAME * float((a | b).sum())
+
+
+def kept(meta: dict, g: Grid) -> tuple[np.ndarray | None, list]:
+    """:func:`from_meta` for the photo's grid — but (None, []) for a :func:`stale` range."""
+    if stale(meta, g):
+        return None, []
+    return from_meta(meta, g.shape)

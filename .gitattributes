@@ -2,3 +2,5 @@
 *.bat text eol=crlf
 * text=auto
 *.sh text eol=lf
+# 학습한 모델 (망막박리 자동으로 찾기): 줄바꿈을 바꾸지 않습니다.
+*.onnx binary
