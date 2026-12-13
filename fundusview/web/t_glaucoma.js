@@ -576,7 +576,7 @@ class DiscTab {
     this.W = new Map(); this.WI = new Map(); this.WT = new Map();          // 전체 안저 3D: the surface's parts · where the lines lie · the field
     this.WR = new Map(); this.rdHeight = RD_HEIGHT; this.sectionAngle = 0; this.sectionSet = false;   // … 망막박리 · 단면
     this.sectionAt = null;                                        // 단면: the place the cut goes through (texture px; null: the middle)
-    // 전체 안저 입체 on the main screen (0.13.73, FieldPane): what it is told of — the field alone at first (its
+    // 전체 안저 입체 on the main screen (0.13.74, FieldPane): what it is told of — the field alone at first (its
     // detachment is looked for once that is on the screen), 단면 drawn by the pane itself, at its own width
     this.field = opts.field || null;
     if (opts.whole) { this.mode = "whole"; this.on.rd = !this.field; }   // (박리 3D, 0.13.66: 전체 안저 3D with [망막박리] on)
@@ -2208,7 +2208,7 @@ export async function tab_disc(box, ctx, opts = {}) {
 }
 
 // =====================================================================================================
-// 전체 안저 입체 on the main screen (0.13.73 — the viewer's ui/field3d_pane.py, 0.13.72)
+// 전체 안저 입체 on the main screen (0.13.74 — the viewer's ui/field3d_pane.py, 0.13.72)
 // =====================================================================================================
 // The photo looked at, turned where the screen shows it (Detail's big photo, the selected cell of Simple · Multi) —
 // no window opened. The picture is 디스크 C/D · 3D's own 전체 안저 3D: a DiscTab that is never shown, its turned field

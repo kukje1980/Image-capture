@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import edits
+from .widgets import window_controls
 
 MOVE_TO_UNASSIGNED = -1          # PatientPickDialog.ref: 미분류 (no patient)
 
@@ -37,7 +38,7 @@ class TrashDialog(QDialog):
         self.db, self.log = db, log
         self.restored: list[int] = []                 # image ids put back while the window was open
         self.setWindowTitle("지운 사진 (휴지통)")
-        self.resize(900, 520)
+        window_controls(self, 900, 520)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         self.lbl = QLabel("")
         self.lbl.setWordWrap(True)
@@ -157,7 +158,7 @@ class ActivityDialog(QDialog):
         super().__init__(parent)
         self.db = db
         self.setWindowTitle("작업 기록")
-        self.resize(980, 560)
+        window_controls(self, 980, 560)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
         self.search = QLineEdit()
@@ -202,7 +203,7 @@ class PatientPickDialog(QDialog):
         self.allow_unassigned = allow_unassigned
         self.ref = None
         self.setWindowTitle(title)
-        self.resize(720, 520)
+        window_controls(self, 720, 520)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         if text:
             lbl = QLabel(text)

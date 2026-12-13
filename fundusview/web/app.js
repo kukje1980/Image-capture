@@ -75,7 +75,7 @@ for (const e of document.querySelectorAll("[title]")) setTip(e, e.title, e.textC
 const APP = {title: "안저 사진 뷰어 (Fundus Viewer)", version: ""};
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;
-// 전체 안저 입체 on the screen (0.13.73): on · the page it was turned on · its pane (made when first asked for)
+// 전체 안저 입체 on the screen (0.13.74): on · the page it was turned on · its pane (made when first asked for)
 const F3D = {on: false, mode: null, pane: null};
 
 // the processing of a photo (kept while the patient is open, as the viewer keeps it for Simple's photos)
@@ -197,7 +197,7 @@ const PROCS = [
   ["samples", "샘플", "샘플 — 환자 사진과 질환 샘플 사진을 나란히 (Ctrl+D): 왼쪽은 보고 있는 환자 사진, 오른쪽은 고른 질환의 실제 샘플 사진과 설명", "samples"],
   ["wide_compare", "광각 비교", "광각 비교 — 보고 있는 초광각 사진 위에서: 일반 안저카메라(45°)가 찍는 범위만 보였다가 이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "wide"],
   // 0.13.66: 박리 3D — the detached retina of the photo looked at, lifted (▾ 전체 안저 입체 · 안구 모형: the way chosen ticked;
-  // 0.13.73: 전체 안저 입체 on the photo itself — lit while it is on, pressed again: the flat photo)
+  // 0.13.74: 전체 안저 입체 on the photo itself — lit while it is on, pressed again: the flat photo)
   ["rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보여 줍니다 (▾ 로 고르기)\n· 전체 안저 입체: 보고 있는 화면에서 바로 사진 전체를 돌려 보기 · 적청 안경 · 단면 (다시 누르면 평면 사진)\n· 안구 모형: 3D 안구 안에서 들뜬 망막\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
   ["undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터", "undo"],
   ["original", "원본", "모든 처리 · 조정 · 측정 해제 (O) — Ctrl+Z로 되살립니다", "original"],
@@ -447,7 +447,7 @@ const TOOL_MENUS = {
     ["진단 파일 만들기…", "admin", "diagnostics"], ["마우스 · 단축키 · 프로그램 정보", "admin", "about"]],
 };
 // 박리 3D (0.13.66, MainWindow.open_rd3d): the detached retina of the photo looked at, lifted (an estimate) —
-// "whole": the whole field turned on the screen itself, where the photo is shown (0.13.73 — before, 녹내장 분석 opened
+// "whole": the whole field turned on the screen itself, where the photo is shown (0.13.74 — before, 녹내장 분석 opened
 // on its 전체 안저 3D) · "eye": the 3D window's eye with 박리 입체 on.
 // None: the way chosen last (this browser keeps it; ▾ ticks it) — the button, and pressed again while the whole field
 // is turned on the screen it shows the flat photo again
@@ -468,7 +468,7 @@ function openRd3d(way = null) {
   return toggleField3d(!(again && F3D.on));
 }
 
-// -- 전체 안저 입체, on the screen (0.13.73 — the viewer's 0.13.72, MainWindow.toggle_field3d) -----------------------
+// -- 전체 안저 입체, on the screen (0.13.74 — the viewer's 0.13.72, MainWindow.toggle_field3d) -----------------------
 // The photo being looked at turned where it is shown, no window opened: the whole photographed field as the inside
 // of the eye — the disc's hollow, the vessels, the retina lifted where the photo looks detached (an estimate), 단면
 // and 적청 안경 in its corner (t_glaucoma.js, FieldPane). Simple · Multi: on the selected photo's cell; Detail: on the
@@ -2102,7 +2102,7 @@ function fileName(info, suffix) {
   return [pid, (info.exam_date || "").replace(/-/g, ""), info.laterality || "", suffix].filter(Boolean).join("_") + ".png";
 }
 // what 파일로 저장 · 복사 · 인쇄 give: the photo as the screen shows it — the turned field, as it is turned, while 전체
-// 안저 입체 is on it (0.13.73)
+// 안저 입체 is on it (0.13.74)
 async function shownPicture() {
   if (field3dShown()) {
     const id = F3D.pane.id, canvas = await F3D.pane.picture();

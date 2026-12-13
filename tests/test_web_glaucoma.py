@@ -368,7 +368,7 @@ def test_the_whole_field_is_the_viewers(web_served, desk):
     info = c.post(T + "disc_whole", {"ids": [row["id"]], **state})
     assert np.allclose(info["to"], tab._to_whole()) and info["flat"] == tab._whole_flat() is None
     assert info["fov"] == tab._whole_base()["fov"] and info["n"] == disc3d.WHOLE_PX
-    # 0.13.73: how the field was cut from the photo (the page cuts the photo as its screen shows it the same way)
+    # 0.13.74: how the field was cut from the photo (the page cuts the photo as its screen shows it the same way)
     f, rgb = info["frame"], req.pixels(row)
     (cx, cy, cr), _geo = tab._whole_circle()
     tex, k, x0, y0 = disc3d.whole_square(rgb, (cx, cy, cr), disc3d.WHOLE_PX)
@@ -1027,7 +1027,7 @@ const { chromium } = require('playwright');
     await page.waitForTimeout(200);
     out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
     await page.click('.menu:not(#menu):not([hidden]) button:has-text("전체 안저 입체")');
-    step = 'whole';                                        // (0.13.73: on the photo itself — no window opened)
+    step = 'whole';                                        // (0.13.74: on the photo itself — no window opened)
     await page.waitForFunction(() => { const e = document.querySelector('.f3'); return e && e.f3.drawn && e.f3.found() !== null; }, null, {timeout: 120000});
     out.whole = await page.evaluate(() => {
       const e = document.querySelector('.f3'), d = e.f3.tab;
@@ -1049,7 +1049,7 @@ const { chromium } = require('playwright');
 
 def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_browser):
     """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 shows the photo looked at lifted — ▾
-    전체 안저 입체 (0.13.73: the whole field turned on the photo itself, no window — the button lit, pressed again the
+    전체 안저 입체 (0.13.74: the whole field turned on the photo itself, no window — the button lit, pressed again the
     flat photo) or 안구 모형 (the 3D window's anatomical eye with 박리 입체 on); the way chosen is ticked and kept, the
     button opens it; the same two under 설명 ▾ → 망막박리 입체로 보기 (추정); without a photo it says so."""
     from fundusview.webtools import admin as A
@@ -1084,7 +1084,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert "전체 안저 입체: 보고 있는 화면에서 바로" in tip and "다시 누르면 평면 사진" in tip
 
 
-# -- 전체 안저 입체 on the main screen (0.13.73 — the viewer's 0.13.72) ------------------------------------------------
+# -- 전체 안저 입체 on the main screen (0.13.74 — the viewer's 0.13.72) ------------------------------------------------
 FIELD_PAGE = r"""
 const { chromium } = require('playwright');
 (async () => {
@@ -1279,7 +1279,7 @@ const { chromium } = require('playwright');
 
 
 def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser, monkeypatch):
-    """전체 안저 입체 on the page's own screen (0.13.73, as the viewer's 0.13.72): [박리 3D] turns the photo looked at
+    """전체 안저 입체 on the page's own screen (0.13.74, as the viewer's 0.13.72): [박리 3D] turns the photo looked at
     where it is shown — the selected cell of Simple, Detail's big photo (16장 보기: Detail first) — and no window
     opens. The picture is 디스크 C/D · 3D's 전체 안저 3D with the detachment lifted (the server's words under it), 단면
     under it as wide as the pane; a drag turns it, the wheel brings it nearer, a right click is the first view. What

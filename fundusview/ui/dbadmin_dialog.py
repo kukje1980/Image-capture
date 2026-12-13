@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QF
 
 from .. import dbadmin, photobackup
 from . import theme
+from .widgets import window_controls
 
 
 class DatabaseDialog(QDialog):
@@ -22,6 +23,7 @@ class DatabaseDialog(QDialog):
         self.restore_asked = False                   # 되돌리기 was asked for: the program should start again
         self.setWindowTitle("데이터베이스 관리")
         self.setMinimumSize(620, 600)
+        window_controls(self, 680, 640)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         intro = QLabel("환자 목록과 사진 정보(환자 지정 · 유두 · 황반 위치 · 메모)는 데이터베이스 파일 하나에 들어 있습니다. "
                        "프로그램을 켜는 날마다 한 번 자동으로 백업하고, 최근 "
