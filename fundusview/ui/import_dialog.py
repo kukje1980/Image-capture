@@ -92,7 +92,7 @@ class ImportReviewDialog(QDialog):
         self._cancel = threading.Event()
         self.setWindowTitle("사진 가져오기 — 환자 정보 확인")
         self.setMinimumSize(1040, 480)
-        window_controls(self, 1180, 640)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 1180, 640)  # (0.13.73) – □ ✕ · no larger than the screen
 
         lay = QVBoxLayout(self)
         self.lbl_head = QLabel("사진에서 환자 정보를 읽는 중…")

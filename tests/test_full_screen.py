@@ -194,7 +194,7 @@ def _on_screen(w) -> bool:
 
 
 def test_a_double_click_on_the_menu_bar_row_makes_the_whole_screen_a_small_window_and_back(window):
-    """0.13.70: the whole screen has no title bar — its menu bar's row is the title bar: a double click on its empty
+    """0.13.73: the whole screen has no title bar — its menu bar's row is the title bar: a double click on its empty
     part makes it a small window (as ❏), and a double click again puts it back on the whole screen — as a double
     click on a window's title bar in Windows goes between 최대화 and its own size."""
     make, app = window

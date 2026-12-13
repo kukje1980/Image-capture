@@ -305,7 +305,7 @@ class PatientInputDialog(QDialog):
 
 
 def _scrolled(page: QWidget) -> QScrollArea:
-    """A page of 설정 in a scroll area of its own (0.13.70): the window can be made as small as a laptop's screen."""
+    """A page of 설정 in a scroll area of its own (0.13.73): the window can be made as small as a laptop's screen."""
     area = QScrollArea()
     area.setObjectName("settingsPage")
     area.setWidget(page)
@@ -763,7 +763,7 @@ class SettingsDialog(QDialog):
         l4.addWidget(txt)
         tabs.addTab(w4, "카메라 프로필")
 
-        # (0.13.70) each page scrolls: the tallest (일반) needed 703 px — more than a laptop's screen (672 free at
+        # (0.13.73) each page scrolls: the tallest (일반) needed 703 px — more than a laptop's screen (672 free at
         # 150 %), so the window could not be made that small and [확인] · [취소] were under the taskbar
         for i in range(tabs.count()):
             text, page = tabs.tabText(i), tabs.widget(i)
@@ -779,7 +779,7 @@ class SettingsDialog(QDialog):
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)
         lay.addWidget(bb)
-        window_controls(self, 940, 760)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 940, 760)  # (0.13.73) – □ ✕ · no larger than the screen
 
     def _add_row(self, f: WatchFolder) -> None:
         r = self.table.rowCount()
@@ -1157,7 +1157,7 @@ class FailedImportsDialog(QDialog):
         self.db, self.retry = db, retry
         self._Item = QTableWidgetItem
         self.setWindowTitle("가져오기 실패 목록")
-        window_controls(self, 980, 460)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 980, 460)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         self.lbl = QLabel("")
         self.lbl.setWordWrap(True)

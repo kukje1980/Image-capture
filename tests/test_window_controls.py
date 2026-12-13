@@ -256,7 +256,7 @@ def test_every_large_window_can_be_as_small_as_a_laptops_screen(app, tmp_path):
 
 
 def test_the_list_windows_have_them_too_and_fit_a_laptop(app, tmp_path):
-    """0.13.70: 설정 · 가져오기 실패 목록 · 지운 사진 · 작업 기록 · 환자 고르기 · 워크리스트 · PACS 전송 · 데이터베이스 관리 ·
+    """0.13.73: 설정 · 가져오기 실패 목록 · 지운 사진 · 작업 기록 · 환자 고르기 · 워크리스트 · PACS 전송 · 데이터베이스 관리 ·
     사진 가져오기 확인 · 히스토그램 — – □ ✕ (a double click on the title bar: 화면 가득 ↔ 원래 크기) and no larger
     than the screen. 설정 needed 703 px of height (its 일반 page) — more than a laptop's 672: its pages scroll now."""
     import numpy as np

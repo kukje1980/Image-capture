@@ -156,7 +156,7 @@ def test_the_eye_is_set_or_found_again(web_served):
     assert c.raw("/api/tool/eye3d/eye", {"id": row["id"], "eye": "OU"})[0] == 400
 
 
-def test_the_detachment_is_estimated_and_kept_as_the_viewer_does(web_served):
+def test_the_detachment_is_estimated_and_kept_as_the_viewer_does(web_served, monkeypatch):
     """망막박리 (추정) (0.13.60): the range and the tears are kept with the photo (meta_json["rd"], detach.to_meta),
     the height is detach.estimate's — 자동으로 찾기, a painted range, a tear marked and taken away, 모두 지우기."""
     from fundusview import detach
@@ -200,8 +200,33 @@ def test_the_detachment_is_estimated_and_kept_as_the_viewer_does(web_served):
     # 자동으로 찾기: what detach.suggest finds (or nothing: what was kept stays); 모두 지우기: nothing kept
     got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "auto"})
     assert got["found"] == (detach.suggest(g) is not None)
+    assert got["found"] is False and got["no_model"] is False and got["dropped"] is False   # (no detachment in it)
+    assert photos.meta_of(c.db.get_image(row["id"]))["rd"]["v"] == detach.KEPT_V              # (what was kept stays)
     got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "clear"})
     assert got["est"] is None and "rd" not in photos.meta_of(c.db.get_image(row["id"]))
+    # 0.13.71 — 창백한 곳 잡기 ("pale"): the pale part of the photo (자동으로 찾기 up to 0.13.70), kept when there is one
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "pale"})
+    pale = detach.pale_patches(g)
+    assert got["found"] == (pale is not None)
+    monkeypatch.setattr(detach, "pale_patches", lambda grid: mask.copy() if grid.shape == mask.shape else None)
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "pale"})
+    assert got["found"] and got["mask"] == sent and got["est"] is not None
+    assert photos.meta_of(c.db.get_image(row["id"]))["rd"]["v"] == detach.KEPT_V
+    # … and what 0.13.68 kept by itself (the pale part, untouched): not shown — 자동으로 찾기 takes it away when
+    # the photo shows no detachment (but not when the model could not be read)
+    was = detach.to_meta({}, mask, [])
+    del was["rd"]["v"]
+    c.db.update_image(row["id"], meta_json=json.dumps(was))
+    back = c.get(f"/api/tool/eye3d/rd?id={row['id']}&tmax=22.5&disc={disc[0]},{disc[1]}&fovea={fovea[0]},{fovea[1]}")
+    assert not back["found"] and back["mask"] == "" and back["est"] is None
+    with monkeypatch.context() as m:
+        m.setattr(detach, "finder_problem", lambda: "FileNotFoundError: detach.onnx")
+        got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "auto"})
+        assert not got["found"] and got["no_model"] and not got["dropped"]
+        assert "rd" in photos.meta_of(c.db.get_image(row["id"]))
+    got = c.post("/api/tool/eye3d/rd_edit", {**q, "op": "auto"})
+    assert not got["found"] and got["dropped"] and not got["no_model"] and got["est"] is None
+    assert "rd" not in photos.meta_of(c.db.get_image(row["id"]))
     for bad in ({"op": "grow"}, {"op": "set", "mask": "AAAA"}, {"op": "tear"}, {"op": "set", "tmax": 0}):
         assert c.raw("/api/tool/eye3d/rd_edit", {**q, **bad})[0] == 400, bad
 
@@ -644,7 +669,8 @@ const { chromium } = require('playwright');
     assert out["text"] == info.text(0.55)
     if out["nogl"]:
         return
-    assert out["rows"] == ["박리 입체", "자동으로 찾기", "범위 그리기", "지우개", "열공 지정", "모두 지우기", "높이55", "▶ 박리 진행"]
+    assert out["rows"] == ["박리 입체", "자동으로 찾기", "창백한 곳 잡기", "범위 그리기", "지우개", "열공 지정", "모두 지우기",
+                           "높이55", "▶ 박리 진행"]
     assert out["off"] == "" and out["auto"]
     assert out["cleared"] == "박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기" and out["playOff"]
     assert out["loupe"] == ["block", "block", "none"]

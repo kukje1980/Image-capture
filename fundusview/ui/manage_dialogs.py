@@ -38,7 +38,7 @@ class TrashDialog(QDialog):
         self.db, self.log = db, log
         self.restored: list[int] = []                 # image ids put back while the window was open
         self.setWindowTitle("지운 사진 (휴지통)")
-        window_controls(self, 900, 520)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 900, 520)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         self.lbl = QLabel("")
         self.lbl.setWordWrap(True)
@@ -158,7 +158,7 @@ class ActivityDialog(QDialog):
         super().__init__(parent)
         self.db = db
         self.setWindowTitle("작업 기록")
-        window_controls(self, 980, 560)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 980, 560)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
         self.search = QLineEdit()
@@ -203,7 +203,7 @@ class PatientPickDialog(QDialog):
         self.allow_unassigned = allow_unassigned
         self.ref = None
         self.setWindowTitle(title)
-        window_controls(self, 720, 520)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 720, 520)  # (0.13.73) – □ ✕ · no larger than the screen
         lay = QVBoxLayout(self)
         if text:
             lbl = QLabel(text)

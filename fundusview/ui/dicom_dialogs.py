@@ -72,7 +72,7 @@ class WorklistDialog(QDialog):
         self.setWindowTitle("워크리스트")
         self.setWindowFlags(Qt.WindowType.Window)    # a window of its own, not modal (as 환자 목록)
         self.setModal(False)
-        window_controls(self, 1040, 560)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 1040, 560)  # (0.13.73) – □ ✕ · no larger than the screen
         self.db, self.settings = db, settings
         self.find = dicomnet.find_worklist           # tests put their own here
         self.orders: list[dicomnet.Order] = []       # as answered
@@ -317,7 +317,7 @@ class DicomSendDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("DICOM 전송 (PACS)")
         self.setMinimumSize(820, 420)
-        window_controls(self, 820, 480)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 820, 480)  # (0.13.73) – □ ✕ · no larger than the screen
         self.db, self.settings = db, settings
         self.send = dicomnet.send                    # tests put their own here
         self.rows: list = []                         # the photos that can be sent …

@@ -68,7 +68,7 @@ class HistogramDialog(QDialog):
         bb.rejected.connect(self.accept)
         bb.accepted.connect(self.accept)
         lay.addWidget(bb)
-        window_controls(self, 560, 420)  # (0.13.70) – □ ✕ · no larger than the screen
+        window_controls(self, 560, 420)  # (0.13.73) – □ ✕ · no larger than the screen
 
     def _changed(self, _=None) -> None:
         lo, hi = self.lo.value(), self.hi.value()

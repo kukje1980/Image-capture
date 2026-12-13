@@ -610,6 +610,6 @@ class AllPhotosWindow(QDialog):
         if self._placed:
             return
         self._placed = True
-        # (0.13.70) as the other windows (fit_to_screen): its title bar counted, so its bottom is never under the
+        # (0.13.73) as the other windows (fit_to_screen): its title bar counted, so its bottom is never under the
         # taskbar — centred by its contents alone it came down past the screen by the height of the title bar
         fit_to_screen(self, 1400, 900, over=window)
