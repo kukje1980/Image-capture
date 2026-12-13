@@ -368,6 +368,13 @@ def test_the_whole_field_is_the_viewers(web_served, desk):
     info = c.post(T + "disc_whole", {"ids": [row["id"]], **state})
     assert np.allclose(info["to"], tab._to_whole()) and info["flat"] == tab._whole_flat() is None
     assert info["fov"] == tab._whole_base()["fov"] and info["n"] == disc3d.WHOLE_PX
+    # 0.13.74: how the field was cut from the photo (the page cuts the photo as its screen shows it the same way)
+    f, rgb = info["frame"], req.pixels(row)
+    (cx, cy, cr), _geo = tab._whole_circle()
+    tex, k, x0, y0 = disc3d.whole_square(rgb, (cx, cy, cr), disc3d.WHOLE_PX)
+    assert (f["k"], f["cx"], f["cy"], f["r"]) == pytest.approx((k, cx, cy, cr)) and (f["x0"], f["y0"]) == (x0, y0)
+    assert (f["w"], f["h"]) == (rgb.shape[1], rgb.shape[0])
+    assert np.array_equal(tex, tab._whole_base()["tex"])
     status, data, head = c.raw(f"{T}disc_whole_heights?ids={row['id']}&px={disc3d.WHOLE_PX}")
     m, top = int(head["X-Size"]), float(head["X-Top"])
     bowl, rel = np.frombuffer(data, "<f4").reshape(2, m, m)
@@ -1020,16 +1027,19 @@ const { chromium } = require('playwright');
     await page.waitForTimeout(200);
     out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
     await page.click('.menu:not(#menu):not([hidden]) button:has-text("전체 안저 입체")');
-    step = 'whole';
-    await page.waitForSelector('.gl .gl-split');
-    await page.waitForFunction(() => { const t = document.querySelector('.sheet.tw').glaucoma; return t && t.ctl.disc && t.ctl.disc.res; }, null, {timeout: 60000});
-    await page.waitForFunction(() => /망막박리 범위|박리로 보이는 곳을 찾지 못했습니다/.test(document.querySelector('.sheet.tw').glaucoma.ctl.disc.hint.textContent), null, {timeout: 90000});
+    step = 'whole';                                        // (0.13.74: on the photo itself — no window opened)
+    await page.waitForFunction(() => { const e = document.querySelector('.f3'); return e && e.f3.drawn && e.f3.found() !== null; }, null, {timeout: 120000});
     out.whole = await page.evaluate(() => {
-      const w = document.querySelector('.sheet.tw'), d = w.glaucoma.ctl.disc;
-      const on = [...d.strip.querySelectorAll('.gl-tool')].filter(x => x.classList.contains('on')).map(x => x.textContent.trim());
-      return {mode: d.mode, rd: d.on.rd, on, tab: w.querySelector('.tw-tabs .on, [role="tab"][aria-selected="true"]')?.textContent.trim() || null,
-              way: localStorage.getItem('fv.rd3dWay'), sliders: [!d.sRd.hidden, !d.sSection.hidden], drawn: !!d.drawnWhole};
+      const e = document.querySelector('.f3'), d = e.f3.tab;
+      return {mode: d.mode, rd: d.on.rd, on: !!e.closest('#simple .cell, #detailMain'), windows: document.querySelectorAll('.sheet.tw').length,
+              way: localStorage.getItem('fv.rd3dWay'), lit: document.querySelector('#procbar [data-key="rd3d"]').classList.contains('on'),
+              pill: e.querySelector('.f3-pill').textContent};
     });
+    out.wholeMsg = await msg();
+    step = 'whole again';                                  // the button again: the flat photo
+    await page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
+    await page.waitForFunction(() => !document.querySelector('.f3'));
+    out.flat = {lit: await page.$eval('#procbar [data-key="rd3d"]', e => e.classList.contains('on')), msg: await msg()};
   } catch (e) { out.errors.push(step + ': ' + String(e && e.stack || e)); }
   await b.close();
   console.log(JSON.stringify(out));
@@ -1038,10 +1048,10 @@ const { chromium } = require('playwright');
 
 
 def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_browser):
-    """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 opens the photo looked at — ▾ 전체
-    안저 입체 (녹내장 분석 straight on 전체 안저 3D with [망막박리] on) or 안구 모형 (the 3D window's anatomical eye
-    with 박리 입체 on); the way chosen is ticked and kept, the button opens it; the same two under 설명 ▾ →
-    망막박리 입체로 보기 (추정); without a photo it says so."""
+    """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 shows the photo looked at lifted — ▾
+    전체 안저 입체 (0.13.74: the whole field turned on the photo itself, no window — the button lit, pressed again the
+    flat photo) or 안구 모형 (the 3D window's anatomical eye with 박리 입체 on); the way chosen is ticked and kept, the
+    button opens it; the same two under 설명 ▾ → 망막박리 입체로 보기 (추정); without a photo it says so."""
     from fundusview.webtools import admin as A
     c = web_served
     out = web_browser(RD3D_PAGE, c.base, timeout=400)
@@ -1052,7 +1062,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert procbar[procbar.index("wide_compare") + 1] == "rd3d"                 # (설정 → 화면 · 툴바: it can be taken off)
     assert out["button"] == ["박리 3D", "박리 3D", True, True] and all(out["clear"]), out["clear"]
     assert out["none"] == "박리 3D — 사진을 먼저 고르세요"
-    whole, eye = "전체 안저 입체 — 사진 전체를 돌려 보기 · 적청 안경 · 단면", "안구 모형 — 3D 안구 안에서 들뜬 망막"
+    whole, eye = "전체 안저 입체 — 보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면", "안구 모형 — 3D 안구 안에서 들뜬 망막"
     assert [m[:2] for m in out["menu"]] == [[whole, True], [eye, False]]
     if not out["eye"]["nogl"]:
         assert out["eye"]["rd"] is True and out["eye"]["detailed"] is True and out["eye"]["n"] == 1
@@ -1064,5 +1074,321 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
         [m[0] for m in out["explain"]].index("광각 비교 (초광각 사진 위에서)") + 1
     assert out["sub"] == [[whole, False], [eye, True]]
     w = out["whole"]
-    assert w["mode"] == "whole" and w["rd"] is True and "망막박리" in w["on"] and "전체" in w["on"], w
-    assert w["way"] == "whole" and w["sliders"] == [True, False]
+    assert w["mode"] == "whole" and w["rd"] is True and w["on"] and w["windows"] == 0 and w["lit"], w   # (on the photo)
+    assert w["way"] == "whole" and w["pill"].startswith("전체 안저 입체 · 추정")
+    assert out["wholeMsg"] == ("박리 3D — 전체 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
+                               "(높이는 추정 · 참고용)")
+    assert out["flat"] == {"lit": False, "msg": "박리 3D — 평면 사진으로 돌아왔습니다"}
+    assert "보고 있는 화면에서 바로" in out["button"][1] or out["button"][1] == "박리 3D"     # (the short balloon)
+    tip = next(x[2] for x in A.PROCBAR if x and x[0] == "rd3d")
+    assert "전체 안저 입체: 보고 있는 화면에서 바로" in tip and "다시 누르면 평면 사진" in tip
+
+
+# -- 전체 안저 입체 on the main screen (0.13.74 — the viewer's 0.13.72) ------------------------------------------------
+FIELD_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], console: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const ctx = await b.newContext({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1, acceptDownloads: true});
+  const page = await ctx.newPage();
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') out.console.push(m.text()); });
+  let step = 'start';
+  const msg = () => page.$eval('#stMsg', e => e.textContent);
+  const lit = () => page.$eval('#procbar [data-key="rd3d"]', e => e.classList.contains('on'));
+  const press = () => page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
+  const ready = (id = null) => page.waitForFunction(want => {
+    const e = document.querySelector('.f3'), p = e && e.f3;
+    return !!p && p.drawn && (want === null || p.id === want) && p.found() !== null && !p.tab.waiting && p.section === p.tab.on.section;
+  }, id, {timeout: 120000});
+  const gone = () => page.waitForFunction(() => !document.querySelector('.f3'));
+  const state = () => page.evaluate(() => {
+    const e = document.querySelector('.f3');
+    if (!e) return null;
+    const p = e.f3, t = p.tab, strip = e.querySelector('.f3-strip'), cell = e.closest('.cell');
+    return {host: e.closest('#detailMain') ? 'detail' : cell ? 'cell' : 'other', over: e.previousElementSibling.className,
+            under: e.nextElementSibling.className, id: p.id, drawn: p.drawn, found: p.found(),
+            pill: e.querySelector('.f3-pill').textContent, note: e.querySelector('.f3-note').hidden,
+            rock: p.rock, section: p.section, ana: p.ana, height: p.height, zoom: p.zoom, view: p.view,
+            tab: t && {mode: t.mode, rd: t.on.rd, auto: t.on.auto, section: t.on.section, ana: t.on.ana, rdHeight: t.rdHeight,
+                       angle: t.sectionAngle, at: t.sectionAt, yaw: t.yaw, pitch: t.pitch, gl: !!(t.surface && t.surface.gl),
+                       transform: t.stage.style.transform, stage: [t.stage.clientWidth, t.stage.clientHeight], below: t.sectionBelow()},
+            box: [e.clientWidth, e.clientHeight], strip: strip.hidden ? 0 : strip.clientHeight,
+            bar: [...e.querySelectorAll('.f3-bar > *')].map(x => [x.dataset.k, !x.hidden, x.classList.contains('on')]),
+            turn: +e.querySelector('[data-k="turn"] input').value, windows: document.querySelectorAll('.sheet.tw').length,
+            reanalyse: document.querySelector('#detailMain .reanalyse') ? getComputedStyle(document.querySelector('#detailMain .reanalyse')).display : null};
+  });
+  const centre = async () => { const r = await page.$eval('.f3 .gl-stage', e => { const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }); return r; };
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForSelector('#ptable tbody tr');
+    if (await page.$eval('#procbar', e => e.hidden)) await page.click('[data-key="tools"]');
+    await page.keyboard.press('Escape');
+    await page.click('[data-key="list"]');
+    await page.waitForSelector('#ptable tbody tr[data-ref]:has-text("김민수")', {state: 'visible'});
+    await page.dblclick('#ptable tbody tr[data-ref]:has-text("김민수")');
+    await page.waitForSelector('#simple .cell');
+    await page.waitForTimeout(600);
+
+    step = 'on';                                            // Simple: on the selected photo's cell
+    await press();
+    await ready();
+    out.on = await state();
+    out.said = await msg();
+    out.lit = await lit();
+
+    step = 'turn';                                          // a drag turns it (흔들기 stops) · the wheel · a right click
+    let [x, y] = await centre();
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 30, y + 5, {steps: 3}); await page.mouse.move(x + 60, y + 10, {steps: 3}); await page.mouse.up();
+    await page.waitForTimeout(150);
+    out.turned = await state();
+    await page.mouse.move(x + 40, y + 20);
+    await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(150);
+    out.near = await state();
+    out.nearStage = await page.$eval('.f3 .gl-stage', e => e.getBoundingClientRect().width);
+    await page.mouse.click(x + 40, y + 20, {button: 'right'});
+    await page.waitForTimeout(150);
+    out.first = await state();
+    out.menuShown = await page.$eval('#menu', e => !e.hidden);
+
+    step = 'section';                                       // 단면: under the field, as wide as the pane
+    await page.click('.f3 [data-k="section"]');
+    await ready();
+    await page.waitForFunction(() => !document.querySelector('.f3 .f3-strip').hidden);
+    out.cut = await state();
+    [x, y] = await centre();
+    await page.mouse.click(x + 25, y - 15);                 // a press that does not move: the cut goes there
+    await page.waitForTimeout(150);
+    out.through = await state();
+    await page.$eval('.f3 [data-k="turn"] input', e => { e.value = 90; e.dispatchEvent(new Event('input')); });
+    out.turnTo = (await state()).tab.angle;
+
+    step = 'height';                                        // 높이 · 적청 안경
+    await page.$eval('.f3 [data-k="height"] input', e => { e.value = 80; e.dispatchEvent(new Event('input')); });
+    await page.click('.f3 [data-k="ana"]');
+    await page.waitForTimeout(200);
+    out.high = await state();
+
+    step = 'picture';                                       // 복사 · 파일 · 인쇄: the turned field, 단면 under it
+    out.picture = await page.evaluate(async () => {
+      const p = document.querySelector('.f3').f3, c = await p.picture(), n = p.tab.info.whole_px, q = c.width / n;
+      const g = c.getContext('2d'), mid = g.getImageData(c.width >> 1, c.width >> 1, 1, 1).data, cut = g.getImageData(8, c.height - 8, 1, 1).data;
+      return {size: [c.width, c.height], q, n, mid: [...mid], cut: [...cut]};
+    });
+    await page.click('[data-key="save"]', {position: {x: 10, y: 10}});
+    await page.waitForTimeout(200);
+    out.refused = await msg();
+    await page.click('[data-key="save"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#menu button:has-text("파일로 저장")')]);
+    out.file = dl.suggestedFilename();
+
+    step = 'next';                                          // another photo: turned in its turn, as it was left
+    const before = out.high.id;
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(old => { const e = document.querySelector('.f3'); return e && e.f3.id !== null && e.f3.id !== old; }, before, {timeout: 30000});
+    await ready();
+    out.next = await state();
+    step = 'flat';                                          // a photo that cannot be turned: seen flat, still on
+    await page.keyboard.press('ArrowRight');
+    await gone();
+    await page.waitForTimeout(400);
+    out.flat = {lit: await lit(), pane: !!(await page.$('.f3')), msg: await msg()};
+    await page.keyboard.press('ArrowLeft');
+    await ready(out.next.id);
+    out.back = await state();
+
+    step = 'look';                                          // the photo as processed is laid on the field
+    const look = () => page.evaluate(() => {
+      const p = document.querySelector('.f3').f3, t = p.tab, n = t.info.whole_px, look = p.opts.look(p.id);
+      const key = JSON.parse(t.surface.texs.get('whole').key)[3];
+      if (!look) return {key, look: null};
+      const info = t.WI.get(t.wiKey()), tex0 = t.WT.get('tex');
+      const a = document.createElement('canvas'); a.width = a.height = n;
+      const ga = a.getContext('2d', {willReadFrequently: true}); ga.drawImage(tex0, 0, 0, n, n);
+      const A = ga.getImageData(0, 0, n, n).data;
+      const B = t.textureWhole(tex0, info, false, null, null, look).getContext('2d').getImageData(0, 0, n, n).data;
+      const f = info.frame, cx = (f.cx - f.x0 + 0.5) * f.k - 0.5, cy = (f.cy - f.y0 + 0.5) * f.k - 0.5, R = f.r * f.k;
+      let din = 0, nin = 0, outside = 0;
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const d = Math.hypot(x - cx, y - cy), i = 4 * (y * n + x);
+        if (d < R - 4) { din += Math.abs(255 - B[i + 1] - A[i + 1]); nin++; }       // (네거티브: 255 − the photo as taken)
+        else if (d > R + 4) outside = Math.max(outside, B[i], B[i + 1], B[i + 2]);
+      }
+      return {key, look: look.key, inside: din / nin, outside, n: nin};
+    });
+    out.plain = await look();
+    await page.keyboard.press('n');
+    await page.waitForFunction(() => { const p = document.querySelector('.f3').f3; return !!p.opts.look(p.id); });
+    await page.waitForTimeout(300);
+    out.negative = await look();
+    await page.keyboard.press('n');
+    await page.waitForFunction(() => { const p = document.querySelector('.f3').f3; return !p.opts.look(p.id); });
+    await page.waitForTimeout(300);
+    out.plainAgain = await look();
+
+    step = 'esc';                                           // Esc: the flat photo again
+    await page.keyboard.press('Escape');
+    await gone();
+    out.esc = {lit: await lit(), msg: await msg()};
+    await page.keyboard.press('ArrowRight');                // (the photo that cannot be turned)
+    await page.waitForTimeout(500);
+    await press();
+    await page.waitForTimeout(300);
+    out.cannot = {msg: await msg(), lit: await lit(), pane: !!(await page.$('.f3'))};
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForTimeout(500);
+
+    step = 'detail';                                        // Detail: on the big photo
+    await page.click('[data-key="view:detail"]');
+    await page.waitForTimeout(500);
+    out.detailBefore = {pane: !!(await page.$('.f3')), lit: await lit()};
+    await press();
+    await ready();
+    out.detail = await state();
+    [x, y] = await centre();
+    await page.mouse.dblclick(x, y);                        // a double click: off
+    await gone();
+    out.dbl = {lit: await lit(), msg: await msg(), mode: await page.$eval('#detail', e => !e.hidden),
+               reanalyse: await page.$eval('#detailMain .reanalyse', e => getComputedStyle(e).display)};
+    step = 'page';                                          // another page: off
+    await press();
+    await ready();
+    await page.click('[data-key="view:simple"]');
+    await gone();
+    out.page = {lit: await lit(), simple: await page.$eval('#simple', e => !e.hidden)};
+    step = 'grid';                                          // 16장 보기: Detail first
+    await page.click('[data-key="view:multi"]');
+    await page.waitForSelector('#grid:not([hidden])');
+    await press();
+    await ready();
+    out.grid = await state();
+    out.gridMode = await page.$eval('#detail', e => !e.hidden);
+    await page.click('.f3 [data-k="close"]');               // ✕
+    await gone();
+    out.closed = {lit: await lit(), msg: await msg()};
+  } catch (e) { out.errors.push(step + ': ' + String(e && e.stack || e)); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser, monkeypatch):
+    """전체 안저 입체 on the page's own screen (0.13.74, as the viewer's 0.13.72): [박리 3D] turns the photo looked at
+    where it is shown — the selected cell of Simple, Detail's big photo (16장 보기: Detail first) — and no window
+    opens. The picture is 디스크 C/D · 3D's 전체 안저 3D with the detachment lifted (the server's words under it), 단면
+    under it as wide as the pane; a drag turns it, the wheel brings it nearer, a right click is the first view. What
+    is chosen stays from photo to photo; a photo that cannot be turned is seen flat; the photo's processing is laid
+    on the field; 저장 gives the turned picture as a file, never into the record; the button again, ✕, a double
+    click, Esc or another page: the flat photo."""
+    from fundusview import demo, detach
+    monkeypatch.setattr(detach, "suggest", detach.pale_patches)      # (a painted detachment: the pale rule finds it)
+    c = web_served
+    req = Req(c.web, {})
+    rows = _patient_rows(c.db, "20260115001")
+    for row in rows:                                                 # (김민수's photos, a detachment painted on each)
+        circle = (row["circle_cx"], row["circle_cy"], row["circle_r"])
+        rgb = demo.paint_detachment(req.pixels(row), circle)
+        for col in ("file_path", "display_path"):
+            if row[col]:
+                Image.fromarray(rgb).save(row[col], format=Image.open(row[col]).format)
+    od = _kim(c.db)                                                  # (OD: the earliest first)
+    c.db._exec("UPDATE images SET modality = 'anterior' WHERE id = ?", (od[0]["id"],))   # (no fundus field to turn)
+    out = web_browser(FIELD_PAGE, c.base, timeout=500)
+    assert not out["errors"] and not out["console"], out
+    badge = "전체 안저 입체 · 추정"
+
+    def core_of(image_id):
+        return W.DiscCore(W.make_photo(Req(c.web, {}), c.db.get_image(image_id)))
+
+    def text(image_id, height=W.RD_HEIGHT):
+        return f"{badge}  —  {core_of(image_id).rd_text(height)}"
+
+    # on: over the photo of the selected cell (the captions and ◀ ▶ stay over it), the button lit, no window
+    on = out["on"]
+    assert on["host"] == "cell" and on["id"] == od[-1]["id"] and on["windows"] == 0 and out["lit"], on
+    assert on["over"] == "pv-canvas" and on["under"].startswith("pv-cap") and on["drawn"] and on["note"]
+    assert out["said"] == ("박리 3D — 전체 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
+                           "(높이는 추정 · 참고용)")
+    t = on["tab"]
+    assert t["mode"] == "whole" and t["rd"] is True and t["auto"] is True and t["gl"], t
+    assert on["found"] is True and on["pill"] == text(on["id"])
+    assert on["rock"] is True and not on["section"] and not on["ana"] and on["height"] == W.RD_HEIGHT and on["zoom"] == 1
+    assert t["stage"][0] == t["stage"][1] == min(on["box"])          # (the field: square, as large as the pane allows)
+    wide = on["box"][0] >= 520
+    assert wide and on["bar"] == [["rock", True, True], ["section", True, False], ["turn", False, False],
+                                  ["ana", True, False], ["height", True, False], ["close", True, False]]
+
+    # a drag turns it (흔들기 stops) · the wheel: nearer, about the cursor · a right click: the first view
+    d = out["turned"]
+    assert d["rock"] is False and d["tab"]["auto"] is False and d["bar"][0] == ["rock", True, False]
+    assert d["tab"]["yaw"] != pytest.approx(-22, abs=1) and d["view"] == [d["tab"]["yaw"], d["tab"]["pitch"]]
+    near = out["near"]
+    assert near["zoom"] == pytest.approx(1.15) and "scale(1.15)" in near["tab"]["transform"]
+    assert out["nearStage"] == pytest.approx(1.15 * near["tab"]["stage"][0], rel=0.01)
+    first = out["first"]
+    assert first["zoom"] == 1 and first["tab"]["transform"] == "" and first["view"] == [-22, 14] and not out["menuShown"]
+    assert (first["tab"]["yaw"], first["tab"]["pitch"]) == (-22, 14) and first["rock"] is False
+
+    # 단면: aimed through the detachment's top, under the field — the pane's own strip, not the tab's
+    cut = out["cut"]
+    info = core_of(on["id"]).rd_json()
+    px, py = info["peak"]
+    k = (disc3d.WHOLE_PX - 1) / 2.0
+    angle = min(175, int(round((np.degrees(np.arctan2(-(py - k), px - k)) % 180.0) / 5.0)) * 5 % 180)
+    assert cut["section"] and cut["tab"]["section"] and cut["tab"]["angle"] == angle == cut["turn"]
+    assert cut["strip"] == min(260, max(130, round(0.30 * cut["box"][1]))) and cut["tab"]["below"] is False
+    assert cut["tab"]["stage"][0] == cut["tab"]["stage"][1] == min(cut["box"][0], cut["box"][1] - cut["strip"])
+    assert cut["bar"][1:3] == [["section", True, True], ["turn", True, False]] and cut["tab"]["at"] is None
+    assert out["through"]["tab"]["at"] is not None and out["through"]["tab"]["angle"] == angle   # (a click: through there)
+    assert out["turnTo"] == 90
+
+    # 높이 · 적청 안경
+    high = out["high"]
+    assert high["height"] == 80 == high["tab"]["rdHeight"] and high["pill"] == text(on["id"], 80)
+    assert high["ana"] and high["tab"]["ana"] and high["bar"][3] == ["ana", True, True]
+
+    # the picture given while it is on: the field at its own pixels, 단면 under it — a file, never the record
+    pic = out["picture"]
+    assert pic["n"] == disc3d.WHOLE_PX and pic["size"] == [round(pic["n"] * pic["q"]), round(pic["n"] * pic["q"]) + round(260 * pic["q"])]
+    assert max(pic["mid"][:3]) > 40 and pic["cut"][:3] == [15, 18, 21]        # (the field · 단면's own ground)
+    assert out["refused"] == ("전체 안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 "
+                              "(평면 사진으로 돌아가면 저장됩니다)")
+    assert out["file"].endswith("_3d.png")
+    assert len(_patient_rows(c.db, "20260115001")) == len(rows)
+
+    # another photo: turned in its turn, as the one before was left
+    nxt = out["next"]
+    assert nxt["id"] == od[-2]["id"] and nxt["host"] == "cell" and nxt["found"] is True and nxt["pill"] == text(nxt["id"], 80)
+    assert (nxt["rock"], nxt["section"], nxt["ana"], nxt["height"]) == (False, True, True, 80)
+    assert nxt["tab"]["section"] and nxt["tab"]["ana"] and nxt["tab"]["rdHeight"] == 80 and not nxt["tab"]["auto"]
+    assert nxt["strip"] == cut["strip"]
+    # … one that cannot be turned is seen flat (still on), the one after it is turned again
+    assert out["flat"]["lit"] is True and out["flat"]["pane"] is False
+    assert out["back"]["id"] == od[-2]["id"] and out["back"]["found"] is True
+
+    # the photo as the screen shows it is laid on the field (네거티브: 255 − the photo), cut as the server cut it
+    assert out["plain"] == {"key": "", "look": None} == out["plainAgain"]
+    neg = out["negative"]
+    assert neg["look"] and neg["key"] == neg["look"] and neg["n"] > 100000
+    assert neg["inside"] < 6.0 and neg["outside"] == 0, neg
+
+    # Esc · a photo that cannot be turned · Detail · a double click · another page · 16장 보기 · ✕
+    assert out["esc"] == {"lit": False, "msg": "박리 3D — 평면 사진으로 돌아왔습니다"}
+    assert out["cannot"] == {"msg": "박리 3D — 전안부 사진은 입체로 볼 수 없습니다", "lit": False, "pane": False}
+    assert out["detailBefore"] == {"pane": False, "lit": False}
+    det = out["detail"]
+    assert det["host"] == "detail" and det["id"] == od[-2]["id"] and det["reanalyse"] == "none" and det["windows"] == 0
+    assert (det["rock"], det["section"], det["ana"], det["height"]) == (False, True, True, 80) and det["found"] is True
+    assert det["strip"] == min(260, max(130, round(0.30 * det["box"][1])))
+    dbl = out["dbl"]                                                 # (still Detail; 다시 분석 is back on the flat photo)
+    assert dbl["lit"] is False and dbl["msg"] == "박리 3D — 평면 사진으로 돌아왔습니다" and dbl["mode"] is True
+    assert dbl["reanalyse"] != "none"
+    assert out["page"] == {"lit": False, "simple": True}
+    assert out["grid"]["host"] == "detail" and out["gridMode"] is True
+    assert out["closed"] == {"lit": False, "msg": "박리 3D — 평면 사진으로 돌아왔습니다"}

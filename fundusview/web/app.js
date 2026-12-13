@@ -5,7 +5,7 @@
 // worked out by the program's own code (webapi.py).
 import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS, setTip, shortTip } from "./util.js";
 import { PhotoView, Closeup, newState, copyState, sameState, turn, orientation, drawMarks, tableOf, toneIsIdentity,
-  LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel } from "./view.js";
+  isProcessed, LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel } from "./view.js";
 import { openTool, windowOpen, tabOf, toolGet, toolPost, toolUrl } from "./tools.js";
 
 // =====================================================================================================
@@ -75,6 +75,8 @@ for (const e of document.querySelectorAll("[title]")) setTip(e, e.title, e.textC
 const APP = {title: "안저 사진 뷰어 (Fundus Viewer)", version: ""};
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;
+// 전체 안저 입체 on the screen (0.13.74): on · the page it was turned on · its pane (made when first asked for)
+const F3D = {on: false, mode: null, pane: null};
 
 // the processing of a photo (kept while the patient is open, as the viewer keeps it for Simple's photos)
 function proc(id) {
@@ -194,8 +196,9 @@ const PROCS = [
   // 0.13.43: 샘플 — 질환 샘플과 비교; 광각 비교 — on the photo itself
   ["samples", "샘플", "샘플 — 환자 사진과 질환 샘플 사진을 나란히 (Ctrl+D): 왼쪽은 보고 있는 환자 사진, 오른쪽은 고른 질환의 실제 샘플 사진과 설명", "samples"],
   ["wide_compare", "광각 비교", "광각 비교 — 보고 있는 초광각 사진 위에서: 일반 안저카메라(45°)가 찍는 범위만 보였다가 이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "wide"],
-  // 0.13.66: 박리 3D — the detached retina of the photo looked at, lifted (▾ 전체 안저 입체 · 안구 모형: the way chosen ticked)
-  ["rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 열립니다 (▾ 로 고르기)\n· 안구 모형: 3D 안구 안에서 들뜬 망막\n· 전체 안저 입체: 사진 전체를 돌려 보기 · 적청 안경 · 단면\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
+  // 0.13.66: 박리 3D — the detached retina of the photo looked at, lifted (▾ 전체 안저 입체 · 안구 모형: the way chosen ticked;
+  // 0.13.74: 전체 안저 입체 on the photo itself — lit while it is on, pressed again: the flat photo)
+  ["rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보여 줍니다 (▾ 로 고르기)\n· 전체 안저 입체: 보고 있는 화면에서 바로 사진 전체를 돌려 보기 · 적청 안경 · 단면 (다시 누르면 평면 사진)\n· 안구 모형: 3D 안구 안에서 들뜬 망막\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
   ["undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터", "undo"],
   ["original", "원본", "모든 처리 · 조정 · 측정 해제 (O) — Ctrl+Z로 되살립니다", "original"],
   null,
@@ -237,7 +240,7 @@ function syncBars() {
     "view:detail": S.mode === "detail", tools: S.procbar,
     "chan:red": st?.channel === "red", "chan:green": st?.channel === "green", "chan:blue": st?.channel === "blue",
     "chan:redfree": st?.channel === "redfree", "chan:af": st?.channel === "af", negative: !!st?.invert, auto: !!st?.auto,
-    wide_compare: S.wide !== null,
+    wide_compare: S.wide !== null, rd3d: F3D.on,
     "adj:gamma": st && st.gamma !== 100, "adj:contrast": st && st.contrast !== 100, "adj:bright": st && st.bright !== 0,
     "tool:length": S.tool === "length", "tool:angle": S.tool === "angle", "tool:pin": S.tool === "pin",
     "tool:text": S.tool === "text" || S.tool === "arrow", more: ["loupe", "mark-disc", "mark-fovea", "cd_length", "cd_area", "profile"].includes(S.tool),
@@ -444,22 +447,97 @@ const TOOL_MENUS = {
     ["진단 파일 만들기…", "admin", "diagnostics"], ["마우스 · 단축키 · 프로그램 정보", "admin", "about"]],
 };
 // 박리 3D (0.13.66, MainWindow.open_rd3d): the detached retina of the photo looked at, lifted (an estimate) —
-// "whole": 녹내장 분석 opened straight on 전체 안저 3D with [망막박리] on · "eye": the 3D window's eye with 박리 입체 on.
-// None: the way chosen last (this browser keeps it; ▾ ticks it)
+// "whole": the whole field turned on the screen itself, where the photo is shown (0.13.74 — before, 녹내장 분석 opened
+// on its 전체 안저 3D) · "eye": the 3D window's eye with 박리 입체 on.
+// None: the way chosen last (this browser keeps it; ▾ ticks it) — the button, and pressed again while the whole field
+// is turned on the screen it shows the flat photo again
 const RD3D_WAYS = ["whole", "eye"];
 function rd3dWay() { const w = localStorage.getItem("fv.rd3dWay"); return RD3D_WAYS.includes(w) ? w : "whole"; }
 function rd3dItems() {
   const way = rd3dWay();
-  return [["전체 안저 입체 — 사진 전체를 돌려 보기 · 적청 안경 · 단면", () => openRd3d("whole"), {on: way === "whole"}],
+  return [["전체 안저 입체 — 보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면", () => openRd3d("whole"), {on: way === "whole"}],
     ["안구 모형 — 3D 안구 안에서 들뜬 망막", () => openRd3d("eye"), {on: way === "eye"}]];
 }
 function openRd3d(way = null) {
+  const again = way === null;
   if (RD3D_WAYS.includes(way)) localStorage.setItem("fv.rd3dWay", way);
   way = rd3dWay();
   if (!S.current) { say("박리 3D — 사진을 먼저 고르세요"); return null; }
-  if (way === "eye") return tool("eye3d", "detach", {id: S.current});
-  return tool("glaucoma", "analysis", {id: S.current, start: "whole"});
+  if (way === "eye") { endField3d(); return tool("eye3d", "detach", {id: S.current}); }
+  closePop(); closeMenu();
+  return toggleField3d(!(again && F3D.on));
 }
+
+// -- 전체 안저 입체, on the screen (0.13.74 — the viewer's 0.13.72, MainWindow.toggle_field3d) -----------------------
+// The photo being looked at turned where it is shown, no window opened: the whole photographed field as the inside
+// of the eye — the disc's hollow, the vessels, the retina lifted where the photo looks detached (an estimate), 단면
+// and 적청 안경 in its corner (t_glaucoma.js, FieldPane). Simple · Multi: on the selected photo's cell; Detail: on the
+// big photo; 16장 보기: Detail first. It stays on from photo to photo (each is turned in its turn) until the button is
+// pressed again (✕ · a double click · Esc) or the page changes.
+const FIELD3D_NOT = ["anterior", "disc", "glaucoma"];             // (as 녹내장 분석: no fundus field to turn)
+// where the photo looked at is shown on this page (null: nowhere)
+function field3dHost() {
+  if (!S.current) return null;
+  if (S.mode === "detail") return detailView;
+  if (S.mode === "simple") return cells.get(S.current)?.view || null;
+  return null;
+}
+// the photo as the screen shows it — its processing, its tones — laid on the turned field (null: as taken)
+function field3dLook(id) {
+  const v = field3dHost();
+  if (!v || v.info?.id !== id || !v.src.width || v.loadedKey !== v.key || !isProcessed(v.st)) return null;
+  return {key: `${v.loadedKey}|${v.lookRev || 0}`, canvas: v.src};
+}
+async function toggleField3d(on = !F3D.on) {
+  if (!on) {
+    if (F3D.on) say("박리 3D — 평면 사진으로 돌아왔습니다");
+    endField3d();
+    return false;
+  }
+  const id = S.current, p = id ? thumbOf(id) : null;
+  let why = "";
+  if (!id) why = "사진을 먼저 고르세요";
+  else if (p && FIELD3D_NOT.includes(p.modality)) why = `${p.modality_label || p.modality} 사진은 입체로 볼 수 없습니다`;
+  if (why) { endField3d(); say(`박리 3D — ${why}`); return false; }
+  if (S.mode === "grid") { S.mode = "detail"; await render(); }   // 16장 보기: the photo large first
+  if (S.current !== id) return F3D.on;
+  endWide();                                                      // (광각 비교 was on the same photo)
+  F3D.on = true; F3D.mode = S.mode;
+  await syncField3d();
+  syncBars();
+  if (F3D.on) say("박리 3D — 전체 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 (높이는 추정 · 참고용)");
+  return F3D.on;
+}
+// while it is on: over the photo looked at where this page shows it, that photo handed to it. A photo that cannot be
+// turned is seen flat (the next one is turned again); no place for it on this page: off
+async function syncField3d() {
+  if (!F3D.on) return;
+  if (!F3D.pane) {
+    const make = await tabOf("glaucoma", "fieldPane");
+    if (!F3D.on) return;
+    if (!make) { endField3d(); say("박리 3D — 이 기능을 불러오지 못했습니다"); return; }
+    if (!F3D.pane) F3D.pane = make({look: id => field3dLook(id), onClose: () => toggleField3d(false), onSay: t => say(t)});
+  }
+  const pane = F3D.pane, host = field3dHost(), id = S.current, p = id ? thumbOf(id) : null;
+  if (!host || F3D.mode !== S.mode) { endField3d(); return; }
+  $("detailMain").classList.toggle("f3-on", S.mode === "detail");
+  if (!p || FIELD3D_NOT.includes(p.modality) || host.info?.id !== id) {      // (seen flat: nothing of it to turn)
+    pane.detach(); pane.drop();
+    $("detailMain").classList.remove("f3-on");
+    return;
+  }
+  pane.attach(host.el, host.capL);                                // (the captions and ◀ ▶ stay over it)
+  pane.setPhoto(id);
+}
+function endField3d() {
+  const was = F3D.on;
+  F3D.on = false; F3D.mode = null;
+  if (F3D.pane) { F3D.pane.detach(); F3D.pane.drop(); }
+  $("detailMain").classList.remove("f3-on");
+  if (was) syncBars();
+}
+// is the turned field on the screen now (its picture drawn)?
+const field3dShown = () => !!(F3D.on && F3D.pane && F3D.pane.shown);
 // what a tool is given: the screen as it is (tools.js, ctx)
 function toolCtx() {
   return {
@@ -641,6 +719,7 @@ async function toggleWide() {
   const v = activeView();
   if (!v || v.info?.id !== id || !v.W) return;
   const fx = fieldOpener(r.pts, r.circle, v.W, v.H, () => v.paint());
+  endField3d();                                                   // (전체 안저 입체 was over the same photo)
   S.wide = id; S.wideMode = S.mode;
   v.setOverlay(fx);
   fx.play();
@@ -1095,6 +1174,7 @@ async function ensureInfo(id, fresh = false) {
 
 async function render() {
   if (S.wide !== null && (S.wide !== S.current || S.wideMode !== S.mode)) endWide();   // (another photo, another page)
+  if (F3D.on && (F3D.mode !== S.mode || !S.current)) endField3d();                    // (전체 안저 입체: another page)
   syncBars();
   renderStatus();
   renderStrip();
@@ -1124,13 +1204,14 @@ async function render() {
   if (S.mode === "simple") await renderSimple(); else if (S.mode === "grid") renderGrid(); else await renderDetail();
   renderStatus();
   syncBars();
+  syncField3d();                                  // (전체 안저 입체 on the screen: this photo turned in its turn)
 }
 
 function viewOptions() {
   return {
     measure, ask,
     onUnauthorized: showLogin,
-    onSelect: v => { if (v.info && v.info.id !== S.current) { S.current = v.info.id; markCells(); renderStatus(); renderStrip(); syncBars(); } },
+    onSelect: v => { if (v.info && v.info.id !== S.current) { S.current = v.info.id; markCells(); renderStatus(); renderStrip(); syncBars(); syncField3d(); } },
     onOpen: v => { if (!v.info) return; if (S.mode === "simple") { S.current = v.info.id; S.mode = "detail"; } else { S.mode = "simple"; if (!S.picks.includes(v.info.id)) S.picks = [v.info.id]; } render(); },
     onNav: d => step(d),
     onStatus: t => say(t),
@@ -1138,6 +1219,8 @@ function viewOptions() {
     onMark: (v, what, p) => markPhoto(what, p),
     onContext: (v, pin, x, y, p) => photoMenu(v, pin, x, y, p),
     onPaint: v => { if (v === detailView) syncCloseups(); },
+    // (전체 안저 입체: the photo as processed now laid on it — or, loaded only now, turned)
+    onLoaded: v => { v.lookRev = (v.lookRev || 0) + 1; if (F3D.on && v === field3dHost()) syncField3d(); },
   };
 }
 
@@ -1391,7 +1474,7 @@ function step(d) {
   const i = same.indexOf(S.current), j = i + d;
   if (j < 0 || j >= same.length) { say(d < 0 ? "가장 최근 사진입니다" : "가장 오래된 사진입니다"); return; }
   const k = S.picks.indexOf(S.current);
-  if (S.picks.includes(same[j])) { S.current = same[j]; markCells(); renderStatus(); renderStrip(); return; }
+  if (S.picks.includes(same[j])) { S.current = same[j]; markCells(); renderStatus(); renderStrip(); syncField3d(); return; }
   if (k >= 0) S.picks[k] = same[j];
   S.current = same[j];
   render();
@@ -1643,7 +1726,7 @@ const loupeItems = () => ["배율", ...LOUPE_MAGS.map(m => [`${m}배`, () => set
   "크기", ...LOUPE_SIZES.map(([name, px]) => [name, () => setLoupe({size: px}), {on: LOUPE.size === px}])];
 // right click on a large photo: the photo's menu, then 시신경유두 · 황반 (at the point) and 돋보기 (0.13.43)
 function photoMenu(v, pin, x, y, p) {
-  if (v.info && v.info.id !== S.current) { S.current = v.info.id; markCells(); renderStatus(); syncBars(); }
+  if (v.info && v.info.id !== S.current) { S.current = v.info.id; markCells(); renderStatus(); syncBars(); syncField3d(); }
   if (pin >= 0) {
     menu([`핀 ${pin + 1} — ${v.info.pins[pin].short}`, ["메모…", () => notePin(pin)], ["이 핀 지우기", () => dropPin(pin)]], [x, y]);
     return;
@@ -2018,12 +2101,21 @@ function fileName(info, suffix) {
   const pid = (info.patient?.patient_id || "").replace(/[^A-Za-z0-9_-]/g, "") || "fundus";
   return [pid, (info.exam_date || "").replace(/-/g, ""), info.laterality || "", suffix].filter(Boolean).join("_") + ".png";
 }
+// what 파일로 저장 · 복사 · 인쇄 give: the photo as the screen shows it — the turned field, as it is turned, while 전체
+// 안저 입체 is on it (0.13.74)
+async function shownPicture() {
+  if (field3dShown()) {
+    const id = F3D.pane.id, canvas = await F3D.pane.picture();
+    if (canvas) return {canvas, info: await ensureInfo(id), st: proc(id).st, field3d: true};
+  }
+  return rendered();
+}
 async function saveFile() {
   let r;
-  try { r = await rendered(); } catch (e) { return fail(e); }
+  try { r = await shownPicture(); } catch (e) { return fail(e); }
   if (!r) return;
   r.canvas.toBlob(blob => {
-    const a = el("a", {href: URL.createObjectURL(blob), download: fileName(r.info, "edited")});
+    const a = el("a", {href: URL.createObjectURL(blob), download: fileName(r.info, r.field3d ? "3d" : "edited")});
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   }, "image/png");
@@ -2031,6 +2123,10 @@ async function saveFile() {
 async function saveRecord() {
   if (S.current && proc(S.current).st.channel === "af") {
     say("모의 AF는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 (사진에 「모의 AF」가 적혀 나갑니다)");
+    return;
+  }
+  if (field3dShown()) {                     // (an estimate drawn for explaining: not a photo of the record)
+    say("전체 안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 (평면 사진으로 돌아가면 저장됩니다)");
     return;
   }
   let r;
@@ -2056,14 +2152,14 @@ function downloadOriginal(info) {
 async function copyView() {
   if (!navigator.clipboard || !window.ClipboardItem) { toast("이 브라우저(또는 http 접속)에서는 클립보드로 복사할 수 없습니다 — [저장 ▾ 파일로 저장]을 쓰세요", 4000); return; }
   try {
-    const blob = rendered().then(r => { if (!r) throw new Error("복사할 사진이 없습니다"); return new Promise(res => r.canvas.toBlob(res, "image/png")); });
+    const blob = shownPicture().then(r => { if (!r) throw new Error("복사할 사진이 없습니다"); return new Promise(res => r.canvas.toBlob(res, "image/png")); });
     await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]);
     toast("사진을 클립보드로 복사했습니다");
   } catch (e) { fail(e.message ? e : new Error("클립보드로 복사하지 못했습니다")); }
 }
 async function printView() {
   let r;
-  try { r = await rendered(); } catch (e) { return fail(e); }
+  try { r = await shownPicture(); } catch (e) { return fail(e); }
   if (!r) return;
   const p = r.info.patient, url = r.canvas.toDataURL("image/jpeg", 0.92);
   const header = [p ? p.name || "" : "미분류", p?.patient_id, p?.birth_date, `검사일 ${r.info.exam_date || "-"} ${r.info.exam_time || ""}`, r.info.laterality, r.info.device].filter(Boolean).join("  ·  ");
@@ -2273,7 +2369,13 @@ document.addEventListener("keydown", e => {
                                                         o: "original"}[k.toLowerCase()];
   if (letter) { e.preventDefault(); return command(letter); }
   if (k === "Enter" && S.tool === "cd_area") { activeView()?.closePolygon(); return; }
-  if (k === "Escape") { closeMenu(); closePop(); if (S.tool !== "pan") setTool("pan"); for (const v of allViews()) { v.work = null; v.cd = null; v.paint(); } }
+  if (k === "Escape") {
+    const open = !$("menu").hidden || !$("pop").hidden;           // (a menu · 감마 … closed first)
+    closeMenu(); closePop();
+    if (F3D.on && !open) { toggleField3d(false); return; }        // 전체 안저 입체: the flat photo again
+    if (S.tool !== "pan") setTool("pan");
+    for (const v of allViews()) { v.work = null; v.cd = null; v.paint(); }
+  }
 });
 
 setInterval(async () => {

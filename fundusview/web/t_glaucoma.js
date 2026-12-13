@@ -576,7 +576,10 @@ class DiscTab {
     this.W = new Map(); this.WI = new Map(); this.WT = new Map();          // 전체 안저 3D: the surface's parts · where the lines lie · the field
     this.WR = new Map(); this.rdHeight = RD_HEIGHT; this.sectionAngle = 0; this.sectionSet = false;   // … 망막박리 · 단면
     this.sectionAt = null;                                        // 단면: the place the cut goes through (texture px; null: the middle)
-    if (opts.whole) { this.mode = "whole"; this.on.rd = true; }   // (박리 3D, 0.13.66: 전체 안저 3D with [망막박리] on)
+    // 전체 안저 입체 on the main screen (0.13.74, FieldPane): what it is told of — the field alone at first (its
+    // detachment is looked for once that is on the screen), 단면 drawn by the pane itself, at its own width
+    this.field = opts.field || null;
+    if (opts.whole) { this.mode = "whole"; this.on.rd = !this.field; }   // (박리 3D, 0.13.66: 전체 안저 3D with [망막박리] on)
     this.build(box);
     this.ready = this.start();
   }
@@ -740,6 +743,7 @@ class DiscTab {
     this.hint.textContent = text;
     this.hint.title = this.warn.title;
     show(this.hint, !!text);
+    this.field?.onHint?.(text);
   }
   // what moves the C/D lines shows them (자동 맞춤 · 컵 → 등고선 · 처음부터 직접 · 컵 기준 깊이) — the caller draws
   linesShown() { if (!this.on.lines) { this.on.lines = true; this.chLines.set(true); } }
@@ -1187,7 +1191,7 @@ class DiscTab {
     return c;
   }
   outSize() {
-    if (this.mode === "whole") return [this.info.whole_px, this.info.whole_px + (this.on.section ? SECTION_H : 0)];
+    if (this.mode === "whole") return [this.info.whole_px, this.info.whole_px + (this.sectionBelow() ? SECTION_H : 0)];
     const k = this.comparing() ? this.family().length : 1;
     return k > 1 ? [k * S3_COMPARE_PX + (k - 1) * S3_GAP, S3_COMPARE_PX] : [this.TEX, this.TEX];
   }
@@ -1329,6 +1333,8 @@ class DiscTab {
     this.draw3d();                                                // (the lift is fetched for the picture, then the words)
   }
   // -- 단면 (0.13.62): the whole field cut along a line through its middle, seen from the side -----------------------
+  // (drawn under the field — on the main screen the pane draws it itself, as wide as it is)
+  sectionBelow() { return this.mode === "whole" && this.on.section && !this.field; }
   async sectionToggled() {
     if (this.on.section && !this.sectionSet) {
       this.sectionSet = true;
@@ -1465,7 +1471,7 @@ class DiscTab {
     if (!d || !info || !tex0) return;
     this.drawnWhole = true;
     const n = this.info.whole_px, q = this.quality(), W = Math.round(n * q);
-    const Hh = W + (this.on.section ? Math.round(SECTION_H * q) : 0);   // (단면: the side view under the field)
+    const Hh = W + (this.sectionBelow() ? Math.round(SECTION_H * q) : 0);   // (단면: the side view under the field)
     const [yaw, pitch] = this.angles();
     this.shown = [yaw, pitch];
     const rd = this.rdShown(), S = this.surface;
@@ -1473,8 +1479,9 @@ class DiscTab {
     const inTex = this.on.lines && this.on.ana;                  // (for red–cyan glasses the lines are on the field itself)
     const sec = this.on.section ? this.sectionAngle : null;
     const secAt = this.on.section ? this.sectionAt : null;
-    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec, secAt]),
-                          () => this.textureWhole(tex0, info, inTex, sec, secAt));
+    const look = this.field?.look?.() || null;                   // (the photo as the screen shows it: its processing)
+    const tex = S.texture("whole", JSON.stringify([inTex ? [this.disc, this.cup, info.to] : "bare", sec, secAt, look ? look.key : ""]),
+                          () => this.textureWhole(tex0, info, inTex, sec, secAt, look));
     const cb = this.curve / 100;
     const o = {depth: 1, n, P: this.info.view_dist, light: this.on.light ? 1 : 0, contours: false, alpha: 1,
                whole: {cb, cr: this.depth / 100, cl: rd ? this.rdPx(rd) : 0, off: 0.5 * cb * d.top,
@@ -1493,13 +1500,26 @@ class DiscTab {
     const g = c.getContext("2d");
     g.clearRect(0, 0, W, Hh);
     if (this.on.lines && !this.on.ana) this.wholeLines(g, q, d, info, yaw, pitch);
-    if (this.on.section) this.drawSection(g, 0, W, n, SECTION_H, q, d);
+    if (this.sectionBelow()) this.drawSection(g, 0, W, n, SECTION_H, q, d);
     this.nerveText(null);
+    this.field?.onDrawn?.(d);
   }
-  textureWhole(img, info, lines, section = null, at = null) {
+  // `look`: {key, canvas} — the photo as the screen shows it (processed, perhaps a smaller copy), laid on the field
+  // instead of the photo as taken: the same frame is cut from it (`info.frame`, disc3d.whole_square), so the surface
+  // under it fits (the viewer's field3d_pane._Engine.lay)
+  textureWhole(img, info, lines, section = null, at = null, look = null) {
     const n = this.info.whole_px, c = this.wholeCanvas || (this.wholeCanvas = el("canvas", {width: n, height: n}));
     const g = c.getContext("2d");
     g.drawImage(img, 0, 0, n, n);
+    const f = look && look.canvas && look.canvas.width ? info.frame : null;
+    if (f && Math.abs(look.canvas.height / look.canvas.width - f.h / f.w) <= 0.02 * f.h / f.w) {   // (another shape: not this photo's frame)
+      g.save();
+      g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
+      g.beginPath(); g.arc((f.cx - f.x0 + 0.5) * f.k, (f.cy - f.y0 + 0.5) * f.k, f.r * f.k, 0, TAU); g.clip();
+      g.imageSmoothingQuality = "high";
+      g.drawImage(look.canvas, -f.x0 * f.k, -f.y0 * f.k, f.w * f.k, f.h * f.k);
+      g.restore();
+    }
     if (section !== null) {                                       // (DiscTab._section_texture: the line it is cut along)
       const [a, b] = this.sectionPoints(section, 2, at);
       g.save(); g.lineCap = "round";
@@ -1683,14 +1703,15 @@ class DiscTab {
     if (this.framing) { this.frameAgain = true; return; }
     this.framing = true;
     toolPost("glaucoma", "disc_render", this.renderParams(), {raw: true}).then(blobBitmap).then(async bmp => {
-      const c = this.flat3d, below = this.mode === "whole" && this.on.section;
-      if (below) await this.need();
+      const c = this.flat3d, cut = this.mode === "whole" && this.on.section, below = this.sectionBelow();
+      if (cut || (this.field && this.mode === "whole")) { await this.need(); if (this.field) this.syncHint(); }   // (the pane's words · its 단면)
       c.width = bmp.width; c.height = bmp.height + (below ? SECTION_H : 0);
       const g = c.getContext("2d");
       g.drawImage(bmp, 0, 0);
       if (below) this.drawSection(g, 0, bmp.height, bmp.width, SECTION_H, 1, this.W.get(this.wKey()));
       this.labelsOn(g, 1);
       show(this.wait3d, false);
+      if (this.mode === "whole") this.field?.onDrawn?.(this.W.get(this.wKey()));
     }).catch(e => this.host.error(e)).finally(() => {
       this.framing = false;
       if (this.frameAgain) { this.frameAgain = false; this.serverFrame(); }
@@ -2184,4 +2205,305 @@ export async function tab_disc(box, ctx, opts = {}) {
   const info = await toolGet("glaucoma", "open", {id, second: opts.second ?? (opts.ids || []).find(x => x !== id)});
   const tab = new DiscTab(box, {say: t => ctx.say?.(t), error: e => ctx.toast?.(e.message || String(e))}, info);
   return () => tab.dispose();
+}
+
+// =====================================================================================================
+// 전체 안저 입체 on the main screen (0.13.74 — the viewer's ui/field3d_pane.py, 0.13.72)
+// =====================================================================================================
+// The photo looked at, turned where the screen shows it (Detail's big photo, the selected cell of Simple · Multi) —
+// no window opened. The picture is 디스크 C/D · 3D's own 전체 안저 3D: a DiscTab that is never shown, its turned field
+// alone taken into the pane laid over the photo (the field first, the detachment looked for and lifted on it after).
+// What is chosen stays from photo to photo: 흔들기 · 단면 · 적청 안경 · 박리 높이 · how it is turned · how near.
+const F3 = {badge: "전체 안저 입체 · 추정", making: "입체로 만드는 중…", finding: "망막박리로 보이는 곳을 찾는 중…",
+            failed: "이 사진은 입체로 만들 수 없습니다", delay: 150, lift: 30, zoom: [1, 6], step: 1.15, small: 520,
+            strip: [0.30, 130, 260], first: [-22, 14]};
+const F3_TIPS = {
+  rock: "흔들기 — 저절로 좌우로 조금씩 돌립니다 (끌면 멈춥니다)",
+  section: "단면 — 자른 옆모습을 아래에: 사진을 누르면 그곳을 지나게 자릅니다",
+  ana: "적청 안경 — 왼쪽 빨강 · 오른쪽 청록 안경으로 보는 입체",
+  height: "박리 높이 (추정) — 들뜬 망막을 얼마나 높게 보일지",
+  turn: "단면 방향 — 자르는 선을 돌립니다",
+  close: "평면 사진으로 (Esc · 더블클릭 · 박리 3D 단추를 다시)",
+};
+
+class FieldPane {
+  // opts: look(id) → {key, canvas} | null — the photo as the screen shows it (processed; null: as taken) ·
+  //       onClose() — ✕ · a double click · onSay(text) — what the status line is told
+  constructor(opts = {}) {
+    this.opts = opts;
+    this.rock = true; this.section = false; this.ana = false; this.height = RD_HEIGHT;
+    this.view = F3.first.slice(); this.zoom = 1; this.pan = [0, 0];
+    this.id = null; this.tab = null; this.seq = 0; this.token = null; this.timer = 0;
+    this.drawn = false; this.staged = false; this.said = ""; this.stripKey = "";
+    const toggle = (k, text, fn) => {
+      const b = el("button", {class: "f3-b", text, title: F3_TIPS[k], "data-k": k, "aria-pressed": "false"});
+      b.on = false;
+      b.set = v => { b.on = !!v; b.classList.toggle("on", b.on); b.setAttribute("aria-pressed", b.on ? "true" : "false"); };
+      b.onclick = () => fn(!b.on);
+      return b;
+    };
+    const range = (k, text, min, max, step, value, fn) => {
+      const input = el("input", {type: "range", min, max, step, value});
+      input.oninput = () => fn(+input.value);
+      input.onchange = () => input.blur();                        // (← → · Esc are the screen's again)
+      const box = el("label", {class: "f3-s", title: F3_TIPS[k], "data-k": k, hidden: true}, el("span", {text}), input);
+      box.input = input;
+      return box;
+    };
+    this.bRock = toggle("rock", "흔들기", v => this.setRock(v));
+    this.bSection = toggle("section", "단면", v => this.setSection(v));
+    this.sTurn = range("turn", "방향", 0, 175, 5, 0, v => this.setTurn(v));
+    this.bAna = toggle("ana", "적청 안경", v => this.setAna(v));
+    this.sHeight = range("height", "높이", 5, 100, 5, RD_HEIGHT, v => this.setHeight(v));
+    this.bClose = el("button", {class: "f3-b f3-x", text: "✕", title: F3_TIPS.close, "data-k": "close", "aria-label": "평면 사진으로",
+                                onclick: () => this.opts.onClose?.()});
+    this.bar = el("div", {class: "f3-bar"}, this.bRock, this.bSection, this.sTurn, this.bAna, this.sHeight, this.bClose);
+    this.room = el("div", {class: "f3-room"});                    // the turned field (above 단면)
+    this.strip = el("canvas", {class: "f3-strip", hidden: true}); // 단면, as wide as the pane
+    this.note = el("div", {class: "f3-note", text: F3.making});
+    this.pill = el("div", {class: "f3-pill", hidden: true});
+    this.el = el("div", {class: "f3"}, this.room, this.strip, this.note, this.pill, this.bar);
+    this.el.f3 = this;                                            // (for the tests)
+    this.bind();
+    new ResizeObserver(() => { this.layout(); this.cut(); this.sync(); }).observe(this.el);
+    this.sync();
+  }
+
+  // -- where it is ---------------------------------------------------------------------------------------
+  // over the photo where the page shows it — before `before` (what stays on top of it: the captions, ◀ ▶)
+  attach(host, before = null) {
+    if (this.el.parentNode !== host || this.el.nextSibling !== before) host.insertBefore(this.el, before);
+    this.layout();
+    this.tab?.onShow(true);
+  }
+  detach() { this.el.remove(); }
+  get shown() { return this.el.isConnected && this.drawn; }
+
+  // -- the photo -----------------------------------------------------------------------------------------
+  // the photo to turn — worked out once the photos stop changing (the same one again: its look taken anew)
+  setPhoto(id) {
+    if (id === this.id) { this.tab?.draw3d(); return; }
+    this.drop();
+    this.id = id;
+    this.note.textContent = F3.making; this.note.hidden = false;
+    this.timer = setTimeout(() => this.make(id), F3.delay);
+  }
+  // what was worked out let go (another photo · off)
+  drop() {
+    this.seq++; this.token = null;
+    clearTimeout(this.timer);
+    const t = this.tab;
+    this.tab = null; this.id = null; this.drawn = false; this.staged = false; this.said = ""; this.stripKey = "";
+    if (t) { t.view3d.remove(); t.dispose(); }
+    this.layout(); this.cut(); this.sync();
+  }
+  async make(id) {
+    const seq = this.seq, mine = this.token = {}, alive = () => this.token === mine;
+    let info;
+    try { info = await toolGet("glaucoma", "open", {id}); }
+    catch (e) { if (seq === this.seq) this.fail(e); return; }
+    if (seq !== this.seq) return;
+    let tab = null;
+    tab = new DiscTab(el("div"), {say: () => {}, error: e => { if (alive()) this.fail(e); }}, info, {whole: true, field: {
+      look: () => (alive() ? this.opts.look?.(id) || null : null),
+      onHint: text => { if (alive()) { this.said = text; this.sync(); } },
+      onDrawn: d => { if (alive() && tab) this.took(tab, d); },
+    }});
+    tab.on.auto = this.rock; tab.chAuto.set(this.rock);          // as it was left on the photo before
+    [tab.yaw, tab.pitch] = this.view;
+    tab.on.ana = this.ana; tab.chAna.set(this.ana);
+    tab.rdHeight = this.height; tab.sRd.set(this.height);
+    this.tab = tab;
+    this.room.append(tab.view3d);
+    this.place();
+    tab.onShow(true);
+  }
+  fail(e) {
+    const why = (e && e.message) || String(e || "");
+    if (this.drawn) { this.said = why; this.sync(); return; }     // (its picture stays: said under it)
+    this.note.textContent = F3.failed + (why ? ` — ${why}` : "");
+    this.note.hidden = false;
+    this.opts.onSay?.(`박리 3D — ${why || F3.failed}`);
+  }
+  // a picture of the field was drawn: the first one — its detachment is looked for now, 단면 put under it
+  took(tab, d) {
+    if (tab !== this.tab) return;
+    if (!this.drawn) {
+      this.drawn = true;
+      this.note.hidden = true;
+      setTimeout(() => this.find(tab), F3.lift);
+    }
+    this.rock = tab.on.auto;                                      // (끌면 멈춥니다)
+    if (!tab.on.auto) this.view = [tab.yaw, tab.pitch];
+    this.cut(d);
+    this.sync();
+  }
+  async find(tab) {
+    if (tab !== this.tab || this.staged) return;
+    this.staged = true;
+    tab.on.rd = true; tab.chRd.set(true);
+    tab.rdToggled();                                              // (the lift is fetched, drawn, and said)
+    this.sync();
+    if (this.section) await this.cutOn(tab, true);
+  }
+  async cutOn(tab, on) {
+    tab.on.section = !!on; tab.chSection.set(!!on);
+    await tab.sectionToggled();                                   // (at first through where the retina stands highest)
+    if (tab !== this.tab) return;
+    this.layout(); this.cut(); this.sync();
+  }
+  // what is said under the picture: the detachment as estimated, or that none was found
+  text() {
+    const t = this.tab;
+    if (!t) return "";
+    if (t.on.rd && t.WR.get("rd") === undefined) return F3.finding;
+    return this.said;
+  }
+  // was a detachment found on the photo shown? (null: not looked for yet)
+  found() {
+    const t = this.tab, r = t && t.on.rd ? t.WR.get("rd") : undefined;
+    return r === undefined ? null : !!(r && r.found);
+  }
+
+  // -- what the buttons do -----------------------------------------------------------------------------------
+  setRock(on) {
+    this.rock = !!on;
+    const t = this.tab;
+    if (t) {
+      if (!this.rock) { this.view = t.shown.slice(); [t.yaw, t.pitch] = this.view; }   // (held as it is on the screen)
+      t.on.auto = this.rock; t.chAuto.set(this.rock);
+      t.restart();
+    }
+    this.sync();
+  }
+  async setSection(on) {
+    this.section = !!on;
+    this.sync();
+    if (this.tab && this.staged) await this.cutOn(this.tab, this.section);
+  }
+  setAna(on) {
+    this.ana = !!on;
+    const t = this.tab;
+    if (t) { t.on.ana = this.ana; t.chAna.set(this.ana); t.drag = null; t.draw3d(); }
+    this.sync();
+  }
+  setHeight(value) {
+    this.height = clamp(Math.round(value / 5) * 5, 5, 100);
+    const t = this.tab;
+    if (t && t.rdHeight !== this.height) { t.rdHeight = this.height; t.sRd.set(this.height); t.syncHint(); t.draw3d(); }
+    this.sync();
+  }
+  // 단면 방향 (degrees, 0 … 175 by 5)
+  setTurn(angle) {
+    const t = this.tab;
+    if (t && t.on.section) { t.sectionAngle = clamp(Math.round(angle / 5) * 5, 0, 175); t.sSection.set(t.sectionAngle); t.draw3d(); }
+    this.sync();
+  }
+  setView(yaw, pitch) {
+    this.rock = false;
+    this.view = [yaw, pitch];
+    const t = this.tab;
+    if (t) { t.setView(yaw, pitch); this.view = [t.yaw, t.pitch]; }
+    this.sync();
+  }
+  // the first view (a right click): the whole picture, the first slant
+  resetView() {
+    this.zoom = 1; this.pan = [0, 0];
+    this.place();
+    this.setView(...F3.first);
+  }
+
+  // -- drawing -----------------------------------------------------------------------------------------------
+  // 단면's height under the field (0: it is off)
+  stripH() {
+    const t = this.tab;
+    if (!t || !t.on.section) return 0;
+    return Math.round(clamp(F3.strip[0] * this.el.clientHeight, F3.strip[1], F3.strip[2]));
+  }
+  layout() {
+    const h = this.stripH();
+    this.room.style.bottom = `${h}px`;
+    this.strip.style.height = `${h}px`;
+    this.pill.style.bottom = h ? `${h + 6}px` : "";               // (the words over the field's corner, not on 단면)
+    if (!h) { this.strip.hidden = true; this.stripKey = ""; }
+  }
+  // 단면 drawn for this pane's own width (under the tab's own picture its words would be too small on a small pane)
+  cut(d = null) {
+    const t = this.tab, h = this.stripH(), W = this.el.clientWidth;
+    d = d || (t ? t.W.get(t.wKey()) : null);
+    if (!t || !h || !d || W < 40) { this.strip.hidden = true; this.stripKey = ""; return; }
+    const q = clamp(window.devicePixelRatio || 1, 1, 2);
+    const key = JSON.stringify([W, h, q, t.sectionAngle, t.sectionAt, t.rdHeight, t.depth, t.curve, !!t.rdShown()]);
+    if (key === this.stripKey) return;
+    this.stripKey = key;
+    const c = this.strip;
+    c.width = Math.round(W * q); c.height = Math.round(h * q);
+    c.hidden = false;
+    t.drawSection(c.getContext("2d"), 0, 0, W, h, q, d);
+  }
+  // the buttons as it is · the words under the picture
+  sync() {
+    const t = this.tab, wide = this.el.clientWidth >= F3.small;
+    for (const [b, on] of [[this.bRock, this.rock], [this.bSection, this.section], [this.bAna, this.ana]]) if (b.on !== on) b.set(on);
+    const lifted = !!(t && t.rdShown()), cutting = !!(t && t.on.section);
+    this.sHeight.hidden = !(lifted && wide);
+    this.sTurn.hidden = !(cutting && wide);
+    if (cutting && +this.sTurn.input.value !== t.sectionAngle) this.sTurn.input.value = t.sectionAngle;
+    if (+this.sHeight.input.value !== this.height) this.sHeight.input.value = this.height;
+    const said = this.text(), line = F3.badge + (said ? `  —  ${said}` : "");
+    if (this.pill.textContent !== line) { this.pill.textContent = line; this.pill.title = line; }
+    this.pill.hidden = !this.drawn;
+  }
+  // how near · where (the wheel): the field's own picture, moved and made larger in its room
+  place() {
+    const t = this.tab;
+    if (!t) return;
+    const z = this.zoom, w = t.stage.clientWidth, h = t.stage.clientHeight;
+    this.pan = [clamp(this.pan[0], -(z - 1) * w / 2, (z - 1) * w / 2), clamp(this.pan[1], -(z - 1) * h / 2, (z - 1) * h / 2)];
+    t.stage.style.transform = z === 1 ? "" : `translate(${this.pan[0]}px, ${this.pan[1]}px) scale(${z})`;
+  }
+  bind() {
+    const off = e => !!e.target.closest(".f3-bar, .f3-strip");    // (not the field: the buttons, 단면)
+    this.el.addEventListener("wheel", e => {
+      e.preventDefault();
+      const t = this.tab;
+      if (!t || !this.drawn || off(e)) return;
+      const r = t.view3d.getBoundingClientRect(), mx = e.clientX - (r.left + r.width / 2), my = e.clientY - (r.top + r.height / 2);
+      let z = clamp(this.zoom * (e.deltaY < 0 ? F3.step : 1 / F3.step), F3.zoom[0], F3.zoom[1]);
+      if (Math.abs(z - 1) < 1e-6) z = 1;
+      const k = z / this.zoom;                                    // (what is under the cursor stays there)
+      this.pan = z === 1 ? [0, 0] : [mx - k * (mx - this.pan[0]), my - k * (my - this.pan[1])];
+      this.zoom = z;
+      this.place();
+    }, {passive: false});
+    this.el.addEventListener("contextmenu", e => { e.preventDefault(); if (!e.target.closest(".f3-bar")) this.resetView(); });
+    this.el.addEventListener("dblclick", e => { if (!off(e)) { e.preventDefault(); this.opts.onClose?.(); } });
+  }
+  // the picture as it is turned now — the field at its own pixels, 단면 under it (복사 · 파일로 저장 · 인쇄 give it
+  // while this is shown); null: none yet
+  async picture() {
+    const t = this.tab;
+    if (!t || !this.drawn) return null;
+    if (t.waiting) { try { await t.need(); } catch (e) { /* drawn without it */ } }
+    if (t !== this.tab) return null;
+    const d = t.W.get(t.wKey()), gl = !!(t.surface && t.surface.gl);
+    if (gl) t.draw3d();                                           // (a WebGL picture is read in the turn it is drawn in)
+    const layers = gl ? [t.back3d, t.canvas3d, t.front3d] : [t.flat3d];
+    const W = layers[0].width, H = layers[0].height;
+    if (!W || !H) return null;
+    const q = W / t.info.whole_px, below = t.on.section && d ? Math.round(SECTION_H * q) : 0;
+    const c = el("canvas", {width: W, height: H + below}), g = c.getContext("2d");
+    g.fillStyle = "#000"; g.fillRect(0, 0, c.width, c.height);
+    for (const layer of layers) if (layer.width) g.drawImage(layer, 0, 0, W, H);
+    if (below) t.drawSection(g, 0, H, t.info.whole_px, SECTION_H, q, d);
+    return c;
+  }
+  dispose() { this.drop(); this.el.remove(); }
+}
+
+// the pane of 전체 안저 입체 (app.js lays it over the photo looked at): .attach(host, before) · .setPhoto(id) ·
+// .detach() · .drop() · .picture() · .text() · .shown
+export function fieldPane(opts = {}) {
+  loadCss("t_glaucoma.css");
+  return new FieldPane(opts);
 }
