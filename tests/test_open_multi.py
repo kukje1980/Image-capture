@@ -341,6 +341,91 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     w.f_eye.setCurrentIndex(0)
 
 
+def test_the_last_photo_picked_clicked_again_leaves_nothing_picked(win):
+    """0.13.69: the one photo picked (①) clicked again lets it go — nothing picked, nothing selected: an empty
+    Simple page, no number, no frame and no photo of the list selected. Before, the newest OD | OS came back
+    at once, numbered: an exam with one eye's photo kept ① whatever was clicked. [Simple] puts the newest
+    OD | OS up again; a click on the list puts that photo up (selected) again."""
+    from fundusview.ui.thumbs import PICK_ROLE
+
+    app, w, db, refs, ids = win
+    od3, os3, rf3, od1 = (ids[k] for k in ("od3", "os3", "rf3", "od1"))
+    _open(app, w, refs["kim"])
+    w.show_patient_list()
+    w.patient_list.set_exam("2025-08-20")                  # an exam with one eye only: that one photo, ①
+    w.patient_list.btn_open.click()
+    app.processEvents()
+    assert w.picks() == [od1] and _item(w, od1).data(PICK_ROLE) == 1 and _cells(w)[0] == [od1]
+
+    def nothing_picked():
+        assert w._tab() == "multi" and w.picks() == [] and not w._own_picks() and _lit(w) == ["view:simple"]
+        assert all(w.thumbs.item(i).data(PICK_ROLE) == 0 for i in range(w.thumbs.count()))
+        assert w.thumbs.currentRow() == -1 and not w.thumbs.selectedItems()
+        assert _cells(w)[0] == [] and w.multi.empty.isVisible() and w.BLANK_SIMPLE in w.multi.empty.text()
+        assert w.lbl_status.text().startswith("선택을 모두 해제했습니다") and not w.btn_clear_picks.isVisible()
+
+    _click(app, w, od1)
+    nothing_picked()
+    _click(app, w, od1)                                    # clicked again: up again, ① and selected
+    assert w.picks() == [od1] and _item(w, od1).data(PICK_ROLE) == 1 and _cells(w) == ([od1], od1)
+    assert w.thumbs.currentItem() is _item(w, od1)
+    _click(app, w, od1)
+    nothing_picked()
+    # [Simple]: the newest OD | OS again (here the one photo)
+    _press(w, "view:simple")
+    assert w.picks() == [od1] and _cells(w)[0] == [od1] and _item(w, od1).data(PICK_ROLE) == 1
+    # a double click on it: Detail of that photo — its first click (the photo let go) taken back
+    w._press_photo(od1)
+    assert w.picks() == [] and w.thumbs.currentRow() == -1
+    w._open_photo(od1)
+    app.processEvents()
+    assert w._tab() == "all" and w.current["id"] == od1 and w.picks() == [od1]
+    assert w.thumbs.currentItem() is _item(w, od1)
+    _press(w, "view:simple")
+
+    # on Detail the photo shown, numbered (① as Simple put it up), clicked again: let go there, too
+    w.open_large(od1)
+    app.processEvents()
+    assert w._tab() == "all" and _item(w, od1).data(PICK_ROLE) == 1
+    w._press_photo(od1)
+    assert w._tab() == "all" and w.picks() == [] and _item(w, od1).data(PICK_ROLE) == 0
+    assert w.lbl_status.text() == "선택을 모두 해제했습니다"
+    w._press_photo(od1)                                    # (not numbered now: nothing happens)
+    assert w._tab() == "all" and w.picks() == []
+    _press(w, "view:simple")
+    # … a double click there goes back to Simple with the photo as it was picked (its first click taken back)
+    w.open_large(od1)
+    app.processEvents()
+    w._press_photo(od1)
+    w._open_photo(od1)
+    app.processEvents()
+    assert w._tab() == "multi" and w.picks() == [od1] and _cells(w)[0] == [od1]
+
+    # the newest OD | OS (① ②): one clicked away, then the other — nothing picked, not the two again
+    w.show_patient_list()
+    w.patient_list.set_exam("2026-03-02")
+    w.patient_list.btn_open.click()
+    app.processEvents()
+    assert w.picks() == [od3, os3]
+    _click(app, w, os3)
+    assert w.picks() == [od3] and _item(w, od3).data(PICK_ROLE) == 1
+    _click(app, w, od3)
+    nothing_picked()
+    _click(app, w, rf3)                                    # a click: that photo alone, ①
+    assert w.picks() == [rf3] and _cells(w) == ([rf3], rf3) and _item(w, rf3).data(PICK_ROLE) == 1
+    # Multi with one photo: let go — the empty Simple page as well
+    w.show_picked()
+    app.processEvents()
+    assert w._tab() == "multi" and _lit(w) == ["view:multi"] and _cells(w)[0] == [rf3]
+    _click(app, w, rf3)
+    nothing_picked()
+    # [선택 해제] is as it was: the newest OD | OS
+    _click(app, w, rf3)
+    w.btn_clear_picks.click()
+    app.processEvents()
+    assert w.picks() == [od3, os3]
+
+
 def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
     from PySide6.QtCore import Qt
 
@@ -467,9 +552,8 @@ def test_a_double_click_opens_detail_and_another_goes_back(win):
     # photo double clicked — back; a photo of the list double clicked — Detail; the big photo double
     # clicked — back, the three photos as they were, that photo selected
     _all(w)
-    for iid in (od3, os3, od2):
-        _click(app, w, iid)
-    assert w.picks() == [od3, os3, od2]
+    _click(app, w, od2)                                    # (joins the newest OD | OS shown: three, 0.13.43)
+    assert w.picks() == [od3, os3, od2] and w._own_picks()
     dclick(next(c for c in w.multi.cells if c.image_id == os3).view)
     assert w._tab() == "all" and w.current["id"] == os3 and _lit(w) == ["view:all"]
     dclick(w.view2d)
