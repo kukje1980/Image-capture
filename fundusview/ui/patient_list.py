@@ -240,7 +240,7 @@ class PatientListWindow(QDialog):
             head.addWidget(lab)
             edit.setObjectName("bigSearch")
             edit.setClearButtonEnabled(True)
-            edit.setMinimumWidth(110)
+            edit.setMinimumWidth(80)                # (they grow with the window; this small, the row fits 800 px)
             edit.setMinimumHeight(44)
             edit.textChanged.connect(lambda: self._search_timer.start(200))
             edit.returnPressed.connect(self._search_enter)

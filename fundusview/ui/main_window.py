@@ -1274,6 +1274,10 @@ class MainWindow(QMainWindow):
         self.lbl_watch = QLabel("감시 꺼짐")
         self.lbl_info = QLabel("")
         self.lbl_info.setObjectName("imageInfo")
+        # as wide as its text when there is room, but never what sets the window's smallest width: the photo's
+        # line changes as photos are shown (OD (우안) · OS (좌안) …) and the window grew and shrank with it (0.13.75 —
+        # once the side-by-side 3D bar lost its buttons, the status bar became the widest part). Its tool tip has it all.
+        self.lbl_info.setMinimumWidth(60)
         # what just happened / what to do next: cut with … (the whole text in the tool tip) rather than
         # making the window wider — a long hint must never set the window's smallest width
         self.lbl_status = ElidedLabel("")
