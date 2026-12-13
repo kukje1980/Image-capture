@@ -41,7 +41,7 @@ from datetime import date, timedelta
 from PySide6.QtCore import QDate, QEvent, QItemSelection, QItemSelectionModel, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QDateEdit, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QDateEdit, QDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMenu, QPushButton, QSplitter, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
     QVBoxLayout, QWidget,
 )
@@ -52,7 +52,7 @@ from ..db import Database
 from . import motion, theme
 from .icons import icon as line_icon
 from .toolbars import short_tip
-from .widgets import Segmented, filling, segment
+from .widgets import Segmented, filling, fit_to_screen, segment
 
 UNASSIGNED = -1
 SEX_LABEL = {"M": "남", "F": "여", "O": "기타"}
@@ -407,13 +407,9 @@ class PatientListWindow(QDialog):
         if self._placed:
             return
         self._placed = True
-        screen = (window.screen() or QApplication.primaryScreen()).availableGeometry()
-        w, h = min(1280, screen.width() - 40), min(800, screen.height() - 60)
-        self.resize(w, h)
-        centre = window.frameGeometry().center() if window.isVisible() else screen.center()
-        x = min(max(screen.left(), centre.x() - w // 2), screen.right() - w)
-        y = min(max(screen.top(), centre.y() - h // 2), screen.bottom() - h)
-        self.move(x, y)
+        # (0.13.73) as the other windows (fit_to_screen): its title bar counted, so its bottom is never under the
+        # taskbar — centred by its contents alone it came down past the screen by the height of the title bar
+        fit_to_screen(self, 1280, 800, over=window)
 
     def showEvent(self, e) -> None:
         super().showEvent(e)

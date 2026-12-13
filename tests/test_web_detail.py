@@ -1,4 +1,4 @@
-"""Detail on the web page (0.13.73): 유두 3D — the 시신경 유두 pane turned as a surface, as the viewer's 0.13.68 · 0.13.70
+"""Detail on the web page (0.13.74): 유두 3D — the 시신경 유두 pane turned as a surface, as the viewer's 0.13.68 · 0.13.70
 (ui/disc3d_pane.py: with its C/D lines), the server's answers (webtools/detail.py) held to the viewer's pane itself —
 and the close-ups drawn from their own part of the photo at its own size (/api/render with crop), not from the big
 photo's copy."""
