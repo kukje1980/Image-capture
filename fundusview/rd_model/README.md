@@ -1,0 +1,24 @@
+# 망막박리 판별 모델 (detach.onnx)
+
+3D 탭 **망막박리 (추정) → 자동으로 찾기**가 쓰는 모델입니다 — 사진이 망막박리로 보이는지, 보인다면 어디인지를
+답합니다. `fundusview/rdnet.py`가 OpenCV(`cv2.dnn`)로 실행합니다. 만든 방법과 측정 수치: `docs/detach_learn.md`,
+다시 만들기: `tools/train_detach.py`.
+
+## 들어 있는 것과 출처
+
+* **앞부분 (특징 추출)** — MobileNetV2의 앞 층(입력 → `block_13_expand_relu`, 가중치 약 62만 개). ImageNet으로 학습해
+  공개된 Keras Applications의 가중치를 그대로 썼습니다(고치지 않음).
+  Sandler 외, *MobileNetV2: Inverted Residuals and Linear Bottlenecks*, CVPR 2018.
+  라이선스: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) (TensorFlow / Keras 저작자) —
+  전문은 이 폴더의 `LICENSE-Apache-2.0.txt`. 바꾼 점: 뒤쪽 층을 떼어 내고 ONNX 형식으로 옮겼습니다.
+* **뒷부분 (판별)** — 위 특징 576개에 붙인 선형 층 하나. 이 프로그램을 위해 새로 학습했습니다.
+  학습에 쓴 사진: **JSIEC 안저 사진 1000장** — Joint Shantou International Eye Centre,
+  [1000 Fundus images with 39 categories](https://zenodo.org/records/3477553) (doi:10.5281/zenodo.3477553).
+  Zenodo의 라이선스 표시는 "Other (Open)"이고, 공개하면서 "사진의 저작권은 JSIEC에 있으며 어떤 목적으로든 자유롭게 쓸 수
+  있다"고 밝혔습니다. 열공성 망막박리 57장과 그 밖의 사진 940장(정상 · 37가지 다른 소견 · 흐린 사진)을 썼습니다.
+  사진 자체는 이 폴더에 들어 있지 않습니다(모델에는 사진이 아니라 학습된 숫자만 들어 있습니다).
+
+## 한계
+
+진단 도구가 아니라 **환자 설명용 그림의 범위를 제안**하는 것입니다. 보통 화각(약 45°) 사진으로 학습했고, 초광각 사진의
+실제 박리로는 확인하지 못했습니다. 박리를 놓칠 수 있고(그때는 범위를 직접 그립니다), 드물게 박리가 아닌 곳을 잡을 수 있습니다.
