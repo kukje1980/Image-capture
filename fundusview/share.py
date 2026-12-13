@@ -578,6 +578,11 @@ class _Handler(BaseHTTPRequestHandler):
         elif m := re.fullmatch(r"/api/(render|levels)/(\d+)", path):
             ops = [o for o in q("ops").split(",") if o]
             args = (int(m.group(2)), q("ch", "rgb"), ops, int(q("max", "0") or 0))
+            if q("crop") and m.group(1) == "render":       # (Detail's close-ups: a part, at the photo's own size)
+                crop = q("crop").split(",")
+                if len(crop) != 4:
+                    raise ValueError("crop")
+                args = args + (tuple(round(float(v), 1) for v in crop),)
             if m.group(1) == "render":
                 # the browser asks again every time (no-cache) and is told "the one you have" while the photo
                 # is the same: a photo number given to a new photo (after 삭제) never shows the old picture
@@ -589,8 +594,14 @@ class _Handler(BaseHTTPRequestHandler):
             if m.group(1) == "levels":
                 self._json(levels)
             else:
+                extra = {"X-Crop": ",".join(str(v) for v in levels["crop"])} if "crop" in levels else {}
                 self._send(200, data, "image/jpeg", {"Cache-Control": "private, no-cache", "ETag": tag,
-                                                     "X-Source-Size": f"{size[0]},{size[1]}"})
+                                                     "X-Source-Size": f"{size[0]},{size[1]}", **extra})
+        elif m := re.fullmatch(r"/api/view/(\d+)", path):
+            # 뷰어와 같은 화질: a pane drawn as the viewer draws it (webapi.view_picture) — made for this view only
+            data = web.view_picture(int(m.group(1)), q("ch", "rgb"), [o for o in q("ops").split(",") if o],
+                                    q("view").split(","), q("size").split(","))
+            self._send(200, data, "image/png", {"Cache-Control": "no-store"})
         elif path == "/api/patients":
             self._json(web.patients(q("start") or None, q("end") or None))
         elif m := re.fullmatch(r"/api/exams/(\d+|none)", path):

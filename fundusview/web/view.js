@@ -12,6 +12,83 @@ const MIN_Z = 0.01, MAX_Z = 40;
 const YELLOW = "#ffd60a", CYAN = "#64d2ff", TEXT = "#f2f2f7";
 const dpr = () => window.devicePixelRatio || 1;
 
+// 뷰어와 같은 화질 (0.13.74): once a pane has stood still a moment the server draws it as the viewer draws its photo —
+// the photo through its processing at its own size, through the pane's very transform, every screen pixel sampled
+// bilinearly as Qt's SmoothPixmapTransform does (webapi.view_picture), sent without loss (PNG) — and the page puts that
+// on the screen pixel for pixel, the tones laid on as on the rest. While it moves (and until that comes) the photo sent
+// smaller is drawn, as before. Off (보기 메뉴) for a slow connection: what it costs is about 1 MB a pane each time it stops.
+const EXACT_MS = 250, EXACT_MAX_PX = 4096 * 4096;
+export function exactOn() { try { return localStorage.getItem("fv.exact") !== "0"; } catch (e) { return true; } }
+export function setExact(on) { try { localStorage.setItem("fv.exact", on ? "1" : "0"); } catch (e) { /* (not kept) */ } }
+function toneKey(st, autoWin) {
+  return toneIsIdentity(st) ? "-" : JSON.stringify([st.bright, st.contrast, st.gamma, st.invert, st.auto, st.levels, st.auto ? autoWin : null]);
+}
+// the pixels of the canvas the photo covers: [X0, Y0, w, h] — A: the photo → the canvas (device px, canvas order)
+function exactBox(A, cw, ch, W, H) {
+  const pts = [[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => [A[0] * x + A[2] * y + A[4], A[1] * x + A[3] * y + A[5]]);
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const X0 = Math.max(0, Math.floor(Math.min(...xs))), Y0 = Math.max(0, Math.floor(Math.min(...ys)));
+  const X1 = Math.min(cw, Math.ceil(Math.max(...xs))), Y1 = Math.min(ch, Math.ceil(Math.max(...ys)));
+  if (!(X1 - X0 >= 1 && Y1 - Y0 >= 1) || (X1 - X0) * (Y1 - Y0) > EXACT_MAX_PX) return null;
+  return [X0, Y0, X1 - X0, Y1 - Y0];
+}
+export class Exact {
+  constructor(onReady) { this.onReady = onReady; this.got = null; this.want = ""; this.timer = 0; this.gen = 0; }
+  // the picture of this very view ({c, X0, Y0}: put at X0, Y0 of the canvas, pixel for pixel) when it is here — else
+  // null, and it is asked for once the view has stood still. A: the photo → the canvas (device px); cw · ch: the
+  // canvas; W · H: the photo
+  get(info, st, A, cw, ch, W, H, autoWin) {
+    if (!exactOn() || !info || !W || !H || st.channel === "af") { this.drop(); return null; }   // (모의 AF: its label)
+    const box = exactBox(A, cw, ch, W, H);
+    if (!box) return null;
+    const sig = `${info.id}|${st.channel}|${st.ops.join(",")}|${A.map(v => v.toPrecision(12)).join(",")}|${box.join(",")}`;
+    const g = this.got;
+    if (g && g.sig === sig) return this._toned(g, st, autoWin);
+    if (sig !== this.want) {
+      this.want = sig;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this._load(info.id, st.channel, st.ops.join(","), sig, A, box), EXACT_MS);
+    }
+    return null;
+  }
+  drop() { clearTimeout(this.timer); this.gen++; this.want = ""; this.got = null; }
+  async _load(id, ch, ops, sig, A, [X0, Y0, w, h]) {
+    const gen = ++this.gen, det = A[0] * A[3] - A[1] * A[2];
+    if (!det) return;
+    // the picture's points (u, v from its corner) → the photo's
+    const a = A[3] / det, b = -A[1] / det, c = -A[2] / det, d = A[0] / det;
+    const e = (A[2] * A[5] - A[3] * A[4]) / det + a * X0 + c * Y0, f = (A[1] * A[4] - A[0] * A[5]) / det + b * X0 + d * Y0;
+    const q = new URLSearchParams({ch, ops, view: [a, b, c, d, e, f].map(v => v.toPrecision(15)).join(","), size: `${w},${h}`});
+    try {
+      const r = await fetch(`/api/view/${id}?${q}`, {credentials: "same-origin"});
+      if (!r.ok || gen !== this.gen) return;
+      const bmp = await createImageBitmap(await r.blob());
+      if (gen !== this.gen || sig !== this.want) { bmp.close?.(); return; }
+      const cv = document.createElement("canvas");
+      cv.width = bmp.width; cv.height = bmp.height;
+      const g = cv.getContext("2d", {willReadFrequently: true});
+      g.drawImage(bmp, 0, 0);
+      bmp.close?.();
+      this.got = {sig, X0, Y0, c: cv, raw: g.getImageData(0, 0, cv.width, cv.height), tone: "-"};
+      this.onReady?.();
+    } catch (err) { /* the photo sent smaller stays */ }
+  }
+  _toned(g, st, autoWin) {
+    const tone = toneKey(st, autoWin);
+    if (g.tone !== tone) {
+      const ctx = g.c.getContext("2d");
+      if (tone === "-") ctx.putImageData(g.raw, 0, 0);
+      else {
+        const t = tableOf(st, autoWin), s = g.raw.data, out = new ImageData(g.raw.width, g.raw.height), o = out.data;
+        for (let i = 0; i < s.length; i += 4) { o[i] = t[s[i]]; o[i + 1] = t[s[i + 1]]; o[i + 2] = t[s[i + 2]]; o[i + 3] = 255; }
+        ctx.putImageData(out, 0, 0);
+      }
+      g.tone = tone;
+    }
+    return g;
+  }
+}
+
 // 돋보기 (image_view.LOUPE): one magnification and one size for every photo — kept in this browser
 // (사진 오른쪽 클릭 → 돋보기 ▸ 배율 · 크기)
 export const LOUPE_MAGS = [2, 3, 4, 6, 8];
@@ -227,6 +304,7 @@ export class PhotoView {
     this.cd = null; this.profile = null;      // C/D 비: the cup drawn, waiting for its disc · 회색조: the row shown
     this.hoverLoupe = false; this.overlay = null;   // (광각 비교: drawn over the photo)
     this.followers = []; this.loupe = null; this.pointers = new Map();
+    this.exact = new Exact(() => this.paint());     // 뷰어와 같은 화질: the pane as the viewer draws it, once it stands still
     this._bind();
     new ResizeObserver(() => this._resized()).observe(this.el);
   }
@@ -384,10 +462,16 @@ export class PhotoView {
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     if (this.info && this.src.width && this.W) {
       const T = this.matrix(), kx = this.W / this.src.width, ky = this.H / this.src.height;
-      ctx.setTransform(r * T[0] * kx, r * T[1] * kx, r * T[2] * ky, r * T[3] * ky, r * T[4], r * T[5]);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = this.s * dpr() * kx > 1.5 ? "low" : "high";
-      ctx.drawImage(this.src, 0, 0);
+      const ex = this.exact.get(this.info, this.st, T.map(v => v * r), this.canvas.width, this.canvas.height, this.W, this.H, this.autoWin);
+      if (ex) {                                    // as the viewer draws it: pixel for pixel
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(ex.c, ex.X0, ex.Y0);
+      } else {
+        ctx.setTransform(r * T[0] * kx, r * T[1] * kx, r * T[2] * ky, r * T[3] * ky, r * T[4], r * T[5]);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = this.s * dpr() * kx > 1.5 ? "low" : "high";
+        ctx.drawImage(this.src, 0, 0);
+      }
       ctx.setTransform(r, 0, 0, r, 0, 0);
       if (this.overlay) this.overlay.paint(ctx, (x, y) => this.toScreen(x, y));
       drawMarks(ctx, (x, y) => this.toScreen(x, y), 1, this);
@@ -499,7 +583,7 @@ export class PhotoView {
     c.addEventListener("dblclick", e => {
       if (this.tool === "cd_area") { e.preventDefault(); this.closePolygon(); return; }
       if (this.tool !== "pan" && this.tool !== "zoom") return;
-      e.preventDefault(); this.opts.onOpen?.(this);
+      e.preventDefault(); this.opts.onOpen?.(this, this._pos(e));      // (Detail: on the disc → 유두 3D)
     });
     c.addEventListener("contextmenu", e => {
       if (!this.info) return;
@@ -685,16 +769,25 @@ export class PhotoView {
 }
 
 // 황반 · 시신경 유두 (Detail): a place of the big photo, enlarged — drawn from the big photo's own picture
+// Detail's 황반 · 시신경 유두 panes: the place of the big photo enlarged. What they draw is their own part of the photo
+// at its own size (0.13.74: /api/render with crop — before, they enlarged the big photo's copy, which was sent only as
+// large as the big photo is on the screen, and so were blurred), the big photo's tones laid on it. Until it comes
+// (and beyond it) the big photo's copy is drawn.
+const CU_STEP = 16, CU_MARGIN = 0.15;
 export class Closeup {
   constructor(title, color, onFocus) {
     this.title = title;
     this.head = el("div", {class: "cu-head"}, el("span", {class: "cu-dot", style: `background:${color}`}), el("b", {text: title}),
       el("span", {class: "cu-note"}), el("button", {class: "cu-go", title: "큰 사진을 여기로 확대", text: "⤢", onclick: () => onFocus?.()}));
     this.canvas = el("canvas");
-    this.el = el("div", {class: "cu"}, this.head, el("div", {class: "cu-body"}, this.canvas));
+    this.body = el("div", {class: "cu-body"}, this.canvas);
+    this.el = el("div", {class: "cu"}, this.head, this.body);
     this.ctx = this.canvas.getContext("2d");
     this.view = null; this.rect = null;
-    new ResizeObserver(() => this.paint()).observe(this.canvas.parentElement);
+    this.sharp = null;          // the part of the photo at its own size: {key, box: [x, y, w, h], raw (ImageData), c (toned), tone}
+    this.gen = 0; this.asked = ""; this._timer = 0;
+    this.exact = new Exact(() => this.paint());     // 뷰어와 같은 화질 (then the part above is not asked for)
+    new ResizeObserver(() => this.paint()).observe(this.body);
   }
   set(view, rect, note) {
     this.view = view; this.rect = rect;
@@ -702,24 +795,111 @@ export class Closeup {
     if (view && !view.followers.includes(this)) view.followers.push(this);
     this.paint();
   }
+  // photo → this canvas (css px)
+  _matrix(w, h) {
+    const v = this.view, {m} = orientation(v.st, v.W, v.H), R = this.rect;
+    const cx = m[0] * R.x + m[2] * R.y + m[4], cy = m[1] * R.x + m[3] * R.y + m[5];
+    const s = w / R.w, tx = w / 2 - s * cx, ty = h / 2 - s * cy;
+    return [s * m[0], s * m[1], s * m[2], s * m[3], s * m[4] + tx, s * m[5] + ty];
+  }
   paint() {
-    const box = this.canvas.parentElement, w = box.clientWidth || 1, h = box.clientHeight || 1, r = dpr();
+    const box = this.body, w = box.clientWidth || 1, h = box.clientHeight || 1, r = dpr();
     if (this.canvas.width !== Math.round(w * r) || this.canvas.height !== Math.round(h * r)) {
       this.canvas.width = Math.round(w * r); this.canvas.height = Math.round(h * r);
     }
     const ctx = this.ctx, v = this.view;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = "#000"; ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    if (!v || !v.info || !this.rect || !v.src.width) return;
-    const {m} = orientation(v.st, v.W, v.H), R = this.rect;
-    const cx = m[0] * R.x + m[2] * R.y + m[4], cy = m[1] * R.x + m[3] * R.y + m[5];
-    const s = w / R.w, tx = w / 2 - s * cx, ty = h / 2 - s * cy;
-    const T = [s * m[0], s * m[1], s * m[2], s * m[3], s * m[4] + tx, s * m[5] + ty];
+    if (!v || !v.info || !this.rect || !v.src.width || this.canvas.hidden) return;
+    const T = this._matrix(w, h);
+    const ex = this.exact.get(v.info, v.st, T.map(q => q * r), this.canvas.width, this.canvas.height, v.W, v.H, v.autoWin);
+    if (ex) {                                        // as the viewer draws it: pixel for pixel
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(ex.c, ex.X0, ex.Y0);
+      ctx.setTransform(r, 0, 0, r, 0, 0);
+      drawMarks(ctx, (x, y) => [T[0] * x + T[2] * y + T[4], T[1] * x + T[3] * y + T[5]], 1, {info: v.info, showMarks: v.showMarks});
+      return;
+    }
     const kx = v.W / v.src.width, ky = v.H / v.src.height;
     ctx.setTransform(r * T[0] * kx, r * T[1] * kx, r * T[2] * ky, r * T[3] * ky, r * T[4], r * T[5]);
+    ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(v.src, 0, 0);
+    const sharp = exactOn() ? null : this._sharp(v);
+    if (sharp) {                                     // the part at the photo's own size, over it
+      const [x0, y0, cw, ch] = sharp.box, sx = cw / sharp.c.width, sy = ch / sharp.c.height;
+      ctx.setTransform(r * T[0] * sx, r * T[1] * sx, r * T[2] * sy, r * T[3] * sy,
+                       r * (T[0] * x0 + T[2] * y0 + T[4]), r * (T[1] * x0 + T[3] * y0 + T[5]));
+      ctx.imageSmoothingQuality = sx * Math.hypot(T[0], T[1]) * r > 1.5 ? "low" : "high";
+      ctx.drawImage(sharp.c, 0, 0);
+    }
     ctx.setTransform(r, 0, 0, r, 0, 0);
     drawMarks(ctx, (x, y) => [T[0] * x + T[2] * y + T[4], T[1] * x + T[3] * y + T[5]], 1, {info: v.info, showMarks: v.showMarks});
+    if (!exactOn()) this._want(v, T, w, h, r);
+  }
+  // the part loaded, with the big photo's tones (made again only when they change) — of the photo and processing shown
+  _sharp(v) {
+    const s = this.sharp;
+    if (!s || s.key !== `${v.info.id}|${v.st.channel}|${v.st.ops.join(",")}`) return null;
+    const st = v.st, tone = toneKey(st, v.autoWin);
+    if (s.tone !== tone) {
+      const g = s.c.getContext("2d");
+      if (tone === "-") g.putImageData(s.raw, 0, 0);
+      else {
+        const t = tableOf(st, v.autoWin), a = s.raw.data, out = new ImageData(s.raw.width, s.raw.height), o = out.data;
+        for (let i = 0; i < a.length; i += 4) { o[i] = t[a[i]]; o[i + 1] = t[a[i + 1]]; o[i + 2] = t[a[i + 2]]; o[i + 3] = 255; }
+        g.putImageData(out, 0, 0);
+      }
+      s.tone = tone;
+    }
+    return s;
+  }
+  // what the pane shows, in the photo's pixels (a little more round it, on a grid: a small move or resize asks nothing),
+  // and how large it is on the screen — asked for when what is loaded does not cover it sharply enough
+  _want(v, T, w, h, r) {
+    const det = T[0] * T[3] - T[1] * T[2];
+    if (!det) return;
+    const inv = (X, Y) => { const x = X - T[4], y = Y - T[5]; return [(T[3] * x - T[2] * y) / det, (-T[1] * x + T[0] * y) / det]; };
+    const pts = [[0, 0], [w, 0], [0, h], [w, h]].map(([X, Y]) => inv(X, Y)), xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const mx = (x1 - x0) * CU_MARGIN, my = (y1 - y0) * CU_MARGIN;
+    x0 = Math.max(0, Math.floor((x0 - mx) / CU_STEP) * CU_STEP); y0 = Math.max(0, Math.floor((y0 - my) / CU_STEP) * CU_STEP);
+    x1 = Math.min(v.W, Math.ceil((x1 + mx) / CU_STEP) * CU_STEP); y1 = Math.min(v.H, Math.ceil((y1 + my) / CU_STEP) * CU_STEP);
+    if (x1 - x0 < 2 || y1 - y0 < 2) return;
+    const perPx = Math.hypot(T[0], T[1]) * r;          // screen pixels a photo pixel
+    const need = Math.min(4096, Math.ceil(Math.max(x1 - x0, y1 - y0) * Math.min(perPx, 1) / 128) * 128);
+    const key = `${v.info.id}|${v.st.channel}|${v.st.ops.join(",")}`;
+    const s = this.sharp;
+    if (s && s.key === key) {
+      const [sx, sy, sw, sh] = s.box, wx = Math.min(x1, v.W), wy = Math.min(y1, v.H);
+      const covers = sx <= x0 + 1 && sy <= y0 + 1 && sx + sw >= wx - 1 && sy + sh >= wy - 1;
+      const sharpEnough = s.max >= need || s.max >= Math.max(sw, sh);
+      if (covers && sharpEnough) return;
+    }
+    // (the big photo already at its own size: nothing to ask)
+    if (v.loadedMax === 0 && !(s && s.key === key)) return;
+    const ask = `${key}|${x0},${y0},${x1 - x0},${y1 - y0}|${need}`;
+    if (ask === this.asked) return;
+    this.asked = ask;
+    clearTimeout(this._timer);
+    this._timer = setTimeout(() => this._load(v, key, [x0, y0, x1 - x0, y1 - y0], need), 120);
+  }
+  async _load(v, key, box, max) {
+    const gen = ++this.gen, id = v.info.id;
+    const q = new URLSearchParams({ch: v.st.channel, ops: v.st.ops.join(","), max: String(max), crop: box.join(",")});
+    try {
+      const r = await fetch(`/api/render/${id}?${q}`, {credentials: "same-origin"});
+      if (!r.ok || gen !== this.gen) return;
+      const got = (r.headers.get("X-Crop") || "").split(",").map(Number);
+      const bmp = await createImageBitmap(await r.blob());
+      if (gen !== this.gen || this.view?.info?.id !== id) { bmp.close?.(); return; }
+      const c = document.createElement("canvas");
+      c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext("2d", {willReadFrequently: true});
+      g.drawImage(bmp, 0, 0);
+      bmp.close?.();
+      this.sharp = {key, box: got.length === 4 && got.every(Number.isFinite) ? got : box, max, c, raw: g.getImageData(0, 0, c.width, c.height), tone: "-"};
+      this.paint();
+    } catch (e) { /* the big photo's copy stays */ }
   }
 }

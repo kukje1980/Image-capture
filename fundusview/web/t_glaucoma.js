@@ -308,7 +308,8 @@ export function surfaceMesh(H, m, n, H2 = null, H3 = null, R3 = null) {
   return {xy, h, g, h2, g2, h3, g3, r3, idx};
 }
 
-class Surface {
+// (exported: Detail's 유두 3D turns its disc with it too — disc3d.js)
+export class Surface {
   constructor(canvas) {
     this.c = canvas;
     this.meshes = new Map(); this.texs = new Map();
@@ -404,7 +405,7 @@ class Surface {
       v = [v[0] / xy * s, v[1] / xy * s, 0.5];
     }
     gl.uniform1f(this.u.u_depth, o.depth); gl.uniform1f(this.u.u_n, o.n); gl.uniform1f(this.u.u_pn, o.P * o.n);
-    gl.uniform1f(this.u.u_zoom, ZOOM); gl.uniform2f(this.u.u_zc, zc[0], zc[1]);
+    gl.uniform1f(this.u.u_zoom, o.zoom || ZOOM); gl.uniform2f(this.u.u_zc, zc[0], zc[1]);
     gl.uniform1f(this.u.u_light, o.light); gl.uniform1f(this.u.u_contours, o.contours ? 1 : 0);
     gl.uniform1f(this.u.u_alpha, o.alpha); gl.uniform1f(this.u.u_gray, o.gray ? 1 : 0);
     gl.uniform3f(this.u.u_v, v[0], v[1], v[2]);

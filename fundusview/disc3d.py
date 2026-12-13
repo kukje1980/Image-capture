@@ -683,6 +683,31 @@ def cup_from_surface(H: np.ndarray, disc: dict, level: float = CUP_LEVEL) -> tup
     return {"poly": edge.astype(np.float64)}, edge
 
 
+
+def auto_outlines(src: np.ndarray, H: np.ndarray, field: float, info: dict | None = None) -> dict:
+    """유두 3D's C/D lines (0.13.70): the disc's margin and the cup of the picture ``src`` (cut round the disc,
+    ``field`` disc diameters wide) with the shape ``H`` (worked out of ``src``; ``info``: what
+    :func:`height_one_photo` told), as 녹내장 분석's 자동 맞춤 puts them — the margin where the brightness turns
+    (``glaucoma.find_disc_margin``), the cup on the shape's line of equal depth (:func:`cup_from_surface`).
+    ``{"disc", "cup"`` — ``G.RING`` points each, pixels of ``src`` — ``"found": {"disc", "cup"}}``; what is not
+    found is an oval of the size expected. (ui/disc3d_pane.py and the web page's webtools/detail.py.)"""
+    n = float(src.shape[0])
+    r, c = n / field / 2.0, (n - 1) / 2.0
+    margin = G.find_disc_margin(src, 1.0 / field)
+    disc = (np.asarray(margin["pts"], np.float64) if margin is not None
+            else G.ring({"cx": c, "cy": c, "rx": r * 0.95, "ry": r * 1.05}))
+    cup = None
+    if (info or {}).get("cup", True):
+        kh = H.shape[0] / n
+        got = cup_from_surface(H, G.moved({"pts": disc}, kh, 0.5 * kh - 0.5, 0.5 * kh - 0.5))
+        if got is not None:
+            cup = G.ring({"poly": (got[1].astype(np.float64) + 0.5) / kh - 0.5})
+    found = {"disc": margin is not None, "cup": cup is not None}
+    if cup is None:
+        o = G.centre({"pts": disc})
+        cup = o + (disc - o) * 0.5
+    return {"disc": disc, "cup": np.asarray(cup, np.float64), "found": found}
+
 CONTOUR_LEVELS = tuple(round(0.1 * i, 1) for i in range(1, 10))   # 등고선: every tenth of the way down
 
 

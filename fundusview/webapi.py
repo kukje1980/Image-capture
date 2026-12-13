@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import edits, imaging, measure, photos, pins, pseudo_af, review
+from . import discpair, edits, imaging, measure, photos, pins, pseudo_af, review
 from .config import Settings, WatchFolder, config_dir
 from .models import MODALITY_LABELS, PatientAssign, source_label
 from .profiles import get_profile
@@ -37,6 +37,10 @@ COMPOSED = ("montage", "disc", "glaucoma")      # pictures the viewer made: no r
 EYE_TEXT = {"OD": "OD (우안)", "OS": "OS (좌안)", "OU": "OU"}
 RGB_CACHE = 3                                   # full-size photos kept in memory (a 25 MP photo: 75 MB)
 OUT_CACHE = 24                                  # rendered pictures kept
+FULL_CACHE = 2                                  # … a full-size photo through its processing (close-ups · 유두 3D · view)
+CROP_MAX = 4096                                 # a part of a photo (crop): sent at most this long
+VIEW_MAX_PX = 4096 * 4096                       # a pane's picture as the viewer draws it (view): at most this many pixels
+VIEW_PNG_LEVEL = 1                              # … sent as a PNG (nothing lost): quick to make, a little larger
 UPLOAD_TTL = 30 * 60                            # an uploaded photo not imported is dropped after this
 UPLOAD_MAX = 400 * 1024 ** 2
 
@@ -108,6 +112,7 @@ class WebService:
         self._work = threading.BoundedSemaphore(2)     # at most two photos worked on at once (memory)
         self._rgb: OrderedDict = OrderedDict()          # image id -> (file key, pixels)
         self._out: OrderedDict = OrderedDict()          # (…) -> (jpeg, source size, levels)
+        self._full: OrderedDict = OrderedDict()         # (…) -> a photo through its processing, full size
         self._tried: set[int] = set()                   # photos whose macula was looked for already
         self._uploads: dict[str, dict] = {}
 
@@ -147,11 +152,66 @@ class WebService:
             raise LookupError("image")
         return row
 
-    def render(self, image_id: int, channel: str = "rgb", ops=(), max_side: int = 0) -> tuple[bytes, tuple, dict]:
+    def processed(self, row, channel: str = "rgb", ops=()) -> np.ndarray:
+        """The photo ``row`` through the processing steps ``ops`` and the channel filter, at its own size — what
+        :meth:`render` sends at ``max_side`` 0 (as the viewer's big photo before its tones: ``_display_rgb``).
+        Kept for the next request (Detail's two close-ups and 유두 3D cut their parts from one)."""
+        channel = channel if channel in CHANNELS else "rgb"
+        ops = tuple(o for o in ops if o in imaging.OPS)[:12]
+        rgb = self.load(row)
+        if rgb is None:
+            raise LookupError("file")
+        if channel == "rgb" and not ops:
+            return rgb                              # (the photo itself: nothing to work out, nothing to keep)
+        path = image_path(row)
+        key = (row["id"], self._file_key(path) if path else None, channel, ops)
+        if channel == "af":
+            key = key + self._af_key(row)
+        with self._lock:
+            hit = self._full.get(key)
+            if hit is not None:
+                self._full.move_to_end(key)
+                return hit
+        out = self._process(row, rgb, rgb, channel, ops)
+        with self._lock:
+            self._full[key] = out
+            while len(self._full) > FULL_CACHE:
+                self._full.popitem(last=False)
+        return out
+
+    def _process(self, row, rgb: np.ndarray, src: np.ndarray, channel: str, ops) -> np.ndarray:
+        """``src`` (``rgb``, the photo, maybe reduced) through the steps ``ops`` and the channel filter."""
+        if channel == "af":
+            return self._pseudo_af(row, rgb, imaging.apply_ops(src, ops), (int(rgb.shape[1]), int(rgb.shape[0])))
+        return imaging.channel_image(imaging.apply_ops(src, ops), channel)
+
+    @staticmethod
+    def _crop_box(crop, size: tuple[int, int]) -> tuple[int, int, int, int] | None:
+        """``crop`` (x, y, w, h in the photo's pixels) as whole pixels inside a photo of ``size`` — None: all of it."""
+        if crop is None:
+            return None
+        try:
+            x, y, w, h = (float(v) for v in crop)
+        except (TypeError, ValueError):
+            raise ValueError("crop") from None
+        if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0:
+            raise ValueError("crop")
+        x0, y0 = max(0, int(math.floor(x))), max(0, int(math.floor(y)))
+        x1, y1 = min(size[0], int(math.ceil(x + w))), min(size[1], int(math.ceil(y + h)))
+        if x1 - x0 < 1 or y1 - y0 < 1:
+            raise ValueError("crop")
+        return x0, y0, x1 - x0, y1 - y0
+
+    def render(self, image_id: int, channel: str = "rgb", ops=(), max_side: int = 0,
+               crop=None) -> tuple[bytes, tuple, dict]:
         """The photo with the processing steps ``ops`` (선명 · 향상 …, in order) and the channel filter
         (R · G · B · Red-free) — as the viewer applies them before the tones — as a JPEG, at most
         ``max_side`` pixels long (0: as large as it is). Returns ``(jpeg, (width, height) of the photo
-        itself, levels)``; levels = the auto-contrast window and the histogram of what was drawn."""
+        itself, levels)``; levels = the auto-contrast window and the histogram of what was drawn.
+
+        ``crop`` (x, y, w, h — the photo's pixels): only that part, cut from the photo at its own size (the
+        processing worked out on the whole photo, as the viewer does) — Detail's close-ups, sharp however small
+        the big photo was sent; ``levels["crop"]`` is the part sent (inside the photo, whole pixels)."""
         row = self._row(image_id)
         channel = channel if channel in CHANNELS else "rgb"
         ops = tuple(o for o in ops if o in imaging.OPS)[:12]
@@ -159,7 +219,17 @@ class WebService:
         path = image_path(row)
         if path is None:
             raise LookupError("file")
-        key = (row["id"], self._file_key(path), channel, ops, max_side)
+        box = None
+        if crop is not None:
+            size0 = (int(row["width"] or 0), int(row["height"] or 0))
+            if not (size0[0] > 0 and size0[1] > 0):
+                rgb0 = self.load(row)
+                if rgb0 is None:
+                    raise LookupError("file")
+                size0 = (int(rgb0.shape[1]), int(rgb0.shape[0]))
+            box = self._crop_box(crop, size0)
+            max_side = min(max_side or CROP_MAX, CROP_MAX)
+        key = (row["id"], self._file_key(path), channel, ops, max_side, box)
         if channel == "af":                     # (the disc or the macula marked again: worked out again)
             key = key + self._af_key(row)
         with self._lock:
@@ -172,21 +242,52 @@ class WebService:
             if rgb is None:
                 raise LookupError("file")
             size = (int(rgb.shape[1]), int(rgb.shape[0]))
-            src = rgb
-            if max_side and max(size) > max_side:
-                src = imaging.shrink(rgb, max_side / max(size))
-            if channel == "af":
-                out = self._pseudo_af(row, rgb, imaging.apply_ops(src, ops), size)
+            if box is not None:
+                x, y, w, h = self._crop_box(box, size)
+                out = np.ascontiguousarray(self.processed(row, channel, ops)[y:y + h, x:x + w])
+                if max(w, h) > max_side:
+                    out = imaging.shrink(out, max_side / max(w, h))
+                levels = {"crop": [x, y, w, h]}
             else:
-                out = imaging.channel_image(imaging.apply_ops(src, ops), channel)
-            result = (_jpeg(out), size, self._levels(out))
+                src = rgb
+                if max_side and max(size) > max_side:
+                    src = imaging.shrink(rgb, max_side / max(size))
+                out = self._process(row, rgb, src, channel, ops)
+                levels = self._levels(out)
+            result = (_jpeg(out), size, levels)
         with self._lock:
             self._out[key] = result
             while len(self._out) > OUT_CACHE:
                 self._out.popitem(last=False)
         return result
 
-    def render_tag(self, image_id: int, channel: str = "rgb", ops=(), max_side: int = 0) -> str:
+    def view_picture(self, image_id: int, channel: str = "rgb", ops=(), view=None, size=None) -> bytes:
+        """뷰어와 같은 화질 (0.13.74): a pane of the web page drawn as the viewer draws its photo — the photo through its
+        processing at its own size (:meth:`processed`, as the viewer's big photo before its tones) drawn into a
+        picture of ``size`` (w, h) pixels through ``view``: six numbers (a, b, c, d, e, f) taking a point of the
+        picture (pixel (i, j) the square from (i, j) to (i + 1, j + 1)) to the photo's, x = a·u + c·v + e,
+        y = b·u + d·v + f — every pixel's centre sampled bilinearly, as Qt draws a pixmap with SmoothPixmapTransform
+        (ui/image_view.py); black off the photo. A PNG: nothing lost on the way. The page lays the tones on it and
+        puts it on the screen pixel for pixel."""
+        row = self._row(image_id)
+        try:
+            a, b, c, d, e, f = (float(v) for v in view)
+            w, h = (int(v) for v in size)
+        except (TypeError, ValueError):
+            raise ValueError("view") from None
+        if not all(math.isfinite(v) for v in (a, b, c, d, e, f)) or abs(a * d - b * c) < 1e-12:
+            raise ValueError("view")
+        if not (0 < w <= 16384 and 0 < h <= 16384 and w * h <= VIEW_MAX_PX):
+            raise ValueError("size")
+        with self._work:
+            rgb = self.processed(row, channel, ops)
+            m = np.array([[a, c, 0.5 * (a + c) + e - 0.5], [b, d, 0.5 * (b + d) + f - 0.5]], np.float64)
+            out = imaging.warp_affine(np.ascontiguousarray(rgb), m, (w, h))
+        buf = io.BytesIO()
+        Image.fromarray(np.ascontiguousarray(out[..., :3])).save(buf, "PNG", compress_level=VIEW_PNG_LEVEL)
+        return buf.getvalue()
+
+    def render_tag(self, image_id: int, channel: str = "rgb", ops=(), max_side: int = 0, crop=None) -> str:
         """What :meth:`render` would answer, in a few letters (the page's browser keeps the picture under
         it: a photo number given to a new photo — after 삭제 — is another picture, never the old one)."""
         row = self._row(image_id)
@@ -194,7 +295,7 @@ class WebService:
         if path is None:
             raise LookupError("file")
         parts = (row["id"], self._file_key(path), channel, tuple(ops), int(max_side or 0),
-                 self._af_key(row) if channel == "af" else ())
+                 self._af_key(row) if channel == "af" else (), None if crop is None else tuple(crop))
         return f"{zlib.crc32(repr(parts).encode('utf-8')):08x}-{row['id']:x}"
 
     @staticmethod
@@ -231,8 +332,9 @@ class WebService:
         with self._lock:
             for i in gone:
                 self._rgb.pop(i, None)
-            for k in [k for k in self._out if k[0] in gone]:
-                del self._out[k]
+            for cache in (self._out, self._full):
+                for k in [k for k in cache if k[0] in gone]:
+                    del cache[k]
         self._tried.difference_update(gone)
 
     @staticmethod
@@ -291,6 +393,7 @@ class WebService:
             "projection": row["projection"] or prof.projection,
             "width": row["width"], "height": row["height"],
             "circle": list(circle) if circle else None, "disc": list(disc) if disc else None,
+            "disc_px": self._disc_px(row, disc),
             "fovea": list(fovea) if fovea else None,
             "disc_manual": photos.by_hand(row, "disc"), "fovea_manual": photos.by_hand(row, "fovea"),
             "pins": pin_list, "note": row["note"], "sources": sources, "file_name": name,
@@ -298,6 +401,25 @@ class WebService:
             "info": "  ·  ".join(x for x in (eye or "눈 미상", mod, device, fov,
                                              f"{row['width']}×{row['height']}" if row["width"] else "") if x),
         }
+
+    @staticmethod
+    def _disc_px(row, disc) -> float | None:
+        """The optic disc's expected diameter (px) at ``disc`` (discpair.disc_diameter_px — main_window._disc_hit,
+        유두 3D's square): by the photo's projection where its image circle is known."""
+        if not disc:
+            return None
+        prof = get_profile(row["profile"])
+        geo = None
+        if row["circle_r"]:
+            geo = measure.Geometry(row["circle_cx"], row["circle_cy"], row["circle_r"],
+                                   fov_deg=row["fov_deg"] or prof.fov_deg, fov_type=row["fov_type"] or prof.fov_type,
+                                   projection=row["projection"] or prof.projection, viewpoint=prof.viewpoint,
+                                   radial_c=prof.radial_c)
+        size = (int(row["width"] or 0), int(row["height"] or 0))
+        try:
+            return round(float(discpair.disc_diameter_px(geo, disc, size if size[0] > 0 and size[1] > 0 else None)), 2)
+        except (ValueError, ZeroDivisionError):
+            return None
 
     # -- measurements -------------------------------------------------------------------------------
     def _geometry(self, row) -> measure.Geometry | None:

@@ -842,6 +842,22 @@ def shrink(a: np.ndarray, factor: float, like: np.ndarray | None = None) -> np.n
     return np.asarray(Image.fromarray(a).resize(size, Image.Resampling.BOX))
 
 
+
+def warp_affine(a: np.ndarray, m: np.ndarray, size: tuple[int, int]) -> np.ndarray:
+    """``a`` drawn into a picture of ``size`` (w, h): pixel (i, j) of it is ``a`` at ``m · (i, j, 1)`` (pixel
+    indices, ``m`` 2 × 3), bilinear, black off ``a`` — as Qt draws a pixmap with SmoothPixmapTransform (the web
+    page's 뷰어와 같은 화질, webapi.view_picture)."""
+    w, h = int(size[0]), int(size[1])
+    m = np.asarray(m, np.float64).reshape(2, 3)
+    if cv2 is not None:
+        return cv2.warpAffine(a, m, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                              borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    # (without OpenCV: PIL takes the same map between pixel squares, not indices)
+    k = m.copy()
+    k[:, 2] = m[:, 2] - 0.5 * (m[:, 0] + m[:, 1]) + 0.5
+    img = Image.fromarray(np.ascontiguousarray(a))
+    return np.asarray(img.transform((w, h), Image.Transform.AFFINE, tuple(k.ravel()), Image.Resampling.BILINEAR))
+
 def downscale(rgb: np.ndarray, max_side: int) -> np.ndarray:
     h, w = rgb.shape[:2]
     if max(h, w) <= max_side:

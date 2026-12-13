@@ -57,24 +57,9 @@ CD_NONE = "컵을 찾지 못함 — 노란 선을 끌어 맞추세요"
 
 def auto_outlines(src: np.ndarray, H: np.ndarray, info: dict | None = None) -> dict:
     """The disc's margin and the cup of the picture ``src`` (cut round the disc, ``FIELD`` disc diameters
-    wide) with the shape ``H``, as 녹내장 분석's 자동 맞춤 puts them: ``{"disc", "cup"`` — ``G.RING`` points each,
-    pixels of ``src`` — ``"found": {"disc", "cup"}}``. What is not found is an oval of the size expected."""
-    n = float(src.shape[0])
-    r, c = n / FIELD / 2.0, (n - 1) / 2.0
-    margin = G.find_disc_margin(src, 1.0 / FIELD)
-    disc = (np.asarray(margin["pts"], np.float64) if margin is not None
-            else G.ring({"cx": c, "cy": c, "rx": r * 0.95, "ry": r * 1.05}))
-    cup = None
-    if (info or {}).get("cup", True):
-        kh = H.shape[0] / n
-        got = disc3d.cup_from_surface(H, G.moved({"pts": disc}, kh, 0.5 * kh - 0.5, 0.5 * kh - 0.5))
-        if got is not None:
-            cup = G.ring({"poly": (got[1].astype(np.float64) + 0.5) / kh - 0.5})
-    found = {"disc": margin is not None, "cup": cup is not None}
-    if cup is None:
-        o = G.centre({"pts": disc})
-        cup = o + (disc - o) * 0.5
-    return {"disc": disc, "cup": np.asarray(cup, np.float64), "found": found}
+    wide) with the shape ``H``, as 녹내장 분석's 자동 맞춤 puts them (``disc3d.auto_outlines`` — the web page's
+    유두 3D finds them with the same code, webtools/detail.py)."""
+    return disc3d.auto_outlines(src, H, FIELD, info)
 
 
 class Disc3DView(QWidget):
