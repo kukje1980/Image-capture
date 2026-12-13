@@ -947,6 +947,8 @@ class DiscTab(_Tab):
         self._section_at: tuple | None = None              # the place the cut goes through (texture px; None: the middle)
         self._clicking: tuple | None = None                # 전체: where the button went down, while it has not moved
         self.sw_ana = _Chip("anaglyph", "적청 안경", "적청 안경(왼쪽 빨강, 오른쪽 청록)으로 보는 입체 화면")
+        self.sw_sbs = _Chip("stereo_sbs", "평행", "평행법 · 입체경: 왼쪽 = 왼눈, 오른쪽 = 오른눈으로 보는 두 장")
+        self.sw_cross = _Chip("stereo_cross", "교차", "교차법: 눈을 모아 왼쪽 = 오른눈, 오른쪽 = 왼눈으로 보는 두 장")
         self.sw_compare = _Chip("compare", "나란히", "")
         self.sw_compare.toggled.connect(lambda _on: self._changed())
         self.sw_flick = _Chip("flick", "깜빡임", "같은 표면 위에서 사진 ①과 ②를 번갈아")
@@ -954,12 +956,17 @@ class DiscTab(_Tab):
         self.sw_flick.setVisible(self.same_eye)
         self.sw_flick.toggled.connect(lambda _on: self._restart())
         self.speed = _Slider("깜빡임 속도", 1, 6, 2, 1, lambda v: f"{v:.0f} Hz")
-        self.sw_ana.toggled.connect(lambda _on: self._draw())
+        # 입체 보기 (0.13.69): 적청 · 평행 · 교차 — one of them or none; 평행 · 교차 are two pictures, not with 나란히
+        self._stereo_chips = {"ana": self.sw_ana, "sbs": self.sw_sbs, "cross": self.sw_cross}
+        for way, chip in self._stereo_chips.items():
+            chip.toggled.connect(lambda on, w=way: self._stereo_toggled(w, on))
+        self.sw_compare.toggled.connect(self._compare_toggled)
         self.b_front = _button("정면", icon="front", tip="돌리기 전의 사진 그대로")
         self.b_tilt = _button("비스듬히", icon="tilt", tip="비스듬히 기울여서")
         self.b_front.clicked.connect(lambda: self.set_view(0.0, 0.0))
         self.b_tilt.clicked.connect(lambda: self.set_view(-22.0, 14.0))
-        self.card3d = card("3D", self.s_depth, self.s_curve, self.s_rd, self.s_section, _chips(self.sw_ana, self.sw_compare, self.sw_flick),
+        self.card3d = card("3D", self.s_depth, self.s_curve, self.s_rd, self.s_section, _chips(self.sw_ana, self.sw_sbs, self.sw_cross,
+                                                                                         self.sw_compare, self.sw_flick),
                            self.speed, _pair_row(self.b_front, self.b_tilt), lines=False)
         self.side.addWidget(self.card3d)
         # the nerve behind the disc: a picture to explain with (off until asked for — [시신경 다발] in the column;
@@ -1548,7 +1555,7 @@ class DiscTab(_Tab):
         """The lines' points can be taken on the turned surface: 3D, the C/D lines shown, one view of it
         (not 나란히 · 적청)."""
         return (self.mode == "3d" and self.sw_lines.isChecked() and self.disc is not None and self.img is not None
-                and not self.comparing() and not self.sw_ana.isChecked() and self.heights() is not None)
+                and not self.comparing() and self.stereo_way() is None and self.heights() is not None)
 
     def _on_screen(self, pts) -> np.ndarray:
         """Points of the picture (2D's pixels) → where the 3D view shows them now (its picture's pixels)."""
@@ -1731,6 +1738,33 @@ class DiscTab(_Tab):
         estimates, or the stereo depth with and without the vessels' bends."""
         return self.mode == "3d" and self.sw_compare.isChecked() and self.photo is not None
 
+    def stereo_way(self) -> str | None:
+        """입체 보기: ``"ana"`` 적청 · ``"sbs"`` 평행 · ``"cross"`` 교차 — or None (one view)."""
+        for way, chip in self._stereo_chips.items():
+            if chip.isChecked():
+                return way
+        return None
+
+    def set_stereo(self, way: str | None) -> None:
+        """입체 보기 as ``way`` (None: off)."""
+        for w, chip in self._stereo_chips.items():
+            chip.setChecked(w == way)
+
+    def _stereo_toggled(self, way: str, on: bool) -> None:
+        if on:
+            for w, chip in self._stereo_chips.items():           # (one of them at a time)
+                if w != way and chip.isChecked():
+                    chip.blockSignals(True)
+                    chip.setChecked(False)
+                    chip.blockSignals(False)
+            if way != "ana" and self.sw_compare.isChecked():      # (two pictures each: not with 나란히)
+                self.sw_compare.setChecked(False)
+        self._draw()
+
+    def _compare_toggled(self, on: bool) -> None:
+        if on and self.stereo_way() in ("sbs", "cross"):
+            self.set_stereo(None)
+
     def _restart(self) -> None:
         self.speed.setVisible(self._flickering())
         self.nerve_rows.setVisible(self.sw_nerve.isChecked())
@@ -1870,7 +1904,10 @@ class DiscTab(_Tab):
                     else disc3d.pulses(nerve[0], t, self.sw_rnfl.isChecked())[1])
             kw.update(behind=disc3d.fibres_behind(nerve[0], nerve[2], self.depth_px(), disc3d.TEX_PX, dots),
                       sheet_alpha=0.62 if self.sw_xray.isChecked() else 1.0)
-        draw = disc3d.anaglyph if self.sw_ana.isChecked() else disc3d.render
+        way = self.stereo_way()
+
+        def draw(*a, **k):
+            return disc3d.stereo(*a, way=way, **k)
         if self.comparing():                             # 나란히: each way to the shape, turned alike
             views = [draw(self._texture3d(key), self._surface(self.source, key, self._factor())[0], self.depth_px(),
                           yaw, pitch, out_px=S3_COMPARE_PX, **kw) for key, _, _ in self.family()]
@@ -2032,7 +2069,7 @@ class DiscTab(_Tab):
         """The whole field to lay on its surface — with the C/D lines on it while they are shown for red–cyan
         glasses (else they are drawn over the picture: ``_whole_lines``)."""
         tex = self._section_texture(self._rd_texture(self._whole_base()["tex"]))
-        if not self.sw_lines.isChecked() or self.disc is None or self.img is None or not self.sw_ana.isChecked():
+        if not self.sw_lines.isChecked() or self.disc is None or self.img is None or self.stereo_way() is None:
             return tex
         tex = tex.copy()
         k, sx, sy = self._to_whole()
@@ -2046,7 +2083,7 @@ class DiscTab(_Tab):
         """전체 안저 3D: the C/D lines where the turned field shows them — drawn over the picture, thin and
         even (laid on a disc this small, its steep hollow would draw them out into bands)."""
         if (self.mode != "whole" or not self.sw_lines.isChecked() or self.disc is None or self.img is None
-                or self.sw_ana.isChecked() or not self.view.has_image()):
+                or self.stereo_way() is not None or not self.view.has_image()):
             return
         if self._whole_shown is None:
             return
@@ -2069,9 +2106,8 @@ class DiscTab(_Tab):
             return None
         yaw, pitch = self._angles()
         self._shown, self._whole_shown = (yaw, pitch), found
-        draw = disc3d.whole_anaglyph if self.sw_ana.isChecked() else disc3d.whole_render
-        img = draw(self._texture_whole(), found[0], found[1], yaw, pitch,
-                   light=1.0 if self.sw_light.isChecked() else 0.0, perspective=disc3d.VIEW_DIST)
+        img = disc3d.whole_stereo(self._texture_whole(), found[0], found[1], yaw, pitch, self.stereo_way(),
+                                  light=1.0 if self.sw_light.isChecked() else 0.0, perspective=disc3d.VIEW_DIST)
         if self.sw_section.isChecked():
             img = np.vstack([img, self.section_picture(img.shape[1])])
         return img
@@ -2098,9 +2134,13 @@ class DiscTab(_Tab):
             return False
         H, depth = self._whole_shown
         n = disc3d.WHOLE_PX
-        if not (0 <= x < n and 0 <= y < n):                      # (the section's own picture, under it)
-            return False
         yaw, pitch = self._shown
+        slots = disc3d.stereo_slots(self.stereo_way(), yaw)     # 평행 · 교차: the picture of either eye
+        slot = int(x // (n + disc3d.STEREO_GAP)) if x >= 0 else -1
+        x -= max(slot, 0) * (n + disc3d.STEREO_GAP)
+        if not (0 <= slot < len(slots) and 0 <= x < n and 0 <= y < n):   # (the gap · the section, under it)
+            return False
+        yaw = slots[slot]
         u, v = disc3d.unproject(np.float64([[x - 0.5, y - 0.5]]), H, depth, yaw, pitch, n,
                                 perspective=disc3d.VIEW_DIST)[0]
         c = (n - 1) / 2.0

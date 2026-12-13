@@ -765,10 +765,12 @@ class DiscCore:
 
     def compose(self, yaw: float, pitch: float, *, depth: float = 100.0, light: bool = True,
                 contours: bool = True, lines: bool = True, bends: bool = True, anaglyph: bool = False,
-                compare: bool = False, phase: int | None = None, nerve: dict | None = None) -> np.ndarray | None:
+                compare: bool = False, phase: int | None = None, nerve: dict | None = None,
+                stereo: str | None = None) -> np.ndarray | None:
         """DiscTab.compose: the surface as turned (``yaw`` · ``pitch``), as the viewer draws it. ``phase``: the
         photo laid on it while the two flick (깜빡임: 0 ①, 1 ②; None: not flicking). ``nerve``: {strands, read, rnfl, xray, pulse,
-        wave, t} when shown."""
+        wave, t} when shown. ``stereo``: 입체 보기 — ``"ana"`` (as ``anaglyph``) · ``"sbs"`` 평행 · ``"cross"`` 교차 (not with
+        ``compare``)."""
         H = self.heights() if self.img is not None else None
         if H is None:
             return None
@@ -777,7 +779,12 @@ class DiscCore:
         bends = bends and not flicker                    # (the bends are of photo ①: not while the two flick)
         depth_px = self.depth_px(depth)
         kw = dict(light=1.0 if light else 0.0, contours=contours, perspective=disc3d.VIEW_DIST)
-        draw = disc3d.anaglyph if anaglyph else disc3d.render
+        way = _stereo_way(stereo, anaglyph)
+        if compare and way != "ana":
+            way = None
+
+        def draw(*a, **k):
+            return disc3d.stereo(*a, way=way, **k)
         if compare:
             views = [draw(self.texture3d(i, key, lines=lines, bends=bends), self.heights(key), depth_px, yaw, pitch,
                           out_px=S3_COMPARE_PX, **kw) for key, _, _ in self.family()]
@@ -1026,16 +1033,16 @@ class DiscCore:
 
     def compose_whole(self, yaw: float, pitch: float, *, depth: float = 100.0, curve: float = 100.0,
                       light: bool = True, lines: bool = True, anaglyph: bool = False, rd: float | None = None,
-                      section: float | None = None, at=None) -> np.ndarray:
+                      section: float | None = None, at=None, stereo: str | None = None) -> np.ndarray:
         """DiscTab._compose_whole with ``_whole_lines`` over it (the picture 전체 saves): the C/D lines where the
         turned field shows them, thin and even (in the texture for red–cyan glasses); the detached retina lifted at
         박리 높이 ``rd`` and the line of 단면 (``section``, through ``at``) on the field — the page draws 단면 itself
         under it."""
         H, depth_px = self.whole_heights(depth, curve, rd)
-        draw = disc3d.whole_anaglyph if anaglyph else disc3d.whole_render
-        out = draw(self.texture_whole(lines and anaglyph, rd, section, at), H, depth_px, yaw, pitch,
-                   light=1.0 if light else 0.0, perspective=disc3d.VIEW_DIST)
-        if lines and not anaglyph and self.disc is not None:
+        way = _stereo_way(stereo, anaglyph)
+        out = disc3d.whole_stereo(self.texture_whole(lines and way is not None, rd, section, at), H, depth_px, yaw,
+                                  pitch, way, light=1.0 if light else 0.0, perspective=disc3d.VIEW_DIST)
+        if lines and way is None and self.disc is not None:
             out = np.ascontiguousarray(out)
             k, sx, sy = self.to_whole()
             for e, col in ((self.disc, DISC_RGB), (self.cup, CUP_RGB)):
@@ -1045,6 +1052,13 @@ class DiscCore:
                 cv2.polylines(out, line, True, (17, 17, 17), WHOLE_LINE[0], cv2.LINE_AA, shift=3)
                 cv2.polylines(out, line, True, col, WHOLE_LINE[1], cv2.LINE_AA, shift=3)
         return out
+
+
+def _stereo_way(stereo: str | None, anaglyph: bool = False) -> str | None:
+    """입체 보기 asked for: ``stereo`` (적청 · 평행 · 교차) — or 적청 by the older ``anaglyph`` — or None."""
+    if stereo in disc3d.STEREO_WAYS:
+        return stereo
+    return "ana" if anaglyph else None
 
 
 def _disc_core(req, op_start: bool = False) -> DiscCore:
@@ -1203,7 +1217,7 @@ def disc_render(req):
             out = core.compose_whole(req.float("yaw", -22.0), req.float("pitch", 14.0),
                                      depth=req.float("depth", 100.0), curve=min(100.0, max(0.0, req.float("curve", 100.0))),
                                      light=req.bool("light", True), lines=req.bool("lines", True),
-                                     anaglyph=req.bool("anaglyph"),
+                                     anaglyph=req.bool("anaglyph"), stereo=req.get("stereo"),
                                      rd=None if rd in (None, "") else min(100.0, max(5.0, float(rd))),
                                      section=None if section in (None, "") else float(section) % 180.0,
                                      at=_place(req.get("at")))
@@ -1211,7 +1225,7 @@ def disc_render(req):
         out = core.compose(req.float("yaw", -22.0), req.float("pitch", 14.0), depth=req.float("depth", 100.0),
                            light=req.bool("light", True), contours=req.bool("contours", True),
                            lines=req.bool("lines", True), bends=req.bool("bends", True),
-                           anaglyph=req.bool("anaglyph"), compare=req.bool("compare"),
+                           anaglyph=req.bool("anaglyph"), compare=req.bool("compare"), stereo=req.get("stereo"),
                            phase=int(phase) if phase not in (None, "") else None,
                            nerve=nerve if isinstance(nerve, dict) else None)
         if out is None:
