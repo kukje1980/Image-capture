@@ -91,6 +91,9 @@ class ScanPhotoView(QWidget):
         self.dim = 1.0                   # darkness of the part not scanned yet (0 … 1)
         self.direction = (0.0, 1.0)      # the slit's way over the photo (x right, y down)
         self.hint = ""                   # small grey text in the corner (full screen)
+        self._crop = (0.0, 0.0, 1.0)     # photo pixel → pixmap pixel: (x - x0) · s, (y - y0) · s
+        self.src: QRectF | None = None   # the part of the pixmap shown (None: all) — 황반 설명 zooms in
+        self.overlay = None              # callable(painter, view) drawn over the photo (황반 설명)
 
     def has_image(self) -> bool:
         return self._pix is not None
@@ -125,21 +128,45 @@ class ScanPhotoView(QWidget):
         k = data.shape[0] / float(y1 - y0)
         self._rows = ((cy - r - y0) * k, (cy + r - y0) * k)
         self._centre = ((cx - x0) * k, (cy - y0) * k)
+        self._crop = (float(x0), float(y0), k)
         self.update()
 
     def set_scan(self, s: float | None, dim: float = 1.0, direction=(0.0, 1.0)) -> None:
         self.scan, self.dim, self.direction = s, dim, (float(direction[0]), float(direction[1]))
         self.update()
 
+    def source_rect(self) -> QRectF:
+        """The part of the pixmap on the screen: all of it, or ``src`` while zoomed in."""
+        if self._pix is None:
+            return QRectF()
+        return QRectF(self.src) if self.src is not None and self.src.width() > 1 else QRectF(self._pix.rect())
+
     def image_rect(self) -> QRectF:
         """Where the photo is drawn (fitted, centred, a small margin)."""
         if self._pix is None:
             return QRectF()
+        src = self.source_rect()
         m = 0.04 * min(self.width(), self.height())
         aw, ah = max(1.0, self.width() - 2 * m), max(1.0, self.height() - 2 * m)
-        k = min(aw / self._pix.width(), ah / self._pix.height())
-        w, h = self._pix.width() * k, self._pix.height() * k
+        k = min(aw / src.width(), ah / src.height())
+        w, h = src.width() * k, src.height() * k
         return QRectF((self.width() - w) / 2, (self.height() - h) / 2, w, h)
+
+    def pixmap_point(self, x: float, y: float) -> QPointF:
+        """A pixel of the photo (as given to set_image) → its pixel in the shown pixmap."""
+        x0, y0, s = self._crop
+        return QPointF((x - x0) * s, (y - y0) * s)
+
+    def widget_point(self, x: float, y: float) -> QPointF:
+        """A pixel of the photo → where it is on the screen (follows the zoom)."""
+        rect, src, q = self.image_rect(), self.source_rect(), self.pixmap_point(x, y)
+        k = rect.width() / max(1e-6, src.width())
+        return QPointF(rect.left() + (q.x() - src.left()) * k, rect.top() + (q.y() - src.top()) * k)
+
+    def widget_scale(self) -> float:
+        """Screen pixels per photo pixel (follows the zoom)."""
+        src = self.source_rect()
+        return self._crop[2] * self.image_rect().width() / max(1e-6, src.width())
 
     def slit_y(self, s: float) -> float:
         """Widget y of the slit at ``s`` (0 top … 1 bottom of the image circle)."""
@@ -168,7 +195,7 @@ class ScanPhotoView(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = self.image_rect()
-        p.drawPixmap(rect, self._pix, QRectF(self._pix.rect()))
+        p.drawPixmap(rect, self._pix, self.source_rect())
         if self.scan is not None and self.dim > 0.0:
             # drawn turned so that the slit moves down the page (``direction``: its way on the photo)
             pt = self.slit_point(min(1.0, max(0.0, self.scan)))
@@ -192,6 +219,8 @@ class ScanPhotoView(QWidget):
                 p.setPen(QPen(c, lw * wmul, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
                 p.drawLine(QPointF(-big, 0.0), QPointF(big, 0.0))
             p.restore()
+        if self.overlay is not None:
+            self.overlay(p, self)
         if self.hint:
             p.setPen(QColor(120, 120, 120))
             p.drawText(self.rect().adjusted(8, 8, -10, -8),

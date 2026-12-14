@@ -1127,6 +1127,25 @@ def _pchip(pts, x: float) -> float:
     return pts[-1][1]
 
 
+def _along(points, frac: float) -> list:
+    """The first ``frac`` (0 … 1, by length on the screen) of a polyline of widget points."""
+    pts = [q for q in points if q is not None]
+    if len(pts) < 2 or frac >= 1.0:
+        return pts
+    if frac <= 0.0:
+        return []
+    seg = [math.hypot(b.x() - a.x(), b.y() - a.y()) for a, b in zip(pts, pts[1:])]
+    goal, out = frac * sum(seg), [pts[0]]
+    for (a, b), n in zip(zip(pts, pts[1:]), seg):
+        if goal <= n:
+            k = goal / n if n > 0 else 0.0
+            out.append(QPointF(a.x() + (b.x() - a.x()) * k, a.y() + (b.y() - a.y()) * k))
+            return out
+        out.append(b)
+        goal -= n
+    return out
+
+
 def _smooth(e0: float, e1: float, x: float) -> float:
     t = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
     return t * t * (3.0 - 2.0 * t)
@@ -1145,7 +1164,8 @@ class _Spin(motion._Anim):
         busy = (e._drag is not None or e._fling.running() or e._zoom_glide.running() or e._view_glide.running()
                 or e._entering or e.journey_running() or e.mode != "outside" or e.scan is not None
                 or e.walk                                             # (the picked cornea stays facing you)
-                or float(np.linalg.norm(e._view_basis()[0])) < 1.1)   # (not inside the eye on the way in)
+                or float(np.linalg.norm(e._view_basis()[0])) < 1.1     # (not inside the eye on the way in)
+                or e.dark > 0.0 or e.focus_alpha > 0.0)            # 황반 설명 holds the eye still on purpose
         if busy or self._yaw is None or abs(e.yaw - self._yaw) > 1e-9:
             e._touched = now                   # someone else turned it: wait again
             self._yaw = e.yaw
@@ -1192,6 +1212,10 @@ class EyeView(QOpenGLWidget):
     FOV_RAYS_GONE = 0.7                # the rays fade from here of the sweep: at its end the number alone
     BEAM_COLOR = QColor(255, 128, 64)  # slit light
     WALK_COLOR = QColor(100, 210, 255) # the picked anterior segment (휠로 들어가기)
+    FOCUS_COLOR = QColor(255, 206, 110)   # 황반 설명: the light that meets at the fovea
+    MACULA_COLOR = QColor(251, 191, 36)   # the macula and the fovea marked on the retina
+    DISC_COLOR = QColor(94, 234, 212)     # the optic disc marked on the retina
+    MACULA_MM, FOVEA_MM, DISC_MM = 2.75, 0.75, 0.9   # radii on the retina (5.5 mm macula · 1.5 mm fovea · 1.8 mm disc)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1253,6 +1277,10 @@ class EyeView(QOpenGLWidget):
         self.fov_ring = 0.0            # the edge of the photographed field marked on the retina
         self.field_from_cover = False  # a montage: its field is what it covers (alpha), not its map's circle
         self.black = False             # plain black background (presentation)
+        # 황반 설명 (macula_show.py)
+        self.focus = 0.0               # 0 … 1: light comes in through the pupil and meets at the fovea (세로 단면)
+        self.focus_alpha = 0.0         # opacity of that light and of its 황반 label
+        self.macula_mark = 0.0         # 0 … 1: the macula, the fovea and the disc marked on the retina (any view)
         # 효과
         self.relief = 0.0              # 입체 조명 0 … 1: vessels and the disc in relief under the light
         self.glass = 0.0               # 유리 공막 0 … 1: the sclera see-through, the photographed retina solid
@@ -2779,8 +2807,21 @@ class EyeView(QOpenGLWidget):
         return self._section_marks() or self._walk_ring_alpha() > 0.0 or bool(self._pin_px)
 
     def _section_marks(self) -> bool:
-        return self._half_on() and ((self.fov_alpha > 0.005 and self.fov_sweep > 0.0)
-                                    or (self.scan is not None and self.scan_beam > 0.005))
+        section = self._half_on() and ((self.fov_alpha > 0.005 and self.fov_sweep > 0.0)
+                                       or (self.scan is not None and self.scan_beam > 0.005)
+                                       or (self.focus_alpha > 0.005 and self.focus > 0.0))
+        return section or self.macula_mark > 0.005
+
+    def fovea_dir(self) -> np.ndarray:
+        """The fovea on the eye: the photo's, where its landmarks placed it, else the anatomical fovea
+        (the posterior pole)."""
+        f = self.placement.fovea
+        return placement.POLE.copy() if f is None else _unit(f)
+
+    def disc_on_eye(self) -> np.ndarray | None:
+        """The optic disc on the eye: the photo's, else the anatomical one (None: the eye is not known)."""
+        d = self.placement.disc if self.placement.disc is not None else self.disc_dir
+        return None if d is None else _unit(d)
 
     def _walk_ring_alpha(self) -> float:
         """휠로 들어가기: how strongly the picked cornea is ringed — until the way reaches it (not in a
@@ -3337,8 +3378,127 @@ class EyeView(QOpenGLWidget):
             gl.glDisable(gl.GL_CLIP_PLANE1)
 
     def _paint_overlay(self, painter: QPainter, mvp: np.ndarray) -> None:
-        """세로 단면: the field-of-view rays from the eye centre with the angle (e.g. "176°") and the
-        slit beam through the pupil, drawn over the section face while it faces the camera."""
+        if self._half_on():
+            self._paint_section(painter, mvp)
+        if self.macula_mark > 0.005:
+            self._paint_macula(painter, mvp)
+
+    def _screen(self, mvp: np.ndarray):
+        """Model point → widget point (None behind the camera)."""
+        w, h = self.width(), self.height()
+
+        def to_screen(p):
+            v = mvp @ np.array([p[0], p[1], p[2], 1.0], np.float32)
+            if v[3] <= 1e-6:
+                return None
+            return QPointF((v[0] / v[3] + 1.0) * 0.5 * w, (1.0 - v[1] / v[3]) * 0.5 * h)
+        return to_screen
+
+    def _outlined_text(self, painter: QPainter, text: str, at: QPointF, px: int, color: QColor,
+                       alpha: float, bold: bool = True) -> None:
+        """A label over the picture: coloured letters with a dark outline, centred on ``at``."""
+        if alpha <= 0.01:
+            return
+        font = QFont(self.font())
+        font.setBold(bold)
+        font.setPixelSize(max(10, int(px)))
+        path = QPainterPath()
+        path.addText(0.0, 0.0, font, text)
+        b = path.boundingRect()
+        path.translate(at.x() - b.center().x(), at.y() - b.center().y())
+        outline = QColor(0, 16, 28)
+        outline.setAlphaF(min(1.0, alpha * 0.85))
+        fill = QColor(color)
+        fill.setAlphaF(min(1.0, alpha))
+        painter.strokePath(path, QPen(outline, max(2.0, px / 6.0), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                                      Qt.PenJoinStyle.RoundJoin))
+        painter.fillPath(path, fill)
+
+    def _paint_macula(self, painter: QPainter, mvp: np.ndarray) -> None:
+        """황반 설명: the macula (dashed), the fovea and the optic disc as rings on the retina, with their
+        names — where the light meets, on the patient's photo on the eye. Seen from the side of the retina
+        that faces the camera (dimmer through the see-through coats)."""
+        to_screen = self._screen(mvp)
+        cam = self._view_basis()[0]
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        centre, edge = to_screen((0.0, 0.0, 0.0)), to_screen(self._view_basis()[3])   # eye radius on screen
+        if centre is None or edge is None:
+            return
+        eye_px = math.hypot(edge.x() - centre.x(), edge.y() - centre.y())
+        eye_px = min(max(40.0, eye_px), 0.9 * max(self.width(), self.height()))   # inside the eye: not huge
+        lw = max(1.4, eye_px / 110.0)
+
+        def facing(q: np.ndarray) -> float:
+            """1 where the inner retina at ``q`` faces the camera, the see-through part where it does not."""
+            p = em.R_RET * q
+            d = cam - p
+            f = float(-q @ d) / max(float(np.linalg.norm(d)), 1e-6)
+            return 1.0 if f > 0.05 else 0.6 * self.xray
+
+        def ring(c: np.ndarray, radius_mm: float, n: int = 96):
+            c = _unit(c)
+            u = _unit(np.cross(c, (0.0, 1.0, 0.0)) if abs(c[1]) < 0.9 else np.cross(c, (1.0, 0.0, 0.0)))
+            v = np.cross(c, u)
+            a = radius_mm / placement.EYE_RADIUS_MM
+            return [to_screen(em.R_RET * 0.996 * (math.cos(a) * c + math.sin(a) * (math.cos(t) * u + math.sin(t) * v)))
+                    for t in np.linspace(0.0, 2.0 * math.pi, n + 1)]
+
+        def stroke(points, color: QColor, alpha: float, width: float, dashed: bool = False) -> None:
+            pts = [q for q in points if q is not None]
+            if len(pts) < 3 or alpha <= 0.01:
+                return
+            path = QPainterPath(pts[0])
+            for q in pts[1:]:
+                path.lineTo(q)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            shade = QColor(0, 16, 28)
+            shade.setAlphaF(min(1.0, alpha * 0.6))
+            painter.setPen(QPen(shade, width + 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawPath(path)
+            c = QColor(color)
+            c.setAlphaF(min(1.0, alpha))
+            pen = QPen(c, width, Qt.PenStyle.DashLine if dashed else Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            painter.drawPath(path)
+
+        def top_of(points):
+            pts = [q for q in points if q is not None]
+            return min(pts, key=lambda q: q.y()) if pts else None
+
+        a0 = self.macula_mark
+        f = self.fovea_dir()
+        af = a0 * facing(f)
+        if af > 0.01:
+            mac = ring(f, self.MACULA_MM)
+            stroke(mac, self.MACULA_COLOR, af, lw, dashed=True)
+            stroke(ring(f, self.FOVEA_MM, 48), self.MACULA_COLOR, af, lw * 1.25)
+            spot = to_screen(em.R_RET * 0.996 * f)
+            if spot is not None:
+                painter.setPen(Qt.PenStyle.NoPen)
+                for rmul, a in ((3.2, 0.16), (1.8, 0.38), (1.0, 0.95)):
+                    c = QColor(255, 236, 190)
+                    c.setAlphaF(min(1.0, af * a))
+                    painter.setBrush(c)
+                    painter.drawEllipse(spot, lw * 1.5 * rmul, lw * 1.5 * rmul)
+            t = top_of(mac)
+            if t is not None:
+                self._outlined_text(painter, "황반", QPointF(t.x(), t.y() - eye_px * 0.07), eye_px * 0.1,
+                                    self.MACULA_COLOR, af)
+        d = self.disc_on_eye()
+        if d is not None:
+            ad = a0 * facing(d) * 0.95
+            if ad > 0.01:
+                disc = ring(d, self.DISC_MM, 64)
+                stroke(disc, self.DISC_COLOR, ad, lw)
+                t = top_of(disc)
+                if t is not None:
+                    self._outlined_text(painter, "시신경 유두", QPointF(t.x(), t.y() - eye_px * 0.055),
+                                        eye_px * 0.075, self.DISC_COLOR, ad)
+
+    def _paint_section(self, painter: QPainter, mvp: np.ndarray) -> None:
+        """세로 단면: the field-of-view rays from the eye centre with the angle (e.g. "176°"), the
+        slit beam through the pupil, and (황반 설명) the light that meets at the fovea, drawn over the
+        section face while it faces the camera."""
         k, off = self.half_plane()
         eye = self._view_basis()[0]
         vis = _smooth(0.0, 0.3, (-float(eye @ k) - off) / max(float(np.linalg.norm(eye)), 1e-6))
@@ -3384,6 +3544,32 @@ class EyeView(QOpenGLWidget):
                  self.BEAM_COLOR, a, lw * 1.15)
             if hit is not None:
                 spot(hit, QColor(255, 226, 190), a, lw * 1.6)
+
+        if self.focus_alpha > 0.005 and self.focus > 0.0:      # 황반 설명: light meets at the fovea
+            a = self.focus_alpha * vis
+            f = self.fovea_dir()
+            tf = math.atan2(float(f @ m), -float(f @ zax))       # the fovea's angle on the section
+            fov3 = on_plane(tf, em.R_RET)
+            for o in (-0.8, -0.4, 0.0, 0.4, 0.8):                # parallel light, through the pupil and the lens
+                d = o * em.PUPIL_R
+                path = [to_screen(base + zax * 1.9 + m * d), to_screen(base + zax * em.IRIS_Z + m * d),
+                        to_screen(base + zax * em.LENS_BACK_Z + m * (0.82 * d)), to_screen(fov3)]
+                lit = _along(path, self.focus)
+                if len(lit) >= 2:                                # a dark edge: the light shows on the pale
+                    shade = QColor(70, 34, 0)                    # vitreous of the section as on the dark one
+                    shade.setAlphaF(min(1.0, a * 0.45))
+                    painter.setPen(QPen(shade, lw * 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                                        Qt.PenJoinStyle.RoundJoin))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawPolyline(lit)
+                glow(lit, self.FOCUS_COLOR, a * 0.9, lw * 0.85)
+            hit = to_screen(fov3)
+            k_hit = _smooth(0.86, 1.0, self.focus)
+            if hit is not None and k_hit > 0.0:
+                spot(hit, QColor(255, 244, 214), a * k_hit, lw * 2.0)
+                at = to_screen(on_plane(tf + 0.42, 0.7 * em.R_RET))   # inside the eye, just above the fovea
+                if at is not None:
+                    self._outlined_text(painter, "황반", at, eye_px * 0.12, self.MACULA_COLOR, a * k_hit)
 
         if self.fov_alpha > 0.005 and self.fov_sweep > 0.0:      # field of view at the eye centre
             a = self.fov_alpha * vis

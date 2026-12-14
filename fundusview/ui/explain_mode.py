@@ -3,7 +3,8 @@
 **설명 모드**: one window on the whole screen that takes the patient through the photo scene by scene —
 ① 사진 · 표시한 곳 (the photo, its 병변 핀 by number, and what each is in large letters), ② 초광각 vs 일반 (a
 wide-field photo only: the 45° field of an ordinary camera opening out to the whole photo — the 3D 안구
-scene went in 0.13.42), ③ 질환 설명 (the disease pictures of the 질환 샘플 window, the stages
+scene went in 0.13.42), 빛이 모이는 곳 · 황반 (the light meets at the macula: on the photo, then on the 3D
+eye — macula_show.py; a fundus photo, with OpenGL), 예전 사진과 비교, ③ 질환 설명 (the disease pictures of the 질환 샘플 window, the stages
 in large buttons), ④ 환자가 보는 모습 (where the pins lie in what the patient sees; only with pins). ← → or
 PageUp · PageDown go from one to the next, a scene's button goes straight to it, Esc ends. Nothing of the
 program's window is seen: no menus, no patient list — and no name: the line over the photo says which eye,
@@ -169,6 +170,44 @@ class WideScene(QWidget):
         """The scene goes: whatever was moving is at its end."""
         if self.fx is not None:
             self.fx.finish()
+
+
+class MaculaScene(QWidget):
+    """빛이 모이는 곳 · 황반 (macula_show.py): the 3D page's eye and photo, borrowed while the scene is on
+    screen (``holder``) — the light gathers at the macula on the patient's photo, then meets at the fovea
+    in the eye cut in half, then the eye turns with the macula and the disc marked on the retina while the
+    photo zooms in on the macula. ``b_again`` plays it from the start; a drag on the eye stops it there."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.holder = QWidget()
+        self.holder.setObjectName("explainMacula")
+        self.holder.setStyleSheet(f"QWidget#explainMacula {{ background:{theme.BLACK}; }}")
+        self.hold = QVBoxLayout(self.holder)
+        self.hold.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        row.setContentsMargins(16, 8, 16, 10)
+        self.b_again = QPushButton("▶ 처음부터 다시")
+        f = self.b_again.font()
+        f.setPixelSize(18)
+        self.b_again.setFont(f)
+        self.b_again.setMinimumHeight(42)
+        row.addWidget(self.b_again)
+        row.addSpacing(14)
+        self.lbl = _big("안구를 끌면 멈추고, 직접 돌려 볼 수 있습니다", 16, theme.TEXT3)
+        row.addWidget(self.lbl, 1)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.holder, 1)
+        lay.addLayout(row)
+
+    def borrow(self, widget: QWidget) -> None:
+        self.hold.addWidget(widget, 1)
+        widget.show()
+
+    def has(self, widget: QWidget) -> bool:
+        return widget.parent() is self.holder
 
 
 class CompareScene(QWidget):

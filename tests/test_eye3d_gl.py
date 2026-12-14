@@ -52,7 +52,8 @@ def eye():
 
 
 PLAIN = dict(half=0.0, xray=0.0, scan=None, scan_dim=1.0, scan_beam=1.0, fov_sweep=0.0, fov_alpha=0.0,
-             fov_ring=0.0, black=False, show_nerve=True, relief=0.0, simple=0.0, dark=0.0, glass=0.0)
+             fov_ring=0.0, black=False, show_nerve=True, relief=0.0, simple=0.0, dark=0.0, glass=0.0,
+             focus=0.0, focus_alpha=0.0, macula_mark=0.0)
 
 
 def _render(eye, detail="detailed", **state):
@@ -263,6 +264,41 @@ def test_slit_scan_and_field_of_view(eye, detail):
     hit = em.R_RET * (math.sin(th) * side * m - math.cos(th) * np.array([0, 0, 1.0]))
     beam = _at(v, 0.5 * (hit + np.array([0.0, 0.0, em.IRIS_Z])))       # half way along the beam
     assert beam[0] > beam[2] + 80                                       # orange slit light
+    # the overlay leaves the GL state clean for the next plain frame
+    px = _render(eye, detail, yaw=0.0, pitch=0.0, dist=3.3)
+    r, g, b = px(0.5 + 0.11, 0.5)
+    assert r > b + 15 and r > g
+    assert min(px(0.5, 0.17)) > 150
+
+
+@pytest.mark.parametrize("detail", ["simple", "detailed"])
+def test_macula_light_and_marks(eye, detail):
+    """황반 설명: on the section, parallel light through the pupil and the lens meets at the fovea (warm
+    light between the lens and the fovea, a bright spot on it); on the opened eye, the macula, the fovea
+    and the disc are marked on the retina; the overlay leaves the GL state clean."""
+    import numpy as np
+
+    from fundusview.ui import eye_model as em
+    v = eye[0]
+    f = v.fovea_dir()
+    mid = 0.5 * (em.R_RET * f + np.array([0.0, 0.0, em.LENS_BACK_Z]))      # half way from the lens to the fovea
+    _render(eye, detail, half=1.0, black=True, focus=1.0, focus_alpha=1.0, pose=v.section_pose())
+    light, spot = _at(v, mid, 1), _at(v, em.R_RET * f, 1)
+    _render(eye, detail, half=1.0, black=True, focus=1.0, focus_alpha=0.0, pose=v.section_pose())
+    plain, plain_spot = _at(v, mid, 1), _at(v, em.R_RET * f, 1)
+    # warm light where there was none (the section's vitreous is pale: the light is told by its colour)
+    assert light[0] > light[2] + 60 and (light[0] - light[2]) > (plain[0] - plain[2]) + 60
+    assert sum(spot) > sum(plain_spot) + 120 and min(spot) > 150           # a bright spot at the fovea
+    _render(eye, detail, half=1.0, black=True, focus=0.3, focus_alpha=1.0, pose=v.section_pose())
+    early = _at(v, mid, 1)
+    assert early[0] - early[2] < light[0] - light[2] - 60                  # not there yet: the light comes in
+
+    end = dict(half=0.62, xray=1.0, black=True, pose=v.showcase_pose())
+    _render(eye, detail, macula_mark=1.0, **end)
+    marked = _at(v, em.R_RET * 0.996 * f, 1)
+    _render(eye, detail, macula_mark=0.0, **end)
+    unmarked = _at(v, em.R_RET * 0.996 * f, 1)
+    assert sum(marked) > sum(unmarked) + 120                               # the fovea glows on the retina
     # the overlay leaves the GL state clean for the next plain frame
     px = _render(eye, detail, yaw=0.0, pitch=0.0, dist=3.3)
     r, g, b = px(0.5 + 0.11, 0.5)
@@ -810,3 +846,89 @@ def test_main_window_on_the_whole_screen_keeps_a_border_on_windows(tmp_path):
         w.close()
         w.db.close()
         _settle(app, 0.2)
+
+
+def test_macula_scene_in_the_explain_mode(tmp_path, demo_dir, import_and_wait):
+    """진료실 설명 모드 → 빛이 모이는 곳 · 황반: the scene borrows the 3D page's eye and photo and plays on
+    the photo shown (its fovea); 처음부터 다시 plays it again; another scene or 끝내기 gives the eye back
+    and ends it. Outside the scene it gives way to the slit scan; a new photo ends it."""
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings, WatchFolder
+    from fundusview.db import Database
+    from fundusview.ui.explain_mode import MaculaScene
+    from fundusview.ui.main_window import MainWindow, gl_available
+
+    app = QApplication.instance() or QApplication([])
+    if not gl_available():
+        if os.getenv("FUNDUSVIEW_REQUIRE_GL") == "1":
+            pytest.fail("no OpenGL context")
+        pytest.skip("no OpenGL context on this platform")
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_folders=[WatchFolder(path=str(demo_dir))], watch_on_startup=False)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    win = None
+    try:
+        w.resize(1400, 900)
+        w.show()
+        import_and_wait(app, w, [demo_dir])
+        w._select_patient_ref(db.find_patient("20260115001")["id"])
+        _settle(app, 0.5)
+        show = w._macula
+        touches = []                                                          # why it stopped, if it does
+        w.eye3d.interacted.connect(lambda: touches.append(1))
+        win = w.open_explain_mode()
+        keys = win.keys()
+        assert "macula" in keys and keys.index("macula") > keys.index("photo")
+        i = keys.index("macula")
+        scene = win.scenes[i].widget
+        assert isinstance(scene, MaculaScene) and not show.active()          # (nothing plays before it is shown)
+        # Checked right after each step, and the presentation's clock is set by hand: on a CI Mac without a
+        # GPU any wait for events renders frames for seconds, long enough for the whole presentation.
+        win.go(i)
+        assert scene.has(w.split3d) and show.playing and show.active()
+        assert w.scan_photo.overlay is not None and not w.scan_photo.isHidden()   # the photo beside the eye
+        row = w.current
+        if row["fovea_x"] is not None:                                        # the photo's own fovea
+            assert show.marks.source == "photo" and show.marks.fovea == pytest.approx((row["fovea_x"], row["fovea_y"]))
+        show._t0 = time.monotonic() - 2.0                                     # two seconds in:
+        show._tick()
+        assert show.active(), f"stopped early: touches={len(touches)}, photo={w.current['id']}/{w._macula_photo}"
+        assert w.eye3d.dark > 0.95 and w.eye3d.focus_alpha == 0.0             # the photo comes first, the eye dark
+        show._t0 = time.monotonic() - 8.0                                     # eight: the eye, the light coming in
+        show._tick()
+        assert w.eye3d.dark == 0.0 and w.eye3d.focus_alpha == 1.0 and 0.0 < w.eye3d.focus < 1.0
+        show._t0 = time.monotonic() - (show.total + 1.0)                      # … to the end: only turning now
+        show._tick()
+        assert show.active() and not show.playing
+        scene.b_again.click()                                                 # 처음부터 다시
+        assert show.playing and time.monotonic() - show._t0 < 1.0
+        win.step(1 if i + 1 < len(keys) else -1)                              # another scene: the eye goes back
+        assert not show.active() and not scene.has(w.split3d) and w.scan_photo.overlay is None
+        assert w.scan_photo.src is None and w.eye3d.dark == 0.0
+        win.go(i)                                                             # back again: from the start
+        assert scene.has(w.split3d) and show.playing
+        win.close()                                                           # 끝내기: the eye goes back too
+        assert not show.active() and not scene.has(w.split3d)
+        win = None
+        _settle(app, 0.3)
+        assert w.split3d.parent() in (w._lay3d.parentWidget(), w.ov_3d)      # home on the 3D page
+        assert w._play_macula() and show.playing                              # (as the scene starts it)
+        w._toggle_scan()                                                      # the slit scan takes over
+        assert not show.active() and w._show.playing and w.eye3d.macula_mark == 0.0
+        assert w._play_macula() and show.playing and not w._show.active()     # and gives way again
+        w._update_3d()                                                        # the same photo drawn again
+        assert show.active()                                                  # … goes on
+        others = [r["id"] for r in db.images_for_patient(w.current["patient_ref"]) if r["id"] != w.current["id"]]
+        assert others
+        w._show_image(others[0])                                              # another photo: it ends
+        _settle(app, 0.2)
+        assert not show.active() and w.scan_photo.src is None and w.scan_photo.overlay is None
+    finally:
+        if win is not None:
+            win.close()
+        w._macula.stop()
+        w._show.stop()
+        w.close()
+        db.close()

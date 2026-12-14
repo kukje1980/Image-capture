@@ -98,6 +98,7 @@ from .patient_list import SEX_LABEL, UNASSIGNED, PatientListWindow, age_on
 from .all_photos import AllPhotosWindow
 from .photo_grid import GridPhoto, PhotoGrid
 from .landmarks_view import LandmarkPhoto
+from .macula_show import MaculaShow, marks_for
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
 from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SECOND_COLOR, SECOND_ROLE, SHOWN, STAR_ROLE, EyeRail,
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
@@ -827,7 +828,7 @@ class MainWindow(QMainWindow):
         self.menu_explain = m
         self.act_explain_mode = m.addAction("진료실 설명 모드 (화면 전체)", lambda: self.open_explain_mode())
         self.act_explain_mode.setShortcut(QKeySequence("F5"))
-        self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 초광각 vs 일반 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
+        self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 초광각 vs 일반 → 빛이 모이는 곳 · 황반 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
                                          "(F5) — ← → 넘기기 · Esc 끝내기")
         m.addAction(A["wide_compare"])
         sub = m.addMenu("망막박리 입체로 보기 (추정)")      # 박리 3D (0.13.66): the toolbar button's two ways
@@ -1992,6 +1993,10 @@ class MainWindow(QMainWindow):
         self._show.passChanged.connect(self._where.say)
         self._on_slit_dir(self.settings.slit_dir3d if self.settings.slit_dir3d in self._slit_buttons else "down",
                           save=False)
+        self._macula = MaculaShow(self.eye3d, self.scan_photo, self)
+        self._macula_photo: int | None = None  # the photo the 황반 설명 is about
+        self._macula.finished.connect(self._on_macula_finished)
+        self._macula.stopped.connect(self._on_macula_stopped)
         self._tween = ViewTween(self.eye3d, self)
         self._full3d: QWidget | None = None
         self._explain = None                  # 진료실 설명 모드 (explain_mode.py)
@@ -6248,7 +6253,7 @@ class MainWindow(QMainWindow):
     def _apply_fov_marks(self, *_) -> None:
         on = self.c_fov3d.isChecked()
         self._show.show_fov = on
-        if self._show.playing:                # the presentation draws its own
+        if self._show.playing or self._macula.active():    # the presentation draws its own (황반 설명: none)
             return
         eye = self.eye3d
         eye.fov_sweep = eye.fov_alpha = eye.fov_ring = 1.0 if on else 0.0
@@ -6269,6 +6274,7 @@ class MainWindow(QMainWindow):
         if self._show.playing:
             self._show.stop()
             return
+        self._macula.stop()
         self._show.xray_after = self.c_xray3d.isChecked()
         if self.current is None:
             self.lbl_status.setText("사진을 먼저 고르세요")
@@ -6294,6 +6300,77 @@ class MainWindow(QMainWindow):
         self._scan_buttons("■ 멈춤")
         self.eye3d.setFocus()
         self.lbl_status.setText("슬릿 스캔 — 안구를 누르거나 돌리면 멈춥니다")
+
+    def _macula_marks(self, row):
+        """황반 설명: ``row`` (its fovea found if it had none) and its macula on the photo (macula_show.py)."""
+        row = self._ensure_fovea(row)
+        circle, disc, fovea = self._marks_of(row)
+        size = (row["width"] or 0, row["height"] or 0)
+        if not all(size) and circle is not None:
+            size = (int(2 * circle[2]), int(2 * circle[2]))
+        return row, marks_for(self._photo_camera(row), fovea, disc, row["laterality"], size)
+
+    def _play_macula(self) -> bool:
+        """황반 설명 (macula_show.py) on the 3D page's eye and photo, from the start: the light meets at
+        this photo's macula — on the photo, then on the eye. False without a photo."""
+        if self.current is None:
+            self.lbl_status.setText("사진을 먼저 고르세요")
+            return False
+        self._show.stop()
+        self._macula.stop()
+        if self._tab() != "3d":
+            self._go("3d")
+        if not self.r_out.isChecked():
+            self.r_out.setChecked(True)
+        if not self.c_side3d.isChecked():
+            self.c_side3d.setChecked(True)
+        self._tween._finish()
+        if self.eye3d.detail != "detailed":   # the presentation shows the realistic eye (not saved as the look)
+            self._set_3d_detail("detailed", save=False)
+        self.eye3d.cut = 1.0                  # it ends in 세로 단면: no front cut
+        self._cut_values["section"] = 0
+        self._sync_view_combo("section")
+        row, marks = self._macula_marks(self.current)
+        self.current = row
+        self._macula_photo = row["id"]
+        self._macula.start(marks)
+        return True
+
+    def _on_macula_finished(self) -> None:
+        self._sync_from_eye()
+
+    def _on_macula_stopped(self) -> None:
+        self._sync_from_eye()
+        self._apply_fov_marks()
+
+    def _macula_scene(self, row):
+        """설명 모드 — 빛이 모이는 곳 · 황반 (macula_show.py) for a fundus photo when the 3D eye works; else
+        None. The scene borrows the 3D page's eye and photo while it is on screen (as 크게 보기 does)."""
+        from .explain_mode import MaculaScene
+
+        failed = self._gl_msg or (self.eye3d.isValid() and not self.eye3d._ok)
+        if row["modality"] in ("anterior", "disc", "glaucoma", "montage") or failed or not gl_available():
+            return None                       # (no OpenGL here, or it failed: the 3D tab is a message)
+        scene = MaculaScene()
+
+        def enter():
+            if self._full3d is not None:
+                self._exit_full_3d()
+            if self._tab() != "3d":
+                self._go("3d")                # (the eye takes this photo first)
+            scene.borrow(self.split3d)
+            self.eye3d.black = True
+            self._play_macula()
+
+        def leave():
+            self._macula.stop()
+            if scene.has(self.split3d):
+                (self._ov_3d_lay if self._ov_on and self._ov_gl else self._lay3d).addWidget(self.split3d, 1)
+                self.split3d.show()
+                self.eye3d.black = self.c_side3d.isChecked()
+
+        scene.b_again.clicked.connect(self._play_macula)
+        return scene, enter, leave
 
     def _sync_from_eye(self) -> None:
         """After the presentation: 세로 단면 at the eye's depth (or the front cut), 망막 투시 as the eye shows it."""
@@ -7146,6 +7223,8 @@ class MainWindow(QMainWindow):
     def _update_3d(self) -> None:
         self._3d_dirty = False
         self._show.stop()                     # another photo: the presentation was about the last one
+        if self.current is None or self.current["id"] != self._macula_photo:
+            self._macula.stop()               # (the same photo drawn again, e.g. adjusted, keeps it going)
         row = self.current
         if row is None:
             self._clear_image_views(patient=True)
@@ -8177,6 +8256,9 @@ class MainWindow(QMainWindow):
         elif scene == "wide":
             self.lbl_status.setText("광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)")
             return None
+        macula = self._macula_scene(row)
+        if macula is not None:
+            scenes.append(Scene("macula", "빛이 모이는 곳 · 황반", *macula))
         compare = self._compare_scene(row, rgb)
         if compare is not None:
             scenes.append(Scene("compare", "예전 사진과 비교", compare, compare.ready))
