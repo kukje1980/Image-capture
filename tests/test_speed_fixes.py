@@ -196,3 +196,78 @@ def test_a_removed_photo_leaves_nothing_for_the_next_one_with_its_number(tmp_pat
         assert np.array_equal(w.view2d._rgb, imaging.channel_image(rgb, "redfree"))
     finally:
         w.close()
+
+
+# -- 0.13.80: what a limit test of the web viewer found ------------------------------------------------------
+# (a library of 20 000 patients and 12 · 24 · 48-megapixel photos, up to 64 browsers at once)
+def _pillow_median(a, size):
+    from PIL import ImageFilter
+    return np.asarray(Image.fromarray(a).filter(ImageFilter.MedianFilter(size)))
+
+
+def _pillow_box(a, radius):
+    from PIL import ImageFilter
+    return np.asarray(Image.fromarray(a).filter(ImageFilter.BoxBlur(radius)))
+
+
+@pytest.mark.parametrize("shape", [(1, 1, 3), (2, 9, 3), (7, 5, 3), (31, 17, 3), (300, 401, 3), (99, 100)])
+def test_noise_reduction_gives_pillows_pixels_to_the_last_one(shape):
+    """노이즈 감소 (중간값 · 평균) is OpenCV now: the very same pixels as Pillow's filters gave — edges, tiny
+    pictures, grey ones and a view into a larger array included."""
+    from fundusview import imaging
+    rng = np.random.default_rng(sum(shape))
+    for a in (rng.integers(0, 256, shape, dtype=np.uint8),
+              rng.integers(0, 256, (shape[0] * 2, shape[1] * 2) + shape[2:], dtype=np.uint8)[::2, ::2]):
+        for size in (3, 5):
+            assert np.array_equal(imaging.median(a, size), _pillow_median(a, size)), (shape, size)
+        for radius in (1, 2):
+            assert np.array_equal(imaging.box_blur(a, radius), _pillow_box(a, radius)), (shape, radius)
+
+
+def test_noise_reduction_of_a_large_photo_is_pillows_and_takes_no_time():
+    """A photo 3000 px or more across gets the 5×5 median (and the 5×5 average): 31 s of a 48-megapixel photo with
+    Pillow — every other web page waited for the server meanwhile. The same pixels in a fraction of a second."""
+    from fundusview import imaging
+    rng = np.random.default_rng(5)
+    small = rng.integers(0, 256, (40, 3001, 3), dtype=np.uint8)              # (the long side picks the size)
+    assert np.array_equal(imaging.apply_op(small, "denoise"), _pillow_median(small, 5))
+    assert np.array_equal(imaging.apply_op(small, "denoise_avg"), _pillow_box(small, 2))
+    photo = np.repeat(rng.integers(0, 256, (3000, 1000, 1), dtype=np.uint8), 4, axis=1)[:, :4000]
+    photo = np.repeat(photo, 3, axis=2)                                         # 12 megapixels
+    t0 = time.perf_counter()
+    imaging.apply_op(photo, "denoise")
+    imaging.apply_op(photo, "denoise_avg")
+    assert time.perf_counter() - t0 < 2.0                                       # (Pillow: about 8 s)
+
+
+def _server(tmp_path):
+    from fundusview import share
+    settings = Settings(library_dir=str(tmp_path / "lib"), share_key="비밀 1234")
+    db = Database(settings.library / "fundus.db")
+    return db, share.ShareServer(db, settings, Importer(db, settings), port=0)
+
+
+def test_many_connections_at_once_wait_in_line_instead_of_being_dropped(tmp_path):
+    """The server's queue of connections not yet taken was Python's 5: a browser opens 6 at once, a few pages more
+    went past it — refused (Windows) or tried again only a second later (Linux: 17 of 48 connections at once
+    waited more than a second). The server here is not taking any: every connection must still get in line."""
+    import socket
+    db, server = _server(tmp_path)
+    socks, got = [], 0
+    try:
+        assert server.httpd.request_queue_size >= 64
+        for _ in range(40):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.settimeout(0.5)
+            socks.append(s)
+            try:
+                s.connect(("127.0.0.1", server.port))
+                got += 1
+            except OSError:
+                pass
+        assert got == 40
+    finally:
+        for s in socks:
+            s.close()
+        server.httpd.server_close()
+        db.close()
