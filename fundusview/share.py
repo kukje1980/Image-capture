@@ -326,8 +326,7 @@ class ShareServer:
         class Handler(_Handler):
             share = server
 
-        self.httpd = ThreadingHTTPServer(("0.0.0.0", settings.share_port if port is None else port), Handler)
-        self.httpd.daemon_threads = True
+        self.httpd = _HTTPServer(("0.0.0.0", settings.share_port if port is None else port), Handler)
         self.port = self.httpd.server_address[1]
         self._thread: threading.Thread | None = None
 
@@ -456,6 +455,18 @@ class ShareServer:
             shutil.rmtree(root, ignore_errors=True)
         res.path = name
         return res
+
+
+class _HTTPServer(ThreadingHTTPServer):
+    """The sharing server's listening socket.
+
+    ``request_queue_size``: how many connections may wait for the server to take them. Python's default is 5:
+    a browser opens 6 connections at once to show a patient's photos, and a page or two more — or several
+    computers after a photo came in — went past it. On Windows the next connection was refused, on Linux it was
+    tried again only after 1 s, then 3 s (a limit test, 0.13.80: 17 of 48 connections made at once waited
+    more than a second, 96 at once up to 4.3 s). A waiting connection takes no thread until it is taken."""
+    request_queue_size = 128
+    daemon_threads = True
 
 
 def _assign_of(text: str) -> PatientAssign | None:

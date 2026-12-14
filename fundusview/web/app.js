@@ -47,7 +47,7 @@ function setConn(ok) {
 // what is on the screen
 // =====================================================================================================
 const S = {
-  rev: null, patients: [], unassigned: null,
+  rev: null, patients: [], patientsTag: "", unassigned: null,
   ref: null, patient: null, exams: [], photos: [], book: "", mode: "simple",
   picks: [], split: 0, current: null, infos: new Map(), procs: new Map(),
   tool: "pan", showMarks: false, captions: true,
@@ -873,10 +873,18 @@ for (const b of document.querySelectorAll("#plw button[data-icon]")) {
 }
 
 async function loadPatients() {
-  const j = await api("/api/patients" + periodQuery());
-  S.patients = j.patients; S.unassigned = j.unassigned;
-  PL.examined = j.examined ? new Set(j.examined) : null;
-  $("pids").innerHTML = S.patients.map(p => `<option value="${esc(p.patient_id)}">${esc(p.name || "")}</option>`).join("");
+  const r = await api("/api/patients" + periodQuery(), {raw: true});
+  // (0.13.80) a server that tags the list by its contents (ETag, 304 while it is the same): a change elsewhere that
+  // left it as it was (a pin, a note) is the list this page has — not read again (3 MB of 20 000 patients) and the
+  // ID list not built again (85 ms of the page's time at every change on any computer). No tag: read as before
+  const tag = r.headers.get("ETag") || "";
+  if (!tag || tag !== S.patientsTag) {
+    const j = await r.json();
+    S.patients = j.patients; S.unassigned = j.unassigned;
+    PL.examined = j.examined ? new Set(j.examined) : null;
+    $("pids").innerHTML = S.patients.map(p => `<option value="${esc(p.patient_id)}">${esc(p.name || "")}</option>`).join("");
+    S.patientsTag = tag;
+  }
   if (!$("plw").hidden) fillPatients();
 }
 function periodQuery() {

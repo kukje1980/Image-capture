@@ -811,10 +811,33 @@ def apply_op(rgb: np.ndarray, op: str) -> np.ndarray:
         mask = Image.fromarray((_fundus_mask(rgb) * 255).astype(np.uint8))
         return np.asarray(ImageOps.equalize(img, mask=mask))
     if op == "denoise":
-        return np.asarray(img.filter(ImageFilter.MedianFilter(3 if side < 3000 else 5)))
+        return median(rgb, 3 if side < 3000 else 5)
     if op == "denoise_avg":
-        return np.asarray(img.filter(ImageFilter.BoxBlur(1 if side < 3000 else 2)))
+        return box_blur(rgb, 1 if side < 3000 else 2)
     raise ValueError(op)
+
+
+# (0.13.80) 노이즈 감소 in C: the same pixels as Pillow's filters, to the last one (tests/test_speed_fixes.py),
+# only faster — Pillow's MedianFilter(5) took 31 s of a 48-megapixel photo (14 s of a 24-megapixel one) and,
+# on the sharing server, held one of its two places for photo work all that time (the web page of every other
+# computer waited); OpenCV takes 0.2 s.
+def median(a: np.ndarray, size: int) -> np.ndarray:
+    """``ImageFilter.MedianFilter(size)`` (3 or 5) of a uint8 grey or RGB array — each channel on its own, the
+    edge pixels repeated beyond the border, as Pillow does."""
+    if cv2 is not None and a.dtype == np.uint8 and size in (3, 5):
+        return cv2.medianBlur(np.ascontiguousarray(a), size)
+    return np.asarray(Image.fromarray(a).filter(ImageFilter.MedianFilter(size)))
+
+
+def box_blur(a: np.ndarray, radius: int) -> np.ndarray:
+    """``ImageFilter.BoxBlur(radius)`` (a whole number) of a uint8 grey or RGB array. Pillow averages along the
+    rows, rounds to whole levels, then along the columns: two passes here too (one 2-D average rounds once and
+    differs by a level at one pixel in twelve). 1 s → 0.1 s of a 48-megapixel photo."""
+    if cv2 is not None and a.dtype == np.uint8 and int(radius) == radius and radius >= 1:
+        k = 2 * int(radius) + 1
+        rows = cv2.blur(np.ascontiguousarray(a), (k, 1), borderType=cv2.BORDER_REPLICATE)
+        return cv2.blur(rows, (1, k), borderType=cv2.BORDER_REPLICATE)
+    return np.asarray(Image.fromarray(a).filter(ImageFilter.BoxBlur(radius)))
 
 
 def apply_ops(rgb: np.ndarray, ops) -> np.ndarray:
