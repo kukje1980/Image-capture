@@ -5,8 +5,10 @@ first photo; the mouse on one drops its photos down — ui/sample_bar.py), the p
 chosen sample side by side. Register a sample from a file (사진 추가 · or drop files on the window) or take the patient's photo
 on screen as one (보고 있는 사진을 샘플로 — saved as shown, black outside the photo's circle, where cameras
 write the patient's name, and under a name of its own: nothing of the patient goes with it); each sample
-has a note (설명). Under the photos, the disease in words (what it is · 증상 · 치료 — **질환 설명 함께**). With **함께 확대 · 이동** on, zooming or moving one photo
-does the same on the other (by the part of the photo shown), so the same place of both is seen.
+has a note (설명). Over the sample, the disease in words (what it is · 증상 · 치료); zooming or moving one photo
+does the same on the other (by the part of the photo shown), so the same place of both is seen. (0.13.78) No row of
+switches along the bottom: 샘플 관리 is the picture button at the top (its note too: 설명 고치기…), and the diseases'
+photos in the row are smaller.
 
 The program's own samples (samples.py, ``sample_photos/``) show who made them and under what licence.
 The tab **기전** over the sample shows in its place the chosen disease explained, stage by stage, with
@@ -28,6 +30,7 @@ from .. import imaging
 from ..samples import PHOTO_EXTS, SampleLibrary
 from . import theme
 from .disease_view import DiseaseExplainPanel
+from .icons import icon
 from .image_view import ImageView, to_qimage
 from .sample_bar import DiseaseBar
 from .sample_marks import SampleMarks
@@ -151,6 +154,8 @@ class SampleCompareDialog(QDialog):
         self.explain.scroll.hide()                    # (its words are over it; its stage a drop-down beside the tabs)
         self.explain.stages.hide()
         self.explain.both = True                      # 단계별 그림 and 기전 on one screen, one over the other
+        self.explain.view.fit_width = True           # (0.13.78) as wide as its pane, scrolled up and down
+        self.explain.view.setToolTip("휠: 위아래로 넘기기 · Ctrl+휠: 배율 · 드래그: 이동 · 더블클릭: 처음 모습")
         self.explain.kinds.hide()
         self.explain_page = QWidget()
         self.explain_lay = QVBoxLayout(self.explain_page)
@@ -229,11 +234,17 @@ class SampleCompareDialog(QDialog):
         self.note.setPlaceholderText("이 샘플의 설명 (예: 증식성 — 시신경 유두 신생혈관)")
         self.note.editingFinished.connect(self._save_note)
         # 0.13.44: adding · removing samples and editing the marks are seldom used while seeing a patient —
-        # they are in one menu (샘플 관리 ▾), not buttons along the bottom
+        # they are in one menu (샘플 관리 ▾), not buttons along the bottom. 0.13.78: that menu is a picture
+        # button at the top (beside ⋯), and the row along the bottom is gone — the sample's note is written
+        # from the menu (설명 고치기…); 함께 확대 · 이동, 병변 표시 and the disease's words stay on
         self.b_manage = QToolButton()
-        self.b_manage.setText("샘플 관리")
-        self.b_manage.setToolTip("사진 추가 · 보고 있는 사진을 샘플로 · 샘플 삭제 · 병변 편집")
+        self.b_manage.setObjectName("sampleManage")
+        self.b_manage.setIcon(icon("sample_photos"))
+        self.b_manage.setIconSize(QSize(22, 22))
+        self.b_manage.setAccessibleName("샘플 관리")
+        self.b_manage.setToolTip("샘플 관리 — 사진 추가 · 보고 있는 사진을 샘플로 · 설명 고치기 · 샘플 삭제 · 병변 편집")
         self.b_manage.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.b_manage.setStyleSheet("QToolButton#sampleManage::menu-indicator { image: none; width: 0; }")
         sm = QMenu(self.b_manage)
         sm.setToolTipsVisible(True)
         self.b_add = sm.addAction("사진 추가…")
@@ -243,6 +254,9 @@ class SampleCompareDialog(QDialog):
         self.b_take.setToolTip("주 화면의 사진(보이는 대로)을 이 질환의 샘플로 — 환자 이름·ID·날짜는 남지 않습니다")
         self.b_take.triggered.connect(self._take)
         self.b_take.setEnabled(take_current is not None)
+        self.b_note = sm.addAction("설명 고치기…")
+        self.b_note.setToolTip("이 샘플 사진의 설명 (예: 증식성 — 시신경 유두 신생혈관)")
+        self.b_note.triggered.connect(self._edit_note)
         self.b_remove = sm.addAction("이 샘플 삭제…")
         self.b_remove.triggered.connect(self._remove_sample)
         sm.addSeparator()
@@ -269,7 +283,9 @@ class SampleCompareDialog(QDialog):
         self.c_explain.setToolTip("켜면 사진 옆에 그 질환의 설명 그림(단계별 · 기전), 사진 아래에 설명 글(어떤 병인지 · 증상 · 치료)이 함께 나옵니다")
         self.c_explain.toggled.connect(self._show_side_explain)
         brow.addWidget(self.c_explain)
-        brow.addWidget(self.b_manage)
+        self.bottom = QWidget()                       # (0.13.78: not shown — kept as the switches' place)
+        self.bottom.setLayout(brow)
+        self.bottom.hide()
 
         # the disease in words (what it is · 증상 · 치료 · this stage) under the patient's photo, the disease's
         # sample photos under the sample, the picture's stages under the picture
@@ -335,7 +351,12 @@ class SampleCompareDialog(QDialog):
         barrow = QHBoxLayout()
         barrow.setSpacing(6)
         barrow.addWidget(self.bar, 1)
-        barrow.addWidget(self.b_disease_menu, 0, Qt.AlignmentFlag.AlignTop)
+        tools = QVBoxLayout()                         # (⋯ over 샘플 관리)
+        tools.setSpacing(4)
+        tools.addWidget(self.b_disease_menu)
+        tools.addWidget(self.b_manage)
+        tools.addStretch(1)
+        barrow.addLayout(tools)
         self.pick_row.hide()                          # (the drop-down stays as the choice, out of sight)
 
         compare = QWidget()
@@ -344,7 +365,7 @@ class SampleCompareDialog(QDialog):
         rl.addLayout(barrow)
         rl.addWidget(photos, 1)
         rl.addLayout(band)
-        rl.addLayout(brow)
+        rl.addWidget(self.bottom)
 
         lay = QVBoxLayout(self)
         lay.addWidget(compare, 1)
@@ -588,6 +609,7 @@ class SampleCompareDialog(QDialog):
         self._sample = path
         self.b_remove.setEnabled(path is not None)
         self.note.setEnabled(path is not None)
+        self.b_note.setEnabled(path is not None)
         self.b_marks.setEnabled(path is not None)
         self.marks.set_marks([])
         self.b_prev.setEnabled(path is not None and paths.index(path) > 0)
@@ -637,6 +659,16 @@ class SampleCompareDialog(QDialog):
         k = self.strip.currentRow() + d
         if 0 <= k < self.strip.count():
             self.strip.setCurrentRow(k)
+
+    def _edit_note(self) -> None:
+        """샘플 관리 ▾ → 설명 고치기… (0.13.78: the line along the bottom went)."""
+        if self._sample is None:
+            return
+        text, ok = QInputDialog.getText(self, "샘플 설명", "이 샘플 사진의 설명 (예: 증식성 — 시신경 유두 신생혈관)",
+                                        QLineEdit.EchoMode.Normal, self.note.text())
+        if ok:
+            self.note.setText(text.strip())
+            self._save_note()
 
     def _save_note(self) -> None:
         if self._sample is None:

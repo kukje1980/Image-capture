@@ -1,4 +1,4 @@
-"""0.13.78: the web page open in several places at once (진료실 PC들 · 태블릿 · 환자 화면) does not slow the
+"""0.13.79: the web page open in several places at once (진료실 PC들 · 태블릿 · 환자 화면) does not slow the
 server down for each of them — what was measured with eight to twelve browsers on a library of 5 000 patients:
 
 * 환자 목록 is made once per change of the library, not once per browser (every browser asks again after every

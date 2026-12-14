@@ -394,6 +394,8 @@ const { chromium } = require('playwright');
       await page.click('.e3 .e3-top button[aria-label="사진 맞춤"]');
       out.open = await page.$$eval('.e3 .e3-pop:not([hidden]) h4', t => t.map(x => x.textContent));
       out.caption = await page.$eval('.e3 .e3-pop:not([hidden]) .e3-caption', e => e.textContent);
+      out.fitBtn = await page.$eval('.e3 .e3-pop:not([hidden]) >> button:has-text("황반–유두 거리로 크기 맞춤")',
+        e => ({disabled: e.disabled, title: e.title}));
       await page.click('.e3 .e3-top button[aria-label="표시"]');
       out.open.push(...await page.$$eval('.e3 .e3-pop:not([hidden]) h4', t => t.map(x => x.textContent)));
       out.shows = await page.$$eval('.e3 .e3-pop:not([hidden]) label', t => t.map(x => x.textContent));
@@ -416,7 +418,7 @@ const { chromium } = require('playwright');
           const pl = g.place(cam, {fovea: m.fovea, disc: m.disc, lat: m.laterality, align: true});
           res.push({id, by: pl.by, distance: pl.distanceDeg, offset: pl.offsetDeg,
                     tmax: g.deg(g.thetaMax(m.fov_deg, m.fov_type, m.viewpoint)),
-                    fit: m.fovea && m.disc ? g.fitFov(cam, m.fovea, m.disc) : null});
+                    fit: m.fovea && m.disc ? g.fitFov(cam, m.fovea, m.disc) : null, known: m.field_known});
         }
         return res;
       }, ids);
@@ -485,6 +487,9 @@ const { chromium } = require('playwright');
     assert out["shows"] == ["시신경", "외안근", "각도 격자", "영상 처리 적용", "깊이 · 배율 막대 보기", "막대 옮기기"]
     assert out["bars"] == [0, 2, 0, 2]
     assert out["caption"].startswith("망막 범위: 사진 중심에서 ")
+    # (0.13.78) 황반–유두 거리로 크기 맞춤: not for a camera whose field is its own (RetiCam 176°, as the viewer)
+    fit = out["fitBtn"]
+    assert fit["title"].startswith("화각을 모르는 사진") or (fit["title"].startswith("이 장비는 화각이 정해져") and fit["disabled"])
     assert out["depth"] == "닫힘" and out["mounted"]
     assert out["inside"] == ["동공", "망막"] and out["insideTop"] == "동공"
     want = _muscles(json.loads((e3w.WEB_DIR / e3w.DATA_FILE).read_text(encoding="utf-8"))["model"]["muscles"])
@@ -499,6 +504,7 @@ const { chromium } = require('playwright');
         cam = photos.camera(row)
         pl = placement.place(cam, fovea=fovea, disc=disc, laterality=row["laterality"], align=True)
         assert got["by"] == pl.by, got
+        assert got["known"] == photos.field_known(row), got
         assert got["offset"] == pytest.approx(pl.offset_deg, abs=0.05)
         assert got["tmax"] == pytest.approx(math.degrees(cam.tmax), abs=1e-3)
         if pl.distance_deg is not None:

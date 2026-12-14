@@ -12,6 +12,7 @@
 // explain/wide answers the 45° outline, t_explain_paint.js fieldOpener draws it opening out.)
 import { ToolWindow, ToolError, ImagePane, toolGet, toolPost, toolUrl, loadBitmap, loadCss, segmented, slider,
   check, field, button, download, safeName, canvasBlob, hint, el, esc } from "./tools.js";
+import { icon } from "./util.js";
 import * as PT from "./t_explain_paint.js";
 
 const NUMS = "①②③④⑤⑥⑦⑧⑨⑩";
@@ -100,8 +101,8 @@ function reveal(box, item) {
 // 질환 샘플 window's [기전] tab, whose stage is a drop-down over it). ``active()``: whether it is looked at — a
 // picture is drawn only then (``refresh()`` draws what was put off).
 function diseasePanel({files = true, side: withSide = true, both = false, onStage = null, onDraw = null, active = () => true} = {}) {
-  const view = new ImagePane({});
-  view.el.title = "휠: 배율 · 드래그: 이동 · 더블클릭: 전체 보기";
+  const view = new ImagePane({fitWidth: both});                 // (질환 샘플 → 기전: as wide as the pane — 0.13.78)
+  view.el.title = both ? "휠 · 드래그: 위아래로 넘기기 · Ctrl+휠: 배율 · 더블클릭: 처음 모습" : "휠: 배율 · 드래그: 이동 · 더블클릭: 전체 보기";
   const none = el("div", {class: "xp-none", hidden: true});
   const status = el("span", {class: "xp-ok"});
   const bSave = button("파일로 저장…", () => save().catch(e => fail(e)), {title: "이 설명 그림을 그림 파일로 (환자 기록에는 넣지 않습니다)"});
@@ -265,7 +266,12 @@ export async function samples(ctx, opts = {}) {
   // -- the diseases, left to right at the top: each its first photo (ui/sample_bar.py) ------------------
   const bar = el("div", {class: "xp-bar"});
   const bMore = el("button", {class: "xp-more", text: "⋯", title: "질환 추가 · 이름 바꾸기 · 삭제", onclick: () => diseaseMenu()});
-  const barRow = el("div", {class: "xp-bar-row"}, bar, bMore);
+  // 0.13.78: 샘플 관리 is a picture button here (beside ⋯) — the row along the bottom went: the sample's note is
+  // written from its menu (설명 고치기…), 함께 확대 · 이동 · 병변 표시 · the disease's words stay on
+  const bManage = el("button", {class: "xp-manage", title: "샘플 관리 — 사진 추가 · 보고 있는 사진을 샘플로 · 설명 고치기 · 샘플 삭제 · 병변 편집",
+    "aria-label": "샘플 관리", onclick: () => manageMenu()});
+  bManage.innerHTML = icon("sample_photos");
+  const barRow = el("div", {class: "xp-bar-row"}, bar, el("div", {class: "xp-bar-tools"}, bMore, bManage));
   // -- the two photos -------------------------------------------------------------------------------
   const pPatient = new ImagePane({onPaint: p => follow(p)});
   const pSample = new ImagePane({onPaint: p => follow(p), overlay: (g, toScreen, p) => paintMarks(g, toScreen, p),
@@ -304,21 +310,12 @@ export async function samples(ctx, opts = {}) {
   const photos = el("div", {class: "xp-pair"},
     el("div", {class: "xp-col"}, headPatient, pPatient.el),
     el("div", {class: "xp-col"}, el("div", {class: "xp-shead-row"}, modeSeg, bPrev, bNext, stageRow, headSample), words, pages));
-  // -- under the photos: the sample's note, 함께 확대 · 이동 · 병변 표시 · 질환 설명 함께, 샘플 관리 ▾ ------------------
-  const noteIn = el("input", {class: "xp-grow xp-note-in", placeholder: "이 샘플의 설명 (예: 증식성 — 시신경 유두 신생혈관)"});
-  noteIn.addEventListener("change", () => saveNote());
-  noteIn.addEventListener("keydown", e => { if (e.key === "Enter") noteIn.blur(); });
+  // the sample's note (설명 고치기… writes it), the files 사진 추가… picks
+  const noteIn = el("input", {class: "xp-note-in", hidden: true});
   const files = el("input", {type: "file", multiple: true, hidden: true});
   files.onchange = () => { addFiles([...files.files]); files.value = ""; };
-  let sync = true;
-  const cSync = check("함께 확대 · 이동", true, on => { sync = on; }, "켜면 한쪽 사진을 확대하거나 옮길 때 다른 쪽도 같은 곳을 같은 크기로 보여 줍니다");
-  const cMarks = check("병변 표시", true, on => { me.marksOn = on; pSample.paint(); }, "샘플 사진 위에 병변 번호(① ② …)와 그 이름을 보여 줍니다");
-  const cWords = check("질환 설명 함께", true, on => { me.wordsOn = on; fillWords(false); },
-    "켜면 사진 옆에 그 질환의 설명 그림(단계별 · 기전), 사진 아래에 설명 글(어떤 병인지 · 증상 · 치료)이 함께 나옵니다");
-  const bManage = el("button", {class: "xp-manage", text: "샘플 관리 ▾", title: "사진 추가 · 보고 있는 사진을 샘플로 · 샘플 삭제 · 병변 편집",
-    onclick: () => manageMenu()});
-  const bottom = el("div", {class: "xp-row xp-brow"}, el("span", {text: "설명"}), noteIn, cSync, cMarks, cWords, bManage, files);
-  const root = el("div", {class: "xp-samples"}, barRow, photos, bottom);
+  const sync = true;
+  const root = el("div", {class: "xp-samples"}, barRow, photos, files);
   w.body.append(root);
   const say = veil(w.body);
 
@@ -447,6 +444,7 @@ export async function samples(ctx, opts = {}) {
     const r = bManage.getBoundingClientRect();
     const items = [["사진 추가…", () => files.click(), {disabled: !me.disease}],
       ["보고 있는 사진을 샘플로", () => take(), {disabled: !me.disease}],
+      ["설명 고치기…", () => editNote(), {disabled: !me.sample}],
       ["이 샘플 삭제…", () => removeSample(), {disabled: !me.sample}], null,
       ["병변 편집", () => setEditing(!me.editing), {on: me.editing, disabled: !me.sample}]];
     if (ctx.menu) ctx.menu(items, [r.left, r.bottom + 2]);
@@ -539,6 +537,15 @@ export async function samples(ctx, opts = {}) {
   }
   function head(nodes) { me.head = nodes; showHead(); }
   function step(d) { const k = (me.index ?? -1) + d; if (k >= 0 && k < me.paths.length) showSample(k); }
+  // 샘플 관리 ▾ → 설명 고치기… (0.13.78: the line along the bottom went)
+  async function editNote() {
+    if (!me.sample) return;
+    const text = "이 샘플 사진의 설명 (예: 증식성 — 시신경 유두 신생혈관)";
+    const s = ctx.ask ? await ctx.ask("샘플 설명", noteIn.value, text) : prompt(text, noteIn.value);
+    if (s === null || s === undefined) return;
+    noteIn.value = String(s).trim();
+    await saveNote();
+  }
   async function saveNote() {
     const p = me.sample;
     if (!p) return;

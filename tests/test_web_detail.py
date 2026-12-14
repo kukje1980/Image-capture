@@ -146,7 +146,8 @@ const { chromium } = require('playwright');
     const p = document.querySelector('.d3-pane'), b = document.querySelector('.cu-3d');
     return {shown: !!(p && p.offsetParent), pressed: b && b.getAttribute('aria-pressed'), kept: localStorage.getItem('fv.disc3d'),
             canvas: !!(document.querySelector('#closeups canvas.cu-canvas, #closeups .cu-body > canvas') || {}).offsetParent,
-            cd: p && p.pane ? p.pane.cdValue() : null, note: p && p.pane ? p.pane.note : null};
+            cd: p && p.pane ? p.pane.cdValue() : null, note: p && p.pane ? p.pane.note : null,
+            chips: p && p.pane ? Object.keys(p.pane.chips || {}) : null, hand: p && p.pane ? !!p.pane.hand : null};
   });
   try {
     await page.goto(base + '/');
@@ -206,5 +207,7 @@ def test_detail_turns_the_disc_and_the_screen_looks_as_the_viewer(web_served, we
     on = out["on"]
     assert on["shown"] and on["pressed"] == "true" and on["kept"] == "1", on
     assert on["cd"] is None or 0 < on["cd"] < 1, on
+    if on["cd"] is not None and not on["hand"]:                      # (0.13.78: the number alone, no 자동 · 수평 chip)
+        assert on["chips"] == ["cd"], on
     assert out["again"]["shown"] and out["again"]["pressed"] == "true"
     assert not out["flat"]["shown"] and out["flat"]["pressed"] == "false" and out["flat"]["kept"] == "0"

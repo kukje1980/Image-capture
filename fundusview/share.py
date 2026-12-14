@@ -386,7 +386,7 @@ class ShareServer:
         ``(body, tag, gzipped body or None)``. 환자 목록 — thousands of patients, the database busy for 40 ms
         and nearly 1 MB — is asked again by every browser after every change anywhere (their 4-second look at
         /api/rev): with eight browsers each change kept the database from everyone else for a third of a
-        second (0.13.78). The tag is the answer's own, so a change elsewhere (a pin) is "the one you have"."""
+        second (0.13.79). The tag is the answer's own, so a change elsewhere (a pin) is "the one you have"."""
         with self._kept_lock:                    # (the browsers asking at the same moment wait for the one making it)
             rev = self.rev()
             hit = self._kept.get(key)

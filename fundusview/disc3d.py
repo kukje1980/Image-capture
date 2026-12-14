@@ -937,6 +937,15 @@ WHOLE_TRIM = 2.5         # the picture cut this far (texture px) inside the fiel
 # the bowl whole, and plainly no photo there.
 WHOLE_WALL = 0.45        # the eye wall where the field was not photographed: the field's mean colour this much as bright
 WHOLE_WALL_TINT = 0.35   # … with this much of its colour (the rest grey)
+# (0.13.78) Turned, only the inside of the bowl was drawn — through its rim, an ellipse: a flat picture squeezed, not
+# a thing turning. The bowl has an outside too: on the near side, beyond the rim, the back of the retina is seen now —
+# the photo through it (the same place of the photo, from behind) half-way to the field's mean colour (the photo's
+# dark edge is its light falling off, not the retina's colour), a little greyer, and darker towards its edge as a
+# round thing is.
+WHOLE_BACK = 1.0         # the back of the retina (the bowl seen from outside): this much as bright
+WHOLE_BACK_MEAN = 0.6    # … this much of it the field's mean colour (the rest the photo there)
+WHOLE_BACK_GREY = 0.2    # … this much of that grey
+WHOLE_BACK_EDGE = 0.65   # … and where it turns away from the viewer (its edge), this much of that again
 
 
 def wall_colour(rgb: np.ndarray, circle) -> tuple[int, int, int]:
@@ -1112,11 +1121,113 @@ def section_stretch(x: np.ndarray, gap: np.ndarray, at: float | None, mm: float 
     return lo, hi, mark
 
 
+def back_mean(tex: np.ndarray) -> np.ndarray:
+    """The field's mean colour as the back of the retina takes it (:data:`WHOLE_BACK_MEAN`): of the texture, black
+    left out (beyond the field). The web page works it out the same way (t_glaucoma.js ``backMean``)."""
+    step = max(1, tex.shape[0] // 128)
+    px = tex[step // 2::step, step // 2::step, :3].reshape(-1, 3).astype(np.float32)
+    px = px[px.max(axis=1) > 10.0]
+    return px.mean(axis=0) if len(px) else np.float32([90.0, 90.0, 90.0])
+
+
+def whole_back_texture(tex: np.ndarray, H: np.ndarray, depth_px: float, R: np.ndarray) -> np.ndarray:
+    """The photo as the back of the retina shows it (float32, the texture's size): half-way to the field's mean
+    colour, a little greyer (:data:`WHOLE_BACK`…), and darker the more the surface there turns away from the viewer —
+    the slopes as :func:`shade` reads them. The web page's fragment shader does the same (t_glaucoma.js)."""
+    n = tex.shape[0]
+    Hf = cv2.resize(H, (n, n), interpolation=cv2.INTER_CUBIC) if H.shape[0] != n else H
+    z = cv2.GaussianBlur(Hf * depth_px, (0, 0), max(0.8, n / 256.0))
+    gx = cv2.Sobel(z, cv2.CV_32F, 1, 0, ksize=3) / 8.0
+    gy = cv2.Sobel(z, cv2.CV_32F, 0, 1, ksize=3) / 8.0
+    v = R[2]                                                     # towards the viewer, in the photo's frame
+    facing = np.abs(float(v[2]) - gx * float(v[0]) - gy * float(v[1])) / np.sqrt(gx * gx + gy * gy + 1.0)
+    c = tex[..., :3].astype(np.float32)
+    c = c * (1.0 - WHOLE_BACK_MEAN) + back_mean(tex) * WHOLE_BACK_MEAN
+    grey = c @ np.float32([0.299, 0.587, 0.114])
+    c = c * (1.0 - WHOLE_BACK_GREY) + grey[..., None] * WHOLE_BACK_GREY
+    return c * (WHOLE_BACK * (WHOLE_BACK_EDGE + (1.0 - WHOLE_BACK_EDGE) * facing))[..., None]
+
+
+def _whole_back(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float, out_px: int,
+                zoom: float, perspective: float, rad: float):
+    """The outside of the bowl as the turned view shows it: ``(rgb float32, cover 0…1)`` of the ``out_px`` picture,
+    or None when none of it can be seen (facing). The field — the texture within ``rad`` pixels of its middle — is
+    a shell, not the solid :func:`render` solves: a ray that passes under its near rim meets it from outside, at
+    the first place the shell comes down to the ray. Solved row by row in :func:`render`'s frame (e along the
+    rows): the shell at i is seen at f(i) = i + reach · h(i), and a ray at X below the rim's f meets it at the first
+    i where f has come down to X."""
+    n = tex.shape[0]
+    R = rotation(yaw_deg, pitch_deg)
+    A, d = R[:2, :2], R[:2, 2]
+    Ainv = np.linalg.inv(A)
+    e = Ainv @ d
+    k = float(np.hypot(*e))
+    Hf = cv2.resize(H, (n, n), interpolation=cv2.INTER_CUBIC) if H.shape[0] != n else H
+    q = min(1.0, SOLVE_PX / n)
+    m = max(8, int(round(n * q)))
+    q = m / n
+    reach = k * depth_px * q
+    if reach * float(Hf.max() - Hf.min()) < 0.5:                 # (facing, or flat: no wall to see from outside)
+        return None
+    phi = math.atan2(e[1], e[0])
+    cs, sn = math.cos(phi), math.sin(phi)
+    Hq = cv2.resize(Hf, (m, m), interpolation=cv2.INTER_AREA) if m != n else Hf
+    pad = int(math.ceil(reach)) + 3
+    D = int(math.ceil(m * math.sqrt(2.0))) + 2 * pad
+    cm, cc = (m - 1) / 2.0, (D - 1) / 2.0
+    M1 = np.float64([[cs, sn, cc - cs * cm - sn * cm], [-sn, cs, cc + sn * cm - cs * cm]])
+    Hrot = cv2.warpAffine(Hq, M1, (D, D), flags=cv2.INTER_LINEAR, borderValue=0.0)
+    cols = np.arange(D, dtype=np.float64)
+    X = cols[None, :]
+    f = X + reach * Hrot.astype(np.float64)
+    inside = np.hypot(X - cc, cols[:, None] - cc) <= rad * q     # the field's disc (turned about its middle: itself)
+    low = np.minimum.accumulate(np.where(inside, f, 4.0 * D), axis=1)   # the lowest f so far along the row
+    rows = cols[:, None] * (8.0 * D)
+    idx = np.searchsorted((rows - low).ravel(), (rows - X).ravel(),     # the first i where it is down to X
+                          side="left").reshape(D, D) - np.arange(D)[:, None] * D
+    i1 = np.clip(idx, 1, D - 1)
+    on = (idx >= 1) & (idx < D) & np.take_along_axis(inside, i1, axis=1)
+    before = np.take_along_axis(inside, i1 - 1, axis=1)
+    f0 = np.take_along_axis(f, i1 - 1, axis=1)
+    f1 = np.take_along_axis(f, i1, axis=1)
+    ok = on & before                                             # under the near rim: onto the shell from outside
+    sx = i1 - 1 + np.clip((f0 - X) / np.maximum(f0 - f1, 1e-9), 0.0, 1.0)
+    rim = on & ~before & (X - f1 < 1.5)                          # just over the rim: the rim itself (no gap between
+    sx = np.where(rim, i1, sx)                                   # the outside and the inside the caller lays over it)
+    ok |= rim
+    okf = ok.astype(np.float32)
+    # output pixel → the photo's plane → that frame (as render)
+    ct, co = (n - 1) / 2.0, (out_px - 1) / 2.0
+    s = out_px * zoom / n
+    oy, ox = np.mgrid[0:out_px, 0:out_px].astype(np.float64)
+    px, py = (ox - co) / s, (oy - co) / s
+    if perspective > 0.0:
+        zc = R[2, :2] @ Ainv
+        near = (perspective * n) / np.maximum(perspective * n + zc[0] * px + zc[1] * py, 1e-6)
+        px, py = px * near, py * near
+    ux = Ainv[0, 0] * px + Ainv[0, 1] * py
+    uy = Ainv[1, 0] * px + Ainv[1, 1] * py
+    rx = (cc + q * (cs * ux + sn * uy)).astype(np.float32)
+    ry = cc + q * (-sn * ux + cs * uy)
+    ry32 = ry.astype(np.float32)
+    cover = cv2.remap(okf, rx, ry32, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0.0)
+    if float(cover.max()) <= 0.0:
+        return None
+    seen = cv2.remap((sx * ok).astype(np.float32), rx, ry32, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT,
+                     borderValue=0.0) / np.maximum(cover, 1e-6)  # (among the places that are the shell's only)
+    qx, qy = (seen - cc) / q, (ry - cc) / q
+    tx = (ct + cs * qx - sn * qy).astype(np.float32)
+    ty = (ct + sn * qx + cs * qy).astype(np.float32)
+    rgb = cv2.remap(whole_back_texture(tex, Hf, depth_px, R), tx, ty, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    return rgb, cover[..., None]
+
+
 def whole_render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0, pitch_deg: float = 0.0,
                  out_px: int | None = None, zoom: float = 0.86, background=(0, 0, 0), perspective: float = 0.0,
                  **kw) -> np.ndarray:
     """:func:`render` of the whole field (:func:`whole_surface`), cut at the field's edge as it is seen —
-    the rows that only graze the high rim would smear it outwards."""
+    the rows that only graze the high rim would smear it outwards. Beyond the rim on the near side, the outside of
+    the bowl: the back of the retina (0.13.78 — :func:`whole_back_texture`)."""
     n = tex.shape[0]
     out_px = out_px or n
     img = render(tex, H, depth_px, yaw_deg, pitch_deg, out_px=out_px, zoom=zoom, background=background,
@@ -1129,7 +1240,9 @@ def whole_render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float
     cv2.fillPoly(mask, [np.round(seen * 8).astype(np.int32)], 255, cv2.LINE_AA, shift=3)
     w = (mask.astype(np.float32) / 255.0)[..., None]
     bg = np.float32(background)
-    return (img.astype(np.float32) * w + bg * (1.0 - w)).astype(np.uint8)
+    back = _whole_back(tex, H, depth_px, yaw_deg, pitch_deg, out_px, zoom, perspective, rad)
+    under = bg if back is None else back[0] * back[1] + bg * (1.0 - back[1])
+    return (img.astype(np.float32) * w + under * (1.0 - w)).astype(np.uint8)
 
 
 def whole_anaglyph(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float, pitch_deg: float,

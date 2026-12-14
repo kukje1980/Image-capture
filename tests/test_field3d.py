@@ -31,7 +31,8 @@ def _pump(app, seconds: float = 0.05) -> None:
 
 def test_the_pane_draws_the_dialogs_own_whole_field_over_its_host(app, monkeypatch):
     """The pane lies over the photo's view, as large as it, and shows what 녹내장 분석's 전체 안저 3D shows: the
-    detached retina lifted, 단면, the red–cyan picture — turned with the mouse, flat again with a double click."""
+    detached retina lifted — turned with the mouse, flat again with a double click. (0.13.78: no 단면, no red–cyan
+    picture on the screen itself.)"""
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtGui import QWheelEvent
     from PySide6.QtTest import QTest
@@ -72,7 +73,7 @@ def test_the_pane_draws_the_dialogs_own_whole_field_over_its_host(app, monkeypat
         text = pane.text()
         assert text.startswith("망막박리 범위 ") and text.endswith("추정 · 참고용")
         assert pane.rock and pane.b_rock.isChecked() and pane._rock.isActive()         # 흔들기, as the window opens
-        assert not pane.s_height.isHidden() and pane.s_turn.isHidden()                 # 박리 높이: a detachment to lift
+        assert not pane.s_height.isHidden()                                            # 박리 높이: a detachment to lift
 
         # the same picture as the window's 전체 안저 3D, turned alike — and the retina is lifted in it
         pane.set_view(-20.0, 12.0)
@@ -87,48 +88,26 @@ def test_the_pane_draws_the_dialogs_own_whole_field_over_its_host(app, monkeypat
         assert np.abs(pic.astype(int) - plain.astype(int)).mean() > 0.5
         tab.deleteLater()
 
-        # 박리 높이 · 적청 안경
+        # 박리 높이
         pane.set_height(100)
         assert pane.s_height.value() == 20 and np.abs(pane.picture().astype(int) - pic.astype(int)).mean() > 0.1
         pane.set_height(55)
         assert np.array_equal(pane.picture(), pic)
-        pane.b_ana.click()
-        glasses = pane.picture()
-        assert pane.ana and np.abs(glasses[..., 0].astype(int) - glasses[..., 2].astype(int)).mean() > 1.0
-        pane.b_ana.click()
-        assert not pane.ana and np.array_equal(pane.picture(), pic)
 
-        # 단면: under the field, drawn for the pane's own width — a click puts the cut through that place
-        pane.b_section.click()
+        # 0.13.78: the pane's own buttons are 흔들기 · 높이 · ✕ alone — 단면 and 적청 안경 are 녹내장 분석's, and the
+        # engine's are never on here (a click on the field turns nothing, cuts nothing)
+        from PySide6.QtWidgets import QToolButton
         eng = pane._engine
-        assert pane.section and eng.sw_section.isChecked() and pane.picture().shape == (768 + 260, 768, 3)
-        strip = pane._strip
-        assert strip is not None and strip.width() == pane.width() and F.STRIP[1] <= strip.height() <= F.STRIP[2]
-        assert not pane.s_turn.isHidden() and pane.s_turn.value() * 5 == eng.s_section.value() >= 95   # through the top
-        # 0.13.75: the field nearer, the stretch 단면 enlarges in the middle of it (the field never over 단면)
-        room = pane.height() - strip.height()
-        assert pane.zoom == F.FOCUS_ZOOM and pane._focused
-        sec, found = eng.section(), eng.whole_heights()
-        from fundusview import disc3d
-        px, py = disc3d.project(np.float64([sec["focus"]]), found[0], found[1], *eng._shown, disc3d.WHOLE_PX,
-                                perspective=disc3d.VIEW_DIST)[0] + 0.5
+        assert [b.accessibleName() for b in pane.bar.findChildren(QToolButton)] == ["흔들기", "평면으로"]
+        assert set(F.TIPS) == {"rock", "height", "close"}
+        assert not hasattr(pane, "b_section") and not hasattr(pane, "b_ana") and not hasattr(pane, "s_turn")
+        assert not eng.sw_section.isChecked() and not eng.sw_ana.isChecked()
         f = pane._frame()
-        assert f[0] + px * f[2] == pytest.approx(pane.width() / 2, abs=2) and f[1] + py * f[2] == pytest.approx(room / 2, abs=2)
-        assert eng._section_at is not None                       # (through the highest lift, as it was turned on)
-        eng.section_reset()
+        assert f[1] == pytest.approx((pane.height() - 768 * f[2]) / 2)        # (the whole pane is the field's)
         mid = QPoint(int(f[0] + 384 * f[2]), int(f[1] + 384 * f[2]))
-        assert 0 <= mid.y() < room and eng._section_at is None
         QTest.mouseClick(pane, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, mid + QPoint(60, -40))
-        assert eng._section_at is not None and pane.angles() == (-20.0, 12.0)   # (a click turns nothing)
-        at = eng._section_at
-        QTest.mouseClick(pane, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                         QPoint(pane.width() // 2, pane.height() - strip.height() // 2))
-        assert eng._section_at == at                             # (on 단면 itself: nothing)
-        pane.set_turn(30)
-        assert eng.s_section.value() == 30 and pane.s_turn.value() == 6
-        pane.b_section.click()
-        assert not pane.section and pane._strip is None and pane.picture().shape == (768, 768, 3)
-        assert pane.zoom == 1.0 and not pane._focused            # (the field as it was before 단면)
+        assert eng._section_at is None and pane.angles() == (-20.0, 12.0) and pane.picture().shape == (768, 768, 3)
+        assert pane.zoom == 1.0
 
         # the mouse: a drag turns · the wheel brings it nearer · a right click: the first view · a double click: flat
         f = pane._frame()

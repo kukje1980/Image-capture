@@ -367,6 +367,15 @@ def _draw(name: str, g: _Glyph) -> None:
         p.drawRoundedRect(QRectF(6, 10, 52, 44), 7, 7)
         g.fill(g.hi(A_RETINA))
         p.drawEllipse(QPointF(32, 32), 13, 13)
+    elif name == "sample_photos":  # 샘플 관리 (0.13.78): a disease's photos — two frames, a fundus in the front one
+        g.stroke(g.soft, 3.5)
+        p.drawRoundedRect(QRectF(18, 6, 40, 32), 6, 6)
+        g.fill(g.hole)
+        p.drawRoundedRect(QRectF(3, 19, 46, 40), 8, 8)
+        g.stroke(w=3.5)
+        p.drawRoundedRect(QRectF(6, 22, 40, 34), 6, 6)
+        g.fill(g.hi(A_RETINA))
+        p.drawEllipse(QPointF(26, 39), 10, 10)
     elif name == "fit":       # the corners of the screen, and the photo filling it
         g.stroke()
         for (x, y), (dx, dy) in (((8, 8), (1, 1)), ((56, 8), (-1, 1)), ((8, 56), (1, -1)), ((56, 56), (-1, -1))):

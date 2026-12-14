@@ -321,6 +321,10 @@ class Database:
         """Photos imported without a camera to go by (the 일반 안저카메라 profile): id, width, height."""
         return self._all("SELECT id, width, height FROM images WHERE profile IS NULL OR profile IN ('', 'generic')")
 
+    def profile_images(self, profile: str) -> list[sqlite3.Row]:
+        """The photos of one camera profile: id, field of view (its kind too) and kind of photo."""
+        return self._all("SELECT id, fov_deg, fov_type, modality FROM images WHERE profile = ?", (profile,))
+
     def get_image(self, image_id: int) -> sqlite3.Row | None:
         return self._one("SELECT * FROM images WHERE id = ?", (image_id,))
 

@@ -60,6 +60,7 @@ class Disc3DView(QWidget):
         self._hand = False                   # set by hand (this photo)
         self._cd: dict | None = None         # glaucoma.cdr_metrics of them
         self._chips: dict = {}               # the chips drawn last: name → QRectF
+        self._beside = ""                    # the words drawn beside the C/D (none when found automatically)
         self.method = "hybrid"
         self._job: dict | None = None        # what to show, not worked out yet
         self._shown_key = None               # … and what is shown (its texture and shape below)
@@ -352,8 +353,10 @@ class Disc3DView(QWidget):
         p.end()
 
     def _paint_cd(self, p: QPainter) -> None:
-        """The two lines on the turned disc, and the C/D in the corner (its chips: ``_chips``)."""
+        """The two lines on the turned disc, and the C/D in the corner (its chips: ``_chips``; the words beside the
+        number: ``_beside`` — none when found automatically, 0.13.78)."""
         self._chips = {}
+        self._beside = ""
         if self._lines is None or self._H is None:
             return
         found = self._hand or self._auto["found"]["cup"]
@@ -394,8 +397,9 @@ class Disc3DView(QWidget):
             more, name = "직접 · ↺ 자동", "auto"
         elif v is None:
             more, name = CD_NONE, ""
-        else:
-            more, name = f"자동 · 수평 {self._cd['horizontal']:.2f}", ""
+        else:                                                # (0.13.78: the number alone — no 자동 · 수평 beside it)
+            return
+        self._beside = more
         side = QRectF(box.right() + 5, 9, p.fontMetrics().horizontalAdvance(more) + 12, 18)
         if side.right() > self.width() - 4:                  # (a narrow pane: under the number)
             side.moveTo(6, box.bottom() + 4)

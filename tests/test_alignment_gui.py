@@ -18,7 +18,7 @@ def app():
 
 
 def test_photo_is_placed_by_its_fovea_and_disc(app, tmp_path, demo_dir, import_and_wait):
-    from fundusview import placement
+    from fundusview import photos, placement
     from fundusview.config import Settings, WatchFolder
     from fundusview.db import Database
     from fundusview.placement import POLE, angle_between
@@ -49,7 +49,9 @@ def test_photo_is_placed_by_its_fovea_and_disc(app, tmp_path, demo_dir, import_a
         assert eye.disc_dir[0] > 0.25 and pl.distance_deg == pytest.approx(placement.DISC_FOVEA_DEG, abs=3.0)
         text = w.lbl_3d.text()
         assert "황반을 안구 뒤쪽 한가운데" in text and "황반–유두" in text and "mm" in text
-        assert w.view2d._fovea_px == (row["fovea_x"], row["fovea_y"]) and w.b_fit_fov.isEnabled()
+        assert w.view2d._fovea_px == (row["fovea_x"], row["fovea_y"])
+        # (0.13.78) the RetiCam's field is its own: 황반–유두 거리로 크기 맞춤 is not for it
+        assert not w.b_fit_fov.isEnabled() and w.b_fit_fov.toolTip() == w.FIT_FOV_KNOWN and w.sp_fov.value() == 176.0
         # -- 실제 위치에 맞춤 off: the photo's centre on the pole, as before
         w.c_align3d.setChecked(False)
         assert eye.placement.by == "off" and np.allclose(eye.placement.matrix, np.eye(3)) and s.align3d is False
@@ -84,7 +86,16 @@ def test_photo_is_placed_by_its_fovea_and_disc(app, tmp_path, demo_dir, import_a
         w._show_image(row["id"])
         assert w.current["fovea_x"] is not None and row["id"] in w._fovea_tried
         assert np.hypot(w.current["fovea_x"] - cx, w.current["fovea_y"] - cy) < 0.04 * r
-        # -- 황반–유두 거리로 크기 맞춤: a wrong field of view is set right by the eye's own scale
+        # -- 황반–유두 거리로 크기 맞춤 (a photo of an unknown camera): a wrong field of view is set right by
+        # the eye's own scale
+        w._fit_fov()                                                         # (a RetiCam photo: nothing)
+        assert w.sp_fov.value() == 176.0
+        assert photos.meta_of(row)["sources"]["fov_deg"] == "reticam"           # (the camera's own data said it)
+        db.update_image(row["id"], profile="generic")
+        assert photos.field_known(db.get_image(row["id"]))
+        photos.set_source(db, row["id"], "fov_deg", None)
+        w._show_image(row["id"])
+        assert w.b_fit_fov.isEnabled() and w.b_fit_fov.toolTip() == w.FIT_FOV_TIP
         w.sp_fov.setValue(120.0)
         assert eye.placement.distance_deg < 0.8 * placement.DISC_FOVEA_DEG and "다를 수 있습니다" in w.lbl_3d.text()
         w.b_fit_fov.click()

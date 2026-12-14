@@ -894,6 +894,16 @@ const { chromium } = require('playwright');
     out.stageShown = await page.$eval('.xp-stage-row', e => e.offsetParent !== null);
     out.stepsHidden = await page.$$eval('.xp-step', t => t.every(x => x.offsetParent === null));
     out.tall = await page.evaluate(() => { const c = document.querySelector('.xp-samples').xp.explain.canvas; return c && [c.width, c.height]; });
+    // (0.13.78) as wide as its pane, from the top; the wheel takes it down
+    const fitNow = () => page.evaluate(() => {
+      const v = document.querySelector('.xp-samples').xp.explain.view, [vw, vh] = v._size(), r = v.el.getBoundingClientRect();
+      return {wide: v.W * v.s / vw, tall: v.H * v.s > vh + 1, ty: v.ty, x: r.left + r.width / 2, y: r.top + r.height / 2};
+    });
+    out.fit0 = await fitNow();
+    await page.mouse.move(out.fit0.x, out.fit0.y);
+    await page.mouse.wheel(0, 240);
+    await page.waitForTimeout(300);
+    out.fit1 = await fitNow();
     await page.selectOption('.xp-stage-pick', {index: 3});
     await page.waitForTimeout(2000);
     out.stageWord = await page.$eval('.xp-wt', e => e.textContent);
@@ -931,7 +941,7 @@ def test_the_wide_field_opens_out_and_the_samples_carry_their_marks(c, web_brows
     assert [t.split(" — ")[0] for t in out["titles"]] == ["지금 단계", "증상 ▾", "어떤 병인가요 ▾", "치료 · 관리 ▾"]
     assert out["wordTip"].startswith("증상") and len(out["wordTip"]) > 20
     # 병변 편집
-    assert out["manage"] == ["사진 추가…", "보고 있는 사진을 샘플로", "이 샘플 삭제…", "병변 편집"] and out["editing"]
+    assert out["manage"] == ["사진 추가…", "보고 있는 사진을 샘플로", "설명 고치기…", "이 샘플 삭제…", "병변 편집"] and out["editing"]
     assert out["asked"] == ["병변 추가", "병변 이름"]
     assert out["added"][:-1] == out["before"] and out["added"][-1]["label"] == "새 병변 — 시험으로 찍은 곳"
     k = len(out["before"])
@@ -942,6 +952,8 @@ def test_the_wide_field_opens_out_and_the_samples_carry_their_marks(c, web_brows
     # 기전
     assert out["stages"] == [s.name for s in D.find("당뇨망막병증").stages] and out["stageShown"] and out["stepsHidden"]
     assert out["tall"][1] > out["tall"][0]                         # (the stage's picture over the 기전)
+    f0, f1 = out["fit0"], out["fit1"]                              # (as wide as the pane, from its top; the wheel: down)
+    assert 0.97 < f0["wide"] < 0.99 and f0["tall"] and f0["ty"] == 0 and f1["ty"] < -100 and f1["wide"] == f0["wide"]
     assert out["stageWord"] == f"지금 단계 — {out['stages'][3]} ▾"
 
 

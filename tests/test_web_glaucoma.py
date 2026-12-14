@@ -643,8 +643,36 @@ const { chromium } = require('playwright');
         const e = (Math.abs(a[i] - s[i]) + Math.abs(a[i + 1] - s[i + 1]) + Math.abs(a[i + 2] - s[i + 2])) / 3;
         sum += e; if (e > 40) big++;
       }
+      // 0.13.78: turned far, the back of the retina beyond the near rim — where the page draws it, as the server does
+      d.setView(-60, 10);
+      await new Promise(r => setTimeout(r, 300));
+      const shot = async () => {
+        d.draw3d();
+        const [gl, fr] = [await load(d.canvas3d.toDataURL('image/png')), await load(d.front3d.toDataURL('image/png'))];
+        g.clearRect(0, 0, w, h); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); g.drawImage(gl, 0, 0, w, h); g.drawImage(fr, 0, 0, w, h);
+        return g.getImageData(0, 0, w, h).data;
+      };
+      const far = await shot(), keep = d.info.whole_back;
+      d.info.whole_back = null;
+      const z = await shot();
+      d.info.whole_back = keep;
+      const q = d.renderParams(); q.png = true;
+      const r2 = await fetch('/api/tool/glaucoma/disc_render', {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(q)});
+      g.clearRect(0, 0, w, h); g.drawImage(await createImageBitmap(await r2.blob()), 0, 0);
+      const s2 = g.getImageData(0, 0, w, h).data;
+      let nb = 0, eb = 0, lb = 0, li = 0, ni = 0, all = 0;
+      for (let i = 0; i < far.length; i += 4) {
+        const lit = (far[i] + far[i + 1] + far[i + 2]) / 3;
+        all += (Math.abs(far[i] - s2[i]) + Math.abs(far[i + 1] - s2[i + 1]) + Math.abs(far[i + 2] - s2[i + 2])) / 3;
+        if (Math.abs(far[i] - z[i]) + Math.abs(far[i + 1] - z[i + 1]) + Math.abs(far[i + 2] - z[i + 2]) > 30) {
+          nb++; lb += lit;
+          eb += (Math.abs(far[i] - s2[i]) + Math.abs(far[i + 1] - s2[i + 1]) + Math.abs(far[i + 2] - s2[i + 2])) / 3;
+        } else if (lit > 10) { ni++; li += lit; }
+      }
+      d.setView(-22, 14);
       return {webgl, tools, mean: sum / (w * h), big: big / (w * h), size: [w, h], note: d.noteText(), ids: d.imageIds(),
-              curve: !d.sCurve.hidden, card: !d.card3d.hidden};
+              curve: !d.sCurve.hidden, card: !d.card3d.hidden, back: {part: nb / (w * h), err: eb / Math.max(nb, 1),
+              lit: lb / Math.max(nb, 1), inside: li / Math.max(ni, 1), mean: all / (w * h)}};
     });
     await page.click('.gl .gl-tool[data-value="3d"]');
     await page.click('.gl .gl-tool:has-text("시신경 다발")');
@@ -769,6 +797,8 @@ def test_the_page_opens_the_window_and_works_it(web_served, web_browser):
     if w3["webgl"]:
         assert w3["size"] == [disc3d.WHOLE_PX] * 2 and w3["curve"] and w3["card"]
         assert w3["mean"] < 3 and w3["big"] < 0.02, w3
+        b = w3["back"]                                   # (the bowl's outside, beyond its near rim: dimmer than inside)
+        assert b["part"] > 0.002 and b["err"] < 12 and 15 < b["lit"] < b["inside"] and b["mean"] < 4, b
         assert w3["note"].startswith("녹내장 분석 — 전체 안저 3D (") and w3["ids"] == ids[:1]
     assert re.search(r"가닥 \d+", out["nerve"])
     # 그린 필터: the finding named as the viewer names it
@@ -1101,23 +1131,23 @@ const { chromium } = require('playwright');
   const press = () => page.click('#procbar [data-key="rd3d"]', {position: {x: 10, y: 10}});
   const ready = (id = null) => page.waitForFunction(want => {
     const e = document.querySelector('.f3'), p = e && e.f3;
-    return !!p && p.drawn && (want === null || p.id === want) && p.found() !== null && !p.tab.waiting && p.section === p.tab.on.section;
+    return !!p && p.drawn && (want === null || p.id === want) && p.found() !== null && !p.tab.waiting;
   }, id, {timeout: 120000});
   const gone = () => page.waitForFunction(() => !document.querySelector('.f3'));
   const state = () => page.evaluate(() => {
     const e = document.querySelector('.f3');
     if (!e) return null;
-    const p = e.f3, t = p.tab, strip = e.querySelector('.f3-strip'), cell = e.closest('.cell');
+    const p = e.f3, t = p.tab, cell = e.closest('.cell');
     return {host: e.closest('#detailMain') ? 'detail' : cell ? 'cell' : 'other', over: e.previousElementSibling.className,
             under: e.nextElementSibling.className, id: p.id, drawn: p.drawn, found: p.found(),
             pill: e.querySelector('.f3-pill').textContent, note: e.querySelector('.f3-note').hidden,
-            rock: p.rock, section: p.section, ana: p.ana, height: p.height, zoom: p.zoom, view: p.view,
+            rock: p.rock, height: p.height, zoom: p.zoom, view: p.view,
             tab: t && {mode: t.mode, rd: t.on.rd, auto: t.on.auto, section: t.on.section, ana: t.on.ana, rdHeight: t.rdHeight,
                        angle: t.sectionAngle, at: t.sectionAt, yaw: t.yaw, pitch: t.pitch, gl: !!(t.surface && t.surface.gl),
                        transform: t.stage.style.transform, stage: [t.stage.clientWidth, t.stage.clientHeight], below: t.sectionBelow()},
-            box: [e.clientWidth, e.clientHeight], strip: strip.hidden ? 0 : strip.clientHeight,
+            box: [e.clientWidth, e.clientHeight], strips: e.querySelectorAll('canvas.f3-strip').length,
             bar: [...e.querySelectorAll('.f3-bar > *')].map(x => [x.dataset.k, !x.hidden, x.classList.contains('on')]),
-            turn: +e.querySelector('[data-k="turn"] input').value, windows: document.querySelectorAll('.sheet.tw').length,
+            windows: document.querySelectorAll('.sheet.tw').length,
             reanalyse: document.querySelector('#detailMain .reanalyse') ? getComputedStyle(document.querySelector('#detailMain .reanalyse')).display : null};
   });
   const centre = async () => { const r = await page.$eval('.f3 .gl-stage', e => { const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; }); return r; };
@@ -1156,29 +1186,22 @@ const { chromium } = require('playwright');
     out.first = await state();
     out.menuShown = await page.$eval('#menu', e => !e.hidden);
 
-    step = 'section';                                       // 단면: under the field, as wide as the pane
-    await page.click('.f3 [data-k="section"]');
-    await ready();
-    await page.waitForFunction(() => !document.querySelector('.f3 .f3-strip').hidden);
-    out.cut = await state();
+    step = 'click';                                         // 0.13.78: no 단면 here — a click on the field cuts nothing
     [x, y] = await centre();
-    await page.mouse.click(x + 25, y - 15);                 // a press that does not move: the cut goes there
+    await page.mouse.click(x + 25, y - 15);
     await page.waitForTimeout(150);
-    out.through = await state();
-    await page.$eval('.f3 [data-k="turn"] input', e => { e.value = 90; e.dispatchEvent(new Event('input')); });
-    out.turnTo = (await state()).tab.angle;
+    out.click = await state();
 
-    step = 'height';                                        // 높이 · 적청 안경
+    step = 'height';                                        // 높이
     await page.$eval('.f3 [data-k="height"] input', e => { e.value = 80; e.dispatchEvent(new Event('input')); });
-    await page.click('.f3 [data-k="ana"]');
     await page.waitForTimeout(200);
     out.high = await state();
 
-    step = 'picture';                                       // 복사 · 파일 · 인쇄: the turned field, 단면 under it
+    step = 'picture';                                       // 복사 · 파일 · 인쇄: the turned field
     out.picture = await page.evaluate(async () => {
       const p = document.querySelector('.f3').f3, c = await p.picture(), n = p.tab.info.whole_px, q = c.width / n;
-      const g = c.getContext('2d'), mid = g.getImageData(c.width >> 1, c.width >> 1, 1, 1).data, cut = g.getImageData(8, c.height - 8, 1, 1).data;
-      return {size: [c.width, c.height], q, n, mid: [...mid], cut: [...cut]};
+      const g = c.getContext('2d'), mid = g.getImageData(c.width >> 1, c.width >> 1, 1, 1).data;
+      return {size: [c.width, c.height], q, n, mid: [...mid]};
     });
     await page.click('[data-key="save"]', {position: {x: 10, y: 10}});
     await page.waitForTimeout(200);
@@ -1282,8 +1305,9 @@ const { chromium } = require('playwright');
 def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser, monkeypatch):
     """전체 안저 입체 on the page's own screen (0.13.74, as the viewer's 0.13.72): [박리 3D] turns the photo looked at
     where it is shown — the selected cell of Simple, Detail's big photo (16장 보기: Detail first) — and no window
-    opens. The picture is 디스크 C/D · 3D's 전체 안저 3D with the detachment lifted (the server's words under it), 단면
-    under it as wide as the pane; a drag turns it, the wheel brings it nearer, a right click is the first view. What
+    opens. The picture is 디스크 C/D · 3D's 전체 안저 3D with the detachment lifted (the server's words under it) — its
+    buttons 흔들기 · 높이 · ✕ (0.13.78: no 단면, no 적청 안경); a drag turns it, the wheel brings it nearer, a right click
+    is the first view. What
     is chosen stays from photo to photo; a photo that cannot be turned is seen flat; the photo's processing is laid
     on the field; 저장 gives the turned picture as a file, never into the record; the button again, ✕, a double
     click, Esc or another page: the flat photo."""
@@ -1319,11 +1343,11 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     t = on["tab"]
     assert t["mode"] == "whole" and t["rd"] is True and t["auto"] is True and t["gl"], t
     assert on["found"] is True and on["pill"] == text(on["id"])
-    assert on["rock"] is True and not on["section"] and not on["ana"] and on["height"] == W.RD_HEIGHT and on["zoom"] == 1
+    assert on["rock"] is True and on["height"] == W.RD_HEIGHT and on["zoom"] == 1
     assert t["stage"][0] == t["stage"][1] == min(on["box"])          # (the field: square, as large as the pane allows)
-    wide = on["box"][0] >= 520
-    assert wide and on["bar"] == [["rock", True, True], ["section", True, False], ["turn", False, False],
-                                  ["ana", True, False], ["height", True, False], ["close", True, False]]
+    wide = on["box"][0] >= 520                                       # 0.13.78: 흔들기 · 높이 · ✕ — no 단면, no 적청 안경
+    assert wide and on["bar"] == [["rock", True, True], ["height", True, False], ["close", True, False]]
+    assert t["section"] is False and t["ana"] is False and t["below"] is False and on["strips"] == 0
 
     # a drag turns it (흔들기 stops) · the wheel: nearer, about the cursor · a right click: the first view
     d = out["turned"]
@@ -1336,29 +1360,19 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     assert first["zoom"] == 1 and first["tab"]["transform"] == "" and first["view"] == [-22, 14] and not out["menuShown"]
     assert (first["tab"]["yaw"], first["tab"]["pitch"]) == (-22, 14) and first["rock"] is False
 
-    # 단면: aimed through the detachment's top, under the field — the pane's own strip, not the tab's
-    cut = out["cut"]
-    info = core_of(on["id"]).rd_json()
-    px, py = info["peak"]
-    k = (disc3d.WHOLE_PX - 1) / 2.0
-    angle = min(175, int(round((np.degrees(np.arctan2(-(py - k), px - k)) % 180.0) / 5.0)) * 5 % 180)
-    assert cut["section"] and cut["tab"]["section"] and cut["tab"]["angle"] == angle == cut["turn"]
-    assert cut["strip"] == min(300, max(150, round(0.36 * cut["box"][1]))) and cut["tab"]["below"] is False
-    assert cut["tab"]["stage"][0] == cut["tab"]["stage"][1] == min(cut["box"][0], cut["box"][1] - cut["strip"])
-    assert cut["bar"][1:3] == [["section", True, True], ["turn", True, False]] and cut["tab"]["at"] == [px, py]
-    assert cut["zoom"] == 2 and "scale(2)" in cut["tab"]["transform"]    # (0.13.75: nearer, on the detachment)
-    assert out["through"]["tab"]["at"] is not None and out["through"]["tab"]["angle"] == angle   # (a click: through there)
-    assert out["turnTo"] == 90
+    # a click on the field (no drag): nothing cut, nothing nearer
+    click = out["click"]
+    assert click["tab"]["section"] is False and click["tab"]["at"] is None and click["zoom"] == 1 and click["strips"] == 0
 
-    # 높이 · 적청 안경
+    # 높이
     high = out["high"]
     assert high["height"] == 80 == high["tab"]["rdHeight"] and high["pill"] == text(on["id"], 80)
-    assert high["ana"] and high["tab"]["ana"] and high["bar"][3] == ["ana", True, True]
+    assert high["tab"]["ana"] is False
 
-    # the picture given while it is on: the field at its own pixels, 단면 under it — a file, never the record
+    # the picture given while it is on: the field at its own pixels — a file, never the record
     pic = out["picture"]
-    assert pic["n"] == disc3d.WHOLE_PX and pic["size"] == [round(pic["n"] * pic["q"]), round(pic["n"] * pic["q"]) + round(260 * pic["q"])]
-    assert max(pic["mid"][:3]) > 40 and pic["cut"][:3] == [12, 14, 17]        # (the field · 단면's own ground)
+    assert pic["n"] == disc3d.WHOLE_PX and pic["size"] == [round(pic["n"] * pic["q"])] * 2
+    assert max(pic["mid"][:3]) > 40
     assert out["refused"] == ("전체 안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 "
                               "(평면 사진으로 돌아가면 저장됩니다)")
     assert out["file"].endswith("_3d.png")
@@ -1367,9 +1381,8 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     # another photo: turned in its turn, as the one before was left
     nxt = out["next"]
     assert nxt["id"] == od[-2]["id"] and nxt["host"] == "cell" and nxt["found"] is True and nxt["pill"] == text(nxt["id"], 80)
-    assert (nxt["rock"], nxt["section"], nxt["ana"], nxt["height"]) == (False, True, True, 80)
-    assert nxt["tab"]["section"] and nxt["tab"]["ana"] and nxt["tab"]["rdHeight"] == 80 and not nxt["tab"]["auto"]
-    assert nxt["strip"] == cut["strip"]
+    assert (nxt["rock"], nxt["height"]) == (False, 80)
+    assert not nxt["tab"]["section"] and not nxt["tab"]["ana"] and nxt["tab"]["rdHeight"] == 80 and not nxt["tab"]["auto"]
     # … one that cannot be turned is seen flat (still on), the one after it is turned again
     assert out["flat"]["lit"] is True and out["flat"]["pane"] is False
     assert out["back"]["id"] == od[-2]["id"] and out["back"]["found"] is True
@@ -1386,8 +1399,7 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     assert out["detailBefore"] == {"pane": False, "lit": False}
     det = out["detail"]
     assert det["host"] == "detail" and det["id"] == od[-2]["id"] and det["reanalyse"] == "none" and det["windows"] == 0
-    assert (det["rock"], det["section"], det["ana"], det["height"]) == (False, True, True, 80) and det["found"] is True
-    assert det["strip"] == min(300, max(150, round(0.36 * det["box"][1])))
+    assert (det["rock"], det["height"]) == (False, 80) and det["found"] is True and det["strips"] == 0
     dbl = out["dbl"]                                                 # (still Detail; 다시 분석 is back on the flat photo)
     assert dbl["lit"] is False and dbl["msg"] == "박리 3D — 평면 사진으로 돌아왔습니다" and dbl["mode"] is True
     assert dbl["reanalyse"] != "none"

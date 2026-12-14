@@ -119,6 +119,8 @@ def photo_mapping(web, row, info: dict | None = None) -> dict:
         "stored": {"fov_deg": row["fov_deg"], "fov_type": row["fov_type"], "projection": row["projection"]},
         # a montage: its angle is what it covers, not its map (field_from_cover)
         "field_from_cover": montage,
+        # the camera's own field: not set from the disc and the macula (0.13.78, photos.field_known)
+        "field_known": photos.field_known(row),
         "modality": row["modality"] or "", "modality_label": (info or {}).get("modality_label", ""),
         "exam_date": row["exam_date"] or "", "exam_time": row["exam_time"] or "",
         "pins": pins,

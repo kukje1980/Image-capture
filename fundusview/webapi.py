@@ -35,7 +35,7 @@ from .profiles import get_profile
 CHANNELS = ("rgb", "red", "green", "blue", "redfree", "af")    # af: 모의 자가형광 (pseudo_af.py, 0.13.58)
 COMPOSED = ("montage", "disc", "glaucoma")      # pictures the viewer made: no retina geometry to measure on
 EYE_TEXT = {"OD": "OD (우안)", "OS": "OS (좌안)", "OU": "OU"}
-# What is kept in memory for the next requests, by size (0.13.78 — it was three photos and 24 pictures, which
+# What is kept in memory for the next requests, by size (0.13.79 — it was three photos and 24 pictures, which
 # several browsers looking at different patients pushed out of each other: every photo was decoded again):
 RGB_CACHE = 3 * 5736 * 4304 * 3                 # bytes of whole photos: three RetiCam frames (75 MB each) — the same
                                                 # memory as before, many more of the smaller cameras' photos
@@ -178,7 +178,7 @@ class WebService:
         own (width, height). The whole photo when it is in memory already; else a JPEG is decoded straight
         at 1/2, 1/4 or 1/8 of its size when that is still large enough (``imaging.load_for_import``) — a
         25-megapixel frame for a screen in 25–60 ms instead of 190 ms, and a quarter or a sixteenth of the
-        memory, so the photos of many browsers stay in memory together (0.13.78)."""
+        memory, so the photos of many browsers stay in memory together (0.13.79)."""
         key = self._file_key(path)
         with self._lock:
             hit = self._rgb.get(row["id"])
@@ -347,7 +347,7 @@ class WebService:
         row = self._row(image_id)
         changed = False
         # (nothing to look for — most photos: answered at once, not after the photos other browsers are having
-        # worked on, which it waited for until 0.13.78)
+        # worked on, which it waited for until 0.13.79)
         if row["id"] not in self._tried and photos.needs_look(row):
             before = (row["disc_x"], row["disc_y"], row["fovea_x"], row["fovea_y"], row["laterality"],
                       row["meta_json"])
