@@ -17,6 +17,7 @@ inside the clinic, not for the internet.
 """
 from __future__ import annotations
 
+import gzip
 import hashlib
 import hmac
 import http.client
@@ -317,6 +318,8 @@ class ShareServer:
         self._discovery = discovery
         self.beacon: _Beacon | None = None
         self._import_lock = threading.Lock()
+        self._kept: dict = {}                    # kept_json: key -> (revision, body, tag, gzipped body)
+        self._kept_lock = threading.Lock()
         self.web = WebService(db, settings, self.importer)
         server = self
 
@@ -378,6 +381,25 @@ class ShareServer:
         return f"{self.boot}:{self.db.revision()}"
 
     # -- what the handler calls ---------------------------------------------------------------
+    def kept_json(self, key: tuple, make: Callable[[], object]) -> tuple[bytes, str, bytes | None]:
+        """A JSON answer that is the same for every computer until the library changes, made once per change:
+        ``(body, tag, gzipped body or None)``. 환자 목록 — thousands of patients, the database busy for 40 ms
+        and nearly 1 MB — is asked again by every browser after every change anywhere (their 4-second look at
+        /api/rev): with eight browsers each change kept the database from everyone else for a third of a
+        second (0.13.78). The tag is the answer's own, so a change elsewhere (a pin) is "the one you have"."""
+        with self._kept_lock:                    # (the browsers asking at the same moment wait for the one making it)
+            rev = self.rev()
+            hit = self._kept.get(key)
+            if hit is not None and hit[0] == rev:
+                return hit[1], hit[2], hit[3]
+            body = json.dumps(make(), ensure_ascii=False).encode("utf-8")
+            tag = f'"{zlib.crc32(body):08x}-{len(body):x}"'
+            gz = gzip.compress(body, 5, mtime=0) if len(body) > 4096 else None
+            self._kept[key] = (rev, body, tag, gz)
+            while len(self._kept) > 8:           # (검사일 기간 searches: a few at most)
+                self._kept.pop(next(iter(self._kept)))
+            return body, tag, gz
+
     def call(self, method: str, args: list, kwargs: dict):
         if method not in READS and method not in WRITES:
             raise PermissionError(method)
@@ -603,7 +625,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, data, "image/jpeg", {"Cache-Control": "private, no-cache", "ETag": tag,
                                                      "X-Source-Size": f"{size[0]},{size[1]}"})
         elif path == "/api/patients":
-            self._json(web.patients(q("start") or None, q("end") or None))
+            start, end = q("start") or None, q("end") or None
+            self._json_kept(("patients", start, end), lambda: web.patients(start, end))
         elif m := re.fullmatch(r"/api/exams/(\d+|none)", path):
             self._json(web.exams(None if m.group(1) == "none" else int(m.group(1))))
         elif path == "/api/tool":
@@ -619,6 +642,26 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(result)
         else:
             self._json({"error": "not found"}, 404)
+
+    def _json_kept(self, key: tuple, make: Callable[[], object]) -> None:
+        """A JSON answer kept while the library is unchanged (:meth:`ShareServer.kept_json`): "the one you have"
+        when the browser's copy is the same, else gzipped for a browser that takes it (a tablet on 와이파이:
+        nearly 1 MB of 환자 목록 is 70 KB)."""
+        body, tag, gz = self.share.kept_json(key, make)
+        zipped = gz is not None and "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+        if zipped:
+            tag = tag[:-1] + '-gz"'
+        head = {"Cache-Control": "private, no-cache", "ETag": tag, "Vary": "Accept-Encoding"}
+        asked = [t.strip().removeprefix("W/") for t in (self.headers.get("If-None-Match") or "").split(",")]
+        if tag in asked:
+            self.send_response(304)
+            for k, v in head.items():
+                self.send_header(k, v)
+            self.end_headers()
+            return
+        if zipped:
+            head["Content-Encoding"] = "gzip"
+        self._send(200, gz if zipped else body, "application/json; charset=utf-8", head)
 
     def _tool_headers(self) -> dict:
         """The request's headers for a web tool, with the address of the computer asking (작업 기록: 컴퓨터) —

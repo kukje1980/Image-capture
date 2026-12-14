@@ -116,19 +116,30 @@ def find_marks(db, row, rgb, circle=None) -> tuple:
     return (disc[:2] if disc else None), (found[:2] if found else None)
 
 
-def ensure_fovea(db, row, load: Loader) -> tuple[object, bool]:
-    """When a photo is first shown: its disc and macula found the way of an older version are found
-    again, together (once; marks made by hand stay), and a photo imported before the fovea was
-    looked for gets its fovea. Returns ``(row as it is now, tried)`` — ``tried``: looked at, so the
-    caller need not look again this session."""
+def _marks_outdated(row) -> bool:
+    """The disc and macula were found the way of an older version (and not marked by hand)."""
     version = meta_of(row).get("landmarks") or 1
     try:
         version = int(version)
     except (TypeError, ValueError):
         version = 1
     hand = by_hand(row, "disc") or by_hand(row, "fovea")
-    if (version < imaging.LANDMARKS_VERSION and not hand and row["circle_r"]
-            and row["modality"] not in ("montage", "anterior")):
+    return bool(version < imaging.LANDMARKS_VERSION and not hand and row["circle_r"]
+                and row["modality"] not in ("montage", "anterior"))
+
+
+def needs_look(row) -> bool:
+    """Whether :func:`ensure_fovea` would look at the photo at all (read its pixels, find a mark). Most
+    photos: no — the web page's description of one then waits for no photo being worked on (0.13.78)."""
+    return _marks_outdated(row) or (row["fovea_x"] is None and row["disc_x"] is not None)
+
+
+def ensure_fovea(db, row, load: Loader) -> tuple[object, bool]:
+    """When a photo is first shown: its disc and macula found the way of an older version are found
+    again, together (once; marks made by hand stay), and a photo imported before the fovea was
+    looked for gets its fovea. Returns ``(row as it is now, tried)`` — ``tried``: looked at, so the
+    caller need not look again this session."""
+    if _marks_outdated(row):
         rgb = load(row)
         if rgb is None:
             return row, True
