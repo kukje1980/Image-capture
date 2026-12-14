@@ -25,13 +25,12 @@ import math
 import re
 from functools import lru_cache
 
-import cv2
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QToolBar, QVBoxLayout, QWidget
 
-from .. import imaging
+from .. import fundus_icons
 from . import icons, theme
 from .icons import icon as line_icon
 from .image_view import TOOL_HINTS
@@ -203,39 +202,9 @@ CHECKABLE = ("negative", "auto", "list", "tools", "wide_compare", "rd3d") + VIEW
 # ---------------------------------------------------------------------------
 # VK-2 style icons: a small fundus photo with the effect applied
 # ---------------------------------------------------------------------------
-@lru_cache(maxsize=1)
-def _sample() -> np.ndarray:
-    from ..demo import synth_fundus
-    return synth_fundus(size=(72, 72), circle=(36, 36, 34), projection="equidistant", seed=3)
-
-
-def _effect(name: str) -> np.ndarray:
-    rgb = _sample()
-    if name == "sharpen":
-        return imaging.apply_op(imaging.apply_op(rgb, "sharpen_strong"), "sharpen_strong")
-    if name == "enhance":
-        return imaging.apply_op(rgb, "enhance")
-    if name == "gamma":
-        return imaging.adjust(rgb, gamma=2.2)
-    if name == "contrast":
-        return imaging.adjust(rgb, contrast=1.9)
-    if name == "bright":
-        return imaging.adjust(rgb, brightness=0.3)
-    if name in ("red", "green", "blue", "redfree"):
-        out = imaging.adjust(rgb, channel=name, auto=True)
-        if name in ("red", "blue"):   # VK-2 shows the filter in its colour
-            tint = np.array([1.0, 0.25, 0.2] if name == "red" else [0.25, 0.45, 1.0])
-            out = (out * tint).clip(0, 255).astype(np.uint8)
-        return out
-    if name == "negative":
-        return imaging.adjust(rgb, invert=True)
-    if name == "auto":
-        return imaging.adjust(rgb, auto=True)
-    if name == "af":                  # 모의 AF: of the sample at twice its size (~0.05 s, once at start)
-        from .. import pseudo_af
-        big = cv2.resize(rgb, (2 * rgb.shape[1], 2 * rgb.shape[0]), interpolation=cv2.INTER_CUBIC)
-        return imaging.shrink(pseudo_af.pseudo_af(big, grain=0.0), 0.5, like=rgb)
-    return rgb
+# (the photo and its effects: fundus_icons, Qt-free — the web page's buttons show the same)
+_sample = fundus_icons.sample
+_effect = fundus_icons.effect
 
 
 @lru_cache(maxsize=None)
