@@ -1394,3 +1394,54 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     assert out["page"] == {"lit": False, "simple": True}
     assert out["grid"]["host"] == "detail" and out["gridMode"] is True
     assert out["closed"] == {"lit": False, "msg": "박리 3D — 평면 사진으로 돌아왔습니다"}
+
+
+# -- the eye wall beyond the photo's frame (0.13.77) ----------------------------------------------------------------
+WALL_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const [base, file, frame] = process.argv.slice(2), out = {errors: []};
+  const png = require('fs').readFileSync(file).toString('base64');
+  const b = await chromium.launch();
+  const page = await (await b.newContext()).newPage();
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(base + '/');
+    out.wall = await page.evaluate(async ([png, frame]) => {
+      const m = await import(new URL('/web/t_glaucoma.js', location.href).href);
+      const img = new Image(); img.src = 'data:image/png;base64,' + png; await img.decode();
+      const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+      c.getContext('2d').drawImage(img, 0, 0);
+      const f = JSON.parse(frame), half = document.createElement('canvas');   // (the look may be a smaller copy)
+      half.width = img.width / 2; half.height = img.height / 2;
+      half.getContext('2d').drawImage(img, 0, 0, half.width, half.height);
+      return [m.wallColour(c, f, f.wall), m.wallColour(half, f, f.wall)];
+    }, [png, frame]);
+  } catch (e) { out.errors.push(String(e && e.stack || e)); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def test_the_page_lays_the_viewers_eye_wall_beyond_the_frame(web_served, web_browser, tmp_path):
+    """The page cuts the photo as its screen shows it the viewer's way (t_glaucoma.js ``textureWhole``): beyond a frame
+    lower than the field, the eye wall of ``disc3d.wall_colour`` — the same colour from the photo or a smaller copy;
+    the server says how (``whole_wall``) and lays it on its own texture."""
+    from fundusview.demo import synth_fundus
+    circle = (360.0, 270.0, 345.0)                                   # (taller than the frame, as RetiCam's 176°)
+    rgb = synth_fundus(eye="OS", fov_deg=176, fov_type="internal", projection="radial", size=(720, 540),
+                       circle=circle, seed=5)
+    png = tmp_path / "tall.png"
+    Image.fromarray(rgb).save(png, "PNG")
+    c = web_served
+    row = _kim(c.db)[-1]
+    wall = c.get(f"{T}open?id={row['id']}")["whole_wall"]
+    frame = {"w": 720, "h": 540, "cx": circle[0], "cy": circle[1], "r": circle[2],
+             "wall": [disc3d.WHOLE_WALL, disc3d.WHOLE_WALL_TINT]}
+    out = web_browser(WALL_PAGE, c.base, str(png), json.dumps(frame))
+    assert not out["errors"], out["errors"]
+    want = np.array(disc3d.wall_colour(rgb, circle))
+    for got in out["wall"]:
+        assert np.abs(np.array([int(v) for v in re.findall(r"\d+", got)]) - want).max() <= 3, (got, want)
+    assert wall == [disc3d.WHOLE_WALL, disc3d.WHOLE_WALL_TINT]

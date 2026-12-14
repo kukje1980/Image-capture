@@ -96,6 +96,29 @@ const WD_TOOLS = [["mark", "소견", "사진을 누른 곳에 소견 — 시계 
 
 // -- small things -----------------------------------------------------------------------------------------
 // Python's f"{v:.{d}f}": an exact half keeps the even digit (toFixed goes up)
+// disc3d.wall_colour (0.13.77): the eye wall where the field was not photographed (above · below a frame lower
+// than the field) — the mean of the photo as the screen shows it inside the field (black left out), darker and
+// greyer: the turned bowl whole, plainly no photo there. `f`: the frame (disc_whole), `wall`: [bright, tint]
+export function wallColour(src, f, [bright, tint]) {
+  const step = Math.max(1, Math.round(Math.max(f.w, f.h) / 256));
+  const w = Math.max(1, Math.ceil(f.w / step)), h = Math.max(1, Math.ceil(f.h / step));
+  const c = el("canvas", {width: w, height: h}), g = c.getContext("2d", {willReadFrequently: true});
+  g.drawImage(src, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, s = [0, 0, 0];
+  let k = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = 4 * (y * w + x);
+      if (Math.hypot((x + 0.5) * f.w / w - f.cx, (y + 0.5) * f.h / h - f.cy) > 0.95 * f.r) continue;
+      if (Math.max(d[i], d[i + 1], d[i + 2]) <= 10) continue;
+      s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; k++;
+    }
+  }
+  const mean = k ? s.map(v => v / k) : [90, 90, 90], grey = (mean[0] + mean[1] + mean[2]) / 3;
+  const [r, gg, b] = mean.map(v => Math.round(Math.min(255, Math.max(0, bright * (tint * v + (1 - tint) * grey)))));
+  return `rgb(${r},${gg},${b})`;
+}
+
 export function fix(v, d = 2) {
   const s = v.toFixed(d), t = Math.abs(v).toFixed(Math.min(100, d + 25));
   if (new RegExp(`\\.\\d{${d}}50*$`).test(t)) {
@@ -1607,6 +1630,9 @@ class DiscTab {
       g.save();
       g.fillStyle = "#000"; g.fillRect(0, 0, n, n);
       g.beginPath(); g.arc((f.cx - f.x0 + 0.5) * f.k, (f.cy - f.y0 + 0.5) * f.k, f.r * f.k, 0, TAU); g.clip();
+      if (!info.flat && this.info.whole_wall) {                    // (0.13.77: beyond the frame, the eye wall)
+        g.fillStyle = wallColour(look.canvas, f, this.info.whole_wall); g.fillRect(0, 0, n, n);
+      }
       g.imageSmoothingQuality = "high";
       g.drawImage(look.canvas, -f.x0 * f.k, -f.y0 * f.k, f.w * f.k, f.h * f.k);
       g.restore();

@@ -826,8 +826,8 @@ class DiscCore:
         def make():
             circle, geo = self.whole_circle()
             n = disc3d.WHOLE_PX
-            tex, k, x0, y0 = disc3d.whole_square(ph.rgb, circle, n)
             flat = self.whole_flat() is not None
+            tex, k, x0, y0 = disc3d.whole_square(ph.rgb, circle, n, wall=not flat)   # (0.13.77: the eye wall beyond the frame)
             bowl = (np.zeros((n, n), np.float32) if flat else
                     disc3d.eye_bowl(n, geo.tmax, geo.projection, geo.viewpoint, geo.radial_c))
             v, step = relief.vessels(ph.rgb, circle, 45.0 if flat else math.degrees(geo.tmax))
@@ -1367,7 +1367,7 @@ def open_(req):
             "eyes": eyes, "earlier": earlier["id"] if earlier is not None else None,
             "level": disc3d.CUP_LEVEL * 100, "fibre_max": disc3d.FIBRE_MAX, "tex_px": disc3d.TEX_PX,
             "depth_dd": disc3d.DEPTH_DD, "view_dist": disc3d.VIEW_DIST, "whole_px": disc3d.WHOLE_PX,
-            "whole_trim": disc3d.WHOLE_TRIM}
+            "whole_trim": disc3d.WHOLE_TRIM, "whole_wall": [disc3d.WHOLE_WALL, disc3d.WHOLE_WALL_TINT]}
 
 
 # -- 그린 필터 ---------------------------------------------------------------------------------------------------
