@@ -75,6 +75,9 @@ for (const e of document.querySelectorAll("[title]")) setTip(e, e.title, e.textC
 const APP = {title: "안저 사진 뷰어 (Fundus Viewer)", version: ""};
 const cells = new Map();          // photo id -> {el, view}   (Simple)
 let detailView = null, cuMacula = null, cuDisc = null;
+// 유두 3D (0.13.68 · 0.13.70, t_disc3d.js): Detail's 시신경 유두 pane turned as a surface — remembered; nothing of it
+// is worked out until it is on
+let disc3dOn = localStorage.getItem("fv.disc3d") === "1", disc3d = null, disc3dLoading = null, b3d = null;
 // 전체 안저 입체 on the screen (0.13.74): on · the page it was turned on · its pane (made when first asked for)
 const F3D = {on: false, mode: null, pane: null};
 
@@ -180,16 +183,17 @@ const CMDS = [
   null,
   ["logout", "나가기", "이 브라우저에서 접속을 끝냅니다", "logout"],
 ];
+// (the processing buttons show the sample photo with their effect: "fundus:<effect>" — ui/toolbars.PROCESSING)
 const PROCS = [
-  ["op:sharpen", "선명", "선명하게 (S — 누를 때마다 누적) — ▾ 약 · 강", "sharpen", true],
-  ["adj:gamma", "감마", "감마 조정 — 그래프를 클릭하거나 끌어서", "gamma"],
-  ["op:enhance", "향상", "국소 대비 향상 — 미세 혈관 · 병변 — ▾ 노이즈 감소", "enhance", true],
-  ["adj:contrast", "대비", "대비 조정", "contrast"],
-  ["adj:bright", "밝기", "밝기 조정", "bright"],
-  ["chan:red", "R 필터", "적색 성분만 (다시 누르면 컬러)", "red"],
-  ["chan:green", "G 필터", "녹색 성분만 — 흑백 (다시 누르면 컬러)", "green"],
-  ["chan:blue", "B 필터", "청색 성분만 (다시 누르면 컬러)", "blue"],
-  ["negative", "네거티브", "반전 영상 (N)", "negative"],
+  ["op:sharpen", "선명", "선명하게 (S — 누를 때마다 누적) — ▾ 약 · 강", "fundus:sharpen", true],
+  ["adj:gamma", "감마", "감마 조정 — 그래프를 클릭하거나 끌어서", "fundus:gamma"],
+  ["op:enhance", "향상", "국소 대비 향상 — 미세 혈관 · 병변 — ▾ 노이즈 감소", "fundus:enhance", true],
+  ["adj:contrast", "대비", "대비 조정", "fundus:contrast"],
+  ["adj:bright", "밝기", "밝기 조정", "fundus:bright"],
+  ["chan:red", "R 필터", "적색 성분만 (다시 누르면 컬러)", "fundus:red"],
+  ["chan:green", "G 필터", "녹색 성분만 — 흑백 (다시 누르면 컬러)", "fundus:green"],
+  ["chan:blue", "B 필터", "청색 성분만 (다시 누르면 컬러)", "fundus:blue"],
+  ["negative", "네거티브", "반전 영상 (N)", "fundus:negative"],
   ["tool:length", "길이", "드래그해서 길이 측정 (px · 망막 각도 · mm)", "length"],
   ["tool:angle", "각도", "세 점 클릭 (가운데 점이 꼭짓점)", "angle"],
   ["tool:pin", "병변 핀", "병변 핀 — 클릭한 곳에 핀: 시계 방향과 유두에서의 거리가 붙습니다 · 핀을 다시 클릭하면 지워집니다 · ▾ 메모 · 지우기 (되돌리기: Ctrl+Z)", "pin", true],
@@ -200,12 +204,12 @@ const PROCS = [
   // 0.13.74: 전체 안저 입체 on the photo itself — lit while it is on, pressed again: the flat photo)
   ["rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보여 줍니다 (▾ 로 고르기)\n· 전체 안저 입체: 보고 있는 화면에서 바로 사진 전체를 돌려 보기 · 적청 안경 · 단면 (다시 누르면 평면 사진)\n· 안구 모형: 3D 안구 안에서 들뜬 망막\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
   ["undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터", "undo"],
-  ["original", "원본", "모든 처리 · 조정 · 측정 해제 (O) — Ctrl+Z로 되살립니다", "original"],
+  ["original", "원본", "모든 처리 · 조정 · 측정 해제 (O) — Ctrl+Z로 되살립니다", "fundus:original"],
   null,
-  ["chan:redfree", "Red-free", "레드프리 (R) — 녹색 + RNFL 강화 0.9: 신경섬유층 · 혈관 · 출혈 (다시 누르면 컬러)", "redfree"],
+  ["chan:redfree", "Red-free", "레드프리 (R) — 녹색 + RNFL 강화 0.9: 신경섬유층 · 혈관 · 출혈 (다시 누르면 컬러)", "fundus:redfree"],
   // 0.13.58: 모의 자가형광 (a trial) — on the toolbar only when 설정 → 화면 · 툴바 → 모의 자가형광 단추 is on
-  ["chan:af", "모의 AF", "모의 자가형광 (시험) — 컬러 안저 사진을 자가형광(AF) 사진처럼: 리포푸신 형광과 황반 색소 · 피 · 멜라닌의 흡수로 계산한 그림 (다시 누르면 컬러)\n실제 AF 사진이 아닙니다 — 컬러에 보이지 않는 변화는 나오지 않습니다. 판독 · 진단에 쓰지 마세요. 사진에 「모의 AF」가 적혀 나옵니다", "af"],
-  ["auto", "자동대비", "밝기 범위 자동 맞춤 (A)", "auto"],
+  ["chan:af", "모의 AF", "모의 자가형광 (시험) — 컬러 안저 사진을 자가형광(AF) 사진처럼: 리포푸신 형광과 황반 색소 · 피 · 멜라닌의 흡수로 계산한 그림 (다시 누르면 컬러)\n실제 AF 사진이 아닙니다 — 컬러에 보이지 않는 변화는 나오지 않습니다. 판독 · 진단에 쓰지 마세요. 사진에 「모의 AF」가 적혀 나옵니다", "fundus:af"],
+  ["auto", "자동대비", "밝기 범위 자동 맞춤 (A)", "fundus:auto"],
   ["rot_cw", "회전", "오른쪽으로 90° — ▾ 왼쪽 · 상하반전 · 좌우반전", "rot_cw", true],
   ["tool:text", "글자", "클릭한 곳에 글자 — ▾ 화살표", "text", true],
   ["more", "더보기", "이동 · 돋보기 · 히스토그램 · 측정 지우기 · 연속 · 황반 / 유두 지정", "more", true],
@@ -215,7 +219,9 @@ const PROCS = [
 function toolButton(spec, onClick, onMenu) {
   const [key, text, tip, ic, hasMenu] = spec;
   const b = el("button", {class: "tb", tip: shortTip(text, tip), "data-key": key});
-  b.innerHTML = icon(ic) + `<span>${esc(text)}</span>`;
+  // "fundus:<effect>" (the processing buttons, toolbars.PROCESSING): the sample photo with the effect, as on the viewer
+  b.innerHTML = (ic.startsWith("fundus:") ? `<span class="ic fundus"><img src="/icon/fundus/${esc(ic.slice(7))}.png" alt=""></span>` : icon(ic)) +
+    `<span>${esc(text)}</span>`;
   b.onclick = e => { if (e.target.closest(".caret")) return; onClick(key, b); };
   if (hasMenu) {
     b.classList.add("has-menu");
@@ -1202,7 +1208,9 @@ function viewOptions() {
     measure, ask,
     onUnauthorized: showLogin,
     onSelect: v => { if (v.info && v.info.id !== S.current) { S.current = v.info.id; markCells(); renderStatus(); renderStrip(); syncBars(); syncField3d(); } },
-    onOpen: v => { if (!v.info) return; if (S.mode === "simple") { S.current = v.info.id; S.mode = "detail"; } else { S.mode = "simple"; if (!S.picks.includes(v.info.id)) S.picks = [v.info.id]; } render(); },
+    onOpen: (v, e) => { if (!v.info) return;
+      if (S.mode === "detail" && v === detailView && e && !(e.ctrlKey || e.shiftKey || e.altKey || e.metaKey) && discHit(v, e)) { setDisc3d(!disc3dOn); return; }
+      if (S.mode === "simple") { S.current = v.info.id; S.mode = "detail"; } else { S.mode = "simple"; if (!S.picks.includes(v.info.id)) S.picks = [v.info.id]; } render(); },
     onNav: d => step(d),
     onStatus: t => say(t),
     onPins: (v, list, text) => savePins(v.info.id, list, text),
@@ -1236,11 +1244,11 @@ async function renderSimple() {
     if (!c) {
       const view = new PhotoView(viewOptions());
       const x = el("button", {class: "x", title: "이 칸에서 빼기", text: "✕", onclick: e => { e.stopPropagation(); togglePick(id); }});
-      c = {el: el("div", {class: "cell"}, view.el, el("span", {class: "no"}), x), view};
+      // the cell's title on the photo's top-left corner (multi_view._Cell.set_head): its number · OD/OS · when · kind
+      c = {el: el("div", {class: "cell"}, view.el, el("div", {class: "cell-head", hidden: true}), x), view};
       cells.set(id, c);
     }
     box.append(c.el);             // (in order)
-    c.el.querySelector(".no").textContent = ids.length > 1 ? String(i + 1) : "";
   });
   markCells();
   await Promise.all(ids.map(async (id, i) => {
@@ -1250,13 +1258,26 @@ async function renderSimple() {
     const p = proc(id);
     c.view.showMarks = S.showMarks;
     applyTool(c.view);
-    c.view.setCaptions(S.captions ? `${info.exam_date || ""} ${(info.exam_time || "").slice(0, 5)}`.trim() : "",
-      S.captions ? ({OD: "OD (R)", OS: "OS (L)", OU: "OU"}[info.laterality] || "") : "");
+    cellHead(c, info, ownPicks() ? S.picks.indexOf(id) + 1 : 0);
+    c.view.setCaptions("", "");
     c.view.navL.classList.toggle("show", true); c.view.navR.classList.toggle("show", true);
     if (c.view.info?.id !== id) c.view.setPhoto(info, p.st); else { c.view.st = p.st; c.view.setInfo(info); c.view.refresh(); }
   }));
 }
-function markCells() { for (const [id, c] of cells) c.el.classList.toggle("on", id === S.current && cells.size > 1); }
+// the cell whose photo the processing toolbar works on (the one clicked last): framed in blue (_Cell.select)
+function markCells() { for (const [id, c] of cells) c.el.classList.toggle("on", id === S.current); }
+// MainWindow._multi_label: the pick number (yellow, photos picked by hand) · the eye's badge · the date and time · the kind
+const EYE_BADGE = {OD: "OD", OS: "OS", OU: "OU"};
+const MODALITY_NAME = Object.fromEntries(MODALITIES);
+function cellHead(c, info, rank) {
+  const h = c.el.querySelector(".cell-head");
+  if (!S.captions) { h.hidden = true; return; }
+  const eye = EYE_BADGE[info.laterality] || "미상";
+  h.innerHTML = (rank > 0 ? `<b>${rank}</b>&nbsp; ` : "") +
+    `<span class="eye-badge ${esc(EYE_BADGE[info.laterality] ? eye : "none")}">&nbsp;${esc(eye)}&nbsp;</span>&nbsp; ` +
+    `${esc(info.exam_date || "")} ${esc(info.exam_time || "")}&nbsp; ${esc(MODALITY_NAME[info.modality || ""] && info.modality ? MODALITY_NAME[info.modality] : "")}`;
+  h.hidden = false;
+}
 // a photo joins the picked (pinned) photos, or leaves them. Simple's newest OD | OS are only what is shown while
 // nothing is pinned: the first photo pinned stands alone — unless clicked in the list (addToShown, 0.13.43): then
 // the two shown stay beside it (carried, not picked by hand); with the last one let go nothing is picked — an empty
@@ -1362,9 +1383,14 @@ async function renderDetail() {
   if (!detailView) {
     detailView = new PhotoView(viewOptions());
     $("detailMain").append(detailView.el);
-    cuMacula = new Closeup("황반", "#64d2ff", () => focusCloseup("macula"));
-    cuDisc = new Closeup("시신경 유두", "#ffd60a", () => focusCloseup("disc"));
+    cuMacula = new Closeup("황반", "#64d2ff", () => focusCloseup("macula"), () => focusCloseup("macula"));
+    cuDisc = new Closeup("시신경 유두", "#ffd60a", () => focusCloseup("disc"), () => setDisc3d(true));
+    // [유두 3D]: the disc pane flat ↔ turned (on: lit) — main_window's ovDisc3d
+    b3d = el("button", {class: "cu-3d", "aria-label": "유두 3D", title: "유두 3D", "aria-pressed": "false", onclick: () => setDisc3d(!disc3dOn)});
+    b3d.innerHTML = icon("disc3d");
+    cuDisc.head.append(b3d);
     $("closeups").append(cuMacula.el, cuDisc.el);
+    if (disc3dOn) setDisc3d(true, false);
     const re = el("button", {class: "reanalyse", "aria-label": "다시 분석", onclick: () => reanalyseShown(),
       title: "다시 분석 — 이 사진의 원 · 시신경 유두 · 황반을 다시 찾습니다 (직접 지정한 위치는 지워집니다)"});
     re.innerHTML = icon("reanalyse");
@@ -1394,16 +1420,71 @@ function closeupTargets(info, W, H) {
 }
 function syncCloseups() {
   const v = detailView;
-  if (!v || !v.info || !cuMacula) return;
+  if (!v || !v.info || !cuMacula) { if (disc3d && disc3dOn && S.mode === "detail" && !v?.info) disc3d.clear(); return; }
   const t = closeupTargets(v.info, v.W, v.H), rois = {};
   for (const [key, cu] of [["macula", cuMacula], ["disc", cuDisc]]) {
-    const box = cu.canvas.parentElement, a = (box.clientHeight || 1) / (box.clientWidth || 1), g = t[key];
+    const box = cu.body, a = (box.clientHeight || 1) / (box.clientWidth || 1), g = t[key];
     rois[key] = {x: g.c[0], y: g.c[1], w: g.w, h: g.w * a};
     cu.rect = rois[key];
     if (cu.view !== v) cu.set(v, rois[key]);
-    cu.head.querySelector(".cu-note").textContent = g.found ? "" : "(찾지 못함 — 사진 가운데)";
+    cu.setNote(g.found ? "" : "(찾지 못함 — 사진 가운데)");
+  }
+  if (disc3dOn) {                     // 유두 3D: the frame is the square of the photo turned (on the photo)
+    fillDisc3d();
+    const f = disc3d?.field();
+    if (f) {
+      const x0 = Math.max(f[0], 0), y0 = Math.max(f[1], 0), x1 = Math.min(f[0] + f[2], v.W), y1 = Math.min(f[1] + f[2], v.H);
+      rois.disc = x1 > x0 && y1 > y0 ? {x: (x0 + x1) / 2, y: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0} : null;
+    } else rois.disc = null;
   }
   if (JSON.stringify(v.rois) !== JSON.stringify(rois)) { v.rois = rois; requestAnimationFrame(() => v.paint()); }
+}
+// 유두 3D on / off ([유두 3D] · a double click on the disc pane · on the disc of the big photo · on the turned disc)
+async function loadDisc3d() {
+  if (disc3d) return disc3d;
+  if (!disc3dLoading) {
+    disc3dLoading = import("./t_disc3d.js").then(m => {
+      disc3d = new m.Disc3DPane({onFlat: () => setDisc3d(false), onField: () => requestAnimationFrame(syncCloseups),
+                                 onError: e => say(e.message || String(e))});
+      disc3d.el.hidden = !disc3dOn;
+      cuDisc.body.append(disc3d.el);
+      return disc3d;
+    }).catch(e => { disc3dLoading = null; throw e; });
+  }
+  return disc3dLoading;
+}
+async function setDisc3d(on, save = true) {
+  disc3dOn = !!on;
+  if (save) localStorage.setItem("fv.disc3d", disc3dOn ? "1" : "0");
+  if (b3d) { b3d.classList.toggle("on", disc3dOn); b3d.setAttribute("aria-pressed", String(disc3dOn)); }
+  if (disc3dOn) {
+    let pane;
+    try { pane = await loadDisc3d(); } catch (e) { console.error(e); say("유두 3D를 열 수 없습니다"); return; }
+    if (!disc3dOn) return;
+    cuDisc.canvas.hidden = true; pane.el.hidden = false;
+    fillDisc3d();
+    pane.shownAgain();
+  } else {
+    if (disc3d) disc3d.el.hidden = true;
+    cuDisc.canvas.hidden = false;
+    cuDisc.paint();
+  }
+  syncCloseups();
+  detailView?.paint();
+}
+function fillDisc3d() {
+  if (!disc3dOn || !disc3d || S.mode !== "detail") return;
+  const v = detailView;
+  if (!v?.info) disc3d.clear(); else disc3d.set(v.info, v.st, v.autoWin);
+}
+// Detail: is (x, y) of the big photo's canvas on the photo's optic disc (as found or marked)? — main_window._disc_hit
+function discHit(v, e) {
+  const info = v?.info;
+  if (!info?.disc || !(v.tool === "pan" || v.tool === "zoom")) return false;
+  const [x, y] = v.toImage(...v._pos(e));
+  const size = info.disc_px || (disc3d?.field() ? disc3d.field()[2] / 3.5 : (info.circle ? 0.12 * info.circle[2] : Math.max(v.W, v.H) / 16));
+  const reach = Math.max(0.75 * size, 12 / Math.max(v.s, 1e-6));
+  return Math.hypot(x - info.disc[0], y - info.disc[1]) <= reach;
 }
 function focusCloseup(key) {
   const v = detailView;
@@ -1454,17 +1535,23 @@ function renderStrip() {
   const books = $("books"), rows = $("rows");
   books.innerHTML = ""; rows.innerHTML = "";
   if (!S.photos.length) return;
-  // (right click on a 날짜 책갈피: every photo of that exam at once, 0.13.51)
-  const book = (date, text) => el("button", {class: S.book === date ? "on" : "", text, "data-book": date, onclick: () => { S.book = date; renderStrip(); },
+  // what a bookmark says (MainWindow._mark_books): its date, how many photos, and ✓n — the photos pinned from it
+  // (the count is drawn after the name: the button's own text stays the date). Right click on a 날짜 책갈피: every
+  // photo of that exam at once (0.13.51)
+  const all = S.photos.filter(p => !S.starsOnly || p.starred), own = new Set(ownPicks() ? S.picks : []);
+  const count = date => all.filter(p => date === "" || (p.exam_date || "") === date).length;
+  const pins = date => all.filter(p => own.has(p.id) && (date === "" || (p.exam_date || "") === date)).length;
+  const book = (date, text) => el("button", {class: S.book === date ? "on" : "", text, "data-book": date,
+    "data-count": ` · ${count(date)}장` + (pins(date) ? `  ✓${pins(date)}` : ""), onclick: () => { S.book = date; renderStrip(); },
     oncontextmenu: e => { e.preventDefault(); bookMenu(date, [e.clientX, e.clientY]); }});
+  // 내리기 · 올리기 (0.13.53: the arrow only) — left of the bookmarks, before 전체, as on the viewer
+  const folded = $("strip").classList.contains("closed");
+  books.append(el("button", {class: "fold", text: folded ? "▲" : "▼", onclick: () => { $("strip").classList.toggle("closed"); renderStrip(); },
+    title: folded ? "아래 OD · OS 사진 줄을 다시 올립니다 (Ctrl+T)" : "아래 OD · OS 사진 줄을 내려 큰 사진을 더 크게 봅니다 — 날짜 책갈피는 남습니다 (Ctrl+T)"}));
   books.append(book("", "전체"));
   for (const x of S.exams) books.append(book(x.date, x.date || "날짜 없음"));
   books.append(el("button", {class: "stars" + (S.starsOnly ? " on" : ""), text: "★만", onclick: () => setStarsOnly(!S.starsOnly),
     title: "즐겨찾기(★)로 표시한 사진만 보기 — 표시: 사진 오른쪽 클릭 → ★ 즐겨찾기"}));
-  // 내리기 · 올리기 (0.13.53: the arrow only)
-  const folded = $("strip").classList.contains("closed");
-  books.append(el("button", {class: "fold", text: folded ? "▲" : "▼", onclick: () => { $("strip").classList.toggle("closed"); renderStrip(); },
-    title: folded ? "아래 OD · OS 사진 줄을 다시 올립니다 (Ctrl+T)" : "아래 OD · OS 사진 줄을 내려 큰 사진을 더 크게 봅니다 — 날짜 책갈피는 남습니다 (Ctrl+T)"}));
   const shown = listed();
   const groups = [["OD", shown.filter(p => p.laterality === "OD")], ["OS", shown.filter(p => p.laterality === "OS")],
     ["기타", shown.filter(p => p.laterality !== "OD" && p.laterality !== "OS")]];
@@ -1473,7 +1560,7 @@ function renderStrip() {
   const blank = S.mode === "simple" && !S.picks.length;          // (the empty Simple page: no photo selected)
   for (const [eye, list] of groups) {
     if (!list.length && eye === "기타") continue;
-    const row = el("div", {class: "srow"}, el("div", {class: "eye " + eye, text: eye}));
+    const row = el("div", {class: "srow"}, el("div", {class: "eye " + eye}, el("span", {class: "eye-badge " + (eye === "기타" ? "none" : eye), text: eye})));
     const l = el("div", {class: "list"});
     for (const p of list) {
       const n = numbered ? S.picks.indexOf(p.id) : -1;
@@ -1481,10 +1568,16 @@ function renderStrip() {
         tip: `${p.exam_date || ""} ${(p.exam_time || "").slice(0, 5)} · ${p.laterality || "눈 미상"} · ${p.modality_label || ""}${p.starred ? " · ★" : ""}${p.note ? " · " + p.note : ""}\n` +
           "클릭: Simple에 더하기 / 빼기 · 더블클릭: 크게 (Detail)\nShift+클릭: 사이의 사진 모두 고르기 · Ctrl+A: 이 날짜 모두 고르기 · Delete: 고른 사진 삭제 (휴지통)"},
         el("img", {src: `/api/file/${p.id}/thumb`, loading: "lazy", alt: ""}));
-      if (S.cfg.thumb_date) t.append(el("div", {class: "d", text: `${(p.exam_date || "").slice(2)} ${(p.exam_time || "").slice(0, 5)}`}));
-      if (n >= 0) t.append(el("span", {class: "n", text: String(n + 1)}));
-      if (S.cfg.thumb_kind && p.modality_label) t.append(el("span", {class: "m", text: p.modality_label}));
-      if (p.starred) t.append(el("span", {class: "star", text: "★"}));
+      // (ThumbDelegate: the photo round-cornered as large as its cell; on it the date top left, the kind · ★ bottom
+      // left, the pick number in a yellow dot bottom right — a photo shown above framed in yellow)
+      const ph = el("span", {class: "ph"}, t.firstChild);
+      t.append(ph);
+      if (S.cfg.thumb_date && p.exam_date) ph.append(el("span", {class: "d", text: p.exam_date}));
+      const low = el("span", {class: "low"});
+      if (S.cfg.thumb_kind && p.modality_label) low.append(el("span", {class: "m", text: p.modality_label}));
+      if (p.starred) low.append(el("span", {class: "star", text: "★"}));
+      if (low.childNodes.length) ph.append(low);
+      if (n >= 0) ph.append(el("span", {class: "n", text: String(n + 1)}));
       l.append(t);
     }
     if (!list.length) l.append(el("span", {class: "dim small", style: "align-self:center", text: S.starsOnly ? "★ 표시한 사진이 없습니다" : "이 날짜에는 사진이 없습니다"}));

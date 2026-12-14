@@ -144,8 +144,13 @@ def pytest_sessionfinish(session, exitstatus):
     import gc
 
     for w in QApplication.topLevelWidgets():
-        w.close()
-        w.deleteLater()
+        # closing one window can take down another one still in this list (a 3D pane's engine):
+        # that one is already gone, and touching it would raise.
+        try:
+            w.close()
+            w.deleteLater()
+        except RuntimeError:
+            pass
     for _ in range(3):
         gc.collect()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

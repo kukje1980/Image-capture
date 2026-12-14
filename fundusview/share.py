@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import APP_NAME, __version__, edits, webtools
+from . import APP_NAME, __version__, edits, fundus_icons, webtools
 from .config import Settings, WatchFolder, config_dir
 from .importer import ImportResult
 from .models import ExtractedMeta, PatientAssign
@@ -512,6 +512,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._static("index.html")
             elif path.startswith("/web/"):
                 self._static(path[len("/web/"):])
+            elif path.startswith("/icon/fundus/"):          # the processing buttons' pictures (no patient's photo)
+                self._fundus_icon(path[len("/icon/fundus/"):])
             elif path == "/api/ping":
                 self._json({"app": APP_NAME, "version": __version__, "auth": self._authorized(),
                             "rev": self.share.rev() if self._authorized() else "",
@@ -553,6 +555,15 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         self._send(200, f.read_bytes(), WEB_TYPES[f.suffix], {"Cache-Control": "no-cache", "ETag": tag})
+
+    def _fundus_icon(self, name: str) -> None:
+        """A processing button's picture (fundus_icons: the sample photo with the button's effect, as on the
+        viewer's toolbar) — the same for everyone, kept by the browser for a day."""
+        m = re.fullmatch(r"([a-z]+)\.png", name)
+        if not m or m.group(1) not in fundus_icons.NAMES:
+            self._json({"error": "not found"}, 404)
+            return
+        self._send(200, fundus_icons.png(m.group(1)), "image/png", {"Cache-Control": "max-age=86400"})
 
     def _rev(self, query: dict) -> dict:
         """Has anything changed? With ``after=<photo id>`` (새 영상 자동 표시 of the web page) also the
