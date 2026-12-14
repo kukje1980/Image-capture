@@ -931,14 +931,48 @@ WHOLE_RELIEF = 1.5       # the disc's hollow and the vessels: this much deeper t
 WHOLE_VESSEL_H = 0.14    # a vessel's ridge over the retina (of the disc's height 1)
 WHOLE_LEDGE = 6.0        # beyond the field: level this far (texture px), then down over as much again
 WHOLE_TRIM = 2.5         # the picture cut this far (texture px) inside the field's edge, as it is seen
+# (0.13.77) A wide field is often taller than the photo (RetiCam 176°: its top and bottom are not in the frame). That
+# part of the bowl was black — the background's own colour: the field looked cut straight across, and turned, the
+# unseen black wall came in front of the photo. It is the eye wall now: the field's mean colour, darker and greyer —
+# the bowl whole, and plainly no photo there.
+WHOLE_WALL = 0.45        # the eye wall where the field was not photographed: the field's mean colour this much as bright
+WHOLE_WALL_TINT = 0.35   # … with this much of its colour (the rest grey)
 
 
-def whole_square(rgb: np.ndarray, circle, n: int = WHOLE_PX) -> tuple[np.ndarray, float, int, int]:
-    """The photographed field — the circle ``(cx, cy, r)`` of the photo — cut square round it (black
-    outside the photo) at ``n``²: ``(texture, k, x0, y0)``, a pixel p of the photo at ``(p - (x0, y0)) · k``
-    of the texture (pixel edges: ``(p - x0 + 0.5) · k - 0.5`` for pixel centres)."""
+def wall_colour(rgb: np.ndarray, circle) -> tuple[int, int, int]:
+    """The eye wall's colour (:data:`WHOLE_WALL`) for the field ``(cx, cy, r)`` of ``rgb`` — the photo as the screen
+    shows it, processed or not: its mean inside the field (black left out: a frame's corners, words), darker and
+    greyer. The web page works it out the same way (t_glaucoma.js ``wallColour``)."""
+    cx, cy, r = (float(v) for v in circle)
+    h, w = rgb.shape[:2]
+    step = max(1, int(round(max(h, w) / 256.0)))
+    ys, xs = np.arange(step // 2, h, step), np.arange(step // 2, w, step)
+    px = rgb[ys[:, None], xs[None, :], :3].astype(np.float32)
+    inside = np.hypot(xs[None, :] - cx, ys[:, None] - cy) <= 0.95 * r
+    px = px[inside & (px.max(axis=2) > 10.0)]
+    mean = px.mean(axis=0) if len(px) else np.float32([90.0, 90.0, 90.0])
+    wall = WHOLE_WALL * (WHOLE_WALL_TINT * mean + (1.0 - WHOLE_WALL_TINT) * float(mean.mean()))
+    return tuple(int(round(float(v))) for v in np.clip(wall, 0.0, 255.0))
+
+
+def whole_square(rgb: np.ndarray, circle, n: int = WHOLE_PX, wall: bool = True) -> tuple[np.ndarray, float, int, int]:
+    """The photographed field — the circle ``(cx, cy, r)`` of the photo — cut square round it at ``n``²:
+    ``(texture, k, x0, y0)``, a pixel p of the photo at ``(p - (x0, y0)) · k`` of the texture (pixel edges:
+    ``(p - x0 + 0.5) · k - 0.5`` for pixel centres). Black outside the field; inside it, beyond the photo's frame,
+    the eye wall (:func:`wall_colour`) — ``wall=False`` (a field shown flat, its angle not known: the circle is only
+    round the photo): black there too."""
     cx, cy, r = (float(v) for v in circle)
     crop, x0, y0 = G.crop_square(rgb, cx, cy, 2.0 * r)
+    if wall:
+        h, w = rgb.shape[:2]
+        side = crop.shape[0]
+        ya, yb, xa, xb = max(0, -y0), min(side, h - y0), max(0, -x0), min(side, w - x0)
+        if (ya, yb, xa, xb) != (0, side, 0, side):               # (the field goes beyond the frame)
+            framed = np.empty_like(crop)
+            framed[:] = wall_colour(rgb, circle)
+            if ya < yb and xa < xb:
+                framed[ya:yb, xa:xb] = crop[ya:yb, xa:xb]
+            crop = framed
     tex = cv2.resize(crop, (n, n), interpolation=cv2.INTER_AREA if crop.shape[0] >= n else cv2.INTER_LINEAR)
     k = n / float(crop.shape[0])
     yy, xx = np.mgrid[0:n, 0:n].astype(np.float32)

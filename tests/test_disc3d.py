@@ -1076,6 +1076,92 @@ def test_the_whole_field_is_cut_at_its_edge_as_it_is_seen():
     assert glasses.shape == turned.shape and not (glasses == turned).all()
 
 
+def _tall_field(seed=5):
+    """A 176° photo whose field is taller than the frame (as RetiCam's: the top and bottom of the field are not in
+    the photo): 720 × 540, the field's circle 75 px beyond the frame above and below."""
+    from fundusview.demo import synth_fundus
+
+    circle = (360.0, 270.0, 345.0)
+    rgb = synth_fundus(eye="OS", fov_deg=176, fov_type="internal", projection="radial", size=(720, 540),
+                       circle=circle, seed=seed)
+    return rgb, circle
+
+
+def test_the_field_beyond_the_photos_frame_is_the_eye_wall():
+    """0.13.77: the part of the field the photo has not got (above and below a frame lower than the field) is the
+    eye wall — the field's own colour, darker and greyer — not the background's black: the bowl is whole, and turned,
+    no unseen black wall comes in front of the photo. The photo itself, and the black outside the field, as before;
+    ``wall=False`` (a field shown flat) and a field inside its frame: cut as before."""
+    import math
+    rgb, circle = _tall_field()
+    n = 256
+    tex, k, x0, y0 = disc3d.whole_square(rgb, circle, n)
+    bare = disc3d.whole_square(rgb, circle, n, wall=False)[0]
+    wall = np.array(disc3d.wall_colour(rgb, circle))
+    yy, xx = np.mgrid[0:n, 0:n]
+    r = np.hypot(xx - (n - 1) / 2, yy - (n - 1) / 2)
+    row = (yy + 0.5) / k - 0.5 + y0                                 # the photo's row at each pixel of the texture
+    beyond = (r < n / 2 - 2) & ((row < -2) | (row > 541))
+    framed = (r < n / 2 - 2) & (row > 2) & (row < 537)
+    assert beyond.sum() > 0.05 * n * n
+    assert np.abs(tex[beyond].astype(int) - wall).max() <= 1 and (bare[beyond] == 0).all()
+    assert (tex[framed] == bare[framed]).all() and (tex[r > n / 2 + 1] == 0).all()
+    # the wall: darker and greyer than the field
+    py, px = np.mgrid[0:540, 0:720]
+    field = rgb[(np.hypot(px - 360, py - 270) < 0.95 * 345) & (rgb.max(axis=2) > 10)].astype(float).mean(axis=0)
+    assert wall.sum() < 0.55 * field.sum() and np.ptp(wall) < 0.3 * np.ptp(field)
+    assert np.abs(wall - disc3d.WHOLE_WALL * (disc3d.WHOLE_WALL_TINT * field
+                                              + (1 - disc3d.WHOLE_WALL_TINT) * field.mean())).max() < 3
+    # turned up: the near side of the bowl where the photo has nothing is seen as the wall — no black in the field
+    bowl = disc3d.eye_bowl(n, math.radians(88), "radial")
+    H, depth = disc3d.whole_surface(bowl, None, None, 0.0)
+    a = np.linspace(0, 2 * math.pi, 360, endpoint=False)
+    rad = n / 2 - 1.0
+    rim = disc3d.project(np.stack([(n - 1) / 2 + rad * np.cos(a), (n - 1) / 2 + rad * np.sin(a)], 1),
+                         H, depth, 0, 35, n, perspective=disc3d.VIEW_DIST)
+    inside = np.zeros((n, n), np.uint8)
+    cv2.fillPoly(inside, [np.round(rim).astype(np.int32)], 1)
+    inside = cv2.erode(inside, np.ones((7, 7), np.uint8)) == 1
+    dark = lambda t: (disc3d.whole_render(t, H, depth, 0, 35, perspective=disc3d.VIEW_DIST)[inside].max(axis=1) < 6).sum()
+    assert dark(bare) > 0.04 * inside.sum() and dark(tex) == 0     # (before: a black bite out of the photo)
+    # a field inside its frame: nothing beyond it, the same texture
+    round_rgb, round_circle = np.ascontiguousarray(rgb[:, 90:630]), (270.0, 270.0, 260.0)
+    assert np.array_equal(disc3d.whole_square(round_rgb, round_circle, n)[0],
+                          disc3d.whole_square(round_rgb, round_circle, n, wall=False)[0])
+
+
+def test_the_eye_wall_is_the_tabs_and_follows_the_photo_as_shown(app):
+    """The window's 전체 안저 3D and the pane on the photo lay the same eye wall beyond the frame; the photo as the
+    screen shows it (processed) has its own wall's colour; a field shown flat (its angle not known) keeps black."""
+    from fundusview import discpair, imaging, measure
+    from fundusview.ui import field3d_pane as F
+    from fundusview.ui.glaucoma_dialog import DiscTab, Photo
+
+    rgb, circle = _tall_field()
+    geo = measure.Geometry(*circle, fov_deg=176, fov_type="internal", projection="radial")
+    d = imaging.detect_disc(rgb, circle, disc_frac=3.8 / 88)
+    px = discpair.disc_diameter_px(geo, d[:2], (720, 540))
+
+    def photo(g):
+        return Photo(1, rgb, "OS", (float(d[0]), float(d[1])), px, None, True, "2026-12-14 10:00:00", "176°", True, g)
+
+    n = disc3d.WHOLE_PX
+    tab = DiscTab(photo(geo))
+    assert np.array_equal(tab._whole_base()["tex"], disc3d.whole_square(rgb, circle, n)[0])
+    eng = F._Engine(photo(geo))
+    neg = (255 - rgb).astype(np.uint8)
+    eng.lay(neg)
+    assert np.array_equal(eng._whole_base()["tex"], disc3d.whole_square(neg, circle, n)[0])
+    assert disc3d.wall_colour(neg, circle) != disc3d.wall_colour(rgb, circle)
+    eng.lay(None)
+    assert np.array_equal(eng._whole_base()["tex"], tab._whole_base()["tex"])
+    flat = DiscTab(photo(None))                                     # (no angle: a circle round the whole photo)
+    assert flat._whole_flat() is not None
+    (fx, fy, fr), _ = flat._whole_circle()
+    assert np.array_equal(flat._whole_base()["tex"], disc3d.whole_square(rgb, (fx, fy, fr), n, wall=False)[0])
+    assert not np.array_equal(flat._whole_base()["tex"], disc3d.whole_square(rgb, (fx, fy, fr), n)[0])
+
+
 def _wide_photo(i=1, geometry=True):
     """A 176° photo (SYSEYE RetiCam's angle and projection), its disc found as the viewer finds it."""
     from fundusview import discpair, imaging, measure

@@ -98,7 +98,7 @@ class _Engine(DiscTab):
         base = self._whole_base()
         (cx, cy, r), _geo = self._whole_circle()
         base["tex"] = disc3d.whole_square(np.ascontiguousarray(shown[..., :3]), (cx * k, cy * k, r * k),
-                                          base["tex"].shape[0])[0]
+                                          base["tex"].shape[0], wall=self._whole_flat() is None)[0]
         self._own = shown is taken
         self._rd_tex = None                                       # (the lit copy was of the texture before)
 

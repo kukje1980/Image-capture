@@ -1904,8 +1904,8 @@ class DiscTab(_Tab):
             ph = self.photo
             circle, geo = self._whole_circle()
             n = disc3d.WHOLE_PX
-            tex, k, x0, y0 = disc3d.whole_square(ph.rgb, circle, n)
             flat = self._whole_flat() is not None
+            tex, k, x0, y0 = disc3d.whole_square(ph.rgb, circle, n, wall=not flat)   # (0.13.77: the eye wall beyond the frame)
             bowl = (np.zeros((n, n), np.float32) if flat else
                     disc3d.eye_bowl(n, geo.tmax, geo.projection, geo.viewpoint, geo.radial_c))
             v, step = relief.vessels(ph.rgb, circle, 45.0 if flat else math.degrees(geo.tmax))
