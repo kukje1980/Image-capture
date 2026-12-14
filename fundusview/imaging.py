@@ -853,11 +853,15 @@ def histogram(rgb: np.ndarray) -> np.ndarray:
     return np.stack([np.bincount(sample[:, c], minlength=256)[:256] for c in range(3)])
 
 
-def shrink(a: np.ndarray, factor: float, like: np.ndarray | None = None) -> np.ndarray:
-    """``a`` (uint8, grey or RGB) reduced by ``factor`` < 1 with area averaging — or to the size of ``like``."""
+def shrink(a: np.ndarray, factor: float, like: np.ndarray | None = None,
+           to: tuple[int, int] | None = None) -> np.ndarray:
+    """``a`` (uint8, grey or RGB) reduced by ``factor`` < 1 with area averaging — or to the size of ``like``,
+    or to ``to`` = (width, height)."""
     h, w = a.shape[:2]
     if like is not None:
         size = (like.shape[1], like.shape[0])
+    elif to is not None:
+        size = (max(1, int(to[0])), max(1, int(to[1])))
     else:
         size = (max(1, round(w * factor)), max(1, round(h * factor)))
     if cv2 is not None:
