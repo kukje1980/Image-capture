@@ -232,6 +232,9 @@ class ImageView(QGraphicsView):
         self.geometry: measure.Geometry | None = None
         # view state
         self._zoom, self._rot, self._fh, self._fv, self._fit = 1.0, 0, False, False, True
+        # (0.13.78) 맞춤 as wide as the view — a tall picture from its top, the wheel scrolling it up and down
+        # (Ctrl + wheel: the zoom), a scroll bar beside it (질환 샘플 → 기전)
+        self.fit_width = False
         # tools (a plain left drag moves the photo until another tool is picked; the wheel zooms)
         self.tool = "zoom"
         self._drag: dict | None = None
@@ -492,6 +495,15 @@ class ImageView(QGraphicsView):
     def _fit_zoom(self) -> float:
         br = self._orient().mapRect(QRectF(self._pix.pixmap().rect()))
         vw, vh = max(self.viewport().width(), 1), max(self.viewport().height(), 1)
+        if self.fit_width:
+            tall = br.height() * max(self.width(), 1) / br.width() * 0.98 > vh + 1   # (the scroll bar's room counted)
+            want = Qt.ScrollBarPolicy.ScrollBarAlwaysOn if tall else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            if self.verticalScrollBarPolicy() != want:
+                self.setVerticalScrollBarPolicy(want)
+                vw = max(self.viewport().width(), 1)
+            if self.horizontalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff:
+                self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            return max(1e-3, vw / br.width() * 0.98)
         return max(1e-3, min(vw / br.width(), vh / br.height()) * 0.98)
 
     def fit(self, animate: bool = False) -> None:
@@ -505,6 +517,8 @@ class ImageView(QGraphicsView):
         self._zoom = self._fit_zoom()
         self._apply()
         self.centerOn(self._pix)
+        if self.fit_width:                                   # (from the top)
+            self.verticalScrollBar().setValue(self.verticalScrollBar().minimum())
         self._fit = True
         self.zoomChanged.emit(self._zoom)
 
@@ -649,7 +663,13 @@ class ImageView(QGraphicsView):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if self._fit:
+        if self._fit and self.fit_width:                     # (as far down as it was)
+            v = self.verticalScrollBar()
+            span = v.maximum() - v.minimum()
+            part = (v.value() - v.minimum()) / span if span > 0 else 0.0
+            self.fit()
+            v.setValue(round(v.minimum() + part * (v.maximum() - v.minimum())))
+        elif self._fit:
             self.fit()
         self._update_navigator()
 
@@ -925,6 +945,10 @@ class ImageView(QGraphicsView):
         if not self.has_image():
             return
         steps = e.angleDelta().y() / 120.0
+        if self.fit_width and self._fit and not (e.modifiers() & Qt.KeyboardModifier.ControlModifier):
+            v = self.verticalScrollBar()                     # (as wide as the view: the wheel scrolls)
+            v.setValue(v.value() - round(steps * 90))
+            return
         if self._drag and self._drag.get("kind") == "loupe":
             self.loupe_mag = max(1.5, min(10.0, self.loupe_mag * (1.15 ** steps)))
             self._show_loupe(e.position().toPoint())

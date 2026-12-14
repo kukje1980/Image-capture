@@ -240,14 +240,24 @@ def test_slit_scan_and_field_of_view(eye, detail):
 
     from fundusview.ui import eye_model as em
     v = eye[0]
-    _render(eye, detail, half=1.0, black=True, scan=0.5, fov_sweep=1.0, fov_alpha=1.0, pose=v.section_pose())
+    _render(eye, detail, half=1.0, black=True, scan=0.5, fov_sweep=0.6, fov_alpha=1.0, pose=v.section_pose())
     k = v.half_plane()[0]
     m = v.meridian()
     up = _at(v, em.R_RET * np.array([k[0] * 0.75, 0.45, -0.48]), 2)     # superior: already scanned
     down = _at(v, em.R_RET * np.array([k[0] * 0.75, -0.45, -0.48]), 2)  # inferior: not yet
     assert sum(down) < 0.6 * sum(up)
-    ray = _at(v, 0.5 * em.R_RET * (math.sin(v.theta_max) * m - math.cos(v.theta_max) * np.array([0, 0, 1.0])))
-    assert ray[2] > ray[0] + 60                                         # cyan field-of-view ray
+    t0, t1 = v.field_on_meridian()
+    th = 0.5 * (t0 + t1) + 0.6 * 0.5 * (t1 - t0)                        # where the ray is, 0.6 of the way open
+    at_ray = 0.5 * em.R_RET * (math.sin(th) * m - math.cos(th) * np.array([0, 0, 1.0]))
+    ray = _at(v, at_ray)
+    assert ray[2] > ray[0] + 60                                         # cyan field-of-view ray, opening
+    # (0.13.78) opened all the way, the number there: the rays are gone (and no arc between them)
+    _render(eye, detail, half=1.0, black=True, scan=0.5, fov_sweep=1.0, fov_alpha=1.0, pose=v.section_pose())
+    for t in (th, t1, 0.5 * (t0 + t1) + 0.6 * (t1 - t0) / 2):
+        gone = _at(v, 0.5 * em.R_RET * (math.sin(t) * m - math.cos(t) * np.array([0, 0, 1.0])))
+        assert not gone[2] > gone[0] + 60, (t, gone)
+    arc = _at(v, 0.2 * (math.sin(0.5 * (t0 + t1)) * m - math.cos(0.5 * (t0 + t1)) * np.array([0, 0, 1.0])))
+    assert not arc[2] > arc[0] + 60, arc
     _render(eye, detail, half=1.0, black=True, scan=0.2, fov_alpha=0.0, pose=v.section_pose())
     th, side = v.scan_theta(0.2)
     hit = em.R_RET * (math.sin(th) * side * m - math.cos(th) * np.array([0, 0, 1.0]))

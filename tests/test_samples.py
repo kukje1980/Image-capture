@@ -118,9 +118,19 @@ def test_the_compare_window_sets_a_sample_beside_the_patients_photo(win, monkeyp
     assert "3 / 3" in dlg.lbl_sample.text()
     dlg.b_prev.click()
     assert dlg.strip.currentRow() == 1 and "2 / 3" in dlg.lbl_sample.text()
-    dlg.note.setText("비증식성 — 점상 출혈")
-    dlg.note.editingFinished.emit()
-    assert w.samples.note(dlg._sample) == "비증식성 — 점상 출혈" and "점상 출혈" in dlg.lbl_sample.text()
+    # 0.13.78: no row of switches along the bottom — 샘플 관리 is a picture button at the top (beside ⋯), and the
+    # sample's note is written from its menu (설명 고치기…)
+    from PySide6.QtCore import QPoint
+    assert dlg.bottom.isHidden() and not dlg.note.isVisible() and not dlg.c_sync.isVisible()
+    assert dlg.c_sync.isChecked() and dlg.c_marks.isChecked() and dlg.c_explain.isChecked()   # (as they were: on)
+    assert dlg.b_manage.text() == "" and not dlg.b_manage.icon().isNull() and dlg.b_manage.isVisible()
+    assert dlg.b_manage.mapTo(dlg, QPoint(0, 0)).y() < dlg.photos.mapTo(dlg, QPoint(0, 0)).y()
+    assert dlg.b_note in dlg.b_manage.menu().actions() and dlg.b_note.isEnabled()
+    asked = []
+    monkeypatch.setattr(QInputDialog, "getText",
+                        staticmethod(lambda *a, **k: (asked.append(a[-1]), ("비증식성 — 점상 출혈  ", True))[1]))
+    dlg.b_note.trigger()
+    assert asked == [""] and w.samples.note(dlg._sample) == "비증식성 — 점상 출혈" and "점상 출혈" in dlg.lbl_sample.text()
 
     # 함께 확대 · 이동: zoom one, the other shows the same part of itself
     dlg.resize(1400, 860)
@@ -347,3 +357,45 @@ def test_the_diseases_in_a_row_drop_their_photos_and_the_tabs_show_photo_or_mech
     dlg.seg_compare.click()
     assert dlg.mode_key() == "compare" and dlg.b_prev.isVisible()
     dlg.close()
+
+
+def test_the_disease_explained_is_as_wide_as_its_pane_and_scrolled(win):
+    """0.13.78: 질환 샘플 → 기전 — the picture as wide as its pane, from its top; the wheel takes it up and down
+    (Ctrl + wheel: the zoom), a double click: from the top again."""
+    import numpy as np
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.ui.image_view import ImageView
+
+    app, w = win[0], win[1]
+    dlg = w.open_samples()
+    assert dlg.explain.view.fit_width and not dlg.v_sample.fit_width and not dlg.v_patient.fit_width
+    v = ImageView()
+    v.fit_width = True
+    v.resize(600, 400)
+    v.show()
+    v.set_rgb(np.full((1400, 1000, 3), 90, np.uint8))
+    app.processEvents()
+    bar = v.verticalScrollBar()
+    assert v.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOn and bar.maximum() > 200
+    shown = v.mapToScene(v.viewport().rect()).boundingRect()
+    assert shown.width() == pytest.approx(1000 / 0.98, rel=0.02) and shown.top() <= 1 and bar.value() == bar.minimum()
+
+    def wheel(dy, mods=Qt.KeyboardModifier.NoModifier):
+        at = QPointF(300, 200)
+        QApplication.sendEvent(v.viewport(), QWheelEvent(at, QPointF(v.viewport().mapToGlobal(at.toPoint())), QPoint(0, 0),
+                                                         QPoint(0, dy), Qt.MouseButton.NoButton, mods,
+                                                         Qt.ScrollPhase.NoScrollPhase, False))
+
+    wheel(-240)                                                   # down
+    assert bar.value() == bar.minimum() + 180 and v._fit
+    v.resize(700, 400)                                            # (as far down as it was, the width followed)
+    app.processEvents()
+    assert v.mapToScene(v.viewport().rect()).boundingRect().width() == pytest.approx(1000 / 0.98, rel=0.02)
+    assert bar.value() > bar.minimum()
+    v.set_rgb(np.full((300, 1000, 3), 90, np.uint8))              # a low one: no scroll bar, the wheel does nothing
+    app.processEvents()
+    assert v.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff and bar.maximum() == 0
+    v.deleteLater()

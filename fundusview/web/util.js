@@ -186,6 +186,8 @@ const I = {
   multi9: '<rect x="3" y="3" width="5" height="5" rx=".8"/><rect x="9.5" y="3" width="5" height="5" rx=".8"/><rect x="16" y="3" width="5" height="5" rx=".8"/><rect x="3" y="9.5" width="5" height="5" rx=".8"/><rect x="9.5" y="9.5" width="5" height="5" rx=".8"/><rect x="16" y="9.5" width="5" height="5" rx=".8"/><rect x="3" y="16" width="5" height="5" rx=".8"/><rect x="9.5" y="16" width="5" height="5" rx=".8"/><rect x="16" y="16" width="5" height="5" rx=".8"/>',
   export: '<path d="M12 15V4M7 9l5-5 5 5"/><path d="M4 14v6h16v-6"/>',
   samples: `<rect x="2.5" y="5" width="8.5" height="14" rx="1.5"/><rect x="13" y="5" width="8.5" height="14" rx="1.5" stroke="${P.blue}"/>`,
+  // 샘플 관리 (0.13.78, icons.py "sample_photos"): a disease's photos — two frames, a fundus in the front one
+  sample_photos: `<rect x="7" y="2.5" width="14.5" height="11.5" rx="2" opacity=".55"/><rect x="2.5" y="8.5" width="14.5" height="12.5" rx="2.2"/><circle cx="9.75" cy="14.75" r="3.6" stroke="${P.retina}"/>`,
   wide: `<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.2" stroke="${P.yellow}"/>`,
   reanalyse: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/><circle cx="12" cy="12" r="2.4"/>',
   af: '<circle cx="12" cy="12" r="7.5" fill="#f2c94c" fill-opacity=".35"/><circle cx="12" cy="12" r="2.4" fill="#1c1c1e" stroke="none"/><path d="M15.6 9.8c.8.8 1.2 1.6 1.2 2.4"/>',

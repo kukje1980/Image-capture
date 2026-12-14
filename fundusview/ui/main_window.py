@@ -394,6 +394,8 @@ class MainWindow(QMainWindow):
                 settings.open_view = GRID_MODE
             # 7: photos of the RetiCam's own size imported as 일반 안저카메라 (45°) are RetiCam (176°) photos
             relabel = settings.ui_version < 7
+            # 14: RetiCam 3100 Plus photos given another field from the disc and macula (156°, 203° …): 176°
+            refield = settings.ui_version < 14
             if settings.ui_version < 8:
                 # 8: a patient opens on Simple — the newest OD | OS, the photo list under it by date
                 # (날짜 책갈피), a photo of the list previewed under the mouse and pinned with a click
@@ -418,7 +420,7 @@ class MainWindow(QMainWindow):
                 settings.bars_shown3d = False
             settings.ui_version = self.UI_VERSION
         else:
-            relabel = False
+            relabel = refield = False
         self.bridge = Bridge()
         # EMR 연동: the patient the hospital's EMR hands over (emrlink.py · ui/emr.py; app.py makes it listen)
         self.emr = emr.EmrLink(settings, self)
@@ -429,6 +431,8 @@ class MainWindow(QMainWindow):
         self.remote = isinstance(db, share.RemoteDatabase)
         if relabel and not self.remote:      # (a viewer of a server: the server's own program does it)
             self._relabel_reticam_copies()
+        if refield and not self.remote:
+            self._put_back_reticam_fields()
         self.share_server: share.ShareServer | None = None
         self._share_sig = None                # the open patient's photos, as last listed
         self._share_misses = 0                # polls in a row the server did not answer
@@ -1596,8 +1600,7 @@ class MainWindow(QMainWindow):
         self.c_align3d.toggled.connect(self._on_align)
         self.b_fit_fov = QPushButton("황반–유두 거리로 크기 맞춤")
         self.b_fit_fov.setObjectName("plain")
-        self.b_fit_fov.setToolTip("화각을 모르는 사진: 황반과 시신경 유두 사이가 보통 거리(약 4.5 mm)가 되도록 화각을 정합니다\n"
-                                  "(이 거리는 사람마다 조금 다르므로 대략 맞춰집니다 — 장비의 화각을 알면 그 값을 쓰세요)")
+        self.b_fit_fov.setToolTip(self.FIT_FOV_TIP)
         self.b_fit_fov.clicked.connect(self._fit_fov)
         self.lbl_3d = QLabel("")
         self.lbl_3d.setObjectName("caption")
@@ -6097,7 +6100,9 @@ class MainWindow(QMainWindow):
         self._push_rd()
         self.lbl_3d.setText(self._placement_text())
         both = row is not None and row["disc_x"] is not None and row["fovea_x"] is not None
-        self.b_fit_fov.setEnabled(bool(both))
+        known = row is not None and self._field_known(row)
+        self.b_fit_fov.setEnabled(bool(both) and not known)      # (0.13.78: a camera's own field stays)
+        self.b_fit_fov.setToolTip(self.FIT_FOV_KNOWN if known else self.FIT_FOV_TIP)
         self._refresh_photo3d()
 
     def _placement_text(self) -> str:
@@ -6129,11 +6134,22 @@ class MainWindow(QMainWindow):
         self.settings.save()
         self._push_mapping()
 
+    FIT_FOV_TIP = ("화각을 모르는 사진: 황반과 시신경 유두 사이가 보통 거리(약 4.5 mm)가 되도록 화각을 정합니다\n"
+                   "(이 거리는 사람마다 조금 다르므로 대략 맞춰집니다 — 장비의 화각을 알면 그 값을 쓰세요)")
+    FIT_FOV_KNOWN = ("이 장비는 화각이 정해져 있어 그대로 씁니다 (예: RetiCam 3100 Plus 176°)\n"
+                     "— 황반–유두 거리는 사람마다 달라 사진마다 다른 화각이 나오므로 쓰지 않습니다")
+
+    @staticmethod
+    def _field_known(row) -> bool:
+        """The photo's field of view is the camera's own (photos.field_known)."""
+        return photos.field_known(row)
+
     def _fit_fov(self) -> None:
-        """황반–유두 거리로 크기 맞춤: the field of view that puts the two 4.5 mm apart."""
+        """황반–유두 거리로 크기 맞춤: the field of view that puts the two 4.5 mm apart — for a photo of an
+        unknown camera only (0.13.78)."""
         row = self.current
         cam = self._photo_camera(row) if row is not None else None
-        if cam is None or row["disc_x"] is None or row["fovea_x"] is None:
+        if cam is None or row["disc_x"] is None or row["fovea_x"] is None or self._field_known(row):
             return
         fov = placement.fit_fov(cam, (row["fovea_x"], row["fovea_y"]), (row["disc_x"], row["disc_y"]))
         if fov is None:
@@ -6743,7 +6759,7 @@ class MainWindow(QMainWindow):
     # -- 효과: 입체 조명 · 자동 회전 -----------------------------------------------------------
     RELIEF = 0.6            # strength of 입체 조명
     SPIN = 10.0             # 자동 회전, degrees per second
-    UI_VERSION = 13         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
+    UI_VERSION = 14         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
                             # as the web page (자세히, 황반·유두 자동으로 찾기); 4: the 3D eye shows the
                             # original photo (망막 입체 — 표면 높낮이 and 입체 조명 — off from the start);
                             # 5: the 3D wheel zooms, the depth is on the 깊이 막대 beside the eye;
@@ -6752,7 +6768,8 @@ class MainWindow(QMainWindow):
                             # 9: no loupe over the large photos without a button · 미리 보기 on;
                             # 11: [Multi] · 16장 보기 and moving the 3D bars only when switched on;
                             # 12: the photo list opens on 전체, the newest OD | OS on screen;
-                            # 13: no 깊이 · 배율 막대 over the 3D eyes until switched on
+                            # 13: no 깊이 · 배율 막대 over the 3D eyes until switched on;
+                            # 14: RetiCam 3100 Plus photos at the camera's own 176° again (0.13.78)
 
     def _on_relief(self, on: bool) -> None:
         self.settings.relief3d = bool(on)
@@ -7238,6 +7255,18 @@ class MainWindow(QMainWindow):
         except Exception as exc:                   # (an old database without these columns …: leave it)
             self.db.log("error", f"카메라 다시 확인 실패: {exc}")
         return n
+
+    def _put_back_reticam_fields(self) -> int:
+        """RetiCam 3100 Plus photos whose field was set from the disc and macula (황반–유두 거리로 크기 맞춤:
+        156°, 203° …) at the camera's own 176° again. Once (UI 버전 14); returns how many."""
+        try:
+            n = photos.put_back_reticam_fields(self.db)
+            if n:
+                self.db.log("info", f"화각 바로잡기: RetiCam 3100 Plus 사진 {n}장 → 176°")
+            return n
+        except Exception as exc:                   # (an old database …: leave it)
+            self.db.log("error", f"화각 바로잡기 실패: {exc}")
+            return 0
 
     def _grid_mode(self) -> bool:
         """A patient opens on 16장 보기 — unless Simple ("odos") was chosen (an older "overview": 16장 보기)."""

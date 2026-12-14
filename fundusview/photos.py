@@ -53,6 +53,34 @@ def camera(row, fov: float | None = None, fov_type: str | None = None,
                             prof.viewpoint, prof.radial_c)
 
 
+MAKER_FIELD_SOURCES = ("profile", "user", "manual", "")      # (none of them the camera's own data)
+
+
+def field_known(row) -> bool:
+    """The camera gives the photo's field of view — a camera of its own (RetiCam 176°, APOLLO, VK-2) or
+    its data (DICOM) — so it is not taken from the disc and the macula: 황반–유두 거리로 크기 맞춤 is for
+    the photos of an unknown camera only (0.13.78: one eye's disc–fovea distance differs from the next by
+    a tenth and more, and the RetiCam's 176° came out 156° or 203°)."""
+    if (row["profile"] or "generic") != "generic":
+        return True
+    return meta_of(row).get("sources", {}).get("fov_deg") not in (None, *MAKER_FIELD_SOURCES)
+
+
+def put_back_reticam_fields(db) -> int:
+    """RetiCam 3100 Plus photos whose field of view was set from the disc and the macula (156°, 203° …) put
+    back at the camera's own (176°) — its montages (220°) and the older 50° class stay. Returns how many."""
+    prof = get_profile("reticam")
+    n = 0
+    with db.batch():
+        for r in db.profile_images(prof.key):
+            if (r["modality"] or "") == "montage" or (r["fov_type"] or prof.fov_type) != "internal":
+                continue
+            if r["fov_deg"] is not None and abs(float(r["fov_deg"]) - prof.fov_deg) > 0.05:
+                db.update_image(r["id"], fov_deg=prof.fov_deg)
+                n += 1
+    return n
+
+
 def by_hand(row, field: str) -> bool:
     """The disc or the macula was marked by hand (2D right-click or 황반 지정 · 유두 지정)."""
     return meta_of(row).get("sources", {}).get(field) == "manual"

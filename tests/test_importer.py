@@ -193,6 +193,52 @@ def test_a_reticam_copy_without_its_data_is_still_a_176_degree_reticam_photo(tmp
     assert detect_profile(other).key == "generic"
 
 
+def test_reticam_photos_given_another_field_are_at_176_again_once(tmp_path):
+    """0.13.78: 황반–유두 거리로 크기 맞춤 gave RetiCam 3100 Plus photos 156° or 203° (one eye's disc–fovea
+    distance differs from the next): put back at the camera's own 176° (UI 버전 14) — the RetiCam's montages
+    (220°) and its older 50° class stay, and so do other cameras' photos."""
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview import photos
+    from fundusview.config import Settings
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    db = Database(tmp_path / "lib" / "fundus.db")
+
+    def add(name, profile, fov, fov_type="internal", modality="color"):
+        return db.insert_image(patient_ref=None, exam_date="2026-04-22", laterality="OD", modality=modality,
+                               file_path=str(tmp_path / f"{name}.jpg"), sha256=name, width=5736, height=4304,
+                               profile=profile, fov_deg=fov, fov_type=fov_type, projection="radial")
+
+    fitted, wide, right = add("a", "reticam", 156.2), add("b", "reticam", 203.5), add("c", "reticam", 176.0)
+    montage, old = add("d", "reticam", 220.0, modality="montage"), add("e", "reticam", 50.0, "external")
+    apollo, other = add("f", "apollo", 150.0), add("g", "generic", 60.0, "external")
+    w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False,
+                            ui_version=13), db)
+    try:
+        assert [db.get_image(i)["fov_deg"] for i in (fitted, wide, right)] == [176.0, 176.0, 176.0]
+        assert [db.get_image(i)["fov_deg"] for i in (montage, old, apollo, other)] == [220.0, 50.0, 150.0, 60.0]
+        assert w.settings.ui_version == MainWindow.UI_VERSION >= 14
+        assert photos.field_known(db.get_image(fitted)) and not photos.field_known(db.get_image(other))
+        db.update_image(fitted, fov_deg=150.0)                 # (once: set by hand afterwards, it stays)
+    finally:
+        w.close()
+    w = MainWindow(Settings(library_dir=str(tmp_path / "lib"), watch_on_startup=False, auto_detect=False,
+                            ui_version=MainWindow.UI_VERSION), db)
+    try:
+        assert db.get_image(fitted)["fov_deg"] == 150.0
+    finally:
+        w.close()
+        db.close()
+    app.processEvents()
+
+
 def test_reticam_sized_photos_imported_as_45_degrees_are_put_right_once(tmp_path):
     import os
 

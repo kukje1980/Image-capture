@@ -1189,6 +1189,7 @@ class EyeView(QOpenGLWidget):
     SPIN_WAIT = 3.0                    # seconds left alone before 자동 회전 starts turning again
     DIST0, FOV0 = 3.3, 85.0            # start distance (outside) / field of view (inside)
     FOV_COLOR = QColor(56, 200, 255)   # field-of-view rays and label (세로 단면)
+    FOV_RAYS_GONE = 0.7                # the rays fade from here of the sweep: at its end the number alone
     BEAM_COLOR = QColor(255, 128, 64)  # slit light
     WALK_COLOR = QColor(100, 210, 255) # the picked anterior segment (휠로 들어가기)
 
@@ -2838,7 +2839,7 @@ class EyeView(QOpenGLWidget):
                     center=self._center, radius=self._radius, roll=math.radians(self.roll_deg),
                     place=self.placement.matrix.T, grid=1.0 if self.show_grid else 0.0,
                     has_tex=int(tex), scan=scan, scan_dir=self.scan_dir(),
-                    fovring=0.0 if self.field_from_cover else float(self.fov_ring),   # no ring round a map
+                    fovring=0.0,       # 0.13.78: no blue ring at the field's edge (the photo's own edge shows it)
                     relief=float(self.relief) if tex else 0.0, texel=self._texel(),
                     rlight=self.placement.matrix.T @ self._rlight,
                     hmap_on=1.0 if self.relief_sheet_on() else 0.0)
@@ -3388,11 +3389,13 @@ class EyeView(QOpenGLWidget):
             a = self.fov_alpha * vis
             t0, t1 = self.field_on_meridian()             # the photo's field where the section cuts it
             mid, half = 0.5 * (t0 + t1), 0.5 * (t1 - t0) * min(1.0, self.fov_sweep)
-            for edge_t in (mid + half, mid - half):
-                glow([centre, to_screen(on_plane(edge_t, em.R_RET))], self.FOV_COLOR, a, lw)
-            glow([to_screen(on_plane(t, 0.2)) for t in np.linspace(mid - half, mid + half, 72)],
-                 self.FOV_COLOR, a * 0.9, lw * 0.8)
-            spot(centre, self.FOV_COLOR, a, lw * 1.2)
+            # 0.13.78: the rays open, then give way to the number — once it is there, the number alone (no
+            # arc between the rays, no rays left over the eye as it turns or changes)
+            ra = a * (1.0 - _smooth(self.FOV_RAYS_GONE, 1.0, self.fov_sweep))
+            if ra > 0.005:
+                for edge_t in (mid + half, mid - half):
+                    glow([centre, to_screen(on_plane(edge_t, em.R_RET))], self.FOV_COLOR, ra, lw)
+                spot(centre, self.FOV_COLOR, ra, lw * 1.2)
             la = a * _smooth(0.55, 1.0, self.fov_sweep)
             anchor = to_screen(base + zax * 0.33)
             if la > 0.01 and anchor is not None:

@@ -212,7 +212,7 @@ def test_cd_is_found_drawn_and_set_by_hand(app):
         m = v.marks()
         assert len(m["disc"]) == len(m["cup"]) == G.RING
         v.grab()
-        assert set(v._chips) == {"cd"}
+        assert set(v._chips) == {"cd"} and v._beside == ""      # (0.13.78: the number alone, no 자동 · 수평 beside it)
 
         def at(p):
             return QPoint(int(round(p[0])), int(round(p[1])))
@@ -241,7 +241,7 @@ def test_cd_is_found_drawn_and_set_by_hand(app):
 
         # [↺ 자동]: as found again
         v.grab()
-        assert "auto" in v._chips
+        assert "auto" in v._chips and v._beside == "직접 · ↺ 자동"
         QTest.mouseClick(v, Qt.MouseButton.LeftButton, pos=v._chips["auto"].center().toPoint())
         assert not v.by_hand() and v.cd() == pytest.approx(auto) and told[-1] == (3, None)
 
