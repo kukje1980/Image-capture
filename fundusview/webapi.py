@@ -35,8 +35,13 @@ from .profiles import get_profile
 CHANNELS = ("rgb", "red", "green", "blue", "redfree", "af")    # af: 모의 자가형광 (pseudo_af.py, 0.13.58)
 COMPOSED = ("montage", "disc", "glaucoma")      # pictures the viewer made: no retina geometry to measure on
 EYE_TEXT = {"OD": "OD (우안)", "OS": "OS (좌안)", "OU": "OU"}
-RGB_CACHE = 3                                   # full-size photos kept in memory (a 25 MP photo: 75 MB)
-OUT_CACHE = 24                                  # rendered pictures kept
+# What is kept in memory for the next requests, by size (0.13.79 — it was three photos and 24 pictures, which
+# several browsers looking at different patients pushed out of each other: every photo was decoded again):
+RGB_CACHE = 3 * 5736 * 4304 * 3                 # bytes of whole photos: three RetiCam frames (75 MB each) — the same
+                                                # memory as before, many more of the smaller cameras' photos
+SCREEN_CACHE = 160 * 1024 ** 2                  # bytes of photos decoded at 1/2 · 1/4 · 1/8 for a picture on a screen
+OUT_CACHE = 96                                  # rendered pictures kept …
+OUT_CACHE_BYTES = 48 * 1024 ** 2                # … up to this many bytes of JPEG
 UPLOAD_TTL = 30 * 60                            # an uploaded photo not imported is dropped after this
 UPLOAD_MAX = 400 * 1024 ** 2
 
@@ -54,6 +59,27 @@ def _jpeg(rgb: np.ndarray, quality: int = 90) -> bytes:
     buf = io.BytesIO()
     Image.fromarray(np.ascontiguousarray(rgb)).save(buf, "JPEG", quality=quality, subsampling=0)
     return buf.getvalue()
+
+
+def _trim(kept: OrderedDict, budget: int, size_of) -> None:
+    """Drop what was used longest ago until ``kept`` holds at most ``budget`` bytes (the newest always stays)."""
+    total = sum(size_of(v) for v in kept.values())
+    while total > budget and len(kept) > 1:
+        total -= size_of(kept.popitem(last=False)[1])
+
+
+def _target(size: tuple[int, int], max_side: int) -> tuple[int, int] | None:
+    """The size of a picture of a photo of ``size`` at most ``max_side`` long — None: the photo's own size."""
+    if not max_side or max(size) <= max_side:
+        return None
+    f = max_side / max(size)
+    return max(1, round(size[0] * f)), max(1, round(size[1] * f))
+
+
+def _covers(rgb: np.ndarray, size: tuple[int, int], max_side: int) -> bool:
+    """Pixels decoded smaller (``rgb``) of a photo of ``size`` are enough for a picture ``max_side`` long."""
+    want = _target(size, max_side)
+    return want is not None and rgb.shape[1] >= want[0] and rgb.shape[0] >= want[1]
 
 
 def _num(v) -> float | None:
@@ -107,6 +133,7 @@ class WebService:
         self._lock = threading.RLock()
         self._work = threading.BoundedSemaphore(2)     # at most two photos worked on at once (memory)
         self._rgb: OrderedDict = OrderedDict()          # image id -> (file key, pixels)
+        self._screen: OrderedDict = OrderedDict()       # image id -> (file key, pixels decoded smaller, its own size)
         self._out: OrderedDict = OrderedDict()          # (…) -> (jpeg, source size, levels)
         self._tried: set[int] = set()                   # photos whose macula was looked for already
         self._uploads: dict[str, dict] = {}
@@ -136,10 +163,47 @@ class WebService:
         except Exception:
             return None
         with self._lock:
-            self._rgb[row["id"]] = (key, rgb)
-            while len(self._rgb) > RGB_CACHE:
-                self._rgb.popitem(last=False)
+            self._keep_whole(row["id"], key, rgb)
         return rgb
+
+    def _keep_whole(self, image_id: int, key: tuple, rgb: np.ndarray) -> None:
+        """(Under :attr:`_lock`) the whole photo kept as the newest — a smaller decoding of it is no longer needed."""
+        self._rgb[image_id] = (key, rgb)
+        self._rgb.move_to_end(image_id)
+        self._screen.pop(image_id, None)
+        _trim(self._rgb, RGB_CACHE, lambda v: v[1].nbytes)
+
+    def _for_screen(self, row, path: str, max_side: int) -> tuple[np.ndarray, tuple[int, int]] | None:
+        """The photo's pixels for a picture at most ``max_side`` long (0: as large as it is), and the photo's
+        own (width, height). The whole photo when it is in memory already; else a JPEG is decoded straight
+        at 1/2, 1/4 or 1/8 of its size when that is still large enough (``imaging.load_for_import``) — a
+        25-megapixel frame for a screen in 25–60 ms instead of 190 ms, and a quarter or a sixteenth of the
+        memory, so the photos of many browsers stay in memory together (0.13.79)."""
+        key = self._file_key(path)
+        with self._lock:
+            hit = self._rgb.get(row["id"])
+            if hit is not None and hit[0] == key:
+                self._rgb.move_to_end(row["id"])
+                return hit[1], (int(hit[1].shape[1]), int(hit[1].shape[0]))
+            hit = self._screen.get(row["id"])
+            if max_side and hit is not None and hit[0] == key and _covers(hit[1], hit[2], max_side):
+                self._screen.move_to_end(row["id"])
+                return hit[1], hit[2]
+        if not max_side:
+            rgb = self.load(row)
+            return None if rgb is None else (rgb, (int(rgb.shape[1]), int(rgb.shape[0])))
+        try:
+            rgb, w, h = imaging.load_for_import(path, max_side)
+        except Exception:
+            return None
+        with self._lock:
+            if rgb.shape[:2] == (h, w):                 # decoded whole (small, or not a JPEG): kept as the photo
+                self._keep_whole(row["id"], key, rgb)
+            else:
+                self._screen[row["id"]] = (key, rgb, (w, h))
+                self._screen.move_to_end(row["id"])
+                _trim(self._screen, SCREEN_CACHE, lambda v: v[1].nbytes)
+        return rgb, (w, h)
 
     def _row(self, image_id: int):
         row = self.db.get_image(int(image_id))
@@ -168,13 +232,18 @@ class WebService:
                 self._out.move_to_end(key)
                 return hit
         with self._work:
-            rgb = self.load(row)
-            if rgb is None:
+            if channel == "af":                 # (모의 AF looks at the whole photo: can it be made of it)
+                rgb = self.load(row)
+                got = None if rgb is None else (rgb, (int(rgb.shape[1]), int(rgb.shape[0])))
+            else:
+                got = self._for_screen(row, path, max_side)
+            if got is None:
                 raise LookupError("file")
-            size = (int(rgb.shape[1]), int(rgb.shape[0]))
+            rgb, size = got
             src = rgb
-            if max_side and max(size) > max_side:
-                src = imaging.shrink(rgb, max_side / max(size))
+            want = _target(size, max_side)
+            if want is not None:                # (the same size whether decoded whole or smaller)
+                src = imaging.shrink(rgb, max_side / max(size), to=want)
             if channel == "af":
                 out = self._pseudo_af(row, rgb, imaging.apply_ops(src, ops), size)
             else:
@@ -184,6 +253,7 @@ class WebService:
             self._out[key] = result
             while len(self._out) > OUT_CACHE:
                 self._out.popitem(last=False)
+            _trim(self._out, OUT_CACHE_BYTES, lambda v: len(v[0]))
         return result
 
     def shown(self, row, channel: str = "rgb", ops=()) -> np.ndarray:
@@ -255,6 +325,7 @@ class WebService:
         with self._lock:
             for i in gone:
                 self._rgb.pop(i, None)
+                self._screen.pop(i, None)
             for k in [k for k in self._out if k[0] in gone]:
                 del self._out[k]
         self._tried.difference_update(gone)
@@ -275,7 +346,9 @@ class WebService:
         disc and macula may be looked for (as in the viewer): ``changed`` says the library changed."""
         row = self._row(image_id)
         changed = False
-        if row["id"] not in self._tried:
+        # (nothing to look for — most photos: answered at once, not after the photos other browsers are having
+        # worked on, which it waited for until 0.13.79)
+        if row["id"] not in self._tried and photos.needs_look(row):
             before = (row["disc_x"], row["disc_y"], row["fovea_x"], row["fovea_y"], row["laterality"],
                       row["meta_json"])
             with self._work:
