@@ -33,6 +33,9 @@ const SLITS = [["down", "↓", "위에서 아래로 (세로 단면)"], ["up", "�
   ["right", "→", "왼쪽에서 오른쪽으로 (가로 단면 — 좌우 화각)"], ["left", "←", "오른쪽에서 왼쪽으로 (가로 단면 — 좌우 화각)"],
   ["all", "상하좌우", "위↓ 아래↑ 왼→ 오른← 네 방향을 차례로"]];
 const FOV_TYPES = [["internal", "안구 중심각"], ["external", "외부각(동공)"]];
+// 황반–유두 거리로 크기 맞춤: for a photo of an unknown camera only (ui/main_window.py FIT_FOV_TIP · FIT_FOV_KNOWN)
+const FIT_FOV_TIP = "화각을 모르는 사진: 황반과 시신경 유두 사이가 보통 거리(약 4.5 mm)가 되도록 화각을 정합니다\n(이 거리는 사람마다 조금 다르므로 대략 맞춰집니다 — 장비의 화각을 알면 그 값을 쓰세요)";
+const FIT_FOV_KNOWN = "이 장비는 화각이 정해져 있어 그대로 씁니다 (예: RetiCam 3100 Plus 176°)\n— 황반–유두 거리는 사람마다 달라 사진마다 다른 화각이 나오므로 쓰지 않습니다";
 // the places on the way in (the camera's distance from the eye's centre; the eye's radius is 1)
 const WHERE = [[0.32, "안구 전체 — 각막 쪽으로"], [1.09, "각막 앞"], [0.83, "앞방 — 각막과 홍채 사이 (방수)"],
   [0.785, "동공 — 홍채 가운데"], [0.46, "수정체"], [0.0, "유리체 — 앞에 망막이 보입니다"]];
@@ -432,8 +435,7 @@ class EyeWindow {
       v => { this.ui.projection = v; this.pushMapping(); });
     this.rollIn = el("input", {type: "number", min: -180, max: 180, step: 1, value: 0, class: "e3-num"});
     this.rollIn.onchange = () => { const v = Math.max(-180, Math.min(180, Math.round(+this.rollIn.value || 0))); this.rollIn.value = v; this.ui.roll = v; this.pushMapping(); };
-    this.bFitFov = el("button", {text: "황반–유두 거리로 크기 맞춤", onclick: () => this.fitFov(),
-      title: "화각을 모르는 사진: 황반과 시신경 유두 사이가 보통 거리(약 4.5 mm)가 되도록 화각을 정합니다\n(이 거리는 사람마다 조금 다르므로 대략 맞춰집니다 — 장비의 화각을 알면 그 값을 쓰세요)"});
+    this.bFitFov = el("button", {text: "황반–유두 거리로 크기 맞춤", onclick: () => this.fitFov(), title: FIT_FOV_TIP});
     const bSave = el("button", {text: "화각·투영 저장", title: "이 사진의 화각·투영을 저장해 다음에도 이대로 엽니다", onclick: () => this.saveMapping()});
     this.caption = el("div", {class: "e3-caption"});
     this.popup("fit", this.bFit, "사진 맞춤", align, row("화각", el("span", {class: "e3-unit"}, this.fovIn, "°")), row("화각 기준", this.fovTypeSel),
@@ -564,7 +566,10 @@ class EyeWindow {
       return el("span", {style: `color:${color}`, text: `${name} ${how}`});
     };
     this.foundEl.replaceChildren(part("유두", !!d3, this.m.disc_manual), " · ", part("황반", !!f3, this.m.fovea_manual));
-    if (this.bFitFov) this.bFitFov.disabled = !(this.m.disc && this.m.fovea);
+    if (this.bFitFov) {                       // (0.13.78: a camera's own field stays — ui/main_window.py _field_known)
+      this.bFitFov.disabled = !(this.m.disc && this.m.fovea) || !!this.m.field_known;
+      this.bFitFov.title = this.m.field_known ? FIT_FOV_KNOWN : FIT_FOV_TIP;
+    }
   }
   foundText() {
     const [d3, f3] = marksFor3d(this.m, this.s.autofind3d !== false);
@@ -638,7 +643,7 @@ class EyeWindow {
   }
   fitFov() {   // 황반–유두 거리로 크기 맞춤
     const m = this.m, c = m.mark_circle;
-    if (!c || !m.disc || !m.fovea) return;
+    if (!c || !m.disc || !m.fovea || m.field_known) return;
     const cam = new Camera(c[0], c[1], c[2], this.ui.fov, this.ui.fovType, this.ui.projection, m.viewpoint, m.radial_c);
     const fov = fitFov(cam, m.fovea, m.disc);
     if (fov == null) { this.tw.say("황반–유두 거리로 화각을 정할 수 없습니다"); return; }

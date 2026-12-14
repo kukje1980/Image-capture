@@ -66,12 +66,11 @@
 .gl-c3 { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .gl-wait { position: absolute; color: var(--text3); }
 /* 전체 안저 입체 on the main screen (0.13.74, FieldPane): laid over the photo looked at — the turned field in its room,
-   단면 under it, the words in the corner below, the buttons in the corner above (the captions and ◀ ▶ stay over it) */
+   the words in the corner below, the buttons in the corner above (the captions and ◀ ▶ stay over it) */
 .f3 { position: absolute; inset: 0; background: #000; overflow: hidden; isolation: isolate; user-select: none; -webkit-user-select: none; }
 .f3-room { position: absolute; left: 0; right: 0; top: 0; bottom: 0; display: flex; overflow: hidden; }
 .f3-room .gl-wait { display: none; }
 .f3-room .gl-stage { transform-origin: 50% 50%; }
-.f3-strip { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; display: block; z-index: 1; }
 .f3-note { position: absolute; left: 10px; right: 10px; top: 50%; transform: translateY(-50%); text-align: center; color: var(--text2);
   font-size: 13px; pointer-events: none; z-index: 2; }
 .f3-pill { position: absolute; left: 8px; bottom: 6px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 3px 9px;

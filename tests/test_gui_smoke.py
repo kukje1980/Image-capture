@@ -140,6 +140,7 @@ def test_main_window_imports_and_lists(tmp_path, demo_dir, import_and_wait, monk
         # the photo next to the eye, with its slit; after the presentation the controls follow the eye
         w.c_fov3d.setChecked(True)
         assert eye.fov_alpha == 1.0 and eye.fov_ring == 1.0
+        assert eye._mapping_uniforms()["fovring"] == 0.0     # (0.13.78: no blue ring at the field's edge)
         w.c_side3d.setChecked(True)
         assert not w.scan_photo.isHidden() and eye.black
         w._update_3d()

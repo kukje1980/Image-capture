@@ -313,7 +313,7 @@ export class Disc3DPane {
     let more, name = "";
     if (this.hand) { more = "직접 · ↺ 자동"; name = "auto"; }
     else if (v === null) more = CD_NONE;
-    else more = `자동 · 수평 ${this.cd.horizontal.toFixed(2)}`;
+    else return;                                                  // (0.13.78: the number alone — no 자동 · 수평 beside it)
     const side = [box[0] + box[2] + 5, 9, g.measureText(more).width + 12, 18];
     if (side[0] + side[2] > w - 4) { side[0] = 6; side[1] = box[1] + box[3] + 4; }     // (a narrow pane: under the number)
     chip(g, side, 6, "rgba(0,0,0,0.59)");

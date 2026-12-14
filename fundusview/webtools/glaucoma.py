@@ -1367,7 +1367,8 @@ def open_(req):
             "eyes": eyes, "earlier": earlier["id"] if earlier is not None else None,
             "level": disc3d.CUP_LEVEL * 100, "fibre_max": disc3d.FIBRE_MAX, "tex_px": disc3d.TEX_PX,
             "depth_dd": disc3d.DEPTH_DD, "view_dist": disc3d.VIEW_DIST, "whole_px": disc3d.WHOLE_PX,
-            "whole_trim": disc3d.WHOLE_TRIM, "whole_wall": [disc3d.WHOLE_WALL, disc3d.WHOLE_WALL_TINT]}
+            "whole_trim": disc3d.WHOLE_TRIM, "whole_wall": [disc3d.WHOLE_WALL, disc3d.WHOLE_WALL_TINT],
+            "whole_back": [disc3d.WHOLE_BACK, disc3d.WHOLE_BACK_MEAN, disc3d.WHOLE_BACK_GREY, disc3d.WHOLE_BACK_EDGE]}
 
 
 # -- 그린 필터 ---------------------------------------------------------------------------------------------------

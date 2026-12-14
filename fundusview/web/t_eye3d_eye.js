@@ -21,6 +21,7 @@ import { pinArrow, pinTail, toSegment } from "./util.js";
 export const PIN_COLOR = [255, 92, 138];
 const PIN_HIT = 11;                 // pixels round a pin's arrow that are "on" the pin
 const PIN_SIZE = 6.8;               // an arrow's size (util.pinArrow): 34 px long
+const FOV_RAYS_GONE = 0.7;            // the field-of-view rays fade from here of the sweep (ui/eye3d.py)
 const FOV_COLOR = [56, 200, 255], BEAM_COLOR = [255, 128, 64], WALK_COLOR = [100, 210, 255];
 const JOURNEY_Z = 0.35;             // where 들어가며 보기 ends: the inside view's eye point (EyeView.in_z)
 const JOURNEY_FRONT = 0.32;         // … where it faces the cornea: from here on along the axis
@@ -854,7 +855,7 @@ function makeEye(box, on) {
     return {
       tmax, gmax: gfun(tmax, E.projection, E.viewpoint, tmax, E.radialC), proj: Math.max(0, PROJECTIONS.indexOf(E.projection)),
       d: E.viewpoint, c: E.radialC, center: E.center, radius: E.radius, roll: rad(E.roll), place: m3T(E.placement.matrix),
-      grid: E.showGrid ? 1 : 0, has_tex: tex ? 1 : 0, scan, scan_dir: scanDir(), fovring: E.fieldFromCover ? 0 : E.fovRing,
+      grid: E.showGrid ? 1 : 0, has_tex: tex ? 1 : 0, scan, scan_dir: scanDir(), fovring: 0,   // (0.13.78: no blue ring at the field's edge, as the viewer)
       relief: tex ? E.relief : 0, texel: E.texel, rlight: m3v(m3T(E.placement.matrix), E.rlight),
       hmap_on: reliefSheetOn() ? 1 : 0,
     };
@@ -1116,10 +1117,13 @@ function makeEye(box, on) {
     }
     if (E.fovAlpha > 0.005 && E.fovSweep > 0) {
       const a = E.fovAlpha * vis, [t0, t1] = fieldOnMeridian(), mid = 0.5 * (t0 + t1), hs = 0.5 * (t1 - t0) * Math.min(1, E.fovSweep);
-      for (const et of [mid + hs, mid - hs]) glowLine(ctx, [centre, toScreen(onPlane(et, rIn))], FOV_COLOR, a, lw);
-      const arc = []; for (let i = 0; i < 72; i++) arc.push(toScreen(onPlane(mid - hs + 2 * hs * i / 71, 0.2)));
-      glowLine(ctx, arc, FOV_COLOR, a * 0.9, lw * 0.8);
-      spot(centre, FOV_COLOR, a, lw * 1.2);
+      // 0.13.78: the rays open, then give way to the number — once it is there, the number alone (no arc
+      // between the rays, no rays left over the eye as it turns or changes; ui/eye3d.py FOV_RAYS_GONE)
+      const ra = a * (1 - ease((E.fovSweep - FOV_RAYS_GONE) / (1 - FOV_RAYS_GONE)));
+      if (ra > 0.005) {
+        for (const et of [mid + hs, mid - hs]) glowLine(ctx, [centre, toScreen(onPlane(et, rIn))], FOV_COLOR, ra, lw);
+        spot(centre, FOV_COLOR, ra, lw * 1.2);
+      }
       const la = a * ease((E.fovSweep - 0.55) / 0.45), anchor = toScreen(add(base, mul(zax, 0.33)));
       if (la > 0.01 && anchor) {
         const big = Math.max(14, Math.round(eyePx * 0.24)), smallPx = Math.max(10, Math.round(eyePx * 0.075));

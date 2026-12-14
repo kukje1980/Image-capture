@@ -10,7 +10,7 @@ click, Esc) shows the flat photo.
 The picture is 녹내장 분석's own, so the two never differ: a ``DiscTab`` that is never shown
 (:class:`_Engine`) works it out — the whole photographed field on the eye's bowl, the disc's hollow, the
 vessels as low ridges, the retina lifted where the photo looks detached (``detach.py`` · ``rdnet.py``: an
-estimate), 단면 and the red–cyan picture — and hands each picture over instead of showing it. What the
+estimate) — and hands each picture over instead of showing it. What the
 screen shows of the photo (its processing, a filter) is what is laid on the surface; the shape and the
 detachment are read from the photo as taken.
 
@@ -19,9 +19,10 @@ second), then the detachment (the finder: one to two seconds, once a photo). The
 (``ENGINES_KEPT``), so going back to it costs nothing; its processing changed, only the picture laid on the
 surface is cut again.
 
-Drag: turn · wheel: nearer / farther · right click: the first view again · double click · Esc: flat again ·
-단면 on: a click puts the cut through that place. (0.13.75) 단면 shows the detached stretch enlarged, from the side, under
-the field — no line across the photo — and the turned field comes nearer round it.
+Drag: turn · wheel: nearer / farther · right click: the first view again · double click · Esc: flat again.
+(0.13.78) The pane's own buttons are 흔들기 · 박리 높이 · ✕ alone: 단면 and 적청 안경 are 녹내장 분석's (its 전체
+안저 3D), not the screen's — and turned, the back of the retina is seen beyond the bowl's near rim
+(``disc3d.whole_render``).
 """
 from __future__ import annotations
 
@@ -51,14 +52,9 @@ FINDING = "망막박리로 보이는 곳을 찾는 중…"
 FAILED = "이 사진은 입체로 만들 수 없습니다"
 KEYS = "끌기: 돌리기 · 휠: 확대 · 오른쪽 클릭: 처음 모습 · 더블클릭: 평면으로"
 SMALL = 520              # a pane narrower than this (a cell of many): the buttons alone, no sliders
-STRIP = (0.36, 150, 300) # 단면 under the field: this part of the pane's height, between these (pixels)
-FOCUS_ZOOM = 2.0         # 단면 turned on where the retina is lifted: the turned field this much nearer, round it
 TIPS = {
     "rock": "흔들기 — 저절로 좌우로 조금씩 돌립니다 (끌면 멈춥니다)",
-    "section": "단면 — 박리된 곳을 확대한 옆모습 (추정) · 사진을 누르면 그곳",
-    "ana": "적청 안경 — 왼쪽 빨강 · 오른쪽 청록 안경으로 보는 입체",
     "height": "박리 높이 (추정) — 들뜬 망막을 얼마나 높게 보일지",
-    "turn": "단면 방향 — 자르는 선을 돌립니다",
     "close": "평면 사진으로 (Esc · 더블클릭 · 박리 3D 단추를 다시)",
 }
 
@@ -126,16 +122,14 @@ class Field3DView(QWidget):
         self._laid = None                    # the picture laid on the engine shown (the photo as on screen)
         self._pic: np.ndarray | None = None  # the picture handed over last
         self._image = None                   # … as a QImage
-        self._strip = None                   # 단면 as the pane draws it (a QImage of its own width), or None
         self._note = ""                      # said while there is no picture (being made)
         self._busy = ""                      # said under the picture (the detachment being looked for)
         self._first: tuple[float, float] = (-22.0, 14.0)
         # what stays as it is from one photo to the next
-        self.rock, self.section, self.ana, self.lift_h = True, False, False, 55.0
+        self.rock, self.lift_h = True, 55.0
         self.view: tuple[float, float] | None = None             # (yaw, pitch) once turned by hand
         self.zoom = 1.0
         self._pan = QPointF(0.0, 0.0)        # the picture's middle off the pane's (pixels)
-        self._focused = False                # nearer round the detachment because 단면 was turned on
         self._held = False                   # the left button down on the picture
         self._work = QTimer(self)
         self._work.setSingleShot(True)
@@ -156,21 +150,14 @@ class Field3DView(QWidget):
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(4)
         self.b_rock = self._button("rock", "흔들기", TIPS["rock"], True)
-        self.b_section = self._button("profile", "단면", TIPS["section"], True)
-        self.b_ana = self._button("anaglyph", "적청 안경", TIPS["ana"], True)
         self.s_height = self._slider(1, 20, round(self.lift_h / 5.0), "박리 높이 (추정)", TIPS["height"])
-        self.s_turn = self._slider(0, 35, 0, "단면 방향", TIPS["turn"])       # (0 … 175° by 5: 녹내장 분석's)
-        self.l_turn, self.l_height = self._label("방향", self.s_turn), self._label("높이", self.s_height)
+        self.l_height = self._label("높이", self.s_height)
         self.b_close = self._button("close", "평면으로", TIPS["close"], False)
-        for w in (self.b_rock, self.b_section, self.l_turn, self.s_turn, self.b_ana, self.l_height, self.s_height,
-                  self.b_close):
+        for w in (self.b_rock, self.l_height, self.s_height, self.b_close):      # (0.13.78: no 단면 · 적청 안경 here)
             row.addWidget(w)
         self.b_rock.setChecked(True)
         self.b_rock.toggled.connect(self.set_rock)
-        self.b_section.toggled.connect(self.set_section)
-        self.b_ana.toggled.connect(self.set_anaglyph)
         self.s_height.valueChanged.connect(lambda v: self.set_height(v * 5.0))
-        self.s_turn.valueChanged.connect(lambda v: self.set_turn(v * 5.0))
         self.b_close.clicked.connect(self.closed)
         self.hide()
 
@@ -320,7 +307,7 @@ class Field3DView(QWidget):
         return self._pic is not None
 
     def picture(self) -> np.ndarray | None:
-        """The picture as turned now (the engine's own pixels: 768 wide, 단면 under it) — or None."""
+        """The picture as turned now (the engine's own pixels: 768 wide) — or None."""
         self.flush()
         return self._pic
 
@@ -364,7 +351,7 @@ class Field3DView(QWidget):
                     if self._engine is not None:
                         self._engine._out = None
                     self._engine, self._key, self._laid = None, None, None
-                    self._pic = self._image = self._strip = None
+                    self._pic = self._image = None
                     self._note, self._busy = FAILED, ""
                     self._rock.stop()
                     self.update()
@@ -408,10 +395,7 @@ class Field3DView(QWidget):
             eng.sw_auto.setChecked(self.rock)
             if self.view is not None:
                 eng.yaw, eng.pitch = self.view
-            eng.sw_ana.setChecked(self.ana)
             eng.s_rd.set(self.lift_h)
-            if eng.sw_rd.isChecked():
-                eng.sw_section.setChecked(self.section)
         finally:
             eng._out = out
 
@@ -426,15 +410,12 @@ class Field3DView(QWidget):
             eng._out = None                                      # (one picture at the end, not one a switch)
             try:
                 eng.sw_rd.setChecked(True)
-                eng.sw_section.setChecked(self.section)
             finally:
                 eng._out = self._took
             eng._sync_hint()
             eng._draw()
         finally:
             QApplication.restoreOverrideCursor()
-        if self.section:
-            self._focus()
         self._run()
 
     def _run(self) -> None:
@@ -458,44 +439,19 @@ class Field3DView(QWidget):
     def _took(self, img: np.ndarray | None) -> None:
         self._pic = img
         self._image = to_qimage(img) if img is not None else None
-        self._cut()
         self.update()
-
-    def _strip_h(self) -> int:
-        """단면's height under the field (0: it is off)."""
-        eng = self._engine
-        if eng is None or not eng.sw_section.isChecked():
-            return 0
-        return int(min(STRIP[2], max(STRIP[1], STRIP[0] * self.height())))
-
-    def _cut(self) -> None:
-        """단면 drawn for this pane's own width (the engine draws it 768 wide under its picture: on a small
-        pane its words would be too small to read)."""
-        h = self._strip_h()
-        if h <= 0 or self._image is None or self.width() < 40:
-            self._strip = None
-            return
-        self._strip = to_qimage(self._engine.section_picture(self.width(), h))
 
     def _sync(self) -> None:
         """The buttons as the engine is."""
         eng = self._engine
-        for b, on in ((self.b_rock, self.rock), (self.b_section, self.section), (self.b_ana, self.ana)):
-            if b.isChecked() != on:
-                blk = b.blockSignals(True)
-                b.setChecked(on)
-                b.blockSignals(blk)
+        if self.b_rock.isChecked() != self.rock:
+            blk = self.b_rock.blockSignals(True)
+            self.b_rock.setChecked(self.rock)
+            self.b_rock.blockSignals(blk)
         lifted = eng is not None and eng.sw_rd.isChecked() and eng._rd_found()[0] is not None
         wide = self.width() >= SMALL
-        cut = eng is not None and eng.sw_section.isChecked()
         for w in (self.s_height, self.l_height):
             w.setVisible(lifted and wide)
-        for w in (self.s_turn, self.l_turn):
-            w.setVisible(cut and wide)
-        if cut and self.s_turn.value() != round(eng.s_section.value() / 5.0):
-            blk = self.s_turn.blockSignals(True)                 # (it starts through the detachment's top)
-            self.s_turn.setValue(round(eng.s_section.value() / 5.0))
-            self.s_turn.blockSignals(blk)
         self._place_bar()
 
     # -- what the buttons do ---------------------------------------------------------------------------------
@@ -509,45 +465,6 @@ class Field3DView(QWidget):
             eng.sw_auto.setChecked(self.rock)
         self._run()
 
-    def set_section(self, on: bool) -> None:
-        self.section = bool(on)
-        eng = self._engine
-        if eng is not None and eng.sw_rd.isChecked():
-            eng.sw_section.setChecked(self.section)
-        if self.section:
-            self._focus()
-        elif self._focused:                                      # (the field as it was before 단면)
-            self.zoom, self._pan, self._focused = 1.0, QPointF(0.0, 0.0), False
-            self.update()
-        self._sync()
-
-    def _focus(self) -> None:
-        """단면 on, the retina lifted on this photo: the turned field nearer (``FOCUS_ZOOM``), the stretch the
-        enlarged section shows in the middle of it (0.13.75)."""
-        eng = self._engine
-        if eng is None or not eng.sw_section.isChecked() or eng._rd_lift() is None:
-            return
-        s, found = eng.section(), eng.whole_heights()
-        if s is None or found is None or not ((s["retina"] - s["wall"]) > 0.75).any():
-            return
-        yaw, pitch = eng._shown if eng._shown is not None else (eng.yaw, eng.pitch)
-        n = float(disc3d.WHOLE_PX)
-        px, py = disc3d.project(np.float64([s["focus"]]), found[0], found[1], yaw, pitch, disc3d.WHOLE_PX,
-                                perspective=disc3d.VIEW_DIST)[0] + 0.5
-        room = max(self.height() - self._strip_h(), 1)
-        self.zoom = FOCUS_ZOOM
-        k = min(self.width() / n, room / n) * self.zoom
-        self._pan = QPointF(self.width() / 2.0 - px * k - (self.width() - n * k) / 2.0,
-                            room / 2.0 - py * k - (room - n * k) / 2.0)
-        self._focused = True
-        self.update()
-
-    def set_anaglyph(self, on: bool) -> None:
-        self.ana = bool(on)
-        if self._engine is not None:
-            self._engine.sw_ana.setChecked(self.ana)
-        self._sync()
-
     def set_height(self, value: float) -> None:
         self.lift_h = float(min(100.0, max(5.0, round(value / 5.0) * 5.0)))
         if self.s_height.value() != round(self.lift_h / 5.0):
@@ -559,19 +476,6 @@ class Field3DView(QWidget):
             eng.s_rd.set(self.lift_h)
             eng._sync_hint()
             eng._draw()
-
-    def set_turn(self, angle: float) -> None:
-        """단면 방향 (degrees, 0 … 175 by 5)."""
-        eng = self._engine
-        if eng is not None and eng.sw_section.isChecked():
-            eng.s_section.set(float(min(175.0, max(0.0, round(angle / 5.0) * 5.0))))
-            eng._draw()
-        self._sync()
-
-    def section_through(self, x: float, y: float) -> bool:
-        """단면 on: the cut through the place seen at ``(x, y)`` of the pane (False: not on the field)."""
-        eng, at = self._engine, self.to_picture(x, y)
-        return bool(eng is not None and at is not None and eng.section_through(*at))
 
     def set_view(self, yaw: float, pitch: float) -> None:
         """Turned to these angles (흔들기 stops)."""
@@ -585,17 +489,17 @@ class Field3DView(QWidget):
 
     def reset_view(self) -> None:
         """The first view (a right click): the whole picture, the first slant."""
-        self.zoom, self._pan, self._focused = 1.0, QPointF(0.0, 0.0), False
+        self.zoom, self._pan = 1.0, QPointF(0.0, 0.0)
         self.set_view(*self._first)
 
     # -- drawing -----------------------------------------------------------------------------------------
     def _frame(self) -> tuple[float, float, float] | None:
         """``(x, y, scale)``: where the turned field's corner lies on the pane and a pixel of it in pane pixels
-        (the field is the engine's square; 단면 has the strip under it)."""
+        (the field is the engine's square)."""
         if self._image is None:
             return None
         n = float(self._image.width())
-        room = self.height() - (self._strip.height() if self._strip is not None else 0)
+        room = self.height()
         s = min(self.width() / n, max(room, 1) / n) * self.zoom
         return (self.width() - n * s) / 2.0 + self._pan.x(), (room - n * s) / 2.0 + self._pan.y(), s
 
@@ -615,19 +519,12 @@ class Field3DView(QWidget):
         if f is not None:
             x, y, s = f
             n = self._image.width()
-            strip = self._strip
-            if strip is not None:                                # (the field never over 단면: zoomed, it is cut)
-                p.setClipRect(QRectF(0, 0, self.width(), self.height() - strip.height()))
             p.drawImage(QRectF(x, y, n * s, n * s), self._image, QRectF(0, 0, n, n))
-            p.setClipping(False)
-            if strip is not None:
-                p.drawImage(QPointF(0.0, float(self.height() - strip.height())), strip)
             said = self.text()
             line = BADGE + (f"  —  {said}" if said else "")
             fm = p.fontMetrics()
             line = fm.elidedText(line, Qt.TextElideMode.ElideRight, max(self.width() - 40, 40))
-            low = self.height() - (strip.height() if strip is not None else 0)       # (over 단면, not on it)
-            box = QRectF(8, low - 28, min(fm.horizontalAdvance(line) + 16, self.width() - 16), 22)
+            box = QRectF(8, self.height() - 28, min(fm.horizontalAdvance(line) + 16, self.width() - 16), 22)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(0, 0, 0, 165))                     # (on the photo too: on a dark backing)
             p.drawRoundedRect(box, 7, 7)
@@ -646,7 +543,6 @@ class Field3DView(QWidget):
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
-        self._cut()
         self._sync()
 
     def showEvent(self, e) -> None:
@@ -665,8 +561,7 @@ class Field3DView(QWidget):
     # -- the mouse ---------------------------------------------------------------------------------------
     def mousePressEvent(self, e) -> None:
         eng = self._engine
-        on_strip = self._strip is not None and e.position().y() >= self.height() - self._strip.height()
-        if e.button() == Qt.MouseButton.LeftButton and eng is not None and self._image is not None and not on_strip:
+        if e.button() == Qt.MouseButton.LeftButton and eng is not None and self._image is not None:
             at = self.to_picture(e.position().x(), e.position().y())
             self._held = True
             eng._press(*at)                  # (it stops swinging: held as it is on the screen)
@@ -696,7 +591,7 @@ class Field3DView(QWidget):
             self._held = False
             self.setCursor(Qt.CursorShape.OpenHandCursor)
             if eng is not None:
-                eng._release()               # (단면 on, a click: the cut through that place)
+                eng._release()
                 self.view = (eng.yaw, eng.pitch)
         e.accept()
 

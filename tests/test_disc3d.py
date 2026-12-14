@@ -1071,9 +1071,50 @@ def test_the_whole_field_is_cut_at_its_edge_as_it_is_seen():
     inside = np.zeros((n, n), np.uint8)
     cv2.fillPoly(inside, [np.round(rim).astype(np.int32)], 1)
     inside = cv2.dilate(inside, np.ones((5, 5), np.uint8))
-    assert (turned[inside == 0] == 0).all() and turned[inside == 1].any()
+    assert turned[inside == 1].any()
+    # beyond the rim: the bowl's outside where it is seen from outside (0.13.78), black beyond that
+    back = disc3d._whole_back(tex, H, depth, -25, 12, n, 0.86, disc3d.VIEW_DIST, n / 2 - 0.5 - disc3d.WHOLE_TRIM * n / disc3d.WHOLE_PX)
+    assert back is not None
+    beyond = (inside == 0) & (back[1][..., 0] == 0)
+    assert (turned[beyond] == 0).all() and beyond.mean() > 0.3
     glasses = disc3d.whole_anaglyph(tex, H, depth, -25, 12, perspective=disc3d.VIEW_DIST)
     assert glasses.shape == turned.shape and not (glasses == turned).all()
+
+
+def test_the_turned_bowl_shows_the_back_of_the_retina_beyond_its_near_rim():
+    """0.13.78: turned, the bowl is seen from outside too — beyond its near rim, the back of the retina: the same
+    place of the photo from behind, half-way to the field's mean colour, a little greyer, darker towards its edge —
+    not black (a flat ellipse). Facing it, none; the far side never."""
+    import math
+    n = 256
+    bowl = disc3d.eye_bowl(n, math.radians(88), "radial")
+    H, depth = disc3d.whole_surface(bowl, None, None, 0.0)
+    tex = np.zeros((n, n, 3), np.uint8)
+    tex[:, : n // 2] = (220, 40, 30)                                # the photo's left half red, its right half green
+    tex[:, n // 2:] = (30, 200, 40)
+    yy, xx = np.mgrid[0:n, 0:n]
+    tex[np.hypot(xx - (n - 1) / 2, yy - (n - 1) / 2) > n / 2 - 0.5] = 0
+    rad = n / 2 - 0.5 - disc3d.WHOLE_TRIM * n / disc3d.WHOLE_PX
+    assert disc3d._whole_back(tex, H, depth, 0, 0, n, 0.86, disc3d.VIEW_DIST, rad) is None      # (facing: none)
+    for yaw, near in ((50, "left"), (-50, "right")):
+        img = disc3d.whole_render(tex, H, depth, yaw, 0, perspective=disc3d.VIEW_DIST)
+        rgb, cover = disc3d._whole_back(tex, H, depth, yaw, 0, n, 0.86, disc3d.VIEW_DIST, rad)
+        seen = cover[..., 0] > 0.99
+        cols = np.nonzero(seen.any(axis=0))[0]
+        assert seen.mean() > 0.02                                   # a crescent beside the rim …
+        assert (cols.mean() < n / 2) == (near == "left")            # … on the near side
+        px = img[seen].astype(float)
+        red = (px[:, 0] > px[:, 1]).mean()
+        assert (red > 0.9) if near == "left" else (red < 0.1)       # the same place of the photo, from behind
+        inner = img[np.hypot(xx - (n - 1) / 2, yy - (n - 1) / 2) < 0.25 * n].astype(float)
+        assert 15 < px.mean() < inner.mean()                        # darker than the inside, not black
+    # its colour: the photo there mixed with the field's mean, greyer, as bright as the slope turns to the viewer
+    flat = np.full((n, n, 3), (200, 100, 50), np.uint8)
+    got = disc3d.whole_back_texture(flat, np.zeros((n, n), np.float32), 10.0, disc3d.rotation(0, 0))
+    c = np.float32([200, 100, 50])
+    want = disc3d.WHOLE_BACK * (c * (1 - disc3d.WHOLE_BACK_GREY) + float(c @ np.float32([0.299, 0.587, 0.114])) * disc3d.WHOLE_BACK_GREY)
+    assert np.allclose(got[n // 2, n // 2], want, atol=0.5)
+    assert np.allclose(disc3d.back_mean(tex), [125, 120, 35], atol=3)
 
 
 def _tall_field(seed=5):

@@ -235,7 +235,9 @@ export const windowOpen = () => openWindows.length > 0;
 // =====================================================================================================
 // ImagePane({overlay(ctx, toScreen, pane), onClick(p, e), onDrag(kind "start"|"move"|"end", p, e) → true to
 // take the drag instead of moving the picture, onContext(p, e)}) — wheel · two fingers: zoom, drag: move,
-// double click: fit. setImage(url | ImageBitmap | canvas) → Promise.
+// double click: fit. setImage(url | ImageBitmap | canvas) → Promise. {fitWidth: true} (0.13.78, image_view fit_width):
+// "fit" is as wide as the pane, a tall picture from its top — the wheel and a drag take it up and down (Ctrl + wheel:
+// the zoom), a thin bar at the right says where.
 export class ImagePane {
   constructor(opts = {}) {
     this.opts = opts;
@@ -243,7 +245,7 @@ export class ImagePane {
     this.el = el("div", {class: "ip" + (opts.cls ? " " + opts.cls : "")}, this.canvas);
     this.ctx = this.canvas.getContext("2d");
     this.img = null; this.W = 0; this.H = 0;
-    this.s = 1; this.tx = 0; this.ty = 0; this.fitted = true;
+    this.s = 1; this.tx = 0; this.ty = 0; this.fitted = true; this.down = 0;
     this.pointers = new Map(); this.drag = null; this.pinch = null;
     this.background = opts.background || "#000";
     this._bind();
@@ -255,7 +257,7 @@ export class ImagePane {
     const same = this.img && img && img.width === this.W && img.height === this.H;
     this.img = img;
     this.W = img ? img.width : 0; this.H = img ? img.height : 0;
-    if (!(keepView && same)) this.fitted = true;
+    if (!(keepView && same)) { this.fitted = true; this.down = 0; }
     if (this.fitted) this._fit();
     this.paint();
     return img;
@@ -267,10 +269,24 @@ export class ImagePane {
     const [vw, vh] = this._size();
     if (!this.W) return;
     const pad = this.opts.pad ?? 0;
+    if (this.opts.fitWidth) {                                     // (as wide as the pane: `down` of the rest below)
+      this.s = Math.max(1e-3, (vw - 2 * pad) / this.W * 0.98);
+      const over = this.H * this.s - vh;
+      this.tx = (vw - this.W * this.s) / 2;
+      this.ty = over > 0 ? -Math.min(Math.max(this.down, 0), 1) * over : -over / 2;
+      return;
+    }
     this.s = Math.min((vw - 2 * pad) / this.W, (vh - 2 * pad) / this.H);
     this.tx = (vw - this.W * this.s) / 2; this.ty = (vh - this.H * this.s) / 2;
   }
-  fit() { this.fitted = true; this._fit(); this.paint(); }
+  fit() { this.fitted = true; this.down = 0; this._fit(); this.paint(); }
+  // fitWidth: the picture moved up by `dy` pixels (down: −)
+  scrollBy(dy) {
+    const over = this.H * this.s - this._size()[1];
+    if (over <= 0) return;
+    this.down = Math.min(Math.max(this.down + dy / over, 0), 1);
+    this._fit(); this.paint();
+  }
   zoomAt(f, X, Y) {
     const ns = Math.min(Math.max(this.s * f, 0.02), 60);
     this.tx = X - (X - this.tx) * ns / this.s; this.ty = Y - (Y - this.ty) * ns / this.s; this.s = ns;
@@ -305,6 +321,14 @@ export class ImagePane {
       ctx.drawImage(this.img, 0, 0);
     }
     ctx.setTransform(r, 0, 0, r, 0, 0);
+    if (this.opts.fitWidth && this.img && this.fitted) {         // (where in the tall picture: a thin bar at the right)
+      const [vw, vh] = this._size(), full = this.H * this.s;
+      if (full > vh + 1) {
+        const h = Math.max(24, vh * vh / full), y = (vh - h) * Math.min(Math.max(-this.ty / (full - vh), 0), 1);
+        ctx.fillStyle = "rgba(255,255,255,.35)";
+        ctx.beginPath(); ctx.roundRect(vw - 8, y + 2, 5, h - 4, 3); ctx.fill();
+      }
+    }
     this.opts.overlay?.(ctx, (x, y) => this.toScreen(x, y), this);
     this.opts.onPaint?.(this);
   }
@@ -314,6 +338,7 @@ export class ImagePane {
     c.addEventListener("wheel", e => {
       e.preventDefault();
       if (!this.img) return;
+      if (this.opts.fitWidth && this.fitted && !e.ctrlKey) { this.scrollBy(e.deltaY * (e.deltaMode ? 40 : 1)); return; }
       const [x, y] = this._pos(e);
       this.zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), x, y);
     }, {passive: false});
@@ -347,6 +372,7 @@ export class ImagePane {
       if (!g) return;
       if (Math.hypot(x - g.x, y - g.y) > 4) g.moved = true;
       if (g.taken) { this.opts.onDrag("move", this.toImage(x, y), e); return; }
+      if (g.moved && this.opts.fitWidth && this.fitted) { this.scrollBy(g.ly - y); g.lx = x; g.ly = y; return; }   // (up and down)
       if (g.moved) { this.tx += x - g.lx; this.ty += y - g.ly; g.lx = x; g.ly = y; this.fitted = false; this.paint(); }
     });
     const up = e => {
