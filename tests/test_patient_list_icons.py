@@ -33,10 +33,11 @@ def test_no_hints_in_the_window(pl):
         assert hint not in words, hint
     assert not pl.exams.toolTip() and not pl.table.horizontalHeader().toolTip()
     assert not pl.exams.whatsThis()                  # (no What's This either since 0.13.61: the 사용설명 has it)
-    for b in [*pl.period_buttons.values(), *pl.sort_buttons.values(), pl.btn_clear]:
+    for b in [*pl.period_buttons.values(), *pl.sort_buttons.values()]:
         assert not b.toolTip(), b.text()
-    pl.set_recent([(1, "김영수")])
-    assert [b.text() for b in pl.recent_buttons] == ["김영수"] and not pl.recent_buttons[0].toolTip()
+    # 0.13.75: no [지우기], no 최근 본 환자, no head count, no 검사 목록 · N회 · 사진 N장 line
+    for gone in ("btn_clear", "set_recent", "recent_buttons", "lbl_count", "lbl_exams", "btn_3d"):
+        assert not hasattr(pl, gone), gone
     # what is left when there is nothing to show: one short line
     assert pl.lbl_exam_empty.text() == "환자를 선택하세요"
     assert all("\n" not in b.toolTip() for b in pl.findChildren(QPushButton))
@@ -51,7 +52,7 @@ def test_buttons_are_pictures_with_their_names(pl):
     want = {"btn_input": ("환자 입력", "환자 입력 (Ctrl+N)"), "btn_worklist": ("워크리스트", "워크리스트 (Ctrl+L)"),
             "btn_edit": ("정보 수정", "정보 수정"), "btn_merge": ("환자 합치기", "환자 합치기"),
             "btn_delete": ("환자 삭제", "환자 삭제"), "btn_import": ("사진 가져오기", "사진 가져오기"),
-            "btn_all": ("전체 보기", "전체 보기"), "btn_3d": ("3D", "3D"),
+            "btn_all": ("전체 보기", "전체 보기"),
             "btn_open": ("사진 보기", "사진 보기"), "btn_close": ("닫기", "닫기 (Esc)")}
     for attr, (text, tip) in want.items():
         b = getattr(pl, attr)
@@ -61,7 +62,7 @@ def test_buttons_are_pictures_with_their_names(pl):
         assert not b.whatsThis(), attr                       # (what it does: the 사용설명)
         top = attr in ("btn_input", "btn_worklist")
         assert b.objectName() == ("listHead" if top else "listAction"), attr
-        assert b.iconSize().width() == (HEAD_ICON_PX if top else ACTION_ICON_PX) >= 28, attr
+        assert b.iconSize().width() == (HEAD_ICON_PX if top else ACTION_ICON_PX) <= 22, attr   # (0.13.75: smaller)
     assert pl.btn_open.property("primary") is True                 # 사진 보기 stays the accented one
 
 

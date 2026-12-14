@@ -50,7 +50,7 @@ button.danger { color: var(--red); }
 .layout { position: absolute; inset: 0; }
 #simple { display: grid; gap: 2px; background: #111; }
 .cell { position: relative; min-width: 0; min-height: 0; background: var(--black); }
-.cell.on { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
+.cell.on { outline: 1px solid var(--accent); outline-offset: -1px; z-index: 1; }   /* (0.13.75: thinner) */
 .cell .no { position: absolute; left: 8px; bottom: 6px; z-index: 2; font-size: 11px; color: var(--text2); pointer-events: none; }
 .cell .x { position: absolute; right: 6px; bottom: 6px; z-index: 3; padding: 0 6px; font-size: 12px; background: rgba(0,0,0,.55); opacity: 0; }
 .cell:hover .x { opacity: 1; }
@@ -106,7 +106,7 @@ button.danger { color: var(--red); }
   border-radius: 6px; background: var(--card); }
 .srow .eye.OD { color: var(--od); } .srow .eye.OS { color: var(--os); }
 .srow .list { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; flex: 1; }
-.th { flex: none; width: 92px; position: relative; border-radius: 6px; overflow: hidden; background: #000; cursor: pointer; border: 2px solid transparent; }
+.th { flex: none; width: 92px; position: relative; border-radius: 6px; overflow: hidden; background: #000; cursor: pointer; border: 1.5px solid transparent; }
 .th img { width: 100%; height: 50px; object-fit: contain; display: block; }
 .th .d { font-size: 10.5px; color: var(--text2); padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: var(--bg); }
 .th.cur { border-color: var(--text2); }
@@ -135,25 +135,28 @@ button.danger { color: var(--red); }
 /* 환자 목록의 단추 (0.13.63, as the viewer's): the picture above its name, read from across the room — no words of
    explanation beside them; what the patient is done to · bringing photos in on the left, the ways of looking on the right */
 .pl-act { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 74px; padding: 6px 10px; font-size: 12.5px; }
-.pl-act .ic { width: 32px; height: 32px; }
+.pl-act .ic { width: 24px; height: 24px; }
 .pl-act.head { background: transparent; min-width: 68px; padding: 4px 8px; }
 .pl-act.head:hover { background: var(--fill); }
-.pl-act.head .ic { width: 28px; height: 28px; }
+.pl-act.head .ic { width: 22px; height: 22px; }
 .pl-acts { flex-wrap: wrap; gap: 8px; }
-.plw-search { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; padding: 12px 14px 4px; }
-.plw-search label { display: flex; flex-direction: column; gap: 3px; color: var(--text3); font-size: 12px; }
-.plw-search input { width: 150px; }
-/* (0.13.52) large boxes, the label above each: read from across the room */
-.plw-search label.big { flex: 1 1 160px; font-size: 13px; font-weight: 600; color: var(--text2); }
-.plw-search label.big input { width: 100%; min-height: 44px; font-size: 17px; padding: 8px 12px; }
-.plw-search button.big { min-height: 44px; }
 .plw-line { display: flex; gap: 10px; align-items: center; padding: 6px 14px 10px; flex-wrap: wrap; }
 .plw-line label { display: flex; gap: 6px; align-items: center; color: var(--text3); font-size: 12px; }
 .plw-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 0; }
 .sheet-foot .plw-hint + .grow { display: none; }
-.recent { display: flex; gap: 6px; padding: 0 14px 8px; align-items: center; flex-wrap: wrap; }
-.recent button { padding: 2px 10px; font-size: 12px; background: var(--card); }
-.plw-body { flex: 1; display: grid; grid-template-rows: 1fr minmax(150px, 34%); min-height: 0; }
+/* (0.13.75) large boxes beside the title, each its name before it: read from across the room */
+.plw-head { gap: 12px; padding: 8px 14px; }
+.plw-head > b { font-size: 19px; margin-right: 6px; white-space: nowrap; }
+.plw-head label.big { flex: 1 1 140px; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600;
+  color: var(--text2); white-space: nowrap; min-width: 0; }
+.plw-head label.big input { flex: 1; min-width: 0; width: 100%; min-height: 44px; font-size: 17px; padding: 8px 12px; }
+.plw-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.plw-body .plw-table { flex: 1; }
+.plw-exam { position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 14px 2px; }
+#exPick { font-size: 14px; font-weight: 600; padding: 6px 12px; white-space: pre; }
+#exPick::after { content: "  ▾"; color: var(--text2); }
+.ex-pop { position: absolute; left: 60px; bottom: 100%; z-index: 30; min-width: 420px; max-height: 50vh; overflow: auto;
+  background: var(--card); border: 1px solid var(--sep); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.5); }
 .plw-table { overflow: auto; min-height: 0; border-top: 1px solid var(--sep); position: relative; }
 table { border-collapse: collapse; width: 100%; }
 th, td { padding: 6px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--sep); }
@@ -165,9 +168,6 @@ tbody tr:hover { background: var(--card); }
 tbody tr.on { background: rgba(10,132,255,.3); }
 tbody tr.un td { color: var(--orange); }
 .empty-note { padding: 30px; text-align: center; color: var(--text3); white-space: pre-line; }
-.plw-exams { border-top: 1px solid var(--sep); display: flex; flex-direction: column; min-height: 0; }
-.sub-head { padding: 6px 14px; display: flex; gap: 8px; align-items: center; background: var(--card); }
-#exList { overflow: auto; flex: 1; }
 
 .imw-card { width: min(1000px, 100%); }
 .imw-pick { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px; }
@@ -222,7 +222,7 @@ dialog .pre { white-space: pre-line; }
 /* -- 16장 보기 (Multi) ------------------------------------------------------------------------------ */
 #grid { display: flex; flex-direction: column; }
 .g16 { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(4, 1fr); gap: 2px; min-height: 0; }
-.gcell { position: relative; background: #000; min-width: 0; min-height: 0; cursor: pointer; border: 2px solid transparent; }
+.gcell { position: relative; background: #000; min-width: 0; min-height: 0; cursor: pointer; border: 1.5px solid transparent; }
 .gcell img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .gcell.cur { border-color: var(--text3); }
 .gcell.pick { border-color: var(--accent); }
@@ -299,7 +299,7 @@ dialog .pre { white-space: pre-line; }
 .ap-exam { display: flex; gap: 14px; align-items: baseline; padding: 6px 2px 4px; color: var(--text2); font-weight: 600; font-size: 13px; }
 .ap-exam span { color: var(--text3); font-weight: 400; font-size: 12px; }
 .ap-tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(var(--ap-w, 220px), 1fr)); }
-.ap-tile { background: var(--card); border-radius: 10px; padding: 4px; cursor: pointer; border: 3px solid transparent; min-width: 0; }
+.ap-tile { background: var(--card); border-radius: 10px; padding: 4px; cursor: pointer; border: 1.5px solid transparent; min-width: 0; }
 .ap-tile:hover { background: var(--fill); }
 .ap-tile.cur { border-color: var(--accent); }
 .ap-tile .ph { position: relative; background: #000; border-radius: 6px; aspect-ratio: 1 / .78; overflow: hidden; }
@@ -326,10 +326,9 @@ dialog .pre { white-space: pre-line; }
   #closeups { grid-template-rows: none; grid-template-columns: 1fr 1fr; }
   .sheet { padding: 0; }
   .sheet-card { height: 100%; border-radius: 0; }
-  .plw-search input { width: 120px; }
-  .plw-body { grid-template-rows: 1fr 40%; }
+  .plw-head { flex-wrap: wrap; }
   .pl-act { min-width: 60px; padding: 4px 6px; }
-  .pl-act .ic { width: 26px; height: 26px; }
+  .pl-act .ic { width: 22px; height: 22px; }
   .col-opt { display: none; }
   #status #stInfo { display: none; }
   .img-group .who { grid-template-columns: 1fr 1fr; }

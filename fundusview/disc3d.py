@@ -1041,6 +1041,43 @@ def section_heights(Z: np.ndarray, pts: np.ndarray) -> np.ndarray:
                      borderMode=cv2.BORDER_REPLICATE)[0]
 
 
+SECTION_OFF_PX = 0.75   # 단면: the retina this far (texture px) off the wall is detached there
+SECTION_PAD_MM = 1.5    # … the enlarged stretch: the detached run and at least so much either side
+SECTION_SPAN_MM = 8.0   # … nothing detached: so long a stretch round the place
+
+
+def section_stretch(x: np.ndarray, gap: np.ndarray, at: float | None, mm: float | None) -> tuple[int, int, int]:
+    """단면, enlarged (0.13.75): ``(lo, hi, mark)`` — the indices of the stretch along the line to show (the
+    detached run the place ``at`` — along the line, None: the middle — is in, else the highest run, and a little
+    either side; nothing detached: ``SECTION_SPAN_MM`` round the place) and the one its height is told at (the
+    place, else the highest). ``gap``: the retina off the wall (texture px), ``mm``: a texture px in mm (None:
+    not known)."""
+    k = len(x)
+    i_at = int(np.clip(np.searchsorted(x, at), 0, k - 1)) if at is not None else k // 2
+    off = gap > SECTION_OFF_PX
+    if off.any():
+        idx = np.flatnonzero(off)
+        runs = np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1)
+        run = next((r for r in runs if r[0] <= i_at <= r[-1]), None)
+        if run is None:
+            run = max(runs, key=lambda r: float(gap[r].max()))
+        lo, hi = int(run[0]), int(run[-1])
+        pad = max(0.35 * (hi - lo), (SECTION_PAD_MM / mm) if mm else 0.04 * k, 6.0)
+    else:
+        lo = hi = i_at
+        pad = (SECTION_SPAN_MM / 2.0 / mm) if mm else 0.12 * k
+    lo, hi = max(int(lo - pad), 0), min(int(hi + pad), k - 1)
+    if hi - lo < 8:
+        lo, hi = max(0, i_at - 4), min(k - 1, i_at + 4)
+    if at is not None and lo <= i_at <= hi:
+        mark = i_at
+    elif off[lo:hi + 1].any():
+        mark = lo + int(np.argmax(gap[lo:hi + 1]))
+    else:
+        mark = (lo + hi) // 2
+    return lo, hi, mark
+
+
 def whole_render(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float = 0.0, pitch_deg: float = 0.0,
                  out_px: int | None = None, zoom: float = 0.86, background=(0, 0, 0), perspective: float = 0.0,
                  **kw) -> np.ndarray:

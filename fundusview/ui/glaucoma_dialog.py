@@ -671,6 +671,7 @@ DT_GRAB = 14.0           # a point is taken from this near (screen px)
 DT_CUP_DOT = 6.0         # … the cup's centre dot, inside the disc's centre ring, from this near
 CLICK_PX = 4.0           # a press that moves no farther than this is a click (전체 · 단면: the cut goes there)
 SECTION_H = 260          # 단면: the picture's height under the turned field (px)
+SECTION_RETINA_MM = 0.25  # 단면, enlarged (0.13.75 — the stretch: disc3d.section_stretch): the retina this thick
 RD_SHADE = 0.24          # 망막박리 on the whole field: how much the lifted retina's slope lights or darkens the photo
 DT_LINE = 7.0            # … and an outline's line from this near: the whole outline moves
 DT_TURN = 6.0            # a point keeps this many degrees from its neighbours (the line does not cross itself)
@@ -861,9 +862,7 @@ class DiscTab(_Tab):
                            "[망막박리 (추정)]에서 그린 것을 씁니다(없으면 자동으로 찾음)",
                            checked=photo is not None and isinstance((photo.meta or {}).get("rd"), dict))
         self.sw_rd.toggled.connect(self._rd_toggled)
-        self.sw_section = _Chip("profile", "단면", "단면 (전체 안저 3D) — 사진 가운데를 지나는 선으로 자른 옆모습을 사진 아래에 "
-                                "그립니다: 안구 벽과 그 위의 망막, 박리된 곳은 벽에서 떨어져 보입니다.\n사진의 원하는 곳을 누르면 "
-                                "그곳을 지나게 자릅니다 · 방향은 [설정]의 [단면 방향] 막대로 · 높이는 추정입니다")
+        self.sw_section = _Chip("profile", "단면", "단면 — 박리된 곳을 확대한 옆모습 (추정) · 사진을 누르면 그곳")
         self.sw_section.toggled.connect(self._section_toggled)
         self.sw_panel = _Chip("settings", "설정", "오른쪽에 설정과 수치 (C/D · 모양 · 3D · 림) 보이기 / 숨기기")
         self.sw_light.toggled.connect(lambda _on: self._draw())
@@ -2086,6 +2085,7 @@ class DiscTab(_Tab):
                 c = (lift.shape[0] - 1) / 2.0
                 a = math.degrees(math.atan2(-(y - c), x - c)) % 180.0
                 self.s_section.set(min(175, int(round(a / 5.0)) * 5 % 180))
+                self._section_at = (float(x), float(y))          # (0.13.75: the enlarged section is round it)
         if not on:
             self._section_at = None                              # (next time: through the middle again)
         self.s_section.setVisible(self.mode == "whole" and on)
@@ -2120,24 +2120,28 @@ class DiscTab(_Tab):
         return disc3d.section_points(n, self.s_section.value(), count, self._section_at)
 
     def _section_texture(self, tex: np.ndarray) -> np.ndarray:
-        """The photo with the line it is cut along on it (단면 on)."""
+        """단면 on: a small mark where the enlarged section is (0.13.75: no line across the photo — it read as a
+        scratch on the retina, not as a place)."""
         if not self.sw_section.isChecked():
             return tex
+        s = self.section()
+        if s is None:
+            return tex
+        at = s["spot"]
         tex = tex.copy()
-        pts = self._section_line(2)
-        a, b = (tuple(int(round(v * 8)) for v in p) for p in pts)
-        cv2.line(tex, a, b, (20, 20, 20), 4, cv2.LINE_AA, shift=3)
-        cv2.line(tex, a, b, (255, 255, 255), 2, cv2.LINE_AA, shift=3)
-        if self._section_at is not None:                         # the place pressed: a dot on the line
-            at = tuple(int(round(v * 8)) for v in self._section_at)
-            cv2.circle(tex, at, 6 * 8, (20, 20, 20), -1, cv2.LINE_AA, shift=3)
-            cv2.circle(tex, at, 4 * 8, (255, 214, 10), -1, cv2.LINE_AA, shift=3)
+        c = tuple(int(round(v * 8)) for v in at)
+        cv2.circle(tex, c, 7 * 8, (20, 20, 20), -1, cv2.LINE_AA, shift=3)
+        cv2.circle(tex, c, 5 * 8, (255, 214, 10), -1, cv2.LINE_AA, shift=3)
         return tex
 
     def section(self) -> dict | None:
         """The whole field along the line of 단면: ``retina`` and ``wall`` (texture pixels towards the viewer —
-        they part where the retina is detached), ``x`` (texture pixels along the line), ``mm`` (a texture
-        pixel in mm at the eye's 12 mm radius; None: the field's angle is not known)."""
+        they part where the retina is detached), ``x`` (texture pixels along the line), ``rgb`` (the photo there),
+        ``mm`` (a texture pixel in mm at the eye's 12 mm radius; None: the field's angle is not known) and the
+        stretch the enlarged section shows, ``lo`` … ``hi`` (0.13.75): the detached stretch (the one the cut was
+        put through, else the highest) and a little either side — with none, round the place pressed (or the
+        middle) — ``focus``, its middle on the texture, and ``mark`` / ``spot``: the place its height is told at
+        (the one pressed, else the highest), along the line and on the texture."""
         found = self.whole_heights()
         if found is None:
             return None
@@ -2145,80 +2149,155 @@ class DiscTab(_Tab):
         pts = self._section_line()
         if pts[0, 0] > pts[-1, 0]:                               # (the photo's left on the left)
             pts = pts[::-1].copy()
+        x = np.hypot(pts[:, 0] - pts[0, 0], pts[:, 1] - pts[0, 1])
         at = None
         if self._section_at is not None:                         # the place pressed, along the line
             at = float(np.hypot(self._section_at[0] - pts[0, 0], self._section_at[1] - pts[0, 1]))
         retina = disc3d.section_heights(found[0] * found[1], pts)
-        wall = disc3d.section_heights(self._whole_wall, pts)
-        x = np.hypot(pts[:, 0] - pts[0, 0], pts[:, 1] - pts[0, 1])
-        return {"x": x, "retina": retina, "wall": np.minimum(wall, retina), "at": at,
-                "mm": detach.EYE_RADIUS_MM / b["eye_px"] if b["fov"] else None}
+        wall = np.minimum(disc3d.section_heights(self._whole_wall, pts), retina)
+        rgb = cv2.remap(b["tex"], pts[None, :, 0].copy(), pts[None, :, 1].copy(), cv2.INTER_LINEAR,
+                        borderMode=cv2.BORDER_REPLICATE)[0]
+        mm = detach.EYE_RADIUS_MM / b["eye_px"] if b["fov"] else None
+        lo, hi, mark = disc3d.section_stretch(x, retina - wall, at, mm)
+        mid = (lo + hi) // 2
+        return {"x": x, "retina": retina, "wall": wall, "rgb": rgb, "at": at, "mm": mm, "lo": lo, "hi": hi,
+                "focus": (float(pts[mid, 0]), float(pts[mid, 1])), "mark": mark,
+                "spot": (float(pts[mark, 0]), float(pts[mark, 1]))}
 
     def section_picture(self, width: int, height: int = SECTION_H) -> np.ndarray:
-        """단면 as a picture ``width`` wide: the wall, the retina over it (in orange where it is off the wall, the
-        space under it filled), the viewer's side up, as long as it is deep (one scale both ways)."""
+        """단면, enlarged (0.13.75): the stretch ``section()`` chose, from the side and laid flat on the eye wall —
+        the wall (맥락막 · 공막) at the bottom, the retina over it in the photo's own colours, the fluid under it
+        where it is off the wall, the viewer's side up, and a yellow line with the height where it is told. One
+        scale both ways unless the rise would be too low (or too high) to see: then the height is drawn larger
+        (smaller), and the picture says how much."""
         s = self.section()
         img = QImage(width, height, QImage.Format.Format_RGB888)
-        img.fill(QColor(15, 18, 21))
-        if s is None:
+        img.fill(QColor(12, 14, 17))
+        if s is None or width < 40 or height < 40:
             return from_qimage(img)
-        x, top, wall = s["x"], s["retina"], s["wall"]
-        zmin, zmax = float(wall.min()), float(max(top.max(), wall.max()))
-        m = 34.0
-        k = min((width - 2 * m) / max(float(x[-1]), 1.0), (height - 2 * m) / max(zmax - zmin, 1.0))
-        x0 = (width - k * float(x[-1])) / 2.0
-        y0 = m + (height - 2 * m + k * (zmax - zmin)) / 2.0      # (the deepest place's row)
-        at = lambda xs, zs: [QPointF(x0 + k * float(a), y0 - k * (float(z) - zmin)) for a, z in zip(xs, zs)]
+        lo, hi = s["lo"], s["hi"] + 1
+        x, rgb, mm = s["x"][lo:hi], s["rgb"][lo:hi], s["mm"]
+        gap = np.clip(s["retina"][lo:hi] - s["wall"][lo:hi], 0.0, None)
+        gap = np.where(gap > disc3d.SECTION_OFF_PX, gap, 0.0)           # (a hair's breadth off: on the wall)
+        off = gap > 0.0
+        k = len(x)
+        span = max(float(x[-1] - x[0]), 1.0)
+        ml, mr, mt, mb = 16.0, 16.0, 34.0, 24.0
+        kx = (width - ml - mr) / span                            # screen px a texture px along the line
+        unit = (1.0 / mm) if mm else span / 20.0                 # a mm in texture px (unknown: 1/20 of the stretch)
+        room = height - mt - mb
+        wall_px = float(min(max(22.0, 0.2 * room), 40.0))
+        retina_px = float(max(SECTION_RETINA_MM * unit * kx, 4.0))
+        base = height - mb - wall_px                             # the wall's face (the pigment layer)
+        up = max(base - mt - retina_px - 20.0, 8.0)              # (room for the words over the retina)
+        rise = float(gap.max())
+        kz = kx
+        if rise > 0.0:
+            if rise * kz < 0.35 * up:                            # too low to see: drawn higher, and said so
+                kz = 0.35 * up / rise
+            kz = min(kz, up / rise)
+        stretch = kz / kx
+        X = lambda i: ml + kx * float(x[i] - x[0])
+        Y = lambda z: base - kz * float(z)
+        top = [QPointF(X(i), Y(gap[i]) - retina_px) for i in range(k)]
+        face = [QPointF(X(i), Y(gap[i])) for i in range(k)]
         p = QPainter(img)
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.TextAntialiasing)
-        off = (top - wall) > 0.75                                # (lifted: more than a pixel off the wall)
-        if off.any():
-            fluid = QPolygonF(at(x, top) + at(x[::-1], wall[::-1]))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(70, 120, 170, 150))
-            p.drawPolygon(fluid)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor("#8d99a4"), 3.0))
-        p.drawPolyline(QPolygonF(at(x, wall)))
-        p.setPen(QPen(QColor("#e8e2d8"), 2.0))
-        p.drawPolyline(QPolygonF(at(x, top)))
-        if off.any():                                            # the detached stretches, in orange over it
-            p.setPen(QPen(QColor(theme.ORANGE), 3.0))
+        p.setPen(Qt.PenStyle.NoPen)
+        # the wall: 맥락막 (dark red) over 공막 (pale), the pigment layer its face
+        p.setBrush(QColor(176, 166, 152))
+        p.drawRect(QRectF(0.0, base, float(width), wall_px))
+        p.setBrush(QColor(104, 36, 24))
+        p.drawRect(QRectF(0.0, base, float(width), 0.38 * wall_px))
+        p.setPen(QPen(QColor(52, 24, 14), 2.0))
+        p.drawLine(QPointF(0.0, base), QPointF(float(width), base))
+        p.setPen(Qt.PenStyle.NoPen)
+        if off.any():                                            # the fluid under the lifted retina
+            p.setBrush(QColor(74, 128, 178, 150))
+            p.drawPolygon(QPolygonF(face + [QPointF(X(k - 1), base), QPointF(X(0), base)]))
+        # the retina: a band in the photo's colours along the line (a little lighter: it is the tissue, lit)
+        step = max(1, k // 320)
+        for i in range(0, k - 1, step):
+            j = min(i + step, k - 1)
+            c = np.clip(rgb[i].astype(np.float32) * 1.15 + 12.0, 0, 255).astype(int)
+            p.setBrush(QColor(int(c[0]), int(c[1]), int(c[2])))
+            p.drawPolygon(QPolygonF([top[i], top[j], face[j], face[i]]))
+        if off.any():                                            # the detached stretches: their outer face in orange
+            p.setPen(QPen(QColor(theme.ORANGE), 2.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
             idx = np.flatnonzero(off)
             for run in np.split(idx, np.flatnonzero(np.diff(idx) > 1) + 1):
-                lo, hi = max(int(run[0]) - 1, 0), min(int(run[-1]) + 2, len(x))
-                p.drawPolyline(QPolygonF(at(x[lo:hi], top[lo:hi])))
+                r0, r1 = max(int(run[0]) - 1, 0), min(int(run[-1]) + 2, k)
+                p.drawPolyline(QPolygonF(top[r0:r1]))
+        taken: list[QRectF] = []
+
+        def say(rect: QRectF, text: str, colour: QColor, align=Qt.AlignmentFlag.AlignCenter) -> bool:
+            """Words where they are free (one over another: the later is left out)."""
+            if rect.left() < 2 or rect.right() > width - 2 or rect.top() < 0 or rect.bottom() > height:
+                return False
+            if any(rect.intersects(t) for t in taken):
+                return False
+            taken.append(rect.adjusted(-4, -2, 4, 2))
+            p.setPen(colour)
+            p.drawText(rect, align | Qt.AlignmentFlag.AlignVCenter, text)
+            return True
+
+        def fluid(rect: QRectF) -> bool:
+            """The rectangle wholly in the fluid, under the lifted retina."""
+            cols = [j for j in range(k) if rect.left() <= X(j) <= rect.right()]
+            return bool(cols) and rect.bottom() <= base - 2 and all(off[j] and face[j].y() <= rect.top() - 2
+                                                                    for j in cols)
+
         f = QFont()
         f.setPixelSize(13)
         p.setFont(f)
-        p.setPen(QColor("#c9d1d9"))
-        text = f"단면 {self.s_section.value():.0f}°  ·  위: 눈 안쪽(보는 쪽)  ·  회색: 안구 벽  ·  흰색: 망막"
+        title = "단면 (추정)"
         if off.any():
-            mm = s["mm"]
-            gap = float((top - wall).max())
-            text += "  ·  주황: 떨어진 망막" + (f" (가장 높은 곳 약 {gap * mm:.1f} mm — 추정)" if mm else " (추정)")
-        p.drawText(QRectF(10, 4, width - 20, 24), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
-        if s["at"] is not None:                                  # the place pressed: a yellow mark, its height said
-            i = int(np.clip(np.searchsorted(x, s["at"]), 0, len(x) - 1))
-            q = at([x[i]], [top[i]])[0]
-            p.setPen(QPen(QColor(255, 214, 10, 170), 1.5, Qt.PenStyle.DashLine))
-            p.drawLine(QPointF(q.x(), 30.0), QPointF(q.x(), height - 6.0))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(255, 214, 10))
-            p.drawEllipse(q, 4.5, 4.5)
-            gap_at = float(top[i] - wall[i])
-            if s["mm"] and gap_at > 0.75:
-                p.setPen(QColor(255, 214, 10))
-                right = q.x() < width - 150
-                p.drawText(QRectF(q.x() + 8 if right else q.x() - 148, 30, 140, 18),
-                           (Qt.AlignmentFlag.AlignLeft if right else Qt.AlignmentFlag.AlignRight)
-                           | Qt.AlignmentFlag.AlignVCenter, f"여기 약 {gap_at * s['mm']:.1f} mm (추정)")
-        if s["mm"]:                                              # 5 mm, at the picture's own scale
-            w5 = 5.0 / s["mm"] * k
-            y = height - 12.0
-            p.setPen(QPen(QColor("#c9d1d9"), 2.0))
-            p.drawLine(QPointF(width - 16 - w5, y), QPointF(width - 16, y))
-            p.drawText(QRectF(width - 16 - w5, y - 20, w5, 18), Qt.AlignmentFlag.AlignCenter, "5 mm")
+            title += f"  ·  박리 높이 약 {rise * mm:.1f} mm" if mm else "  ·  박리"
+        else:
+            title += "  ·  여기는 망막이 붙어 있습니다"
+        if abs(stretch - 1.0) > 0.15 and off.any():
+            title += f"  ·  높이 ×{stretch:.1f}"
+        tw = p.fontMetrics().horizontalAdvance(title) + 4
+        say(QRectF(10, 6, min(tw, width - 20), 22), title, QColor(201, 209, 217), Qt.AlignmentFlag.AlignLeft)
+        f.setPixelSize(12)
+        p.setFont(f)
+        if mm:                                                   # a scale along the line: 1 · 2 · 5 · 10 mm
+            bar = next((v for v in (1.0, 2.0, 5.0, 10.0) if v * unit * kx >= 0.12 * width), 10.0)
+            wb = bar * unit * kx
+            y = height - 8.0
+            p.setPen(QPen(QColor(201, 209, 217), 2.0))
+            p.drawLine(QPointF(width - 16 - wb, y), QPointF(width - 16, y))
+            say(QRectF(width - 16 - wb, y - 17, wb, 15), f"{bar:.0f} mm", QColor(201, 209, 217))
+        i = int(np.clip(s["mark"] - lo, 0, k - 1))               # the height told: a yellow line, wall to retina
+        yellow = QColor(255, 214, 10)
+        if off[i]:
+            p.setPen(QPen(yellow, 2.0, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(X(i), base), face[i])
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(yellow)
+        p.drawEllipse(top[i], 4.5, 4.5)
+        if off[i] and mm:
+            here = s["at"] is not None and s["mark"] == int(np.clip(np.searchsorted(s["x"], s["at"]), 0, len(s["x"]) - 1))
+            text = f"{'여기 ' if here else ''}약 {gap[i] * mm:.1f} mm"
+            tw = p.fontMetrics().horizontalAdvance(text) + 6
+            ym = base - 0.3 * (base - face[i].y())
+            beside = (QRectF(X(i) + 8, ym - 9, tw, 18), QRectF(X(i) - 8 - tw, ym - 9, tw, 18))
+            if not any(fluid(r) and say(r, text, yellow) for r in beside):   # (in the fluid, else over the retina)
+                say(QRectF(X(i) + 9, top[i].y() - 20, tw, 18), text, yellow)
+        # the parts named where they are (no legend to look up)
+        if off.any():
+            far = np.array([abs(X(j) - X(i)) for j in range(k)]) > 150.0
+            it = int(np.argmax(np.where(far, gap, -1.0))) if (far & off).any() else int(np.argmax(gap))
+            r = QRectF(X(it) - 32, (Y(gap[it]) + base) / 2.0 - 9, 64, 18)
+            if fluid(r):
+                say(r, "망막하액", QColor(214, 232, 250))
+            for j in (it, int(np.argmax(gap)), i):              # (over the retina, clear of it)
+                near = [q.y() for q in top if abs(q.x() - X(j)) <= 54.0]
+                if say(QRectF(X(j) - 50, min(near) - 24, 100, 18), "떨어진 망막", QColor(theme.ORANGE)):
+                    break
+        sclera = base + 0.38 * wall_px
+        say(QRectF(ml, sclera, 120, height - mb - sclera), "안구 벽", QColor(70, 52, 40), Qt.AlignmentFlag.AlignLeft)
         p.end()
         return from_qimage(img)
 

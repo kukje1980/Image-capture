@@ -149,15 +149,15 @@ def test_patient_list_is_a_window_of_its_own_and_comes_first(win):
     assert by_id["P002"][2:3] + by_id["P002"][5:] == ["여", "2026-03-09", "1", "1"]
     assert by_id["J003"] == ["J003", "정하늘", "", "", "", "", "0", "0"]
     assert by_id["★ 미분류"][5:] == ["2026-02-01", "1", "1"]
-    assert pl.lbl_count.text() == "3명"
+    assert not hasattr(pl, "lbl_count")                    # (0.13.75: no head count beside the title)
     # nothing is selected yet: no patient, no exams, nothing to open or edit
     assert pl.current() is None and not pl.btn_open.isEnabled() and not pl.btn_edit.isVisible()
-    assert pl.lbl_exams.text() == "검사 목록" and pl.exams.rowCount() == 0
+    assert not hasattr(pl, "lbl_exams") and pl.exams.rowCount() == 0
     assert pl.exam_stack.currentWidget() is pl.lbl_exam_empty and pl.lbl_exam_empty.isVisible()
     assert "환자를 선택" in pl.lbl_exam_empty.text() and "16장" not in pl.lbl_exam_empty.text()
     # no patient information panel on the right: the table and its exams take the whole width
     assert not hasattr(pl, "info_box") and not hasattr(pl, "detail") and not hasattr(pl, "info")
-    assert pl.left.width() > pl.width() - 60
+    assert pl.table.width() > pl.width() - 60
 
     # a click on a column title sorts by it, a second click the other way; empty values stay last
     pl.sort_by(5)                                                  # 최근 검사: the latest first
@@ -172,7 +172,7 @@ def test_patient_list_is_a_window_of_its_own_and_comes_first(win):
     # search: patient ID, name, birth date (any part); 미분류 only without a search
     pl.f_name.setText("영수")
     pl.refresh()
-    assert _texts(pl.table, 0) == ["K001"] and pl.lbl_count.text() == "1명 / 전체 3명"
+    assert _texts(pl.table, 0) == ["K001"]
     pl.f_name.setText("")
     pl.f_birth.setText("1949")
     pl.refresh()
@@ -187,7 +187,8 @@ def test_patient_list_is_a_window_of_its_own_and_comes_first(win):
     pl.f_id.setText("없는번호")
     pl.refresh()
     assert pl.list_stack.currentWidget() is pl.lbl_empty and pl.lbl_empty.text() == "조건에 맞는 환자가 없습니다"
-    pl.btn_clear.click()
+    assert not hasattr(pl, "btn_clear")                     # (0.13.75: no [지우기] — each box has its own ✕)
+    pl.clear_search()
     assert pl.f_id.text() == "" and pl.list_stack.currentWidget() is pl.table and pl.table.rowCount() == 4
 
     # 검사일: patients photographed in that time (오늘 · 최근 7일 · 기간)
@@ -258,9 +259,9 @@ def test_click_a_patient_shows_its_exams_not_its_photos(win):
     assert not hasattr(pl, "photos") and not pl.findChildren(QLabel, "photoPic")
     assert not hasattr(pl, "photoRequested") and not hasattr(pl, "info_box") and not hasattr(pl, "lbl_name")
     assert not pl.findChildren(QLabel, "patientName")
-    assert pl.left.width() > pl.width() - 60
+    assert pl.table.width() > pl.width() - 60
     # the patient: its exams, 정보 수정 · 환자 삭제 (with the buttons at the bottom)
-    assert pl.exam_stack.currentWidget() is pl.exams and not pl.lbl_exam_note.isVisible()
+    assert pl.exam_stack.currentWidget() is pl.exam_button and not pl.lbl_exam_note.isVisible()
     assert pl.btn_edit.isVisible() and pl.btn_delete.isVisible()
     assert pl.btn_open.isEnabled() and pl.btn_open.text() == "사진 보기"
     # its exams: newest first, one selected (the newest), what was taken
@@ -268,10 +269,18 @@ def test_click_a_patient_shows_its_exams_not_its_photos(win):
     assert [pl.exams.item(r, 0).text() for r in range(3)] == ["2026-03-02  · 최근", "2025-12-01", "2025-08-20"]
     assert pl.exams.item(0, 3).text() == "컬러 3장 · Red-free 1장" and pl.exams.item(2, 3).text() == "컬러 1장 · 디스크 2장 1장"
     assert pl.exams.item(0, 1).text() == "OD · OS" and pl.exams.item(0, 2).text() == "4"
-    assert pl.lbl_exams.text() == "검사 목록 · 3회 · 사진 8장"
+    # 0.13.75: 검사일 ▾ — the exam selected on a button; pressed, the exams drop down under it (no count line)
+    assert pl.exam_button.text().startswith("2026-03-02") and pl.exam_button.text().endswith("▾")
+    assert not pl.exam_popup.isVisible() and pl.exam_popup.table is pl.exams
+    pl.exam_button.click()
+    assert pl.exam_popup.isVisible() and pl.exam_popup.width() >= pl.exams.horizontalHeader().length()
+    QTest.mouseClick(pl.exams.viewport(), Qt.MouseButton.LeftButton,      # (a click on an exam: chosen, it goes up)
+                     pos=pl.exams.visualItemRect(pl.exams.item(1, 0)).center())
+    assert not pl.exam_popup.isVisible() and pl.current_exam() == "2025-12-01"
     # another exam: it is the current one, the main window shows its OD | OS
     pl.set_exam("2025-12-01")
     assert pl.current_exam() == "2025-12-01" and pl.exams.selectionModel().selectedRows()[0].row() == 1
+    assert pl.exam_button.text().startswith("2025-12-01")
     assert w.picks() == [ids["od2"], ids["os2"]] and _grid_ids(w) == [ids["od2"], ids["os2"]]
 
     # a photo large in the main window (the list has none of its own)
@@ -304,7 +313,7 @@ def test_click_a_patient_shows_its_exams_not_its_photos(win):
     assert pl.isVisible() and selected(pl.table) == refs["kim"]
     pl.table.selectRow(pl.row_of(refs["park"]))
     assert w._patient_ref == refs["park"] and _grid_ids(w) == [ids["p_od"]] and pl.current() == refs["park"]
-    assert pl.lbl_exams.text() == "검사 목록 · 1회 · 사진 1장"
+    assert pl.exams.rowCount() == 1
     pl.table.doubleClicked.emit(pl.table.model().index(pl.row_of(refs["park"]), 0))
     assert pl.isHidden() and w._tab() == "multi" and _grid_ids(w) == [ids["p_od"]]
 
@@ -312,17 +321,17 @@ def test_click_a_patient_shows_its_exams_not_its_photos(win):
     w.show_patient_list()
     pl.table.selectRow(pl.row_of(refs["jung"]))
     assert w._patient_ref == refs["jung"] and _grid_ids(w) == []
-    assert pl.lbl_exams.text() == "검사 목록 · 0회 · 사진 0장" and pl.btn_edit.isVisible()
+    assert pl.exams.rowCount() == 0 and pl.btn_edit.isVisible()
     assert pl.exam_stack.currentWidget() is pl.lbl_exam_empty and pl.lbl_exam_empty.isVisible()
     assert "아직 가져온 사진이 없습니다" in pl.lbl_exam_empty.text()
-    assert not pl.btn_open.isEnabled() and not pl.btn_3d.isEnabled()
+    assert not pl.btn_open.isEnabled() and not hasattr(pl, "btn_3d")
     pl.table.doubleClicked.emit(pl.table.model().index(pl.row_of(refs["jung"]), 0))
     assert pl.isVisible()
     # 미분류: its photos open as well, to be given a patient
     pl.table.selectRow(pl.row_of(UNASSIGNED))
     assert pl.current() == UNASSIGNED and pl.btn_open.isEnabled()
     assert not pl.btn_edit.isVisible() and not pl.btn_delete.isVisible()
-    assert pl.lbl_exams.text() == "검사 목록 · 1회 · 사진 1장" and pl.exam_stack.currentWidget() is pl.exams
+    assert pl.exams.rowCount() == 1 and pl.exam_stack.currentWidget() is pl.exam_button
     assert "환자 ID를 찾지 못한" in pl.lbl_exam_note.text() and pl.lbl_exam_note.isVisible()
     pl.btn_open.click()                       # (its eye is known: on Simple, as a patient's)
     assert pl.isHidden() and w._tab() == "multi" and w._patient_ref == UNASSIGNED and w.current["id"] == ids["un"]
@@ -333,8 +342,8 @@ def test_click_a_patient_shows_its_exams_not_its_photos(win):
     pl.f_name.setText("박")
     pl.refresh()
     assert pl.refs() == [refs["park"]] and selected(pl.table) is None and w._patient_ref == refs["kim"]
-    assert pl.current() == refs["kim"] and pl.lbl_exams.text() == "검사 목록 · 3회 · 사진 8장"
-    pl.btn_clear.click()
+    assert pl.current() == refs["kim"] and pl.exams.rowCount() == 3
+    pl.clear_search()
     assert selected(pl.table) == refs["kim"]
 
     # a new photo of the selected patient shows up in its exams; the selected exam stays
@@ -346,7 +355,7 @@ def test_click_a_patient_shows_its_exams_not_its_photos(win):
     w.refresh_patients()
     assert pl.exam_dates()[0] == "2026-04-01" and pl.current_exam() == "2025-12-01"
     assert pl.table.item(pl.row_of(refs["kim"]), 7).text() == "9"
-    assert pl.lbl_exams.text() == "검사 목록 · 4회 · 사진 9장"
+    assert pl.exams.rowCount() == 4
 
 
 def test_more_than_16_photos_page_by_16(win):
@@ -366,7 +375,7 @@ def test_more_than_16_photos_page_by_16(win):
     app.processEvents()
     order = [r["id"] for r in db.images_for_patient(refs["park"])]       # newest first
     assert len(order) == 33 and order[0] == ids["p_od"]
-    assert pl.lbl_exams.text() == "검사 목록 · 33회 · 사진 33장" and pl.exam_dates()[-1] == "2024-01-01"
+    assert pl.exams.rowCount() == 33 and pl.exam_dates()[-1] == "2024-01-01"
     # the first way: the main window shows the newest OD | OS (the OS of an earlier exam)
     assert w._tab() == "multi" and w.picks()[0] == ids["p_od"] and len(w.picks()) == 2
     # an exam picked in the list
@@ -413,7 +422,7 @@ def test_empty_library_explains_how_photos_arrive(tmp_path):
         pl = w.patient_list
         assert pl.isVisible() and pl.list_stack.currentWidget() is pl.lbl_empty
         text = pl.lbl_empty.text()
-        assert "아직 환자가 없습니다" in text and "감시 폴더" in text and "끌어다 놓아도" in text
+        assert "아직 환자가 없습니다" in text and "감시 폴더" in text and "끌어다 놓기" in text
         assert pl.btn_import.isEnabled() and not pl.btn_open.isEnabled()
         called = []
         w._import_files = lambda: called.append(1)
@@ -463,16 +472,13 @@ def test_glaucoma_window_and_the_patient_lists_buttons(win):
     assert dlg.disc.photo.image_id == ids["od2"] and dlg.disc.mode == "3d" and not dlg.disc.panel_shown()
     dlg.close()
     w.clear_picks()
-    # the patient list: 사진 보기 (the selected exam's OD | OS on 다중 보기, OD selected) / 3D (that exam's photo)
+    # the patient list: 사진 보기 (the selected exam's OD | OS on 다중 보기, OD selected) — 0.13.75: no [3D] there
     w.show_patient_list()
     w.patient_list.set_exam("2025-12-01")
     assert w.patient_list.btn_open.text() == "사진 보기"
     w.patient_list.btn_open.click()
     assert w.patient_list.isHidden() and w._tab() == "multi" and w.current["id"] == ids["od2"]
     assert w.picks() == [ids["od2"], ids["os2"]]
-    w.show_patient_list()
-    w.patient_list.btn_3d.click()
-    assert w.patient_list.isHidden() and w._tab() == "3d" and w.current["id"] == ids["od2"]
 
 
 def test_new_photo_still_opens_its_patient(win):
@@ -524,7 +530,7 @@ def test_one_patient_list_for_both_windows(win):
     assert "박정희" in w.banner.text() and w.thumbs.count() == 1
     w.acts["list"].trigger()
     app.processEvents()
-    assert pl.isVisible() and pl.current() == refs["park"] and pl.lbl_exams.text() == "검사 목록 · 1회 · 사진 1장"
+    assert pl.isVisible() and pl.current() == refs["park"] and pl.exams.rowCount() == 1
     assert pl.refs()[pl.table.selectionModel().selectedRows()[0].row()] == refs["park"]
     # a deleted patient leaves both windows (its photos are 미분류 now)
     db.delete_patient(refs["park"])

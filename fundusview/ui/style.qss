@@ -48,7 +48,9 @@ QToolButton::menu-button { border: 0; width: 12px; }
 QToolButton::menu-indicator { image: none; }
 
 QDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }
-QDialogButtonBox QPushButton, QMessageBox QPushButton { min-width: 72px; }
+/* (0.13.75) wide by padding, not min-width: a min-width fixes each button's minimum, and a message box makes
+   itself as narrow as its minimum — a long answer ("사진도 함께 지우기") was cut to that width */
+QDialogButtonBox QPushButton { padding: 6px 22px; }
 
 /* -- inputs ------------------------------------------------------------------------- */
 QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QDateEdit, QComboBox {
@@ -205,6 +207,8 @@ QWidget#bar3d { background: @BG@; border-bottom: 1px solid @CARD@; }
 QWidget#inspector, QWidget#inspectorBody { background: @BG@; }
 QScrollArea#inspectorScroll { background: @BG@; border: 0; border-left: 1px solid @CARD@; }
 QLabel#hint3d { color: @TEXT3@; padding-left: 6px; }
+/* 여러 장 3D: each photo named over its eye, at the top left (0.13.75) */
+QLabel#eyeTag3d { background: rgba(0, 0, 0, 150); border-radius: 7px; padding: 3px 9px; }
 QLabel#value3d { color: @TEXT2@; font-size: 12px; }
 
 /* 모두 보기: the small panes next to the big photo */
@@ -247,8 +251,8 @@ QLabel#pill { background: @FILL@; color: @TEXT2@; border-radius: 8px; padding: 1
     font-weight: 600; }
 QDialog#patientWindow { background: @BG@; }
 /* the patient list's buttons (0.13.63): a picture with its name under it (patient_list.action_button) */
-QToolButton#listAction { background: @FILL@; color: @TEXT@; border: 0; border-radius: 10px;
-    padding: 7px 10px 6px 10px; font-size: 12px; font-weight: 600; min-width: 64px; }
+QToolButton#listAction { background: @FILL@; color: @TEXT@; border: 0; border-radius: 9px;
+    padding: 5px 10px 4px 10px; font-size: 12px; font-weight: 600; min-width: 60px; }
 QToolButton#listAction:hover { background: @FILL2@; }
 QToolButton#listAction:pressed { background: @CARD@; color: @TEXT2@; }
 QToolButton#listAction:disabled { background: #252527; color: @TEXT4@; }
@@ -256,10 +260,16 @@ QToolButton#listAction[primary="true"] { background: @ACCENT@; color: #ffffff; }
 QToolButton#listAction[primary="true"]:hover { background: @ACCENT_HI@; }
 QToolButton#listAction[primary="true"]:pressed { background: @ACCENT_LO@; color: #d6e8ff; }
 QToolButton#listAction[primary="true"]:disabled { background: #1d3a5c; color: #7d93ab; }
-QToolButton#listHead { background: transparent; color: @TEXT2@; border: 0; border-radius: 10px;
-    padding: 5px 8px 4px 8px; font-size: 12px; font-weight: 600; min-width: 64px; }
+QToolButton#listHead { background: transparent; color: @TEXT2@; border: 0; border-radius: 9px;
+    padding: 3px 8px 2px 8px; font-size: 12px; font-weight: 600; min-width: 60px; }
 QToolButton#listHead:hover { background: @CARD@; color: @TEXT@; }
 QToolButton#listHead:pressed { background: @FILL@; }
+/* 검사일 ▾ (0.13.75): the selected exam on one line; pressed, the exams drop out of it */
+QPushButton#examPick { background: @CARD@; color: @TEXT@; border: 1px solid @FILL@; border-radius: 8px;
+    padding: 6px 12px; text-align: left; font-weight: 600; }
+QPushButton#examPick:hover { border: 1px solid @FILL2@; background: @FILL@; }
+QFrame#examPopup { background: @CARD@; border: 1px solid @FILL2@; border-radius: 10px; }
+QFrame#examPopup QTableWidget { background: @CARD@; border: 0; }
 QTableWidget#patientTable::item, QTableWidget#examTable::item { padding: 4px 6px; }
 QTableWidget#patientTable QHeaderView::section, QTableWidget#examTable QHeaderView::section { padding: 6px 6px; }
 QPushButton#back { background: transparent; color: @ACCENT_HI@; padding: 5px 10px; font-weight: 600; }

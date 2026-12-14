@@ -317,16 +317,17 @@ def test_the_detachment_on_the_whole_field_is_the_viewers(web_library, desk, mon
     x, y = info["peak"]
     c = (lift.shape[0] - 1) / 2.0
     a = min(175, int(round((np.degrees(np.arctan2(-(y - c), x - c)) % 180.0) / 5.0)) * 5 % 180)
-    assert tab.s_section.value() == a
-    assert np.array_equal(core.texture_whole(False, W.RD_HEIGHT, a), tab._texture_whole())
-    got, want = core.section(a, 100, 100, W.RD_HEIGHT), tab.section()
+    assert tab.s_section.value() == a and tab._section_at == (x, y)       # (0.13.75: through the top itself)
+    assert np.array_equal(core.texture_whole(False, W.RD_HEIGHT, a, (x, y)), tab._texture_whole())
+    got, want = core.section(a, 100, 100, W.RD_HEIGHT, (x, y)), tab.section()
     for k in ("x", "retina", "wall"):
         assert np.allclose(got[k], want[k], atol=1e-3), k
+    assert all(got[k] == want[k] for k in ("lo", "hi", "mark")) and got["spot"] == pytest.approx(want["spot"])
     assert got["mm"] == pytest.approx(want["mm"]) and (got["retina"] - got["wall"]).max() > 1.0
     # the picture saved: the field turned (the page draws 단면 under it)
     tab.set_view(-22, 14)
     tab.sw_auto.setChecked(False)
-    out = core.compose_whole(-22, 14, lines=False, rd=W.RD_HEIGHT, section=a)
+    out = core.compose_whole(-22, 14, lines=False, rd=W.RD_HEIGHT, section=a, at=(x, y))
     seen = tab.compose()
     assert seen.shape[0] == out.shape[0] + desk.GD.SECTION_H and np.array_equal(out, seen[:out.shape[0]])
     # 0.13.65: a click puts the cut through that place (its direction kept) — a yellow dot there, its place along the line
@@ -926,7 +927,7 @@ def test_the_page_lifts_the_detachment_and_cuts_the_section(web_served, web_brow
     assert r["note"].endswith(" · 망막박리 높이 추정 표시") and r["pnote"] == r["note"]
     assert r["stage"][1] > r["stage"][0] and r["picture"] == [disc3d.WHOLE_PX, disc3d.WHOLE_PX + 260]
     assert r["mean"] < 3.0 and r["big"] < 0.02, r                 # (WebGL's mesh of 512 · the server's of 768)
-    want = core.section(angle, 100, 100, W.RD_HEIGHT)
+    want = core.section(angle, 100, 100, W.RD_HEIGHT, (x, y))           # (0.13.75: through the top itself)
     for key in ("x", "retina", "wall"):
         got = np.asarray(r["section"][key])
         assert got.shape == want[key].shape and np.abs(got - want[key]).mean() < 0.5, key
@@ -950,7 +951,7 @@ def test_the_page_lifts_the_detachment_and_cuts_the_section(web_served, web_brow
     assert k["along"] == pytest.approx(want["at"], abs=1e-3)
     i = min(int(np.searchsorted(want["x"], want["at"])), len(want["x"]) - 1)
     gap = want["retina"][i] - want["wall"][i]
-    assert gap > 0.75 and k["said"] == [f"여기 약 {gap * want['mm']:.1f} mm (추정)"], (k["said"], gap)
+    assert gap > 0.75 and k["said"] == [f"여기 약 {gap * want['mm']:.1f} mm"], (k["said"], gap)
     assert np.hypot(k["at"][0] - info["peak"][0], k["at"][1] - info["peak"][1]) < 4.0
     g = out["dragged"]                                             # (a drag: turned, the cut where it was)
     assert g["at"] == k["at"] and g["yaw"] != k["yaw"]
@@ -1205,13 +1206,13 @@ const { chromium } = require('playwright');
     step = 'look';                                          // the photo as processed is laid on the field
     const look = () => page.evaluate(() => {
       const p = document.querySelector('.f3').f3, t = p.tab, n = t.info.whole_px, look = p.opts.look(p.id);
-      const key = JSON.parse(t.surface.texs.get('whole').key)[3];
+      const key = JSON.parse(t.surface.texs.get('whole').key)[2];
       if (!look) return {key, look: null};
       const info = t.WI.get(t.wiKey()), tex0 = t.WT.get('tex');
       const a = document.createElement('canvas'); a.width = a.height = n;
       const ga = a.getContext('2d', {willReadFrequently: true}); ga.drawImage(tex0, 0, 0, n, n);
       const A = ga.getImageData(0, 0, n, n).data;
-      const B = t.textureWhole(tex0, info, false, null, null, look).getContext('2d').getImageData(0, 0, n, n).data;
+      const B = t.textureWhole(tex0, info, false, null, look).getContext('2d').getImageData(0, 0, n, n).data;
       const f = info.frame, cx = (f.cx - f.x0 + 0.5) * f.k - 0.5, cy = (f.cy - f.y0 + 0.5) * f.k - 0.5, R = f.r * f.k;
       let din = 0, nin = 0, outside = 0;
       for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -1342,9 +1343,10 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     k = (disc3d.WHOLE_PX - 1) / 2.0
     angle = min(175, int(round((np.degrees(np.arctan2(-(py - k), px - k)) % 180.0) / 5.0)) * 5 % 180)
     assert cut["section"] and cut["tab"]["section"] and cut["tab"]["angle"] == angle == cut["turn"]
-    assert cut["strip"] == min(260, max(130, round(0.30 * cut["box"][1]))) and cut["tab"]["below"] is False
+    assert cut["strip"] == min(300, max(150, round(0.36 * cut["box"][1]))) and cut["tab"]["below"] is False
     assert cut["tab"]["stage"][0] == cut["tab"]["stage"][1] == min(cut["box"][0], cut["box"][1] - cut["strip"])
-    assert cut["bar"][1:3] == [["section", True, True], ["turn", True, False]] and cut["tab"]["at"] is None
+    assert cut["bar"][1:3] == [["section", True, True], ["turn", True, False]] and cut["tab"]["at"] == [px, py]
+    assert cut["zoom"] == 2 and "scale(2)" in cut["tab"]["transform"]    # (0.13.75: nearer, on the detachment)
     assert out["through"]["tab"]["at"] is not None and out["through"]["tab"]["angle"] == angle   # (a click: through there)
     assert out["turnTo"] == 90
 
@@ -1356,7 +1358,7 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     # the picture given while it is on: the field at its own pixels, 단면 under it — a file, never the record
     pic = out["picture"]
     assert pic["n"] == disc3d.WHOLE_PX and pic["size"] == [round(pic["n"] * pic["q"]), round(pic["n"] * pic["q"]) + round(260 * pic["q"])]
-    assert max(pic["mid"][:3]) > 40 and pic["cut"][:3] == [15, 18, 21]        # (the field · 단면's own ground)
+    assert max(pic["mid"][:3]) > 40 and pic["cut"][:3] == [12, 14, 17]        # (the field · 단면's own ground)
     assert out["refused"] == ("전체 안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 "
                               "(평면 사진으로 돌아가면 저장됩니다)")
     assert out["file"].endswith("_3d.png")
@@ -1385,7 +1387,7 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     det = out["detail"]
     assert det["host"] == "detail" and det["id"] == od[-2]["id"] and det["reanalyse"] == "none" and det["windows"] == 0
     assert (det["rock"], det["section"], det["ana"], det["height"]) == (False, True, True, 80) and det["found"] is True
-    assert det["strip"] == min(260, max(130, round(0.30 * det["box"][1])))
+    assert det["strip"] == min(300, max(150, round(0.36 * det["box"][1])))
     dbl = out["dbl"]                                                 # (still Detail; 다시 분석 is back on the flat photo)
     assert dbl["lit"] is False and dbl["msg"] == "박리 3D — 평면 사진으로 돌아왔습니다" and dbl["mode"] is True
     assert dbl["reanalyse"] != "none"

@@ -23,7 +23,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from . import theme
-from .thumbs import PICK_COLOR, SECOND_COLOR, paint_eye_badge, thumb_pixmap
+from .thumbs import FRAME_PX, PICK_COLOR, SECOND_COLOR, paint_eye_badge, thumb_pixmap
 
 
 @dataclass
@@ -207,8 +207,9 @@ class PhotoGrid(QWidget):
             rank = self._picks.get(it.image_id, 0)
             if rank:                         # picked for the multi view: yellow frame and its number
                 p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(QColor(PICK_COLOR), 3))
-                p.drawRoundedRect(photo.adjusted(1.5, 1.5, -1.5, -1.5), r - 1.5, r - 1.5)
+                h = FRAME_PX / 2
+                p.setPen(QPen(QColor(PICK_COLOR), FRAME_PX))
+                p.drawRoundedRect(photo.adjusted(h, h, -h, -h), r - h, r - h)
                 nf = QFont(f)
                 nf.setBold(True)
                 nf.setPixelSize(15)

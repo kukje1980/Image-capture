@@ -131,9 +131,8 @@ class DatabaseDialog(QDialog):
             return
         ok = QMessageBox.question(
             self, "백업으로 되돌리기",
-            f"{b.label}의 백업(환자 {b.patients}명 · 사진 {b.images}장)으로 되돌릴까요?\n\n"
-            "그 뒤에 가져온 사진과 고친 환자 정보는 목록에서 사라집니다 (사진 파일은 그대로 남습니다).\n"
-            "지금의 데이터베이스는 지우지 않고 옆에 보관합니다.\n프로그램을 다시 시작하면 적용됩니다.")
+            f"{b.label} 백업(환자 {b.patients}명 · 사진 {b.images}장)으로 되돌릴까요?\n"
+            "그 뒤의 변경은 목록에서 사라집니다. 다시 시작하면 적용됩니다.")
         if ok != QMessageBox.StandardButton.Yes:
             return
         try:

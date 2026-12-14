@@ -47,15 +47,13 @@
 <!-- 환자 목록 창 (VK-2 OPEN LIST) -->
 <div id="plw" class="sheet" hidden>
   <div class="sheet-card plw-card">
-    <header class="sheet-head"><b>환자 목록</b><span id="plCount" class="dim"></span><span class="grow"></span>
+    <!-- 0.13.75 (as the viewer's): the search boxes beside the title — no count, no [지우기], no 최근 본 환자 -->
+    <header class="sheet-head plw-head"><b>환자 목록</b>
+      <label class="big">환자 ID<input id="fId" type="search" autocomplete="off"></label>
+      <label class="big">이름<input id="fName" type="search" autocomplete="off"></label>
+      <label class="big">생년월일<input id="fBirth" type="search" autocomplete="off"></label>
       <button id="plInput" class="pl-act head" data-icon="patient_add" title="환자 입력 (Ctrl+N)">환자 입력</button>
       <button id="plWorklist" class="pl-act head" data-icon="worklist" title="워크리스트 (Ctrl+L)">워크리스트</button></header>
-    <div class="plw-search">
-      <label class="big">환자 ID<input id="fId" autocomplete="off"></label>
-      <label class="big">이름<input id="fName" autocomplete="off"></label>
-      <label class="big">생년월일<input id="fBirth" autocomplete="off"></label>
-      <button id="fClear" class="big">지우기</button>
-    </div>
     <div class="plw-line">
       <label>검사일<select id="fPeriod"><option value="">전체</option><option value="today">오늘</option><option value="week">최근 7일</option><option value="range">기간</option></select></label>
       <span id="fRange" hidden><input id="fFrom" type="date"> ~ <input id="fTo" type="date"></span>
@@ -63,13 +61,12 @@
       <span class="dim">정렬</span>
       <span id="plSorts" class="seg"></span>
     </div>
-    <div id="recent" class="recent" hidden></div>
     <div class="plw-body">
       <div class="plw-table"><table id="ptable"><thead></thead><tbody></tbody></table><div id="plEmpty" class="empty-note" hidden></div></div>
-      <div class="plw-exams">
-        <div class="sub-head"><b id="exHead">검사 목록</b></div>
-        <div id="exList"></div>
-      </div>
+      <!-- 검사일 ▾ (0.13.75): the selected exam; pressed, every exam of the patient drops out of it -->
+      <div class="plw-exam"><span class="dim">검사일</span><button id="exPick" hidden></button><span id="exNone" class="dim"></span>
+        <span id="exNote" class="dim" hidden>환자 ID를 찾지 못한 사진</span>
+        <div id="exList" class="ex-pop" hidden></div></div>
     </div>
     <footer class="sheet-foot pl-acts">
       <button id="plEdit" class="pl-act" data-icon="patient_edit" hidden title="정보 수정">정보 수정</button>
@@ -78,7 +75,6 @@
       <button id="plImport" class="pl-act" data-icon="import" title="사진 가져오기">사진 가져오기</button>
       <span class="grow"></span>
       <button id="plAll" class="pl-act" data-icon="multi9" title="전체 보기">전체 보기</button>
-      <button id="pl3d" class="pl-act" data-icon="eye3d" title="3D">3D</button>
       <button id="plOpen" class="pl-act primary" data-icon="simple" title="사진 보기">사진 보기</button>
       <button id="plClose" class="pl-act" data-icon="close" data-close title="닫기 (Esc)">닫기</button>
     </footer>

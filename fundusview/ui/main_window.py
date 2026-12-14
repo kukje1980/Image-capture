@@ -413,6 +413,9 @@ class MainWindow(QMainWindow):
             if settings.ui_version < 12:
                 # 12: a patient opens with the photo list on 전체 (every exam), its newest OD | OS on screen
                 settings.open_book = "all"
+            if settings.ui_version < 13:
+                # 13: no 깊이 · 배율 막대 over the 3D eyes until switched on (the 3D bar's 깊이·배율 막대)
+                settings.bars_shown3d = False
             settings.ui_version = self.UI_VERSION
         else:
             relabel = False
@@ -1067,6 +1070,7 @@ class MainWindow(QMainWindow):
         self.pair3d = Pair3D()
         self.pair3d.glError.connect(lambda msg: self.lbl_status.setText(f"3D를 그릴 수 없습니다: {msg}"))
         self.pair3d.activated.connect(self._to_simple)
+        self.pair3d.set_bars_shown(bool(self.settings.bars_shown3d))   # (the 3D tab's 깊이·배율 막대, as it is)
         self.tabs.addTab(self.pair3d, "여러 장 3D")
         self.tabs.setCurrentWidget(self.page_all)
         self._pages = {"all": self.page_all, "2d": self.page2d, "3d": self.page3d,
@@ -1270,6 +1274,10 @@ class MainWindow(QMainWindow):
         self.lbl_watch = QLabel("감시 꺼짐")
         self.lbl_info = QLabel("")
         self.lbl_info.setObjectName("imageInfo")
+        # as wide as its text when there is room, but never what sets the window's smallest width: the photo's
+        # line changes as photos are shown (OD (우안) · OS (좌안) …) and the window grew and shrank with it (0.13.75 —
+        # once the side-by-side 3D bar lost its buttons, the status bar became the widest part). Its tool tip has it all.
+        self.lbl_info.setMinimumWidth(60)
         # what just happened / what to do next: cut with … (the whole text in the tool tip) rather than
         # making the window wider — a long hint must never set the window's smallest width
         self.lbl_status = ElidedLabel("")
@@ -1341,12 +1349,12 @@ class MainWindow(QMainWindow):
         self._check_files: list = []
         self.newer_version = ""
         self._check_timer = QTimer(self, timeout=lambda: self.run_check())
-        # current 2D magnification; its menu = 화면 맞춤 ▾ (zoom steps, wide-field regions)
+        # current 2D magnification; its menu = 화면 맞춤 ▾ (zoom steps)
         # (not on screen any more: the 화면 맞춤 tool has the same menu)
         self.btn_zoom = QToolButton(self)
         self.btn_zoom.hide()
         self.btn_zoom.setText("배율 맞춤")
-        self.btn_zoom.setToolTip("2D 배율 — 눌러서 배율이나 확대 위치(후극부·주변부) 고르기 · +/−/0/1 키")
+        self.btn_zoom.setToolTip("2D 배율 — 눌러서 배율 고르기 · +/−/0/1 키")
         self.btn_zoom.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.btn_zoom.setAutoRaise(True)
         self.btn_zoom.setMenu(self.menus["fit"])
@@ -1748,17 +1756,18 @@ class MainWindow(QMainWindow):
         self._bar_icon(self.b_model3d, "eye_out", "안구 모형")
         self.b_photo3d = QPushButton()
         self._bar_icon(self.b_photo3d, "fovea", "사진")
-        top.addWidget(self.b_model3d)
-        top.addWidget(self.b_photo3d)
         top.addWidget(self.b_fit3d)
         top.addWidget(self.b_show3d)
-        top.addWidget(self.b_fov3d)
         top.addWidget(self.b_bars3d)
         top.addWidget(self.b_pin3d)
         top.addWidget(self.b_pin_menu3d)
         top.addWidget(self.b_rd3d)
-        top.addWidget(self.b_scan)
         top.addWidget(self.b_full3d)
+        # 0.13.75: 안구 모형 · 사진 · 화각 표시 · 슬릿 스캔 off the bar (kept, unseen, at what they are: 화각 표시 on;
+        # 설정 → 3D 보기 설정… still opens 안구 모형; Space in 크게 보기 still runs 슬릿 스캔)
+        for b in (self.b_model3d, self.b_photo3d, self.b_fov3d, self.b_scan):
+            b.setParent(bar)
+            b.hide()
         top.addWidget(self.b_inspector)
         self.b_inspector.hide()               # (0.13.46: nothing is left beside the eye)
         view_row = QWidget()
@@ -2037,6 +2046,7 @@ class MainWindow(QMainWindow):
         on = bool(on)
         for b in (self.depth_bar, self.zoom_bar):
             b.set_shown(on)
+        self.pair3d.set_bars_shown(on)           # (여러 장 3D's too)
         if self.c_barsshow3d.isChecked() != on:
             self.c_barsshow3d.blockSignals(True)
             self.c_barsshow3d.setChecked(on)
@@ -2072,10 +2082,10 @@ class MainWindow(QMainWindow):
         self.eye3d.setWhatsThis("")
 
     def _open_3d_settings(self) -> None:
-        """설정 → 3D 보기 설정…: the 3D tab with 안구 모형 open under its picture."""
+        """설정 → 3D 보기 설정…: the 3D tab with 안구 모형 open under the bar's pictures."""
         self._go("3d")
         QApplication.processEvents()
-        self._show_popup3d(self.b_model3d, self.pop_model3d)
+        self._show_popup3d(self.b_fit3d, self.pop_model3d)       # (0.13.75: its own picture is off the bar)
 
     def _sync_view_buttons(self) -> None:
         """The 앞쪽 절개 / 세로 단면 segments show what the (hidden) selector holds."""
@@ -2159,14 +2169,14 @@ class MainWindow(QMainWindow):
             "왼쪽 드래그: 사진 이동 (길이·각도 같은 도구를 쓰는 중에는 가운데 버튼 드래그)<br>"
             "+/−: 확대·축소 · 0: 화면 맞춤 · 1: 100%<br>"
             "확대하면 오른쪽 위 미니맵에 전체 사진과 보이는 곳이 나옵니다 — 눌러서 이동<br>"
-            "화면 맞춤 ▾: 400·800%, 후극부·위/아래/코/귀쪽 주변부로 바로 확대<br>"
+            "화면 맞춤 ▾: 100 · 200 · 400 · 800%<br>"
             "더블클릭: Simple의 큰 사진과 아래 사진 목록의 사진은 Detail에서 크게, "
             "그 밖의 화면(Detail의 큰 사진 · Multi · 16장 보기 · 3D)에서는 Simple로 · "
             "돋보기: 사진 전체가 보일 때 왼쪽 버튼을 누르고 있는 동안<br>"
             "오른쪽 클릭: 메뉴 (시신경유두 · 황반 위치 지정, 돋보기 배율 · 크기)<br><br>"
             "<b>3D 안구</b><br>"
-            "위 막대: 간단히 / 자세히 (가벼운 기본 모형 / 실제 해부 구조) · 외부 / 내부 · ▶ 슬릿 스캔 · "
-            "크게 보기 · 설정 (나머지 설정을 여닫기 — 설정 메뉴 → 3D 보기 설정… 으로도 엽니다)<br>"
+            "위 막대: 외부 / 내부 · 자동 회전 · 사진 맞춤 · 표시 · 깊이·배율 막대 · 병변 핀 · 망막박리 · 크게 보기 "
+            "(안구 모형 간단히 / 자세히: 설정 메뉴 → 3D 보기 설정…)<br>"
             "<b>깊이 막대 · 배율 막대</b> (3D 화면 위, 반투명): 핸들을 끌거나 막대 위에서 휠 · 제자리에 고정 "
             "(설정 → 표시 → <b>막대 옮기기</b>를 켜면 끌어 옮기기 · 더블클릭으로 가로 ↔ 세로) — 깊이: 닫힘 쪽이 닫힌 안구 "
             "(세로 단면은 맨 아래가 정확히 반)<br>"
@@ -2180,8 +2190,7 @@ class MainWindow(QMainWindow):
             "오도록 얹습니다 — 잘못 찾았으면 2D 사진에서 오른쪽 클릭으로 황반·유두를 직접 지정<br>"
             "공막 투명도: 공막이 유리처럼 비쳐 보이고, 사진이 있는 망막은 진하게 그대로 남습니다 "
             "(0 = 흰 공막) — 안구를 돌리면 망막이 안구 속 어디에 있는지 보입니다<br>"
-            "▶ 슬릿 스캔: 위아래는 단면에 화각 → 슬릿이 사진을 훑으며 빛이 동공을 지나 망막에, 좌우는 앞을 연 안구의 "
-            "망막 위로 → 사진을 입힌 3D 안구 (누르면 멈춤) · 크게 보기: 화면 전체 (Space 재생, Esc 돌아가기)<br>"
+            "크게 보기: 화면 전체 (Space: 슬릿 스캔 · Esc: 돌아가기)<br>"
             "드래그: 회전 (돌리다 놓으면 관성으로 더 돕니다) · 휠: 커서가 가리키는 곳으로 확대 · "
             "가운데 버튼 또는 Shift+드래그: 이동<br>"
             "+/−: 확대·축소 · 오른쪽 클릭 · 0: 처음 보기 (핀 위의 오른쪽 클릭은 그 핀의 메뉴) · 더블클릭: Simple로<br>"
@@ -2260,7 +2269,6 @@ class MainWindow(QMainWindow):
         if self._closing:                       # closed before the first 200 ms were over
             return
         self._apply_share()
-        self._remember_recent()
         self.bridge.checked.connect(self._on_checked)
         self.bridge.newer.connect(self._on_newer)
         if not self.remote:                     # (a computer of a server: the server looks after its disks)
@@ -2564,8 +2572,8 @@ class MainWindow(QMainWindow):
     def _offer_restart(self) -> None:
         """설정 → 공유 changed the server this viewer is connected to (or connects it, or ends it): the
         library is chosen when the program starts, so it starts again by itself — when the user says so."""
-        if QMessageBox.question(self, "공유", "서버 연결 설정이 바뀌었습니다.\n프로그램을 다시 시작하면 적용됩니다 — "
-                                "지금 다시 시작할까요?\n(아니요: 다음에 켤 때 적용)") == QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "공유", "다시 시작해야 적용됩니다. 지금 다시 시작할까요?") \
+                == QMessageBox.StandardButton.Yes:
             QTimer.singleShot(0, self.restart)
 
     def restart(self) -> None:
@@ -2918,14 +2926,13 @@ class MainWindow(QMainWindow):
             self.open_large(image_id)
 
     def _leave_detail(self) -> None:
-        """[Detail] again: back to the view it was opened from,
-        as it was — Simple · Multi with the same photos, 16장 보기, 3D; opened on Detail itself: 16장 보기."""
+        """[Detail] again: back to the view it was opened from, as it was — Simple · Multi with the same
+        photos, 16장 보기 (0.13.75: not 3D — opened from 3D, the photos 3D was opened from); opened on Detail
+        itself: Simple (or 16장 보기)."""
         if self._tab() != "all":
             return
         back = self._detail_from
-        if back in ("3d", "3d2"):
-            self._on_action("view3d")             # (3D again from Detail: the 3D view)
-        elif back == "multi":
+        if back == "multi":
             self.open_picks()                     # Simple · Multi, the photos on it as they were
         elif back != "grid" and not self._grid_mode() and self._newest_pair(self._default_exam):
             self.show_simple()                    # (opened on Detail itself: Simple, where a patient opens)
@@ -3243,8 +3250,7 @@ class MainWindow(QMainWindow):
 
         if dest is None:
             box = QMessageBox(QMessageBox.Icon.Information, "진단 파일 만들기",
-                              "문의할 때 보내 주시면 원인을 빨리 찾을 수 있습니다.\n\n이 파일에 든 것:\n"
-                              + "\n".join(f"  · {w}" for w in diagnose.WHAT) + f"\n\n{diagnose.NOT_IN}", parent=self)
+                              f"문의할 때 보내 주세요.\n{diagnose.NOT_IN}", parent=self)
             go = box.addButton("파일 만들기…", QMessageBox.ButtonRole.AcceptRole)
             box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
             box.exec()
@@ -3299,24 +3305,6 @@ class MainWindow(QMainWindow):
         self.settings.patient_sort = f"{col}:{int(ascending)}"
         self.settings.save()
 
-    RECENT = 10
-
-    def _remember_recent(self, pid: str | None = None) -> None:
-        """최근 본 환자: ``pid`` to the front of the list (kept in the settings), shown in the patient list."""
-        ids = [x for x in (self.settings.recent_patients or []) if x and x != pid]
-        if pid:
-            ids.insert(0, pid)
-        people = []
-        for x in ids:
-            row = self.db.find_patient(x)
-            if row is not None:
-                people.append((row["id"], row["name"] or x, x))
-            if len(people) >= self.RECENT:
-                break
-        self.settings.recent_patients = [x for _r, _n, x in people]
-        shown = people[1:] if pid else people            # (the one open now is not among them)
-        self.patient_list.set_recent([(r, n) for r, n, _x in shown])
-
     def _select_patient_id(self, pid: str) -> None:
         row = self.db.find_patient(pid)
         if row is not None:
@@ -3341,7 +3329,6 @@ class MainWindow(QMainWindow):
             self.banner.setText("미분류 영상 — 사진 정보 수정 · 환자 지정(오른쪽 클릭)으로 환자를 지정하세요")
         else:
             self.settings.last_patient = p["patient_id"]
-            self._remember_recent(p["patient_id"])
             age = age_on(p["birth_date"])
             bits = [p["name"] or "(이름 없음)", p["patient_id"]]
             if p["birth_date"]:
@@ -3477,12 +3464,12 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self._dialog_parent())
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("환자 삭제")
-        box.setText(f"{p['patient_id']} {p['name'] or ''} 환자를 삭제합니다 — 사진 {n}장은 어떻게 할까요?")
-        box.setInformativeText("· 사진은 미분류로: 환자 등록만 지우고 사진은 ★ 미분류에 남깁니다.\n"
-                               "· 사진도 함께 지우기: 사진을 지운 사진(휴지통)으로 보냅니다 — 파일 → 지운 사진에서 "
-                               "복원하면 환자도 함께 돌아옵니다.\n(어느 쪽이든 원본 파일은 지우지 않습니다)")
-        keep = box.addButton("사진은 미분류로", QMessageBox.ButtonRole.AcceptRole)
-        trash = box.addButton("사진도 함께 지우기 (휴지통)", QMessageBox.ButtonRole.DestructiveRole)
+        who = f"{p['patient_id']} {p['name'] or ''}".strip()
+        box.setText(f"{who} 환자를 삭제할까요?")
+        # (0.13.75) the point only: where the photos go — the rest is the 사용설명's
+        box.setInformativeText(f"사진 {n}장은 ★ 미분류로 남기거나 휴지통으로 보냅니다.")
+        keep = box.addButton("미분류로 남기기", QMessageBox.ButtonRole.AcceptRole)
+        trash = box.addButton("휴지통으로", QMessageBox.ButtonRole.DestructiveRole)
         box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
         box.exec()
         hit = box.clickedButton()
@@ -5589,7 +5576,7 @@ class MainWindow(QMainWindow):
         """``checked`` is the new state when a checkable button was clicked, None
         when called from a menu entry or code."""
         v = self.view2d
-        if key.startswith(("tool:", "region:")) or key in self.TWO_D:
+        if key.startswith("tool:") or key in self.TWO_D:
             if self._tab() not in ("2d", "all"):   # 2D tools: go to a view with the big 2D photo first
                 self._go("2d")
         if key.startswith("tool:"):
@@ -5636,8 +5623,6 @@ class MainWindow(QMainWindow):
             v.fit(animate=True)
         elif key in ("actual", "zoom2", "zoom4", "zoom8"):
             v.zoom_to({"actual": 1.0, "zoom2": 2.0, "zoom4": 4.0, "zoom8": 8.0}[key], animate=True)
-        elif key.startswith("region:"):
-            self._zoom_region(key[7:])
         elif key in ("rot_cw", "rot_ccw"):
             v.rotate90(key == "rot_cw")
         elif key in ("flip_h", "flip_v"):
@@ -5686,16 +5671,20 @@ class MainWindow(QMainWindow):
                     self._show.stop()
                 self._sync_views()
             elif self._tab() in ("3d", "3d2"):   # back to the photos (Simple as it was · Multi · Detail)
-                if self._last_view == "multi":
-                    self.open_picks()
-                else:
-                    self._go(self._last_view)
+                self._leave_3d()
             elif self._tab() in ("multi", "grid"):
                 self._open_3d_from_picks()       # Simple's two: both; more picked: which of them?
             else:
                 self._go_3d()
         elif key == "pano3d":                    # 파노라마 3D (0.13.49): the scan and the way in, on the photo selected
-            self.open_pano3d()
+            if self._pano_on():                  # (0.13.75: and again — back to the photos, as [3D] again)
+                self._pano3d = False
+                if self._show.playing:
+                    self._show.stop()
+                self._leave_pano3d()             # (the 3D page as [3D] opens it, for the next time)
+                self._leave_3d()
+            else:
+                self.open_pano3d()
         elif key in ("pano3d_side", "pano3d_alone"):
             self.open_pano3d(side=key == "pano3d_side")
         elif key == "pano3d_loop":               # 반복 재생 (0.13.53): on — and it starts; off — the round ends there
@@ -5723,7 +5712,7 @@ class MainWindow(QMainWindow):
         elif key == "settings":
             self._open_settings()
         elif key == "exit":
-            if QMessageBox.question(self, "종료", "프로그램을 종료할까요?\n(종료하면 자동 가져오기도 멈춥니다)") \
+            if QMessageBox.question(self, "종료", "프로그램을 종료할까요? (자동 가져오기도 멈춤)") \
                     == QMessageBox.StandardButton.Yes:
                 self.close()
         self._sync_palette()
@@ -6456,31 +6445,6 @@ class MainWindow(QMainWindow):
         fit = self.view2d._fit
         self.btn_zoom.setText(f"배율 맞춤 ({z * 100:.0f}%)" if fit else f"배율 {z * 100:.0f}%")
 
-    REGIONS = {"posterior": "후극부", "superior": "위쪽 주변부", "inferior": "아래쪽 주변부",
-               "nasal": "코쪽 주변부", "temporal": "귀쪽 주변부"}
-
-    def region_rect(self, name: str) -> QRectF | None:
-        """Part of the current photo to zoom onto (``measure.fundus_region``), or None."""
-        row = self.current
-        rgb = self._load(row) if row is not None else None
-        if rgb is None:
-            return None
-        circle = ((row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"]
-                  else imaging.detect_circle(rgb))
-        disc = (row["disc_x"], row["disc_y"]) if row["disc_x"] is not None else None
-        rect = measure.fundus_region(name, circle, disc, row["laterality"], (rgb.shape[1], rgb.shape[0]))
-        return QRectF(*rect) if rect else None
-
-    def _zoom_region(self, name: str) -> None:
-        rect = self.region_rect(name)
-        if rect is None:
-            self.lbl_status.setText("눈(OD/OS)과 시신경 위치를 알 수 없어 코쪽·귀쪽을 정할 수 없습니다"
-                                    if name in ("nasal", "temporal") else "사진이 없습니다")
-            return
-        self.view2d.zoom_to_rect(rect)
-        self.view2d.setFocus()
-        self.lbl_status.setText(f"{self.REGIONS[name]} 확대 — 0: 전체 보기 · 미니맵을 눌러 이동")
-
     def _set_3d_detail(self, detail: str, save: bool = True) -> None:
         detail = detail if detail in EyeView.DETAILS else "detailed"
         self.eye3d.set_detail(detail)
@@ -6779,7 +6743,7 @@ class MainWindow(QMainWindow):
     # -- 효과: 입체 조명 · 자동 회전 -----------------------------------------------------------
     RELIEF = 0.6            # strength of 입체 조명
     SPIN = 10.0             # 자동 회전, degrees per second
-    UI_VERSION = 12         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
+    UI_VERSION = 13         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
                             # as the web page (자세히, 황반·유두 자동으로 찾기); 4: the 3D eye shows the
                             # original photo (망막 입체 — 표면 높낮이 and 입체 조명 — off from the start);
                             # 5: the 3D wheel zooms, the depth is on the 깊이 막대 beside the eye;
@@ -6787,7 +6751,8 @@ class MainWindow(QMainWindow):
                             # 8: a patient opens on Simple (날짜 책갈피 · 미리 보기 · 클릭으로 고정);
                             # 9: no loupe over the large photos without a button · 미리 보기 on;
                             # 11: [Multi] · 16장 보기 and moving the 3D bars only when switched on;
-                            # 12: the photo list opens on 전체, the newest OD | OS on screen
+                            # 12: the photo list opens on 전체, the newest OD | OS on screen;
+                            # 13: no 깊이 · 배율 막대 over the 3D eyes until switched on
 
     def _on_relief(self, on: bool) -> None:
         self.settings.relief3d = bool(on)
@@ -6834,8 +6799,8 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self)
         box.setWindowTitle("3D")
         box.setIcon(QMessageBox.Icon.Question)
-        more = f"\n(3D로는 한 번에 {MAX_3D}장까지 — 앞의 {MAX_3D}장)" if n > MAX_3D else ""
-        box.setText(f"고른 사진이 {n}장입니다. 어느 사진을 3D로 볼까요?{more}")
+        more = f" (한 번에 {MAX_3D}장까지)" if n > MAX_3D else ""
+        box.setText(f"고른 사진 {n}장 — 어느 사진을 3D로 볼까요?{more}")
         one = box.addButton("보고 있는 사진만", QMessageBox.ButtonRole.AcceptRole)
         every = box.addButton(f"고른 사진 모두 ({min(n, MAX_3D)}장)", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
@@ -7331,6 +7296,14 @@ class MainWindow(QMainWindow):
         self._sync_picks_ui()
         self._sync_navs()
 
+    def _leave_3d(self) -> None:
+        """From the 3D page (or 여러 장 3D) back to the photos it was opened from (Simple as it was · Multi ·
+        Detail)."""
+        if self._last_view == "multi":
+            self.open_picks()
+        else:
+            self._go(self._last_view)
+
     def _pano_on(self) -> bool:
         """The 3D page was opened by 파노라마 3D (its button is lit, not [3D]'s) — until the page is left
         or [3D] is pressed."""
@@ -7341,7 +7314,9 @@ class MainWindow(QMainWindow):
         if key != "3d":
             self._pano3d = False
         if key == "all" and self._shown_view not in ("", "all"):
-            self._detail_from = self._shown_view          # where a double click on Detail goes back to
+            # where [Detail] again goes back to — 0.13.75: never 3D (another view puts 3D away): the photos
+            # 3D was opened from
+            self._detail_from = self._last_view if self._shown_view in ("3d", "3d2") else self._shown_view
         if key != self._shown_view:
             self._pick_pre = None             # (a click before another view is no double click's first)
         self._shown_view = key
@@ -7917,8 +7892,7 @@ class MainWindow(QMainWindow):
             return
         dlg.exec()
 
-    NEED_TWO = ("사진 두 장을 고르세요.\n\n사진 목록에서 같은 눈의 사진 두 장을 차례로 클릭해 고른 뒤 (몽타주처럼) "
-                "[Glaucoma] 또는 [Glaucoma] ▾ 스테레오 보기를 누르세요.")
+    NEED_TWO = "같은 눈의 사진 두 장을 고르세요."
 
     def _other_pick(self, first, same_eye: bool = True) -> int | None:
         """Two photos picked by plain clicks (as for 몽타주) or shown by Simple, ``first`` one of them:
@@ -8692,9 +8666,7 @@ class MainWindow(QMainWindow):
             return
         what = "이 사진을" if len(ids) == 1 else f"고른 사진 {len(ids)}장을"
         ok = QMessageBox.question(self, "사진 삭제",
-                                  f"{what} 지울까요?\n"
-                                  "지운 사진은 파일 → 지운 사진 (휴지통)에서 복원할 수 있습니다.\n"
-                                  "(원본 파일과 라이브러리 사본은 지우지 않습니다)")
+                                  f"{what} 지울까요?\n휴지통에서 복원할 수 있습니다.")
         if ok != QMessageBox.StandardButton.Yes:
             return
         first = self.db.get_image(ids[0])
@@ -8801,14 +8773,14 @@ class MainWindow(QMainWindow):
         here = rows[0]["patient_ref"] if rows[0]["patient_ref"] is not None else UNASSIGNED
         if ref is None:
             dlg = PatientPickDialog(self.db, self._dialog_parent(), title="다른 환자로 옮기기",
-                                    text=f"사진 {len(rows)}장을 옮길 환자를 고르세요 (지금: {self._who(here)}).",
+                                    text=f"사진 {len(rows)}장을 옮길 환자 (지금: {self._who(here)})",
                                     exclude=here, allow_unassigned=True, allow_new=True, ok_text="옮기기")
             if not dlg.exec() or dlg.ref is None:
                 return 0
             ref = dlg.ref
             ok = QMessageBox.question(self._dialog_parent(), "다른 환자로 옮기기",
-                                      f"사진 {len(rows)}장을 옮길까요?\n\n"
-                                      f"지금:  {self._who(here)}\n옮길 곳:  {self._who(ref)}")
+                                      f"사진 {len(rows)}장을 옮길까요?\n"
+                                      f"{self._who(here)} → {self._who(ref)}")
             if ok != QMessageBox.StandardButton.Yes:
                 return 0
         if ref == here:
@@ -8838,9 +8810,8 @@ class MainWindow(QMainWindow):
         box = QMessageBox(self._dialog_parent())
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("환자 합치기")
-        box.setText("두 환자를 하나로 합칩니다 — 어느 쪽을 남길까요?")
-        box.setInformativeText(f"①  {line(a)}\n②  {line(b)}\n\n남기지 않는 쪽의 사진은 모두 남는 환자에게 옮겨지고, "
-                               "그 환자 등록은 없어집니다. 합친 뒤에는 되돌릴 수 없습니다.")
+        box.setText("어느 환자를 남길까요?")
+        box.setInformativeText(f"①  {line(a)}\n②  {line(b)}\n\n사진은 남는 환자로 모입니다. 되돌릴 수 없습니다.")
         first = box.addButton("① 남기기", QMessageBox.ButtonRole.AcceptRole)
         second = box.addButton("② 남기기", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
@@ -8859,7 +8830,7 @@ class MainWindow(QMainWindow):
             return None
         if other is None:
             dlg = PatientPickDialog(self.db, self._dialog_parent(), title="환자 합치기",
-                                    text=f"{self._who(a['id'])} 환자와 합칠 환자를 고르세요.",
+                                    text=f"{self._who(a['id'])} 환자와 합칠 환자",
                                     exclude=a["id"], ok_text="다음")
             if not dlg.exec() or dlg.ref is None:
                 return None
@@ -9088,9 +9059,8 @@ class MainWindow(QMainWindow):
 
     def show_update(self) -> None:
         box = QMessageBox(QMessageBox.Icon.Information, "새 버전",
-                          f"새 버전 {self.newer_version}이 있습니다 (지금 {__version__}).\n\n"
-                          "내려받은 FundusViewer-Setup.exe를 실행하면 새 버전으로 바뀝니다 — 설정 · 사진 · 데이터베이스는 그대로 남습니다.\n"
-                          "이 알림은 설정 → 일반에서 끌 수 있습니다.", parent=self._dialog_parent())
+                          f"새 버전 {self.newer_version}이 있습니다 (지금 {__version__}).\n"
+                          "설정 · 사진은 그대로 남습니다.", parent=self._dialog_parent())
         b_get = box.addButton("내려받기", QMessageBox.ButtonRole.AcceptRole)
         b_notes = box.addButton("바뀐 것 보기", QMessageBox.ButtonRole.ActionRole)
         box.addButton("나중에", QMessageBox.ButtonRole.RejectRole)

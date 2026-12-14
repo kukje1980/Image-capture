@@ -55,8 +55,8 @@ def test_the_row_menu_has_no_photo_views(win):
     assert texts == ["환자 정보 수정…", "환자 합치기…", "환자 삭제…"]
     assert not any("사진 보기" in t or "3D" in t for t in texts)
     assert pl.menu_actions(UNASSIGNED) == []                 # 미분류: nothing to do to it here — no menu
-    # the ways to open the photos are still there: a double click, Enter and the buttons
-    assert pl.btn_open.text() == "사진 보기" and pl.btn_3d.text() == "3D"
+    # the ways to open the photos are still there: a double click, Enter and the button (0.13.75: no [3D])
+    assert pl.btn_open.text() == "사진 보기" and not hasattr(pl, "btn_3d")
 
 
 def test_click_shift_and_ctrl_choose_several_patients(win):
@@ -73,11 +73,11 @@ def test_click_shift_and_ctrl_choose_several_patients(win):
     _click(app, pl, refs["kim"])
     assert pl.selected_refs() == [refs["kim"]] and w._patient_ref == refs["kim"]
     assert pl.btn_all.isEnabled() and pl.btn_all.text() == "전체 보기"
-    assert pl.lbl_exams.text() == "검사 목록 · 3회 · 사진 8장"
+    assert pl.exams.rowCount() == 3
     # Ctrl+click: one more; the main window (and the exams) show the one clicked last
     _click(app, pl, refs["park"], Qt.KeyboardModifier.ControlModifier)
     assert pl.selected_refs() == [refs["kim"], refs["park"]] and w._patient_ref == refs["park"]
-    assert pl.btn_all.text() == "전체 보기 (2명)" and pl.lbl_exams.text() == "검사 목록 · 1회 · 사진 1장"
+    assert pl.btn_all.text() == "전체 보기 (2명)" and pl.exams.rowCount() == 1
     # Ctrl+click again: that one out — the other stays chosen and is the one on screen
     _click(app, pl, refs["park"], Qt.KeyboardModifier.ControlModifier)
     assert pl.selected_refs() == [refs["kim"]] and w._patient_ref == refs["kim"]
@@ -97,7 +97,7 @@ def test_click_shift_and_ctrl_choose_several_patients(win):
     pl.f_name.setText("김")
     pl.refresh()
     assert pl.selected_refs() == [refs["kim"]] and pl.btn_all.text() == "전체 보기"
-    pl.btn_clear.click()
+    pl.clear_search()
     assert pl.selected_refs() == [UNASSIGNED, refs["jung"], refs["kim"], refs["park"]]
     # one plain click: that one alone again
     _click(app, pl, refs["jung"])

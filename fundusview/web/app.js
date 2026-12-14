@@ -50,7 +50,7 @@ const S = {
   rev: null, patients: [], unassigned: null,
   ref: null, patient: null, exams: [], photos: [], book: "", mode: "simple",
   picks: [], split: 0, current: null, infos: new Map(), procs: new Map(),
-  tool: "pan", showMarks: false, captions: true, recent: JSON.parse(localStorage.getItem("fv.recent") || "[]"),
+  tool: "pan", showMarks: false, captions: true,
   procbar: localStorage.getItem("fv.procbar") !== "0", slideshow: null,
   gridPage: 0,                    // 16장 보기 (Multi): the page of 16
   // 보기: 사진 목록 미리 보기 (Dock) and its 배율, 큰 사진의 돋보기 — kept in this browser
@@ -162,7 +162,7 @@ const CMDS = [
   ["view:simple", "Simple", "Simple (Ctrl+1) — 최신 OD | OS 두 장. 아래 사진 목록을 누르면 더하고(번호) 다시 누르면 뺍니다 · ▾ 화면 분할", "simple", true],
   ["view:multi", "Multi", "Multi (Ctrl+2) — 이 환자의 사진 16장씩: 클릭해 고른 사진(번호)만 한 화면에\n다시 누르면 16장 보기로 (고른 번호는 그대로) · 더블클릭: 크게", "multi"],
   ["view:detail", "Detail", "Detail (Ctrl+5) — 사진 한 장을 크게, 오른쪽에 황반과 시신경 유두 확대 · 큰 사진을 더블클릭: Simple로", "detail"],
-  ["fit", "화면 맞춤", "화면에 맞춤 (0) — ▾ 배율(100~800%)과 확대 위치(후극부 · 주변부)", "fit", true],
+  ["fit", "화면 맞춤", "화면에 맞춤 (0) — ▾ 배율(100~800%)", "fit", true],
   ["tools", "도구", "영상 처리 툴바 보이기/숨기기", "tools"],
   null,
   ["view3d", "3D", "광각 사진을 3D 안구 모형으로 보기 (Ctrl+3) — Simple에 사진이 두 장이면 두 장 모두 나란히 · ▾ 3D 보기 설정", "eye3d", true],
@@ -309,10 +309,8 @@ function commandMenu(key, b) {
   } else if (key === "fit") {
     const v = activeView();
     const zoom = z => () => v?.zoomTo(z / (window.devicePixelRatio || 1));     // 100%: a photo pixel to a screen pixel
-    const reg = name => () => zoomRegion(name);
-    menu([["화면에 맞춤", () => v?.fit()], ["100% (실제 크기)", zoom(1)], ["200%", zoom(2)], ["400%", zoom(4)], ["800%", zoom(8)], null,
-      ["후극부 (황반 · 시신경)", reg("posterior")], ["위쪽 주변부", reg("superior")], ["아래쪽 주변부", reg("inferior")],
-      ["코쪽 주변부", reg("nasal")], ["귀쪽 주변부", reg("temporal")]], b);
+    // (0.13.75: 후극부 · 주변부 went, as in the viewer)
+    menu([["화면에 맞춤", () => v?.fit()], ["100% (실제 크기)", zoom(1)], ["200%", zoom(2)], ["400%", zoom(4)], ["800%", zoom(8)]], b);
   } else if (key === "save") {
     menu([["파일로 저장…", () => saveFile()], ["환자 기록에 새 사진으로 저장", () => saveRecord()], ["클립보드로 복사 (Ctrl+C)", () => copyView()],
       null, ["원본 파일 내려받기", () => { const v = activeView(); if (v?.info) downloadOriginal(v.info); }, {disabled: !S.current}]], b);
@@ -886,7 +884,7 @@ function openPatientList(focus = "fId") {
   $("plw").hidden = false;
   PL.sel = S.ref ?? PL.sel;
   if (PL.sel !== null && !PL.chosen.has(PL.sel)) { PL.chosen = new Set([PL.sel]); PL.anchor = PL.sel; }
-  fillPatients(); fillRecent();
+  fillPatients();
   loadPatients().catch(fail);
   setTimeout(() => $(focus).focus(), 30);
 }
@@ -927,8 +925,7 @@ function fillPatients() {
   $("ptable").tBodies[0].innerHTML = rows.map(r => r.un
     ? `<tr data-ref="none" class="un${PL.chosen.has("none") ? " on" : ""}"><td>★ 미분류</td><td>환자 ID 없음</td><td class="col-opt"></td><td></td><td class="num col-opt"></td><td>${esc(r.last_exam || "")}</td><td class="num col-opt">${r.n_exams}</td><td class="num">${r.n_images}</td></tr>`
     : `<tr data-ref="${r.id}" class="${PL.chosen.has(r.id) ? "on" : ""}"><td>${esc(r.patient_id)}</td><td>${esc(r.name || "")}</td><td class="col-opt">${esc(SEX[r.sex] || "")}</td><td>${esc(r.birth_date || "")}</td><td class="num col-opt">${r.age ?? ""}</td><td>${esc(r.last_exam || "")}</td><td class="num col-opt">${r.n_exams}</td><td class="num">${r.n_images}</td></tr>`).join("");
-  const total = S.patients.length, shown = rows.filter(r => !r.un).length;
-  $("plCount").textContent = shown === total ? `${shown}명` : `${shown}명 / 전체 ${total}명`;
+  const total = S.patients.length;          // (0.13.75: no count beside the title)
   const libEmpty = !searching && !PL.examined && !total && !(S.unassigned && S.unassigned.n_images);
   $("plEmpty").hidden = rows.length > 0;
   $("plEmpty").textContent = libEmpty ? "아직 가져온 사진이 없습니다.\n\n[사진 가져오기]로 사진 파일을 넣거나, 서버 컴퓨터의 감시 폴더에 사진이 들어오기를 기다리세요." : "조건에 맞는 환자가 없습니다";
@@ -991,9 +988,8 @@ function selectPatientRow(ref, keepChosen = false) {
 for (const id of ["fId", "fName", "fBirth"]) $(id).oninput = () => fillPatients();
 $("fPeriod").onchange = () => { $("fRange").hidden = $("fPeriod").value !== "range"; loadPatients().catch(fail); };
 $("fFrom").onchange = $("fTo").onchange = () => loadPatients().catch(fail);
-$("fClear").onclick = () => { for (const id of ["fId", "fName", "fBirth"]) $(id).value = ""; $("fPeriod").value = ""; $("fRange").hidden = true; loadPatients().catch(fail); };
 $("plw").addEventListener("keydown", e => {
-  if (e.key === "Escape") { $("plw").hidden = true; return; }
+  if (e.key === "Escape") { if (!$("exList").hidden) { $("exList").hidden = true; return; } $("plw").hidden = true; return; }
   if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A") && e.target.tagName !== "INPUT") {
     e.preventDefault();
     PL.chosen = new Set(rowRefs());
@@ -1014,33 +1010,46 @@ $("plw").addEventListener("keydown", e => {
     if (PL.sel !== null) openSelected();
   }
 });
+// 검사일 ▾ (0.13.75, as the viewer's): the selected exam on the button — pressed, every exam of the patient drops out of it
+const examText = (x, i) => [`${x.date || "날짜 없음"}${i === 0 && x.date ? " · 최근" : ""}`, x.eyes, x.summary].filter(Boolean).join("    ");
 function fillExams() {
   clearTimeout(PL.timer);
   const ref = PL.sel, p = ref !== null && ref !== "none" ? S.patients.find(x => x.id === ref) : null;
   $("plEdit").hidden = $("plDelete").hidden = $("plMerge").hidden = !p;
   syncAll();
-  if (ref === null) { $("exHead").textContent = "검사 목록"; $("exList").innerHTML = '<div class="empty-note">환자를 선택하세요</div>'; return; }
+  const none = text => { $("exPick").hidden = true; $("exList").hidden = true; $("exList").innerHTML = ""; $("exNone").textContent = text; };
+  $("exNote").hidden = ref !== "none";
+  if (ref === null) return none("환자를 선택하세요");
   PL.timer = setTimeout(async () => {          // (↑ ↓ through the list: only where it stops)
     let exams;
     try { exams = await api(`/api/exams/${ref}`); } catch (e) { return fail(e); }
     if (PL.sel !== ref) return;
     PL.exams = exams;
     if (!exams.some(x => x.date === PL.exam)) PL.exam = exams[0]?.date ?? null;
-    const n = exams.reduce((a, x) => a + x.photos.length, 0);
-    $("exHead").textContent = `검사 목록 · ${exams.length}회 · 사진 ${n}장`;
-    $("exList").innerHTML = exams.length ? `<table><thead><tr><th>검사일</th><th>눈</th><th class="num">사진</th><th>촬영 종류</th></tr></thead><tbody>` +
-      exams.map((x, i) => `<tr data-date="${esc(x.date)}" class="${x.date === PL.exam ? "on" : ""}"><td>${esc(x.date || "날짜 없음")}${i === 0 && x.date ? " · 최근" : ""}</td><td>${esc(x.eyes)}</td><td class="num">${x.photos.length}</td><td>${esc(x.summary)}</td></tr>`).join("") + "</tbody></table>"
-      : '<div class="empty-note">아직 가져온 사진이 없습니다</div>';
-    if (ref === "none") $("exHead").textContent += " — 환자 ID를 찾지 못한 사진";
+    if (!exams.length) return none("아직 가져온 사진이 없습니다");
+    $("exNone").textContent = "";
+    $("exList").innerHTML = `<table><thead><tr><th>검사일</th><th>눈</th><th class="num">사진</th><th>촬영 종류</th></tr></thead><tbody>` +
+      exams.map((x, i) => `<tr data-date="${esc(x.date)}" class="${x.date === PL.exam ? "on" : ""}"><td>${esc(x.date || "날짜 없음")}${i === 0 && x.date ? " · 최근" : ""}</td><td>${esc(x.eyes)}</td><td class="num">${x.photos.length}</td><td>${esc(x.summary)}</td></tr>`).join("") + "</tbody></table>";
+    $("exPick").hidden = false;
+    showExam();
   }, 120);
 }
+function showExam() {
+  const i = Math.max(0, (PL.exams || []).findIndex(x => x.date === PL.exam));
+  if (PL.exams?.length) $("exPick").textContent = examText(PL.exams[i], i);
+}
+$("exPick").onclick = e => { e.stopPropagation(); $("exList").hidden = !$("exList").hidden; };
 $("exList").onclick = e => {
+  e.stopPropagation();
   const tr = e.target.closest("tr[data-date]");
   if (!tr) return;
   PL.exam = tr.dataset.date;
   for (const r of $("exList").querySelectorAll("tr[data-date]")) r.classList.toggle("on", r === tr);
+  showExam();
+  $("exList").hidden = true;
 };
 $("exList").ondblclick = e => { if (e.target.closest("tr[data-date]")) openSelected(); };
+$("plw").addEventListener("click", () => { $("exList").hidden = true; });     // (anywhere else: the exams close)
 $("plOpen").onclick = () => openSelected();
 $("plImport").onclick = () => openImport();
 $("plEdit").onclick = () => editPatient(PL.sel);
@@ -1049,30 +1058,12 @@ $("plMerge").onclick = () => mergePatient(PL.sel);
 $("plInput").onclick = () => inputPatient();
 $("plWorklist").onclick = () => tool("admin", "worklist");
 $("plAll").onclick = () => showAllPhotos();
-$("pl3d").onclick = () => openSelected("3d");
-// [사진 보기] · double click · Enter: the patient's photos on the main screen — [3D] (0.13.63, as the viewer's
-// patient list): the selected exam's photo in 3D
-function openSelected(where = "photos") {
+// [사진 보기] · double click · Enter: the patient's photos (the selected exam) on the main screen — 0.13.75: no [3D]
+// here (as the viewer's patient list; 3D from the main screen's [3D]) and no 최근 본 환자
+function openSelected() {
   if (PL.sel === null) return;
   $("plw").hidden = true;
-  openPatient(PL.sel, {exam: PL.exam}).then(() => {
-    if (where !== "3d") return;
-    if (!S.current) return say("이 환자는 아직 사진이 없습니다 — [사진 가져오기]로 사진을 넣으세요");
-    return tool("eye3d", "view", {which: "current"});
-  }).catch(fail);
-}
-function fillRecent() {
-  const box = $("recent");
-  box.innerHTML = "";
-  const people = S.recent.filter(r => S.patients.some(p => p.id === r.id)).slice(0, 10);
-  box.hidden = !people.length;
-  if (!people.length) return;
-  box.append(el("span", {class: "dim", text: "최근 본 환자"}));
-  for (const r of people) box.append(el("button", {text: r.name || "(이름 없음)", onclick: () => { $("plw").hidden = true; openPatient(r.id).catch(fail); }}));
-}
-function remember(p) {
-  S.recent = [{id: p.id, name: p.name}, ...S.recent.filter(r => r.id !== p.id)].slice(0, 10);
-  localStorage.setItem("fv.recent", JSON.stringify(S.recent));
+  openPatient(PL.sel, {exam: PL.exam}).catch(fail);
 }
 
 // =====================================================================================================
@@ -1083,7 +1074,6 @@ async function openPatient(ref, {exam = null, keep = false} = {}) {
   S.ref = ref;
   S.patient = ref === "none" ? null : await dbcall("get_patient", [ref]);
   if (ref !== "none" && !S.patient) { S.ref = null; render(); return; }
-  if (S.patient) remember(S.patient);
   S.exams = await api(`/api/exams/${ref}`);
   S.photos = S.exams.flatMap(x => [...x.photos].reverse());
   const ids = new Set(S.photos.map(p => p.id));
@@ -1420,27 +1410,6 @@ function focusCloseup(key) {
   if (!v?.info) return;
   const g = closeupTargets(v.info, v.W, v.H)[key], w = g.w * 2, a = v.el.clientHeight / Math.max(v.el.clientWidth, 1);
   v.zoomRect(g.c[0] - w / 2, g.c[1] - w * a / 2, w, w * a);
-}
-// measure.fundus_region: a part of an (ultra-)wide-field photo
-function zoomRegion(name) {
-  const v = activeView(), info = v?.info;
-  if (!info) return;
-  if (!info.circle) { say("이미지 원을 찾지 못한 사진입니다"); return; }
-  const [cx, cy, r] = info.circle, disc = info.disc;
-  let side = null;
-  if (disc && Math.abs(disc[0] - cx) > 0.05 * r) side = disc[0] > cx ? 1 : -1;
-  else if (info.laterality === "OD" || info.laterality === "OS") side = info.laterality === "OD" ? 1 : -1;
-  let x, y, w, h;
-  if (name === "posterior") {
-    if (disc) { const mx = (cx + disc[0]) / 2, my = (cy + disc[1]) / 2, half = Math.max(0.62 * Math.hypot(disc[0] - cx, disc[1] - cy), 0.12 * r); [x, y, w, h] = [mx - 1.35 * half, my - half, 2.7 * half, 2 * half]; }
-    else [x, y, w, h] = [cx - 0.27 * r, cy - 0.2 * r, 0.54 * r, 0.4 * r];
-  } else if (name === "superior" || name === "inferior") {
-    const yc = name === "superior" ? cy - 0.62 * r : cy + 0.62 * r; [x, y, w, h] = [cx - 0.4 * r, yc - 0.25 * r, 0.8 * r, 0.5 * r];
-  } else if (side !== null) {
-    const xc = cx + (name === "nasal" ? side : -side) * 0.62 * r; [x, y, w, h] = [xc - 0.28 * r, cy - 0.28 * r, 0.56 * r, 0.56 * r];
-  } else { say("코쪽 · 귀쪽을 알 수 없습니다 (눈 · 유두 위치 미상)"); return; }
-  const x0 = Math.max(x, 0), y0 = Math.max(y, 0), x1 = Math.min(x + w, v.W), y1 = Math.min(y + h, v.H);
-  if (x1 - x0 > 8 && y1 - y0 > 8) v.zoomRect(x0, y0, x1 - x0, y1 - y0);
 }
 
 // -- 이전 / 다음 ---------------------------------------------------------------------------------------
@@ -1968,13 +1937,14 @@ async function mergePatient(aRef) {
   tell(r.text);
 }
 
-// 환자 삭제: 사진은 미분류로 (the registration goes) · 사진도 함께 지우기 (휴지통 — 복원 brings the patient back too)
+// 환자 삭제: 미분류로 남기기 (the registration goes) · 휴지통으로 (복원 brings the patient back too)
 async function deletePatient(ref) {
   const p = S.patients.find(x => x.id === ref);
   if (!p) return;
-  const how = await choose("환자 삭제", `${p.patient_id} ${p.name || ""} 환자를 삭제합니다 — 사진 ${p.n_images}장은 어떻게 할까요?`,
-    "· 사진은 미분류로: 환자 등록만 지우고 사진은 ★ 미분류에 남깁니다.\n· 사진도 함께 지우기: 사진을 지운 사진(휴지통)으로 보냅니다 — 설정 ▾ → 지운 사진에서 복원하면 환자도 함께 돌아옵니다.\n(어느 쪽이든 원본 파일은 지우지 않습니다)",
-    [["unassign", "사진은 미분류로", "primary"], ["trash", "사진도 함께 지우기 (휴지통)", "danger"], ["", "취소"]]);
+  // (0.13.75: the point only, as the viewer's)
+  const how = await choose("환자 삭제", `${`${p.patient_id} ${p.name || ""}`.trim()} 환자를 삭제할까요?`,
+    `사진 ${p.n_images}장은 ★ 미분류로 남기거나 휴지통으로 보냅니다.`,
+    [["unassign", "미분류로 남기기", "primary"], ["trash", "휴지통으로", "danger"], ["", "취소"]]);
   if (!how) return;
   let r;
   try { r = await toolPost("manage", "delete_patient", {ref: p.id, photos: how}); } catch (e) { return fail(e); }

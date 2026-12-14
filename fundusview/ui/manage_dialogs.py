@@ -88,8 +88,7 @@ class TrashDialog(QDialog):
             self.table.setRowHeight(i, 54)
         self.table.resizeColumnsToContents()
         self.table.setColumnWidth(0, 76)
-        self.lbl.setText(f"지운 사진 {len(self.rows)}장 — 고르고 [복원]을 누르면 원래 환자에게 돌아갑니다. "
-                         "여기 있는 동안은 원본 파일도 그대로입니다." if self.rows else "지운 사진이 없습니다.")
+        self.lbl.setText(f"지운 사진 {len(self.rows)}장 — [복원]: 원래 환자에게" if self.rows else "지운 사진이 없습니다.")
         self._sync()
 
     def picked(self) -> list[int]:
@@ -129,8 +128,7 @@ class TrashDialog(QDialog):
 
     def purge_picked(self) -> int:
         ids = self.picked()
-        if not ids or not self._confirm(f"고른 사진 {len(ids)}장을 휴지통에서도 지울까요?\n되돌릴 수 없습니다 "
-                                        "(원본 파일은 지우지 않습니다)."):
+        if not ids or not self._confirm(f"고른 사진 {len(ids)}장을 완전히 지울까요? 되돌릴 수 없습니다."):
             return 0
         who = self._who(ids)
         n = self.db.purge_trash(ids)
@@ -140,8 +138,7 @@ class TrashDialog(QDialog):
         return n
 
     def empty(self) -> int:
-        if not self.rows or not self._confirm(f"휴지통의 사진 {len(self.rows)}장을 모두 지울까요?\n되돌릴 수 없습니다 "
-                                              "(원본 파일은 지우지 않습니다)."):
+        if not self.rows or not self._confirm(f"휴지통의 사진 {len(self.rows)}장을 모두 지울까요? 되돌릴 수 없습니다."):
             return 0
         n = self.db.purge_trash(None)
         if self.log is not None and n:

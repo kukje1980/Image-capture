@@ -70,7 +70,7 @@ COMMANDS = (
     ("view:all", "Detail", "Detail (Ctrl+5) — 사진 한 장을 크게, 오른쪽에 황반과 시신경 유두를 확대해서\n"
                            "다시 누르면 보던 화면으로 · 큰 사진을 더블클릭: Simple로 · 사진 좌우의 ◀ ▶ 또는 ← → 키: 이전 / 다음 사진 · "
                            "사진 목록의 다른 사진을 클릭하면 Simple에서 함께 (여러 장 고르기) · 더블클릭: 그 사진을 크게", "detail", "—"),
-    ("fit", "화면 맞춤", "화면에 맞춤 — ▾ 로 배율(100~800%)과 확대 위치(후극부·주변부)", "fit", "SCALE"),
+    ("fit", "화면 맞춤", "화면에 맞춤 — ▾ 로 배율(100~800%)", "fit", "SCALE"),
     ("tools", "도구", "영상 처리 툴바 보이기/숨기기", "tools", "TOOLS"),
     ("edit", "사진 정보 수정 · 환자 지정…", "이 사진의 환자·검사 정보 수정/환자 지정", "edit", "EDIT DATA"),
     ("import", "가져오기", "사진 파일 가져오기 — ▾ 로 폴더·지금 검사", "import", "CAPTURE"),
@@ -183,12 +183,9 @@ MENUS = {
     "annot_undo": (("annot_undo", "마지막 측정 지우기 (Delete)"), ("annot_clear", "측정·글자 모두 지우기")),
     "glaucoma": (("glaucoma", "녹내장 분석"), ("discpair", "스테레오 보기 (고른 두 사진)"),
                  ("timeline", "시간별 비교 (이 눈의 유두 사진 여러 장)")),
-    # None = separator; region:* zoom onto a part of an (ultra-)wide-field photo
+    # (0.13.75: 후극부 · 위 / 아래 / 코 / 귀쪽 주변부 went — the zoom steps only)
     "fit": (("fit", "화면에 맞춤"), ("actual", "100% (실제 크기)"), ("zoom2", "200%"), ("zoom4", "400%"),
-            ("zoom8", "800%"), None,
-            ("region:posterior", "후극부 (황반·시신경)"), ("region:superior", "위쪽 주변부"),
-            ("region:inferior", "아래쪽 주변부"), ("region:nasal", "코쪽 주변부"),
-            ("region:temporal", "귀쪽 주변부")),
+            ("zoom8", "800%")),
     # 파노라마 3D (0.13.49): the photo beside the eye, or the eye alone (the one chosen is ticked)
     "pano3d": (("pano3d_side", "안저 사진 나란히 (오른쪽에 사진)"), ("pano3d_alone", "안구만 (사진 없이)"), None,
                ("pano3d_loop", "반복 재생 — 안구를 누를 때까지 처음부터 되풀이")),

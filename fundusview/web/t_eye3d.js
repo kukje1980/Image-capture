@@ -1,7 +1,7 @@
 // 3D 안구 보기 — the viewer's 3D tab in the browser: the photo on the program's 3D eye (WebGL 2), with the
 // tab's bar (0.13.46: everything on it — 외부 | 내부, 한 장 | 두 장, 자동 회전, then the pictures that open
-// what was 3D 보기 설정: 안구 모형 · 사진 · 사진 맞춤 · 표시, and 화각 표시, 깊이·배율 막대, 병변 핀, 슬릿 스캔,
-// 크게 보기), the 깊이 막대 and 배율 막대 over the eye; or the photos of the screen side by side, each on its
+// what was 3D 보기 설정: 사진 맞춤 · 표시, and 깊이·배율 막대, 병변 핀, 망막박리, 크게 보기 — 0.13.75: 안구 모형 ·
+// 사진 · 화각 표시 · 슬릿 스캔 off it), the 깊이 막대 and 배율 막대 over the eye; or the photos of the screen side by side, each on its
 // own eye (여러 장 3D, pair3d.py).
 //
 // Entries (app.js TOOL_MENUS): view(ctx, {which: "current" | "shown", id}) · settings(ctx) · pano(ctx, {side})
@@ -216,9 +216,10 @@ class EyeWindow {
     this.bRd = pic("detach", "망막박리 (추정)", () => this.showPop("rd"));
     this.bScan = pic("slit_scan", "슬릿 스캔", () => this.scanClicked());
     this.bFull = pic("expand", "크게 보기", () => this.toggleFull());
+    // (0.13.75: 안구 모형 · 사진 · 화각 표시 · 슬릿 스캔 off the bar — made still, at what they are: 화각 표시 on)
     this.top = el("div", {class: "e3-top"}, this.segMode, this.segSide, this.bSpin, el("span", {class: "grow"}),
-      this.bModel, this.bPhoto, this.bFit, this.bShow, this.bFov, this.bBars,
-      el("span", {class: "e3-pinbox"}, this.bPin, this.bPinMenu), this.bRd, this.bScan, this.bFull);
+      this.bFit, this.bShow, this.bBars,
+      el("span", {class: "e3-pinbox"}, this.bPin, this.bPinMenu), this.bRd, this.bFull);
     // the eye, the flat photo beside it (두 장), the name chip, the bars
     this.whereEl = el("div", {class: "e3-where", hidden: true});
     this.view = el("div", {class: "e3-view"}, this.whereEl);
@@ -1209,13 +1210,14 @@ function photosFor(ctx, opts = {}) {
 }
 
 // 3D — the photo looked at, or each photo of the screen on its own eye
+let viewWin = null;
 export async function view(ctx, opts = {}) {
   loadCss("t_eye3d.css");
+  if (viewWin && !viewWin.tw.closed) { viewWin.tw.close(); viewWin = null; return null; }   // (0.13.75: again — closed)
   const ids = photosFor(ctx, opts);
   if (!ids.length) { ctx.toast("사진을 먼저 고르세요 — 3D로 볼 사진이 없습니다"); return null; }
   const sets = await loadSettings();
-  if (ids.length >= 2) { const w = new PairWindow(ctx, ids, sets); await w.open(); return w; }
-  const w = new EyeWindow(ctx, ids[0], sets);
+  const w = viewWin = ids.length >= 2 ? new PairWindow(ctx, ids, sets) : new EyeWindow(ctx, ids[0], sets);
   await w.open();
   return w;
 }
@@ -1270,6 +1272,7 @@ export async function pano(ctx, opts = {}) {
   loadCss("t_eye3d.css");
   const sets = await loadSettings();
   if (opts.side !== undefined) { sets.values.pano3d_side = !!opts.side; saveSetting("pano3d_side", !!opts.side); }
+  if (opts.side === undefined && panoWin && !panoWin.tw.closed) { panoWin.tw.close(); panoWin = null; return null; }   // (0.13.75: again — closed; ▾ plays it again)
   const ids = photosFor(ctx, {which: "current"});
   if (!ids.length) { ctx.toast("파노라마 3D — 사진을 먼저 고르세요"); return null; }
   let w = panoWin && !panoWin.tw.closed && panoWin.id === ids[0] ? panoWin : null;

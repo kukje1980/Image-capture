@@ -31,7 +31,7 @@ class _Cell(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFrameShape(QFrame.Shape.Box)
-        self.setLineWidth(2)
+        self.setLineWidth(1)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(1, 1, 1, 1)
         lay.setSpacing(0)
@@ -53,7 +53,7 @@ class _Cell(QFrame):
         # (the photo the processing toolbar works on: framed in blue — select)
         lay.addWidget(self.view, 1)
         self.image_id: int | None = None
-        self.round = RoundCorners(self)     # the cell's corners are round, and so is its frame
+        self.round = RoundCorners(self, width=1)   # the cell's corners are round, and so is its frame (0.13.75: 1 px)
         self.select(False)
 
     def set_head(self, html: str) -> None:
@@ -71,7 +71,7 @@ class _Cell(QFrame):
         if getattr(self, "selected", None) is on:
             return                          # (as it is: a style sheet set again is polished again, 0.5 ms a cell)
         self.selected = on
-        self.setStyleSheet("QFrame { border: 2px solid %s; }" % (theme.ACCENT if on else theme.CARD))
+        self.setStyleSheet("QFrame { border: 1px solid %s; }" % (theme.ACCENT if on else theme.CARD))
         self.round.set_border(theme.ACCENT if on else theme.CARD)
 
 

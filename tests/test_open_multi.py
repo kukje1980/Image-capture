@@ -156,10 +156,14 @@ def test_a_patient_opens_on_simple_with_its_newest_od_and_os(win):
     w.patient_list.btn_open.click()
     app.processEvents()
     assert w.picks() == [ids["od1"]] and w.multi.count == 1 and _cells(w)[0] == [ids["od1"]]
-    # 3D: the checked exam's photo in 3D; Simple is ready with the same two …
+    # 3D: the checked exam's photo in 3D; Simple is ready with the same two … (0.13.75: the list has no [3D] —
+    # the exam opened, then [3D] on the photo looked at)
     w.show_patient_list()
     w.patient_list.set_exam("2026-03-02")
-    w.patient_list.btn_3d.click()
+    w.patient_list.btn_open.click()
+    app.processEvents()
+    w._select_from_multi(ids["od3"])
+    w._go_3d()
     app.processEvents()
     assert w._tab() == "3d" and w.current["id"] == ids["od3"] and w.picks() == [ids["od3"], ids["os3"]]
     assert _lit(w) == ["view3d"]
@@ -609,10 +613,11 @@ def test_a_double_click_opens_detail_and_another_goes_back(win):
     dclick(w.view2d)
     assert w._tab() == "all"
     w._on_action("tool:zoom")
-    # [Detail] again (or Ctrl+5): Detail off — back where it was opened from, as a double click
+    # [Detail] again (or Ctrl+5): Detail off — back where it was opened from, as a double click; 0.13.75:
+    # opened from 3D, the photos 3D was opened from (another view puts 3D away)
     _press(w, "view:all")
-    assert w._tab() == "3d" and _lit(w) == ["view3d"]
-    _press(w, "view:multi")                                # (from 3D: 16장 보기 · the picked photos)
+    assert w._tab() == "multi" and _lit(w) == ["view:simple"] and w.picks() == [od3, os3, od2]
+    _press(w, "view:multi")                                # (16장 보기 · the picked photos)
     if w._tab() == "grid":
         _press(w, "view:multi")
     _press(w, "view:all")

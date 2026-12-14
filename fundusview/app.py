@@ -77,8 +77,7 @@ def _connect(settings):
         except ShareError as exc:
             box = QMessageBox(QMessageBox.Icon.Warning, APP_TITLE,
                               f"서버 {settings.server_url} 에 연결하지 못했습니다.\n{exc}\n\n"
-                              "서버 컴퓨터에서 뷰어가 켜져 있는지, 주소와 접속 암호가 맞는지 확인하세요.\n"
-                              "(설정 → 공유 에서 바꿀 수 있습니다)")
+                              "서버 컴퓨터의 뷰어 · 주소 · 접속 암호를 확인하세요.")
             retry = box.addButton("다시 시도", QMessageBox.ButtonRole.AcceptRole)
             local = box.addButton("이 컴퓨터의 자료로 열기", QMessageBox.ButtonRole.ActionRole)
             box.addButton("끝내기", QMessageBox.ButtonRole.RejectRole)
@@ -127,11 +126,9 @@ def _open_library(settings, gui: bool):
 
     # the newest backup that can be read (dbadmin.py: one is made by itself every day)
     good = next((b for b in dbadmin.list_backups(settings.library) if dbadmin.sound(b.path)), None)
-    back_text = (f"\n\n가장 최근 백업({good.label})으로 되돌릴 수 있습니다 — 그 뒤에 한 환자 지정 · 수정은 "
-                 "다시 해야 하지만 사진 파일은 그대로입니다." if good else "")
+    back_text = f"\n\n최근 백업({good.label})으로 되돌릴 수 있습니다." if good else ""
     box = QMessageBox(QMessageBox.Icon.Critical, APP_TITLE,
-                      text + back_text + "\n\n손상된 파일을 옆에 보관하고 빈 라이브러리로 시작할 수도 있습니다. "
-                                         "사진 파일은 그대로 있으며, 사진 폴더를 다시 가져오면 목록이 만들어집니다.")
+                      text + back_text + "\n사진 파일은 그대로 있습니다.")
     back = box.addButton(f"백업으로 되돌리기 ({good.label})", QMessageBox.ButtonRole.AcceptRole) if good else None
     fresh = box.addButton("보관하고 새로 시작", QMessageBox.ButtonRole.DestructiveRole if good
                           else QMessageBox.ButtonRole.AcceptRole)

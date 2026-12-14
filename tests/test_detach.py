@@ -472,6 +472,8 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app, monkeypatch):
     half = len(gap) // 2
     assert gap.min() >= 0 and gap[:half].max() > 0.5 * top and gap[half + 20:].max() < 1.0   # the photo's left: lifted
     assert gap.max() * sec["mm"] == pytest.approx(gap.max() / b["eye_px"] * 12.0)
+    assert sec["at"] is not None and sec["lo"] <= sec["mark"] <= sec["hi"]   # (0.13.75: through the top itself)
+    tab.section_reset()
     tab.s_section.set(0)                                                  # the horizontal: below the detachment
     assert (tab.section()["retina"] - tab.section()["wall"]).max() < gap.max()
 

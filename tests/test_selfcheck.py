@@ -103,7 +103,7 @@ def test_choseong_search():
     assert hangul.matches("한기동", "ㅎㄱㄷ") and hangul.matches("아무나", "")
 
 
-def test_patient_list_finds_by_initials_and_keeps_recent_patients(tmp_path):
+def test_patient_list_finds_by_initials(tmp_path):
     from PySide6.QtWidgets import QApplication
 
     from fundusview.db import Database
@@ -128,16 +128,11 @@ def test_patient_list_finds_by_initials_and_keeps_recent_patients(tmp_path):
         pl.refresh()
         assert [pl.table.item(i, 1).text() for i in range(pl.table.rowCount())] == ["홍길동"]
         pl.f_birth.setText("")
-        assert pl.recent_row.isHidden()
+        # 0.13.75: no 최근 본 환자 — not on the list, not kept in the settings
+        assert not hasattr(pl, "recent_row") and not hasattr(s, "recent_patients")
         for pid in ("P3", "P2", "P1"):
             w._select_patient_ref(refs[pid])
-        assert s.recent_patients == ["P1", "P2", "P3"]
-        assert [b.text() for b in pl.recent_buttons] == ["한기동", "김민수"]      # (not the one open now)
-        pl.recent_buttons[1].click()
-        QApplication.processEvents()
-        assert w._patient_ref == refs["P3"] and s.recent_patients[0] == "P3"
-        from fundusview import diagnose
-        assert "recent_patients" not in diagnose.settings_text(s)
+        assert w._patient_ref == refs["P1"]
     finally:
         w.close()
         w.deleteLater()

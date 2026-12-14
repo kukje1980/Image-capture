@@ -6,9 +6,10 @@ again goes back to the photos.
 Each eye is the 3D view of the 3D tab (``eye3d.EyeView``) with the look chosen there (자세히 / 간단히,
 유리 공막, 안구 열기 …), so it is turned, zoomed and moved the same way: drag to turn, the wheel or
 + / − to zoom, right drag to zoom, middle / Shift+drag to move, double click or 0 for the start view.
-Up to ``BARS_MAX`` eyes (four), each has the 3D tab's two bars floating over it (depth_bar.py): the 깊이
+Its photo is named over it, at its top left (눈 · 촬영 일시 · 종류 — 0.13.75: on the eye, not above it).
+Up to ``BARS_MAX`` eyes (four), each can have the 3D tab's two bars floating over it (depth_bar.py): the 깊이
 막대 at its right edge — how deep the eye is cut open, starting from the 3D tab's depth — and the 배율 막대
-at its top left. The bar whose ☑ 휠 is checked is what the wheel over the eyes does (배율 at first). With
+at its top left; shown as the 3D tab's 깊이·배율 막대 is (0.13.75: hidden at first). The bar whose ☑ 휠 is checked is what the wheel over the eyes does (배율 at first). With
 **함께 움직이기** on (the start) the other eyes follow the one moved or cut, so all show the same place at
 the same size and depth; off, each eye is moved and cut on its own.
 
@@ -19,10 +20,10 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
-from .depth_bar import LYING_H, DepthBar, TopDepthBar, ZoomBar
+from .depth_bar import LYING_H, MARGIN, DepthBar, TopDepthBar, ZoomBar
 from .eye3d import EyeView
 from .widgets import Switch
 
@@ -67,23 +68,13 @@ class Pair3D(QWidget):
         self.c_link.setChecked(True)
         self.c_link.setToolTip("켜면 한 안구를 돌리거나 확대할 때 다른 안구도 같이 움직입니다")
         self.c_link.toggled.connect(self._on_link)
-        self.b_home = QPushButton("처음 보기")
-        self.b_home.setToolTip("모든 안구를 처음 보기로 (0) · 안구를 더블클릭: Simple로")
-        self.b_home.clicked.connect(self.reset_views)
-        self.b_front = QPushButton("정면")
-        self.b_front.setToolTip("모든 안구를 정면에서 보기")
-        self.b_front.clicked.connect(lambda: [e.front_view(animate=True) for e in self._shown()])
-        self.hint = QLabel("")
-        self.hint.setObjectName("hint3d")
-        bar.addWidget(self.c_link)
-        bar.addWidget(self.b_home)
-        bar.addWidget(self.b_front)
-        bar.addStretch(1)
-        bar.addWidget(self.hint)
+        bar.addWidget(self.c_link)          # (0.13.75: no 처음 보기 · 정면 · how-to line — 0 / a right click on an
+        bar.addStretch(1)                   # eye is the start view; how to turn it is in the 사용설명)
         lay.addLayout(bar)
         # more than BARS_MAX eyes: one 깊이 막대 for all of them, lying in a strip above the eyes
         self.wheel_mode = "zoom"            # what the wheel over the eyes does: "zoom" or "depth" (☑ 휠)
         self._bars_on = True                # each eye has its own two bars (up to BARS_MAX eyes)
+        self.bars_shown = False             # 깊이·배율 막대 over the eyes (the 3D tab's; 0.13.75: hidden at first)
         self.top_strip = QWidget()
         self.top_strip.setObjectName("depthStrip3d")
         self.top_strip.setFixedHeight(LYING_H + 8)
@@ -121,10 +112,13 @@ class Pair3D(QWidget):
         cl = QVBoxLayout(cell)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(2)
-        label = QLabel("")
-        label.setTextFormat(Qt.TextFormat.RichText)
-        label.setContentsMargins(8, 2, 8, 2)
         eye = EyeView()
+        label = QLabel("", eye)            # 눈 · 촬영 일시 · 종류, over the eye at its top left
+        label.setObjectName("eyeTag3d")
+        label.setTextFormat(Qt.TextFormat.RichText)
+        label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        label.hide()
+        eye.installEventFilter(self)       # (resized: the name kept at the corner)
         eye.wheel_mode = "zoom"            # the wheel zooms here, whatever it does in the 3D tab
         eye.pick_walk = False
         eye.glError.connect(self.glError)
@@ -137,7 +131,6 @@ class Pair3D(QWidget):
             for name in LOOK:
                 if hasattr(first, name):
                     setattr(eye, name, getattr(first, name))
-        cl.addWidget(label)
         cl.addWidget(eye, 1)
         # 깊이 막대 at the eye's right edge, on a slider of its own (not on screen) as in the 3D tab
         depth = QSlider(Qt.Orientation.Horizontal, self)
@@ -163,12 +156,42 @@ class Pair3D(QWidget):
         zoom_bar.checkToggled.connect(lambda on: self.set_wheel("zoom"))
         depth.setEnabled(self._bars_on)     # (a bar is shown while its slider is enabled)
         zoom.setEnabled(self._bars_on)
+        depth_bar.set_shown(self.bars_shown)
+        zoom_bar.set_shown(self.bars_shown)
         depth_bar.set_checked(self.wheel_mode == "depth")
         zoom_bar.set_checked(self.wheel_mode == "zoom")
-        eye.wheel_mode = self.wheel_mode if self._bars_on else "zoom"
+        eye.wheel_mode = self._wheel()
         self.eyes.append(eye)
         self.labels.append(label)
         self.cells.append(cell)
+
+    def eventFilter(self, obj: QObject, ev: QEvent) -> bool:
+        if ev.type() == QEvent.Type.Resize and obj in self.eyes:
+            self._place_tag(self.eyes.index(obj))
+        return False
+
+    def _place_tag(self, k: int) -> None:
+        """Eye ``k``'s name at its top left — under its 배율 막대 while that is shown."""
+        label = self.labels[k]
+        label.adjustSize()
+        y = MARGIN + LYING_H + 6 if self.zoom_bars[k].isVisible() else 10
+        label.move(10, y)
+        label.raise_()
+
+    def _wheel(self) -> str:
+        """What the wheel over an eye does: the bar ☑ 휠 is on — while the bars are over the eyes."""
+        return self.wheel_mode if self._bars_on and self.bars_shown else "zoom"
+
+    def set_bars_shown(self, on: bool) -> None:
+        """깊이·배율 막대 (the 3D tab's): over the eyes, or none (the wheel magnifies)."""
+        self.bars_shown = bool(on)
+        for b in self.depth_bars + self.zoom_bars:
+            b.set_shown(self.bars_shown)
+        self.top_strip.setVisible(self.bars_shown and not self._bars_on)
+        for eye in self.eyes:
+            eye.wheel_mode = self._wheel()
+        for k in range(len(self.labels)):
+            self._place_tag(k)
 
     def _place(self, n: int) -> None:
         """The first ``n`` cells in rows and columns (2: side by side), the others hidden."""
@@ -192,22 +215,19 @@ class Pair3D(QWidget):
         for w in self.depths + self.zooms:
             w.setEnabled(each)
         self.depth_all.setEnabled(not each)
-        self.top_strip.setVisible(not each)
+        self.top_strip.setVisible(not each and self.bars_shown)
         if not each and self.depths:
             self._show_depth(self.depth_all, self.depths[0].value())
         for eye in self.eyes:
-            eye.wheel_mode = self.wheel_mode if each else "zoom"
-        self.hint.setText(
-            "드래그: 회전 · 휠: ☑ 휠을 체크한 막대 (배율 · 깊이) · 가운데 / Shift+드래그: 이동 · 3D 다시: 사진으로"
-            if each else
-            "드래그: 회전 · 휠 · + / −: 확대 · 축소 · 가운데 / Shift+드래그: 이동 · 위쪽 막대: 모든 안구의 깊이 · "
-            "3D 다시: 사진으로")
+            eye.wheel_mode = self._wheel()
+        for k in range(len(self.labels)):
+            self._place_tag(k)
 
     def set_wheel(self, mode: str) -> None:
         """☑ 휠: what the wheel over the eyes does — "zoom" (배율) or "depth" (깊이). One of the two."""
         self.wheel_mode = "depth" if mode == "depth" else "zoom"
         for eye, depth_bar, zoom_bar in zip(self.eyes, self.depth_bars, self.zoom_bars):
-            eye.wheel_mode = self.wheel_mode if self._bars_on else "zoom"
+            eye.wheel_mode = self._wheel()
             depth_bar.set_checked(self.wheel_mode == "depth")
             zoom_bar.set_checked(self.wheel_mode == "zoom")
 
@@ -257,7 +277,7 @@ class Pair3D(QWidget):
                     setattr(eye, name, getattr(src, name))
             eye.half = 0.0
             self._show_depth(depth, depth_value(eye.cut))
-            eye.wheel_mode = self.wheel_mode if self._bars_on else "zoom"   # (not the 3D tab's wheel)
+            eye.wheel_mode = self._wheel()                                  # (not the 3D tab's wheel)
             eye.update()
         self._show_depth(self.depth_all, depth_value(src.cut))
 
@@ -305,8 +325,11 @@ class Pair3D(QWidget):
             p = photos[k] if k < len(photos) else None
             if p is None:
                 eye.set_image(None)
+                label.hide()
                 continue
             label.setText(p["label"])
+            label.show()
+            self._place_tag(k)
             eye.field_from_cover = bool(p.get("from_cover"))
             eye.set_mapping(**p["mapping"])
             eye.set_landmarks(p["laterality"], p["disc"], p["fovea"], p["mark_circle"])
@@ -322,6 +345,7 @@ class Pair3D(QWidget):
             eye.set_landmarks(None, None, None, None)
             eye.field_from_cover = False
             label.setText("")
+            label.hide()
 
     # -- they move together ----------------------------------------------------------------------
     def reset_views(self) -> None:

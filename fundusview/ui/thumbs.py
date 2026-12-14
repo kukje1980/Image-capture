@@ -42,6 +42,7 @@ STAR_ROLE = Qt.ItemDataRole.UserRole + 7    # True: ★ 즐겨찾기 (0.13.51)
 
 SHOWN = -1                                  # PICK_ROLE of a photo of Simple: framed, no number
 PICK_COLOR = "#facc15"
+FRAME_PX = 1.5            # the yellow (picked) · blue (selected) frame round a photo (0.13.75: was 3 — thinner)
 SECOND_COLOR = "#a8681c"                    # the second picked photo (②)
 _EYES = {"OD": ("OD", "#5aa9ff", "#04192f"), "OS": ("OS", "#f5a524", "#2a1700"),
          "OU": ("OU", "#b18cff", "#1b0f3a")}
@@ -196,8 +197,9 @@ class ThumbDelegate(QStyledItemDelegate):
         rank = int(index.data(PICK_ROLE) or 0)
         if rank:                             # shown above: framed; on Multi with its pick number
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(PICK_COLOR), 3))
-            painter.drawRoundedRect(QRectF(photo).adjusted(1.5, 1.5, -1.5, -1.5), rr - 1.5, rr - 1.5)
+            h = FRAME_PX / 2
+            painter.setPen(QPen(QColor(PICK_COLOR), FRAME_PX))
+            painter.drawRoundedRect(QRectF(photo).adjusted(h, h, -h, -h), rr - h, rr - h)
         inset = 2.0 + rr * 0.3               # what is written on the photo keeps off its round corners
         f = QFont(opt.font)
         f.setBold(True)
