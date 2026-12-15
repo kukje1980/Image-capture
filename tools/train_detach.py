@@ -349,9 +349,10 @@ def apply_head(h: dict, x: np.ndarray) -> np.ndarray:
     return np.maximum(x @ h["W1"] + h["b1"], 0.0) @ h["w2"] + h["b2"]
 
 
-def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, hidden=48, batch=48, verbose=False):
-    """``sets``: [(items, F, V)]; ``train_idx``: [(set, photo)] — all their drawings are used. The drawings are
-    read from disk in blocks of whole photos (one sequential read each), the blocks in a random order."""
+def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, hidden=48, batch=48, verbose=False, nv=2):
+    """``sets``: [(items, F, V)]; ``train_idx``: [(set, photo)]. Each epoch reads ``nv`` of the six drawings of
+    every photo (drawn at random; 20 epochs see each about seven times), by blocks of photos in a random order —
+    the features do not fit in memory, so the reads are what takes the time."""
     import tensorflow as tf
     rs = np.random.RandomState(seed)
     take = rs.choice(len(train_idx), min(len(train_idx), 300), replace=False)
@@ -392,12 +393,11 @@ def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, h
             for bi in order[g0:g0 + 3]:
                 a, js = blocks[bi]
                 items, F, V = sets[a]
-                lo, hi = int(js[0]), int(js[-1]) + 1
-                chunk, vchunk = np.asarray(F[lo:hi], np.float32), V[lo:hi]
-                for j in js:
-                    xs.append(chunk[j - lo])
-                    vs.append(vchunk[j - lo])
-                    ys.append(np.full(F.shape[1], items[j]["label"], np.float32))
+                for j in js:                                  # nv of a photo's drawings an epoch: the disk reads
+                    for v in rs.choice(F.shape[1], min(nv, F.shape[1]), replace=False):
+                        xs.append(np.asarray(F[j, v], np.float32)[None])
+                        vs.append(V[j, v][None])
+                        ys.append(np.full(1, items[j]["label"], np.float32))
             X, Vv, Y = np.concatenate(xs), np.concatenate(vs).astype(np.float32), np.concatenate(ys)
             perm = rs.permutation(len(X))
             for s0 in range(0, len(perm), batch):
@@ -516,6 +516,7 @@ def main() -> None:
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--top", type=float, default=R.TOP)
     ap.add_argument("--l2", type=float, default=3e-4)
+    ap.add_argument("--nv", type=int, default=2, help="drawings of a photo read in one epoch, of 6 (default 2)")
     ap.add_argument("--out", type=Path, default=R.MODEL)
     ap.add_argument("--write", action="store_true", help="write the fitted head into --out")
     ap.add_argument("--review", action="append", default=[], metavar="NAME=FILE",
@@ -555,7 +556,7 @@ def main() -> None:
         fold = np.array([gfold[g] for g in groups])
         s = np.zeros(len(allidx))
         for k in range(5):
-            h = fit(sets, [allidx[i] for i in np.nonzero(fold != k)[0]], a.head, a.top, a.l2, a.epochs, seed=k, hidden=a.hidden)
+            h = fit(sets, [allidx[i] for i in np.nonzero(fold != k)[0]], a.head, a.top, a.l2, a.epochs, seed=k, hidden=a.hidden, nv=a.nv)
             for i in np.nonzero(fold == k)[0]:
                 s[i] = score_photo(h, sets[allidx[i][0]][1], sets[allidx[i][0]][2], allidx[i][1])
             print(f"  fold {k + 1}/5 done", flush=True)
@@ -568,12 +569,12 @@ def main() -> None:
         return
     if a.loo:
         for i, n in enumerate(names):
-            h = fit(sets, [x for x in allidx if x[0] != i], a.head, a.top, a.l2, a.epochs, hidden=a.hidden)
+            h = fit(sets, [x for x in allidx if x[0] != i], a.head, a.top, a.l2, a.epochs, hidden=a.hidden, nv=a.nv)
             te = [k for k, x in enumerate(allidx) if x[0] == i]
             s = np.array([score_photo(h, sets[i][1], sets[i][2], allidx[k][1]) for k in te])
             report(f"{n}, judged by a head fitted on the other sets", y[te], s)
         return
-    h = fit(sets, allidx, a.head, a.top, a.l2, a.epochs, hidden=a.hidden, verbose=True)
+    h = fit(sets, allidx, a.head, a.top, a.l2, a.epochs, hidden=a.hidden, verbose=True, nv=a.nv)
     s = np.array([score_photo(h, sets[i][1], sets[i][2], j) for i, j in allidx])
     print("on the photos it was fitted on (not a measure of how good it is — see --cv and --loo):")
     report("all", y, s, cls)
