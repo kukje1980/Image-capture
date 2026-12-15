@@ -108,9 +108,10 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         bar, body = w.findChild(QWidget, "bar3d"), w.inspector.widget()
         shown = [b for b in bar.findChildren(QAbstractButton) if b.isVisibleTo(bar) and b.text() != "▾"]
         assert {b.accessibleName() for b in shown} == {"외부", "내부", "자동 회전", "사진 맞춤", "표시",
-                                                       "깊이·배율 막대", "병변 핀", "망막박리 (추정)",
-                                                       "크게 보기",
-                                                       "한 장", "두 장"}   # (0.13.53: 한 장 | 두 장 · 0.13.60: 망막박리)
+                                                       "깊이·배율 막대", "병변 핀", "크게 보기",
+                                                       "한 장", "두 장",   # (0.13.53: 한 장 | 두 장)
+                                                       "3D", "Detach 3D"}  # (0.13.82: the card of Detach 3D in it only)
+        assert not w.b_rd3d.isVisibleTo(bar) and w.b_kind_plain.isChecked()
         # 0.13.75: 안구 모형 · 사진 · 화각 표시 · 슬릿 스캔 off the bar — kept, unseen, at what they are
         for gone in (w.b_model3d, w.b_photo3d, w.b_fov3d, w.b_scan):
             assert bar.isAncestorOf(gone) and not gone.isVisibleTo(bar)
@@ -139,6 +140,9 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         w.b_fov3d.click()
         assert w.c_fov3d.isChecked()
         for b in shown:
+            if b in (w.b_kind_plain, w.b_kind_rd):       # 0.13.82: 3D | Detach 3D — the two modes named in words
+                assert b.text() == b.accessibleName()
+                continue
             assert not b.text() and not b.icon().isNull() and b.toolTip() == b.accessibleName()
         assert bar.isAncestorOf(w.c_spin3d) and not body.isAncestorOf(w.c_spin3d)
         assert w.pop_model3d.isAncestorOf(w.seg_detail)
@@ -689,7 +693,28 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         w._on_action("pano3d_alone")
         assert _wait(app, lambda: show.playing, timeout=5.0)
         assert not s.pano3d_side and not w.scan_photo.isVisible()
-        assert [a.isChecked() for a in w.menus["pano3d"].actions() if not a.isSeparator()] == [False, True, False]
+        # (안저 사진 나란히 · 안구만 · 반복 재생 · 중심각 좌우 · 상하 · 둘 다 · 동영상으로 저장)
+        ticks = [a.isChecked() for a in w.menus["pano3d"].actions() if not a.isSeparator()]
+        assert ticks == [False, True, False, True, False, False, False]
+        show.stop()
+        # 0.13.82 ▾ 중심각 상하 + 좌우: the 세로 단면 then the 가로 단면, the other angle under the number —
+        # kept and ticked; a touch puts it all back
+        assert s.pano3d_axes == "h"
+        w._on_action("pano3d_ax_hv")
+        assert _wait(app, lambda: show.playing, timeout=5.0)
+        assert s.pano3d_axes == "hv" and show.direction == "down+right" and eye.fov_both
+        assert show.passes() == ("down", "right") and show.first().stage == "section"
+        assert "상하 · 좌우" in w.lbl_status.text()
+        ticks = [a.isChecked() for a in w.menus["pano3d"].actions() if not a.isSeparator()]
+        assert ticks[3:6] == [False, False, True]
+        eye.interacted.emit()
+        assert not show.playing and show.direction == "down" and not eye.fov_both
+        w._on_action("pano3d_ax_v")                                            # 상하 alone: down, one number
+        assert _wait(app, lambda: show.playing, timeout=5.0)
+        assert show.direction == "down" and not show.turn_after and not eye.fov_both
+        show.stop()
+        w.set_pano3d_axes("h")
+        assert _wait(app, lambda: show.playing, timeout=5.0) and show.direction == "right"
         show.stop()
         w._on_action("view3d")                                                 # [3D] from it: the plain eye
         assert w._tab() == "3d" and w.acts["view3d"].isChecked() and not w.acts["pano3d"].isChecked()
@@ -726,7 +751,7 @@ def test_panorama_3d_plays_over_again_until_touched(monkeypatch):
     from fundusview.ui.toolbars import MENUS
 
     assert not Settings().pano3d_loop
-    assert MENUS["pano3d"][-1][0] == "pano3d_loop"
+    assert "pano3d_loop" in [m[0] for m in MENUS["pano3d"] if m]
 
     class Eye:
         dark = 0.0

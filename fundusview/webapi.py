@@ -373,6 +373,9 @@ class WebService:
         mod = MODALITY_LABELS.get(row["modality"] or "", row["modality"] or "")
         device = row["device"] or prof.name
         fov = f"{row['fov_deg']:g}°" if row["fov_deg"] else ""
+        guess = photos.field_guess(row)
+        if guess is not None:                   # 0.13.82: an unknown camera — the size its disc and macula give
+            fov = f"{guess:g}° (황반–유두로 추정)"
         eye = EYE_TEXT.get(row["laterality"] or "", "")
         sources = {k: source_label(v) for k, v in src.items() if isinstance(v, str)}
         name = Path(row["original_path"] or row["file_path"] or "").name
@@ -384,8 +387,8 @@ class WebService:
             "guess": {k: meta.get(k) for k in ("patient_id", "name", "birth_date", "sex") if meta.get(k)},
             "exam_date": row["exam_date"], "exam_time": row["exam_time"], "laterality": row["laterality"],
             "modality": row["modality"], "modality_label": mod, "device": device,
-            "fov_deg": row["fov_deg"] or prof.fov_deg, "fov_type": row["fov_type"] or prof.fov_type,
-            "projection": row["projection"] or prof.projection,
+            "fov_deg": photos.field_of(row), "fov_type": row["fov_type"] or prof.fov_type,
+            "projection": row["projection"] or prof.projection, "fov_guess": guess,
             "width": row["width"], "height": row["height"],
             "circle": list(circle) if circle else None, "disc": list(disc) if disc else None,
             "fovea": list(fovea) if fovea else None,
@@ -404,7 +407,7 @@ class WebService:
         if disc is None or not row["circle_r"] or not (row["width"] and row["height"]):
             return None
         prof = get_profile(row["profile"])
-        geo = measure.Geometry(row["circle_cx"], row["circle_cy"], row["circle_r"], fov_deg=row["fov_deg"] or prof.fov_deg,
+        geo = measure.Geometry(row["circle_cx"], row["circle_cy"], row["circle_r"], fov_deg=photos.field_of(row),
                                fov_type=row["fov_type"] or prof.fov_type, projection=row["projection"] or prof.projection,
                                viewpoint=prof.viewpoint, radial_c=prof.radial_c)
         return round(float(discpair.disc_diameter_px(geo, disc, (int(row["width"]), int(row["height"])))), 2)
@@ -417,7 +420,7 @@ class WebService:
             return None
         prof = get_profile(row["profile"])
         return measure.Geometry(row["circle_cx"], row["circle_cy"], row["circle_r"],
-                                fov_deg=row["fov_deg"] or prof.fov_deg, fov_type=row["fov_type"] or prof.fov_type,
+                                fov_deg=photos.field_of(row), fov_type=row["fov_type"] or prof.fov_type,
                                 projection=row["projection"] or prof.projection, viewpoint=prof.viewpoint,
                                 radial_c=prof.radial_c)
 

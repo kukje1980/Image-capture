@@ -288,7 +288,12 @@ class SlitScanShow(QObject):
         return self.T_TURN[1] if self.turn_after else self.T_DONE
 
     def passes(self) -> tuple:
-        return SLIT_ALL if self.direction == "all" else (self.direction,)
+        """The ways of the slit in turn: one, 상하좌우 (``"all"``) or any joined by "+" (0.13.82: 파노라마 3D
+        상하 + 좌우 — ``"down+right"``)."""
+        if self.direction == "all":
+            return SLIT_ALL
+        ways = tuple(k for k in str(self.direction).split("+") if k in SLIT)
+        return ways or ("down",)
 
     def first(self) -> Slit:
         return SLIT[self.passes()[0]]
@@ -297,6 +302,13 @@ class SlitScanShow(QObject):
         return self._timer.isActive()
 
     def start(self) -> None:
+        self.prepare()
+        self._apply(self.frame(0.0))
+        self._timer.start()
+
+    def prepare(self) -> None:
+        """The timeline worked out from the eye as it is, without playing it (start: and played; a video
+        made frame by frame: ``frame(t)`` at each time — 0.13.82)."""
         eye = self.eye
         eye.stop_motion()                     # a flick, a glide or 들어가며 보기 in progress ends here
         eye.journey_end()
@@ -335,8 +347,6 @@ class SlitScanShow(QObject):
             self._end = (dict(eye.HOME), 0.0, FRONT_CUT, 0.0)
         self._t0 = time.monotonic()
         self.playing = True
-        self._apply(self.frame(0.0))
-        self._timer.start()
 
     def stop(self) -> None:
         """Stop where it is, leaving a clean state: 세로 단면 cut through the axis (or the front opened)

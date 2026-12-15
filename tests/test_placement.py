@@ -177,6 +177,40 @@ def test_field_of_view_from_the_fovea_disc_distance():
     assert placement.fit_fov(wrong, fovea, (5000.0, 5000.0)) is None
 
 
+def _photo_row(fov_deg=45.0, source="profile", profile="generic", modality="color", dfd=0.38, **kw):
+    """An images row of a photo whose disc lies ``dfd`` × radius from its fovea."""
+    import json
+    r = 640.0
+    row = dict(profile=profile, modality=modality, fov_deg=fov_deg, fov_type=None, projection=None,
+               circle_cx=690.0, circle_cy=560.0, circle_r=r, fovea_x=690.0, fovea_y=560.0,
+               disc_x=690.0 - dfd * r, disc_y=550.0, laterality="OS",
+               meta_json=json.dumps({"sources": {"fov_deg": source}} if source else {}))
+    row.update(kw)
+    return row
+
+
+def test_a_photo_of_an_unknown_camera_takes_the_size_its_disc_and_macula_give():
+    """0.13.82: a wide photo brought from elsewhere (일반 안저카메라 45° only because nothing else was
+    known) is shown at the size its disc and macula give — not squeezed into 45°."""
+    from fundusview import photos
+    wide = _photo_row()
+    guess = photos.field_guess(wide)
+    assert guess is not None and 58.0 <= guess <= 72.0
+    assert photos.field_of(wide) == guess and photos.camera(wide).fov_deg == guess
+    assert photos.camera(wide, 50.0).fov_deg == 50.0                     # (사진 맞춤 on screen wins)
+    # a photo the default fits (one eye's disc–macula distance is not another's): the default stays
+    normal = _photo_row(dfd=0.64)
+    assert photos.field_guess(normal) is None and photos.field_of(normal) == 45.0
+    # a field somebody chose or a camera gave, a camera of its own, a sheet, no macula: no guess
+    for row in (_photo_row(source="manual"), _photo_row(fov_deg=60.0), _photo_row(source="exif"),
+                _photo_row(profile="reticam", fov_deg=None, source=None), _photo_row(modality="montage"),
+                _photo_row(fovea_x=None, fovea_y=None)):
+        assert photos.field_guess(row) is None
+    assert photos.field_of(_photo_row(source="manual")) == 45.0
+    # a row without any stored field still gets one
+    assert photos.field_guess(_photo_row(fov_deg=None, source=None)) == guess
+
+
 def test_many_pixels_at_once_agree_with_one_at_a_time():
     for projection, fov, ftype in (("equidistant", 135.0, "internal"), ("radial", 176.0, "internal"),
                                    ("perspective", 45.0, "external"), ("stereographic", 100.0, "internal")):

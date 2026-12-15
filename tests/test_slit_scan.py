@@ -184,6 +184,18 @@ def test_slit_in_four_directions(app):
     last = show.frame(show.total)
     assert last.half == 1.0 and last.pose["pitch"] > 80.0
     show.stop()
+    # 0.13.82 (파노라마 3D 상하 + 좌우): ways joined by "+" — the 세로 단면, then across to the 가로 단면
+    show.direction = "down+right"
+    assert show.passes() == ("down", "right")
+    show.prepare()                                    # (worked out, not played: a video made frame by frame)
+    assert not show.active()
+    assert [g[0] for g in show._segs] == ["scan", "switch", "scan"]
+    first, second = show._segs[0], show._segs[2]
+    assert show.frame(0.5 * (first[1] + first[2])).slit.stage == "section"
+    assert show.frame(0.5 * (second[1] + second[2])).slit.stage == "hsection"
+    show.playing = False
+    show.direction = "sideways"
+    assert show.passes() == ("down",)
 
 
 def test_photo_panel_slit_and_privacy(app):

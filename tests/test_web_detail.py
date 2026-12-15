@@ -202,7 +202,7 @@ def test_detail_turns_the_disc_and_the_screen_looks_as_the_viewer(web_served, we
     assert s["heads"] and all("컬러" in h for h in s["heads"]) and s["on"] == 1 and s["badge"], s
     assert all("장" in x for x in s["books"]), s["books"]
     assert "/icon/fundus/sharpen.png" in s["fundus"] and "/icon/fundus/original.png" in s["fundus"], s["fundus"]
-    assert out["head"][0].startswith("황반") and out["head"][1].startswith("시신경 유두"), out["head"]
+    assert out["head"][0].startswith("Macula") and out["head"][1].startswith("Optic Disc"), out["head"]
     assert out["before"]["pressed"] == "false" and not out["before"]["shown"]
     on = out["on"]
     assert on["shown"] and on["pressed"] == "true" and on["kept"] == "1", on

@@ -342,9 +342,19 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
             assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"] or "{}")
         # off at first: nothing is drawn, the tools wait
         assert not w.c_rd3d.isChecked() and not eye.rd_on and not w.rd_tools["paint"].isEnabled()
-        assert w.pop_rd3d is not None and w.b_rd3d.toolTip() == "망막박리 (추정)"
-        w.c_rd3d.setChecked(True)
+        assert w.pop_rd3d is not None and w.b_rd3d.toolTip() == "Retinal Detachment (추정)"
+        # 0.13.82: 3D | Detach 3D — two modes of the 3D page; the detachment card is Detach 3D's only
+        assert w.b_kind_plain.isChecked() and not w.b_kind_rd.isChecked() and w.b_rd3d.isHidden()
+        w.b_kind_rd.click()
         app.processEvents()
+        assert w.c_rd3d.isChecked() and w.b_kind_rd.isChecked() and not w.b_rd3d.isHidden()
+        assert eye.detail == "detailed"
+        w.b_kind_plain.click()
+        app.processEvents()
+        assert not w.c_rd3d.isChecked() and not eye.rd_on and w.b_rd3d.isHidden() and w.b_kind_plain.isChecked()
+        w.c_rd3d.setChecked(True)                       # (the card's switch: the mode follows)
+        app.processEvents()
+        assert w.b_kind_rd.isChecked() and not w.b_rd3d.isHidden()
         assert s.rd3d and eye.rd_on and w.rd_tools["paint"].isEnabled()
         assert w._rd_now is not None and w._rd_now["est"] is None            # a normal photo: nothing found
         assert "범위가 없습니다" in w.lbl_rd.text() and not w.b_rd_play.isEnabled()
@@ -390,7 +400,7 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
         assert w._rd_now["id"] == row["id"] and w._rd_now["est"] is not None and len(w._rd_now["tears"]) == 1
         # ▶ 박리 진행 (animations end at once in the tests): at its end, whole again
         w.b_rd_play.click()
-        assert eye.rd_grow == 1.0 and w.b_rd_play.text() == "▶ 박리 진행"
+        assert eye.rd_grow == 1.0 and w.b_rd_play.text() == "▶ Detach 진행"
         # 모두 지우기 · off
         w.b_rd_clear.click()
         assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"]) and eye._rd is None

@@ -21,7 +21,10 @@ import { pinArrow, pinTail, toSegment } from "./util.js";
 export const PIN_COLOR = [255, 92, 138];
 const PIN_HIT = 11;                 // pixels round a pin's arrow that are "on" the pin
 const PIN_SIZE = 6.8;               // an arrow's size (util.pinArrow): 34 px long
-const FOV_RAYS_GONE = 0.7;            // the field-of-view rays fade from here of the sweep (ui/eye3d.py)
+const FOV_RAYS_GONE = 0.7;            // the field-of-view rays quieten from here of the sweep … (ui/eye3d.py)
+const FOV_RAYS_KEEP = 0.62;           // … to this (0.13.82: they stay with the number)
+const FOV_ARC_R = 0.42;               // the arc between the rays, arrows at its ends (EyeView.FOV_ARC_R)
+const AXIS_NAMES = {h: "Horizontal", v: "Vertical"};
 const FOV_COLOR = [56, 200, 255], BEAM_COLOR = [255, 128, 64], WALK_COLOR = [100, 210, 255];
 const JOURNEY_Z = 0.35;             // where 들어가며 보기 ends: the inside view's eye point (EyeView.in_z)
 const JOURNEY_FRONT = 0.32;         // … where it faces the cornea: from here on along the axis
@@ -95,7 +98,7 @@ function makeEye(box, on) {
     fieldFromCover: false, pins: [], pinMode: false, pinHover: -1,
     // view
     detail: "detailed", mode: "outside", cut: 0.25, showNerve: true, showMuscles: false, showGrid: false,
-    half: 0, xray: 0, scan: null, scanDim: 1, scanBeam: 1, fovSweep: 0, fovAlpha: 0, fovRing: 0, black: false,
+    half: 0, xray: 0, scan: null, scanDim: 1, scanBeam: 1, fovSweep: 0, fovAlpha: 0, fovRing: 0, fovBoth: false, black: false,
     slitAxis: "v", scanSign: -1, sectionAxis: "v",   // (단면: along the vertical meridian, or the horizontal one)
     reliefOn: false, reliefAmount: 0.45 * 0.08, hmap: null, hmapTex: null, hmapVer: 0,   // 망막 높낮이
     // 망막박리 (추정): on, its height (of RD.MAX_LIFT), 박리 진행 (0 … 1), the estimate {D, G, w, h, step} on the
@@ -171,6 +174,16 @@ function makeEye(box, on) {
     if (!tilted()) return [-E.thetaMax(), E.thetaMax()];
     const [t, , inside] = meridianRows(), k = t.filter((_, i) => inside[i]);
     return k.length ? [k[0], k[k.length - 1]] : [-E.thetaMax(), E.thetaMax()];
+  }
+  // the angle the photo covers on the section of axis ("h" 좌우 · "v" 상하): [t0, t1, the number the marks say]
+  // — the photo's own field when the section takes all of it (EyeView.field_angle, 0.13.82)
+  function fieldAngle(axis = E.sectionAxis) {
+    const was = E.sectionAxis;
+    E.sectionAxis = axis === "h" ? "h" : "v";
+    let t0, t1;
+    try { [t0, t1] = fieldOnMeridian(); } finally { E.sectionAxis = was; }
+    const span = deg(t1 - t0), full = deg(2 * E.thetaMax());
+    return [t0, t1, Math.round(span >= full - Math.max(3, 0.04 * full) ? full : span)];
   }
   function scanTheta(s) {   // where the slit at s (0…1 of its way) falls on the meridian: angle, side
     const dy = E.scanSign * (2 * clamp(s, 0, 1) - 1), tmax = E.thetaMax();
@@ -697,7 +710,11 @@ function makeEye(box, on) {
     T_SIDE: 1.6, T_FOV: [1.6, 3.4], SCAN: 5.2, SCAN_ALL: 4.2, GAP: 0.6, SWITCH: 2.8, DONE: 0.5, TURN: 3.3, END_HALF: 0.62, SPIN_RATE: 14,
     timerOn: false, playing: false, showFov: false, xrayAfter: false, t0: 0, dir: "down", segs: [],
     turnAfter: true,   // after the passes: turn to the showcase and spin (false: end on the last section — 파노라마 3D)
-    passes() { return this.dir === "all" ? SLIT_ALL : [this.dir]; },
+    passes() {   // one way, 상하좌우 ("all") or any joined by "+" (0.13.82: 파노라마 3D 상하 + 좌우 — "down+right")
+      if (this.dir === "all") return SLIT_ALL;
+      const ways = String(this.dir).split("+").filter(k => SLIT[k]);
+      return ways.length ? ways : ["down"];
+    },
     start() {
       stopMotion();
       journey.end();
@@ -1116,25 +1133,57 @@ function makeEye(box, on) {
       if (hit) spot(hit, [255, 226, 190], a, lw * 1.6);
     }
     if (E.fovAlpha > 0.005 && E.fovSweep > 0) {
-      const a = E.fovAlpha * vis, [t0, t1] = fieldOnMeridian(), mid = 0.5 * (t0 + t1), hs = 0.5 * (t1 - t0) * Math.min(1, E.fovSweep);
-      // 0.13.78: the rays open, then give way to the number — once it is there, the number alone (no arc
-      // between the rays, no rays left over the eye as it turns or changes; ui/eye3d.py FOV_RAYS_GONE)
-      const ra = a * (1 - ease((E.fovSweep - FOV_RAYS_GONE) / (1 - FOV_RAYS_GONE)));
-      if (ra > 0.005) {
-        for (const et of [mid + hs, mid - hs]) glowLine(ctx, [centre, toScreen(onPlane(et, rIn))], FOV_COLOR, ra, lw);
-        spot(centre, FOV_COLOR, ra, lw * 1.2);
+      const a = E.fovAlpha * vis, [t0, t1, degs] = fieldAngle(), mid = 0.5 * (t0 + t1), hs = 0.5 * (t1 - t0) * Math.min(1, E.fovSweep);
+      // 0.13.82: the rays open from the centre with an arc between them (arrows at its ends) and stay, quieter,
+      // with the number — faint inside the arc (where the number is), full from it to the retina (ui/eye3d.py)
+      const ra = a * (1 - (1 - FOV_RAYS_KEEP) * ease((E.fovSweep - FOV_RAYS_GONE) / (1 - FOV_RAYS_GONE)));
+      if (ra > 0.005 && hs > 1e-3) {
+        for (const et of [mid + hs, mid - hs]) {
+          const hit = toScreen(onPlane(et, rIn)), atArc = toScreen(onPlane(et, FOV_ARC_R));
+          glowLine(ctx, [centre, atArc], FOV_COLOR, ra * 0.35, lw * 0.7);
+          glowLine(ctx, [atArc, hit], FOV_COLOR, ra, lw);
+          if (hit) spot(hit, FOV_COLOR, ra * 0.9, lw * 0.9);
+        }
+        spot(centre, FOV_COLOR, ra * 0.6, lw * 0.9);
+        const n = Math.max(8, Math.floor(48 * hs / PI) + 8), arc = [];
+        for (let i = 0; i < n; i++) arc.push(toScreen(onPlane(mid - hs + 2 * hs * i / (n - 1), FOV_ARC_R)));
+        glowLine(ctx, arc, FOV_COLOR, ra * 0.85, lw * 0.75);
+        const aa = ra * ease((E.fovSweep - 0.25) / 0.35);
+        if (aa > 0.01) {
+          for (const [et, back] of [[mid + hs, -1], [mid - hs, 1]]) {   // the arrows: along the arc, onto the rays
+            const tip = toScreen(onPlane(et, FOV_ARC_R)), prev = toScreen(onPlane(et + back * Math.min(0.08, hs), FOV_ARC_R));
+            if (!tip || !prev) continue;
+            let dx = tip[0] - prev[0], dy = tip[1] - prev[1];
+            const nn = Math.hypot(dx, dy);
+            if (nn < 1e-3) continue;
+            dx /= nn; dy /= nn;
+            const size = lw * 4.4, c = Math.cos(rad(26)), s0 = Math.sin(rad(26));
+            for (const sg of [1, -1]) {
+              const s1 = sg * s0, wx = dx * c - dy * s1, wy = dx * s1 + dy * c;
+              glowLine(ctx, [tip, [tip[0] - wx * size, tip[1] - wy * size]], FOV_COLOR, aa, lw * 0.75);
+            }
+          }
+        }
       }
       const la = a * ease((E.fovSweep - 0.55) / 0.45), anchor = toScreen(add(base, mul(zax, 0.33)));
       if (la > 0.01 && anchor) {
         const big = Math.max(14, Math.round(eyePx * 0.24)), smallPx = Math.max(10, Math.round(eyePx * 0.075));
-        const family = getComputedStyle(canvas).fontFamily;
-        ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
-        for (const [text, size, dy, ow] of [[`${Math.round(deg(2 * E.thetaMax()))}°`, big, -smallPx * 0.75, Math.max(2, big / 9)],
-          [E.sectionAxis === "h" ? "좌우 · 안구 중심각" : "안구 중심각", smallPx, big * 0.55, Math.max(1.5, smallPx / 5)]]) {
-          ctx.font = `${size === big ? 700 : 500} ${size}px ${family}`;
-          ctx.strokeStyle = `rgba(0,16,28,${la * 0.85})`; ctx.lineWidth = ow * 2; ctx.strokeText(text, anchor[0], anchor[1] + dy);
-          ctx.fillStyle = rgba(FOV_COLOR, la); ctx.fillText(text, anchor[0], anchor[1] + dy);
+        const family = getComputedStyle(canvas).fontFamily, axis = E.sectionAxis === "h" ? "h" : "v";
+        const lines = [[`${degs}°`, big], [`${AXIS_NAMES[axis]} · Central Angle`, smallPx]];
+        if (E.fovBoth) {                       // 좌우 + 상하: the other section's number under it
+          const other = axis === "h" ? "v" : "h";
+          lines.push([`${AXIS_NAMES[other]} ${fieldAngle(other)[2]}°`, smallPx]);
         }
+        const gap = smallPx * 0.45, total = lines.reduce((v, [, px]) => v + px, 0) + gap * (lines.length - 1);
+        let y = anchor[1] - total / 2;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+        lines.forEach(([text, size], i) => {
+          ctx.font = `${size === big ? 700 : 500} ${size}px ${family}`;
+          const cy = y + size / 2, ow = size === big ? Math.max(2, big / 9) : Math.max(1.5, smallPx / 5);
+          ctx.strokeStyle = `rgba(0,16,28,${la * 0.85})`; ctx.lineWidth = ow * 2; ctx.strokeText(text, anchor[0], cy);
+          ctx.fillStyle = rgba(FOV_COLOR, la * (i < 2 ? 1 : 0.8)); ctx.fillText(text, anchor[0], cy);
+          y += size + gap;
+        });
       }
     }
   }

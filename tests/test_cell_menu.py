@@ -44,7 +44,7 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         # 0.13.55: Glaucoma… first; no Montage line for an OD | OS on screen (it could only say they are mixed)
         assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
                          "전체 선택 해제",
-                         "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…", "시신경유두", "황반", "돋보기"]
+                         "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…", "Optic Disc", "Macula", "돋보기"]
         assert all(not a.icon().isNull() for a in acts.values())
         assert texts[:12] == [a.text() for a in w._build_photo_menu(other.image_id).actions() if a.text()]
         assert not w.acts["montage"].isEnabled() and "섞여" in w.acts["montage"].toolTip()
@@ -81,7 +81,7 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         app.processEvents()
         w.view2d._context_menu(QPoint(0, 0), QPointF(5, 5))
         big = [a.text() for a in menus[-1].actions() if a.text()]
-        assert big[0] == "삭제…" and big[-3:] == ["시신경유두", "황반", "돋보기"] and "3D" in big
+        assert big[0] == "삭제…" and big[-3:] == ["Optic Disc", "Macula", "돋보기"] and "3D" in big
         assert not any(t in big for t in ("화면에 맞춤", "100% 크기", "마지막 측정 지우기", "미니맵 표시 (확대했을 때)"))
         w.show_simple()
         app.processEvents()

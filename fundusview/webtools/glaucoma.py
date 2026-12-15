@@ -43,7 +43,7 @@ import numpy as np
 from PIL import Image
 
 from . import Reply, action
-from .. import detach, disc3d, discpair, imaging, measure, relief, webapi
+from .. import detach, disc3d, discpair, imaging, measure, photos, relief, webapi
 from .. import glaucoma as G
 from ..edits import EditError
 from ..models import MODALITY_LABELS
@@ -144,7 +144,7 @@ def _disc_source(row, size: tuple[int, int], pixels: Callable[[], np.ndarray]):
     prof = get_profile(row["profile"])
     circle = ((row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"]
               else imaging.detect_circle(pixels()))
-    geo = measure.Geometry(*circle, fov_deg=row["fov_deg"] or prof.fov_deg,
+    geo = measure.Geometry(*circle, fov_deg=photos.field_of(row),
                            fov_type=row["fov_type"] or prof.fov_type,
                            projection=row["projection"] or prof.projection,
                            viewpoint=prof.viewpoint, radial_c=prof.radial_c)

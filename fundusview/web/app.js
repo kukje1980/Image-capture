@@ -202,7 +202,7 @@ const PROCS = [
   ["wide_compare", "광각 비교", "광각 비교 — 보고 있는 초광각 사진 위에서: 일반 안저카메라(45°)가 찍는 범위만 보였다가 이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "wide"],
   // 0.13.66: 박리 3D — the detached retina of the photo looked at, lifted (▾ 안저 입체 · 안구 모양: the way chosen ticked;
   // 0.13.74: 안저 입체 on the photo itself — lit while it is on, pressed again: the flat photo)
-  ["rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보여 줍니다 (▾ 로 고르기)\n· 안저 입체: 보고 있는 화면에서 바로 사진 전체를 돌려 보기 · 적청 안경 · 단면 (다시 누르면 평면 사진)\n· 안구 모양: 3D 안구 안에서 들뜬 망막\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
+  ["rd3d", "Detach 3D", "Detach 3D (망막박리 추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보여 줍니다 (▾ 로 고르기)\n· 안저 입체: 보고 있는 화면에서 바로 사진 전체를 돌려 보기 · 적청 안경 · 단면 (다시 누르면 평면 사진)\n· 안구 모양: 3D 안구 안에서 들뜬 망막\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
   ["undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터", "undo"],
   ["original", "원본", "모든 처리 · 조정 · 측정 해제 (O) — Ctrl+Z로 되살립니다", "fundus:original"],
   null,
@@ -431,8 +431,12 @@ const TOOL_MENUS = {
   get rd3d() { return rd3dItems(); },   // 박리 3D ▾: the way chosen ticked
   get pano3d() {   // 파노라마 3D ▾ (t_eye3d.js): the way chosen and 반복 재생 ticked, as this browser keeps them
     let k = {}; try { k = JSON.parse(localStorage.getItem("fv.eye3d") || "{}") || {}; } catch (e) { /* none kept */ }
+    const ax = ["h", "v", "hv"].includes(k.pano3d_axes) ? k.pano3d_axes : "h";   // 중심각 (0.13.82, toolbars.MENUS)
     return [["안저 사진 나란히", "eye3d", "pano", {side: true}, {on: k.pano3d_side !== false}], ["안구만", "eye3d", "pano", {side: false}, {on: k.pano3d_side === false}],
-      null, ["반복 재생", "eye3d", "pano_loop", {}, {on: !!k.pano3d_loop}]];
+      null, ["반복 재생", "eye3d", "pano_loop", {}, {on: !!k.pano3d_loop}],
+      null, ["중심각: 좌우 (Horizontal)", "eye3d", "pano", {axes: "h"}, {on: ax === "h"}], ["중심각: 상하 (Vertical)", "eye3d", "pano", {axes: "v"}, {on: ax === "v"}],
+      ["중심각: 상하 + 좌우 (둘 다)", "eye3d", "pano", {axes: "hv"}, {on: ax === "hv"}],
+      null, ["동영상으로 저장… — 상하 · 좌우 단면과 중심각", "eye3d", "pano", {video: true}]];
   },
   montage: [["몽타주 만들기 (고른 사진)…", "montage", "montage"], ["몽타주 다시 편집 (보고 있는 몽타주)…", "montage", "edit"],
     null, ["몽타주를 3D 안구에서 보기", "eye3d", "view", {which: "current"}]],
@@ -444,7 +448,7 @@ const TOOL_MENUS = {
     ["질환 설명 그림… (Ctrl+Shift+D)", "explain", "disease"], ["질환 샘플과 비교… (Ctrl+D)", "explain", "samples"], null,
     ["환자 화면 (다른 모니터 · 태블릿에 사진만)…", "explain", "patient_screen"], ["대기실 화면 (홍보 슬라이드)…", "explain", "waiting"], null,
     ["광각 비교 (초광각 사진 위에서)", () => toggleWide(), () => ({on: S.wide !== null})],
-    ["망막박리 입체로 보기 (추정)", () => {}, () => ({sub: rd3dItems()})]],     // (박리 3D's two ways, 0.13.66)
+    ["Detach 3D (망막박리 추정)", () => {}, () => ({sub: rd3dItems()})]],     // (박리 3D's two ways, 0.13.66)
   // 지운 사진 · 작업 기록 (the viewer's 파일 menu, 0.13.51)
   settings: [["설정…", "admin", "settings"], null, "사진 관리",
     ["지운 사진 (휴지통)…", "manage", "trash"], ["작업 기록…", "manage", "activity"], null, "DICOM (PACS)",
@@ -470,7 +474,7 @@ function openRd3d(way = null) {
   const again = way === null;
   if (RD3D_WAYS.includes(way)) localStorage.setItem("fv.rd3dWay", way);
   way = rd3dWay();
-  if (!S.current) { say("박리 3D — 사진을 먼저 고르세요"); return null; }
+  if (!S.current) { say("Detach 3D — 사진을 먼저 고르세요"); return null; }
   if (way === "eye") { endField3d(); return tool("eye3d", "detach", {id: S.current}); }
   closePop(); closeMenu();
   return toggleField3d(!(again && F3D.on));
@@ -498,7 +502,7 @@ function field3dLook(id) {
 }
 async function toggleField3d(on = !F3D.on) {
   if (!on) {
-    if (F3D.on) say("박리 3D — 평면 사진으로 돌아왔습니다");
+    if (F3D.on) say("Detach 3D — 평면 사진으로 돌아왔습니다");
     endField3d();
     return false;
   }
@@ -506,14 +510,14 @@ async function toggleField3d(on = !F3D.on) {
   let why = "";
   if (!id) why = "사진을 먼저 고르세요";
   else if (p && FIELD3D_NOT.includes(p.modality)) why = `${p.modality_label || p.modality} 사진은 입체로 볼 수 없습니다`;
-  if (why) { endField3d(); say(`박리 3D — ${why}`); return false; }
+  if (why) { endField3d(); say(`Detach 3D — ${why}`); return false; }
   if (S.mode === "grid") { S.mode = "detail"; await render(); }   // 16장 보기: the photo large first
   if (S.current !== id) return F3D.on;
   endWide();                                                      // (광각 비교 was on the same photo)
   F3D.on = true; F3D.mode = S.mode;
   await syncField3d();
   syncBars();
-  if (F3D.on) say("박리 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 (높이는 추정 · 참고용)");
+  if (F3D.on) say("Detach 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 (높이는 추정 · 참고용)");
   return F3D.on;
 }
 // while it is on: over the photo looked at where this page shows it, that photo handed to it. A photo that cannot be
@@ -523,7 +527,7 @@ async function syncField3d() {
   if (!F3D.pane) {
     const make = await tabOf("glaucoma", "fieldPane");
     if (!F3D.on) return;
-    if (!make) { endField3d(); say("박리 3D — 이 기능을 불러오지 못했습니다"); return; }
+    if (!make) { endField3d(); say("Detach 3D — 이 기능을 불러오지 못했습니다"); return; }
     if (!F3D.pane) F3D.pane = make({look: id => field3dLook(id), onClose: () => toggleField3d(false), onSay: t => say(t)});
   }
   const pane = F3D.pane, host = field3dHost(), id = S.current, p = id ? thumbOf(id) : null;
@@ -1414,10 +1418,10 @@ async function renderDetail() {
   if (!detailView) {
     detailView = new PhotoView(viewOptions());
     $("detailMain").append(detailView.el);
-    cuMacula = new Closeup("황반", "#64d2ff", () => focusCloseup("macula"), () => focusCloseup("macula"));
-    cuDisc = new Closeup("시신경 유두", "#ffd60a", () => focusCloseup("disc"), () => setDisc3d(true));
+    cuMacula = new Closeup("Macula", "#64d2ff", () => focusCloseup("macula"), () => focusCloseup("macula"));
+    cuDisc = new Closeup("Optic Disc", "#ffd60a", () => focusCloseup("disc"), () => setDisc3d(true));
     // [유두 3D]: the disc pane flat ↔ turned (on: lit) — main_window's ovDisc3d
-    b3d = el("button", {class: "cu-3d", "aria-label": "유두 3D", title: "유두 3D", "aria-pressed": "false", onclick: () => setDisc3d(!disc3dOn)});
+    b3d = el("button", {class: "cu-3d", "aria-label": "Optic Disc 3D", title: "Optic Disc 3D", "aria-pressed": "false", onclick: () => setDisc3d(!disc3dOn)});
     b3d.innerHTML = icon("disc3d");
     cuDisc.head.append(b3d);
     $("closeups").append(cuMacula.el, cuDisc.el);
@@ -1847,8 +1851,8 @@ function photoMenu(v, pin, x, y, p) {
   }
   if (!v.info) return;
   menu([...photoMenuItems(v.info.id), null,
-    ["시신경유두", () => markPhoto("disc", p), {icon: "nerve", title: "클릭한 곳을 시신경 유두로 지정합니다 (3D 시신경 위치)"}],
-    ["황반", () => markPhoto("fovea", p), {icon: "mark", title: "클릭한 곳을 황반(중심와)으로 지정합니다 (3D에서 안구 뒤쪽 한가운데)"}],
+    ["Optic Disc", () => markPhoto("disc", p), {icon: "nerve", title: "클릭한 곳을 시신경 유두로 지정합니다 (3D 시신경 위치)"}],
+    ["Macula", () => markPhoto("fovea", p), {icon: "mark", title: "클릭한 곳을 황반(중심와)으로 지정합니다 (3D에서 안구 뒤쪽 한가운데)"}],
     ["돋보기", null, {icon: "search", sub: loupeItems()}]], [x, y]);
 }
 

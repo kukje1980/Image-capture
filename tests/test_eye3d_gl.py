@@ -94,6 +94,18 @@ def _at(v, p, r: int = 0):
     return tuple(sum(c[i] for c in cs) / len(cs) for i in range(3))
 
 
+def _cyan(v, p, r: int = 2) -> float:
+    """How much more blue than red the most field-of-view-coloured pixel is around object point ``p``."""
+    img = v._last_img
+    x, y = _screen(v, p)
+    best = -255.0
+    for dx in range(-r, r + 1):
+        for dy in range(-r, r + 1):
+            c = img.pixelColor(x + dx, y + dy).getRgb()[:3]
+            best = max(best, float(c[2] - c[0]))
+    return best
+
+
 @pytest.mark.parametrize("detail", ["simple", "detailed"])
 def test_closed_eye_front(eye, detail):
     px = _render(eye, detail, yaw=0.0, pitch=0.0, dist=3.3)
@@ -251,13 +263,16 @@ def test_slit_scan_and_field_of_view(eye, detail):
     at_ray = 0.5 * em.R_RET * (math.sin(th) * m - math.cos(th) * np.array([0, 0, 1.0]))
     ray = _at(v, at_ray)
     assert ray[2] > ray[0] + 60                                         # cyan field-of-view ray, opening
-    # (0.13.78) opened all the way, the number there: the rays are gone (and no arc between them)
+    # 0.13.82: opened all the way, the number there — the rays stay (quieter) out to the retina, an arc
+    # between them; nothing in the field between the rays
     _render(eye, detail, half=1.0, black=True, scan=0.5, fov_sweep=1.0, fov_alpha=1.0, pose=v.section_pose())
-    for t in (th, t1, 0.5 * (t0 + t1) + 0.6 * (t1 - t0) / 2):
-        gone = _at(v, 0.5 * em.R_RET * (math.sin(t) * m - math.cos(t) * np.array([0, 0, 1.0])))
-        assert not gone[2] > gone[0] + 60, (t, gone)
-    arc = _at(v, 0.2 * (math.sin(0.5 * (t0 + t1)) * m - math.cos(0.5 * (t0 + t1)) * np.array([0, 0, 1.0])))
-    assert not arc[2] > arc[0] + 60, arc
+
+    def on_plane(t, r):
+        return r * (math.sin(t) * m - math.cos(t) * np.array([0, 0, 1.0]))
+
+    assert _cyan(v, on_plane(t1, 0.7 * em.R_RET)) > 60                  # the ray, on to the retina
+    assert _cyan(v, on_plane(0.5 * (t0 + t1), v.FOV_ARC_R)) > 40        # the arc, at the middle
+    assert _cyan(v, on_plane(th, 0.7 * em.R_RET), r=0) < 30             # (inside the field: nothing)
     _render(eye, detail, half=1.0, black=True, scan=0.2, fov_alpha=0.0, pose=v.section_pose())
     th, side = v.scan_theta(0.2)
     hit = em.R_RET * (math.sin(th) * side * m - math.cos(th) * np.array([0, 0, 1.0]))
@@ -765,6 +780,88 @@ def test_past_the_frame_of_a_cut_off_image_circle_is_no_photo(eye):
         v.set_image(saved[0], saved[1], saved[2])
         v.set_disc("OD", None, saved[2])
         v.set_mode("outside")
+
+
+def test_the_central_angle_is_what_the_photo_covers_on_each_section(eye):
+    """0.13.82: the number is the photo's own field where its pixels reach its circle on that section, else
+    what they cover — a photo cut off above and below covers less 상하 (Vertical) than 좌우 (Horizontal) — and
+    with both asked for, the other section's number is drawn under it."""
+    v, app, errors = eye
+    assert v.field_angle("h")[2] == v.field_angle("v")[2] == 135.0
+    saved = (v._rgba[..., :3].copy(), v._rgba[..., 3].copy(), v._marks[2])
+    w, h = 540, 400
+    rgb = np.zeros((h, w, 3), np.uint8)
+    rgb[:] = (200, 90, 40)
+    circle = (w / 2, h / 2, w / 2)                            # cut off above and below by the frame
+    try:
+        v.set_image(rgb, np.full((h, w), 255, np.uint8), circle)
+        v.set_disc("OD", None, circle)
+        hor, ver = v.field_angle("h")[2], v.field_angle("v")[2]
+        assert hor == 135.0 and 90.0 < ver < 112.0, (hor, ver)
+        t0, t1, _ = v.field_angle("v")
+        assert t1 - t0 < math.radians(115.0)                 # (the rays: where the pixels end)
+        for axis in ("v", "h"):
+            _render(eye, "detailed", half=1.0, black=True, fov_sweep=1.0, fov_alpha=1.0, fov_both=True,
+                    section_axis=axis, pose=v.section_pose(axis))
+            assert not errors, errors
+    finally:
+        v.fov_both, v.section_axis = False, "v"
+        v.set_image(saved[0], saved[1], saved[2])
+        v.set_disc("OD", None, saved[2])
+
+
+def test_the_panorama_video_shows_both_sections(tmp_path, demo_dir, import_and_wait):
+    """파노라마 3D → 동영상으로 저장 (0.13.82): the 상하 단면 then the 좌우 단면, each with its central angle,
+    written frame by frame (MP4) — and the 3D page as it was afterwards."""
+    cv2 = pytest.importorskip("cv2")
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.config import Settings, WatchFolder
+    from fundusview.db import Database
+    from fundusview.ui.main_window import MainWindow, gl_available
+
+    app = QApplication.instance() or QApplication([])
+    if not gl_available():
+        if os.getenv("FUNDUSVIEW_REQUIRE_GL") == "1":
+            pytest.fail("no OpenGL context")
+        pytest.skip("no OpenGL context on this platform")
+    s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
+                 watch_folders=[WatchFolder(path=str(demo_dir))], watch_on_startup=False)
+    db = Database(tmp_path / "lib" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        w.resize(900, 640)
+        w.show()
+        import_and_wait(app, w, [demo_dir])
+        w._select_patient_ref(db.find_patient("20260115001")["id"])
+        _settle(app, 0.5)
+        w._go("3d")
+        _settle(app)
+        stages, seen = [], []
+        show = w._show
+        real = show._apply
+
+        def spy(f):
+            real(f)
+            if f.phase == "scan" and (not stages or stages[-1] != f.slit.stage):
+                stages.append(f.slit.stage)
+            seen.append(w.eye3d.fov_both)
+        show._apply = spy
+        path = tmp_path / "pano.mp4"
+        n = []
+        length = w.write_pano3d_video(str(path), fps=4, progress=lambda k: n.append(k) or True)
+        show._apply = real
+        assert length and length > 10.0 and n[-1] == pytest.approx(1.0)
+        assert stages == ["section", "hsection"] and all(seen)      # 상하 then 좌우, both numbers drawn
+        cap = cv2.VideoCapture(str(path))
+        frames = 0
+        while cap.read()[0]:
+            frames += 1
+        assert frames == round(length * 4)
+        assert show.direction == s.slit_dir3d and show.turn_after and not w.eye3d.fov_both and not show.playing
+    finally:
+        w.close()
+        db.close()
 
 
 def test_main_window_on_the_whole_screen_keeps_a_border_on_windows(tmp_path):

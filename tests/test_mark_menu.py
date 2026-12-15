@@ -82,11 +82,11 @@ def test_simple_large_photo_marks_disc_and_macula(window, monkeypatch):
         full_h, full_w = w._load(db.get_image(iid)).shape[:2]
         shown_h, shown_w = cell.view._rgb.shape[:2]
         assert shown_w < full_w                                           # (reduced, as in real use)
-        for what, line in (("disc", "시신경유두"), ("fovea", "황반")):
+        for what, line in (("disc", "Optic Disc"), ("fovea", "Macula")):
             vp = cell.view.viewport().rect().center()
             vp.setX(vp.x() - 20 if what == "disc" else vp.x() + 15)
             lines, (sx, sy) = _right_click(app, cell.view, vp, line, monkeypatch)
-            assert lines[-3:] == ["시신경유두", "황반", "돋보기"]
+            assert lines[-3:] == ["Optic Disc", "Macula", "돋보기"]
             assert 0 < sx < shown_w and 0 < sy < shown_h
             row = db.get_image(iid)
             assert w.current["id"] == iid and cell.selected                # (the right click selected it)
@@ -110,8 +110,8 @@ def test_detail_big_photo_and_its_panes(window, monkeypatch):
     # so with 원·시신경 표시 off nothing on screen showed the mark was taken)
     vp = view.viewport().rect().center()
     vp.setX(vp.x() - 40)
-    lines, sp = _right_click(app, view, vp, "시신경유두", monkeypatch)
-    assert lines[-3:] == ["시신경유두", "황반", "돋보기"]
+    lines, sp = _right_click(app, view, vp, "Optic Disc", monkeypatch)
+    assert lines[-3:] == ["Optic Disc", "Macula", "돋보기"]
     row = db.get_image(iid)
     assert (row["disc_x"], row["disc_y"]) == pytest.approx(sp)
     assert w._ov_targets["zoom"][0] == pytest.approx(sp)
@@ -121,8 +121,8 @@ def test_detail_big_photo_and_its_panes(window, monkeypatch):
     pane = w.ov_macula
     vp = pane.viewport().rect().center()
     vp.setY(vp.y() + 10)
-    lines, sp = _right_click(app, pane, vp, "황반", monkeypatch)
-    assert lines == ["시신경유두", "황반", "돋보기"]
+    lines, sp = _right_click(app, pane, vp, "Macula", monkeypatch)
+    assert lines == ["Optic Disc", "Macula", "돋보기"]
     row = db.get_image(iid)
     assert (row["fovea_x"], row["fovea_y"]) == pytest.approx(sp)
     assert w._ov_targets["macula"][0] == pytest.approx(sp)

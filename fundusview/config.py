@@ -140,6 +140,7 @@ class Settings:
     slit_dir3d: str = "down"        # 슬릿 스캔: "down", "up", "right", "left" or "all" (상하좌우)
     pano3d_loop: bool = False  # 파노라마 3D 반복 재생 (0.13.53): over again until the eye is touched
     pano3d_side: bool = True  # 파노라마 3D (0.13.49): the fundus photo beside the eye (False: the eye alone)
+    pano3d_axes: str = "h"    # 파노라마 3D 중심각 (0.13.82): "h" 좌우 · "v" 상하 · "hv" 둘 다 (상하 단면, 좌우 단면)
     intro3d: bool = True            # (0.13.46's 3D 소개 — since 0.13.49 its own button, 파노라마 3D: no longer read)
     autofind3d: bool = True         # 3D 사진: the macula and disc found automatically are used (off: only marked ones)
     # 설정 → 일반 → 켤 때 창 (0.13.47): "full" — 화면 전체 (no title bar, the taskbar covered; F11: 창 ↔ 화면 전체),

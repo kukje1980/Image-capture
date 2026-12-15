@@ -42,15 +42,63 @@ def marks_of(row) -> tuple:
 def camera(row, fov: float | None = None, fov_type: str | None = None,
            projection: str | None = None) -> placement.Camera | None:
     """How the photo maps to directions on the eye: its stored field of view and projection (or the
-    profile's), or the ones given (사진 맞춤 of the photo on screen)."""
+    profile's — for a photo of an unknown camera the one its own disc and macula give, :func:`field_of`),
+    or the ones given (사진 맞춤 of the photo on screen)."""
     if not row["circle_r"]:
         return None
     prof = get_profile(row["profile"])
     return placement.Camera(row["circle_cx"], row["circle_cy"], row["circle_r"],
-                            fov if fov is not None else (row["fov_deg"] or prof.fov_deg),
+                            fov if fov is not None else field_of(row),
                             fov_type or row["fov_type"] or prof.fov_type,
                             projection or row["projection"] or prof.projection,
                             prof.viewpoint, prof.radial_c)
+
+
+# 0.13.82: a photo of an unknown camera (일반 안저카메라, 45° only because nothing else was known) whose
+# disc and macula say it is another size — a wide-field photo brought from elsewhere was drawn at 45°, far
+# smaller than it is, its disc short of the eye's own disc — is shown at the size its disc and macula give
+# (placement.fit_fov: 4.5 mm apart). A photo they put near the default keeps it (one eye's disc–macula
+# distance differs from the next by a tenth and more: a 45° photo comes out 41–45°).
+FIELD_GUESS_OFF = 0.2                                   # off the default by more than this: the guess
+FIELD_GUESS_RANGE = {"external": (15.0, 120.0), "internal": (20.0, 220.0)}
+NO_FIELD_GUESS = ("montage", "anterior", "disc", "glaucoma")
+UNKNOWN_FIELD_SOURCES = (None, "", "profile")           # a field nobody chose: the profile's default
+
+
+def field_guess(row) -> float | None:
+    """The field of view (whole degrees, in the photo's own convention) a photo of an unknown camera is
+    shown with because its disc and macula put it far from the default (``None``: the stored or the
+    default field stays — a camera of its own, a field chosen by hand or saved, no disc or macula, a
+    sheet the viewer made, or a guess out of reason)."""
+    if field_known(row) or not row["circle_r"] or row["disc_x"] is None or row["fovea_x"] is None:
+        return None
+    if (row["modality"] or "") in NO_FIELD_GUESS:
+        return None
+    prof = get_profile(row["profile"])
+    if meta_of(row).get("sources", {}).get("fov_deg") not in UNKNOWN_FIELD_SOURCES:
+        return None                                     # (set by hand or saved: 화각·투영 저장)
+    if row["fov_deg"] and abs(float(row["fov_deg"]) - prof.fov_deg) > 0.05:
+        return None
+    fov_type = row["fov_type"] or prof.fov_type
+    cam = placement.Camera(row["circle_cx"], row["circle_cy"], row["circle_r"], prof.fov_deg, fov_type,
+                           row["projection"] or prof.projection, prof.viewpoint, prof.radial_c)
+    try:
+        fov = placement.fit_fov(cam, (row["fovea_x"], row["fovea_y"]), (row["disc_x"], row["disc_y"]))
+    except (ValueError, ZeroDivisionError, FloatingPointError):
+        return None
+    lo, hi = FIELD_GUESS_RANGE.get(fov_type, FIELD_GUESS_RANGE["external"])
+    if fov is None or not lo <= fov <= hi or abs(fov / prof.fov_deg - 1.0) <= FIELD_GUESS_OFF:
+        return None
+    return float(round(fov))
+
+
+def field_of(row) -> float:
+    """The field of view a photo is shown and measured with: the stored one (or the profile's), or for a
+    photo of an unknown camera that its disc and macula put elsewhere, :func:`field_guess`."""
+    guess = field_guess(row)
+    if guess is not None:
+        return guess
+    return float(row["fov_deg"] or get_profile(row["profile"]).fov_deg)
 
 
 MAKER_FIELD_SOURCES = ("profile", "user", "manual", "")      # (none of them the camera's own data)

@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_TITLE, __version__, autosetup, discpair, imaging, measure, photos, pins, placement, selfcheck, updates
+from ..photos import field_of as photo_field
 from .. import webtools
 from .. import projection as proj
 from ..config import Settings
@@ -831,7 +832,7 @@ class MainWindow(QMainWindow):
         self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 초광각 vs 일반 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
                                          "(F5) — ← → 넘기기 · Esc 끝내기")
         m.addAction(A["wide_compare"])
-        sub = m.addMenu("망막박리 입체로 보기 (추정)")      # 박리 3D (0.13.66): the toolbar button's two ways
+        sub = m.addMenu("Detach 3D (망막박리 추정)")      # 박리 3D (0.13.66): the toolbar button's two ways
         for a in self.menus["rd3d"].actions():
             sub.addAction(a)
         m.addSeparator()
@@ -1637,10 +1638,10 @@ class MainWindow(QMainWindow):
         # -- 망막박리 (추정, detach.py): the detached retina lifted by an estimated height --------------
         self._rd_now: dict | None = None          # the photo on screen: its grid, camera, mask, tears, estimate
         self.b_rd3d = QPushButton()
-        self._bar_icon(self.b_rd3d, "detach", "망막박리 (추정)",
+        self._bar_icon(self.b_rd3d, "detach", "Retinal Detachment (추정)",
                        "사진에서 박리된 범위를 잡고 그곳의 망막을 추정한 높이만큼 들어 올려 보여 줍니다 — 사진 한 장에는 "
                        "높이가 없으므로 설명을 위한 추정입니다 (자세히 보기)")
-        self.c_rd3d = Switch("박리 입체")
+        self.c_rd3d = Switch("Detach 3D")
         self.c_rd3d.setToolTip("사진이 망막박리로 보이면 박리 범위를 잡고, 그곳의 망막을 추정한 높이만큼 들어 올립니다 "
                                "(박리로 보이지 않으면 아무것도 들어 올리지 않습니다)\n"
                                "높이는 박리 경계에서의 거리 · 사진의 창백한 정도 · 주름으로 추정한 것입니다 (측정 아님)")
@@ -1677,7 +1678,7 @@ class MainWindow(QMainWindow):
         self.s_rd_height.setMinimumWidth(120)
         self.s_rd_height.setToolTip("박리가 얼마나 높이 들떠 보일지 (추정한 모양을 이만큼 키웁니다 — 100 = 가장 높은 곳 약 5 mm)")
         self.s_rd_height.valueChanged.connect(self._on_rd_height)
-        self.b_rd_play = QPushButton("▶ 박리 진행")
+        self.b_rd_play = QPushButton("▶ Detach 진행")
         self.b_rd_play.setToolTip("열공(없으면 가장자리)에서부터 망막이 들떠 퍼지는 모습을 보여 줍니다")
         self.b_rd_play.clicked.connect(self._rd_play)
         self.lbl_rd = QLabel("")
@@ -1690,7 +1691,7 @@ class MainWindow(QMainWindow):
         self.eye3d.rdTear.connect(self._rd_tear)
         self.eye3d.rdMissed.connect(lambda: self._where.say("사진이 있는 망막 안쪽에서 합니다 — 안구를 열거나 내부에서 "
                                                             "누르세요", hold=2.0))
-        self.eye3d.rdPlayed.connect(lambda: self.b_rd_play.setText("▶ 박리 진행"))
+        self.eye3d.rdPlayed.connect(lambda: self.b_rd_play.setText("▶ Detach 진행"))
         self.b_pin_menu3d = QPushButton("▾")
         self.b_pin_menu3d.setObjectName("pinMenu3d")
         self.b_pin_menu3d.setStyleSheet("padding: 6px 8px;")
@@ -1726,6 +1727,19 @@ class MainWindow(QMainWindow):
         self.b_inspector.setChecked(bool(self.settings.panel3d))
         self._bar_icon(self.b_inspector, "settings", "설정",
                        "3D 보기 설정 열기 / 닫기 — 안구 모형 (간단히 · 자세히) · 사진 (황반 · 유두 지정) · 시점")
+        # 0.13.82: 3D | Detach 3D — the plain eye and the detached retina lifted (an estimate) are two
+        # modes of the 3D page; the second chosen here, from the plain one (or with [Detach 3D ▾ 안구 모양])
+        self.b_kind_plain = segment("3D", "일반 3D — 안구 모형과 사진")
+        self.b_kind_rd = segment("Detach 3D", "망막박리 3D — 사진에서 박리된 범위의 망막을 추정한 높이만큼 들어 "
+                                              "올려 보여 줍니다 (추정 · 참고용)")
+        self.b_kind_plain.setAccessibleName("3D")
+        self.b_kind_rd.setAccessibleName("Detach 3D")
+        self.seg_kind3d = Segmented([self.b_kind_plain, self.b_kind_rd], on_card=False)
+        self.seg_kind3d.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.b_kind_plain.setChecked(True)
+        self.b_kind_plain.clicked.connect(lambda: self.set_detach3d(False))
+        self.b_kind_rd.clicked.connect(lambda: self.set_detach3d(True))
+        top.addWidget(self.seg_kind3d)
         top.addWidget(self.seg_mode)
         top.addWidget(self.seg_side3d)
         top.addWidget(self.c_spin3d)
@@ -1963,9 +1977,10 @@ class MainWindow(QMainWindow):
             bl2.setContentsMargins(0, 0, 0, 0)
             for b in buttons:
                 bl2.addWidget(b, 1)
-        self.pop_rd3d = self._popup3d(self.b_rd3d, "망막박리 (추정)", self.c_rd3d, rd_find, rd_range, rd_tear,
+        self.pop_rd3d = self._popup3d(self.b_rd3d, "Retinal Detachment (추정)", self.c_rd3d, rd_find, rd_range, rd_tear,
                                       setting_row("높이", self.s_rd_height), self.b_rd_play, self.lbl_rd)
         self._sync_rd()
+        self._sync_kind3d()                   # (0.13.82: the card only in Detach 3D)
         self.pop_model3d = self._popup3d(self.b_model3d, "안구 모형", self.seg_detail)
         self.pop_photo3d = self._popup3d(self.b_photo3d, "사진", self.lbl_photo3d, fix_row, self.photo3d,
                                          self.lbl_mark3d)
@@ -5293,7 +5308,36 @@ class MainWindow(QMainWindow):
         else:
             self.lbl_rd.setText(est.info.text(self.eye3d.rd_amount))
 
+    def set_detach3d(self, on: bool) -> None:
+        """3D | Detach 3D (0.13.82): the 3D page as the plain eye, or as Detach 3D — the detached retina
+        of the photo lifted by an estimated height (in the anatomical eye: 자세히), its tools in the card
+        [망막박리 (추정)] of the bar, which only this mode shows."""
+        if on and self.current is None:
+            self.lbl_status.setText("Detach 3D — 사진을 먼저 고르세요")
+            self._sync_kind3d()
+            return
+        if on and self.eye3d.detail != "detailed":   # (the lifted retina is drawn in the anatomical eye)
+            self._set_3d_detail("detailed", save=False)
+        if not on and self.eye3d.detail != self.settings.view3d_detail:
+            self._set_3d_detail(self.settings.view3d_detail, save=False)    # (the look 3D had before)
+        self.c_rd3d.setChecked(bool(on))              # → _on_rd
+        self._sync_kind3d()
+
+    def _sync_kind3d(self) -> None:
+        """3D | Detach 3D shows the mode the page is in; the detachment card only in Detach 3D."""
+        on = self.c_rd3d.isChecked()
+        b = self.b_kind_rd if on else self.b_kind_plain
+        if not b.isChecked():
+            b.blockSignals(True)
+            b.setChecked(True)
+            b.blockSignals(False)
+            self.seg_kind3d._on_toggled(True)
+        self.b_rd3d.setVisible(on)
+        if not on and getattr(self, "pop_rd3d", None) is not None and self.pop_rd3d.isVisible():
+            self.pop_rd3d.hide()
+
     def _on_rd(self, on: bool) -> None:
+        self._sync_kind3d()
         self.settings.rd3d = bool(on)
         self.eye3d.rd_on = bool(on)
         if not on:
@@ -5303,7 +5347,7 @@ class MainWindow(QMainWindow):
         if on and self._rd_now is not None and self._rd_now["est"] is None:
             self._rd_auto()                   # nothing kept with this photo yet: looked for
         if on and self.eye3d.detail != "detailed":
-            self._where.say("박리 입체는 자세히 보기에서 보입니다", hold=2.5)
+            self._where.say("Detach 3D는 자세히 보기에서 보입니다", hold=2.5)
         self.eye3d.update()
 
     def _on_rd_height(self, v: int) -> None:
@@ -5404,7 +5448,7 @@ class MainWindow(QMainWindow):
         self.b_rd_play.setText("■ 멈춤")
         self.eye3d.rd_play()
         if not self.eye3d.rd_playing():       # (already at its end, or not drawn: 간단히 보기)
-            self.b_rd_play.setText("▶ 박리 진행")
+            self.b_rd_play.setText("▶ Detach 진행")
 
     def _set_pin_mode3d(self, on: bool) -> None:
         self.eye3d.pin_mode = bool(on)
@@ -5460,6 +5504,9 @@ class MainWindow(QMainWindow):
         device = row["device"] or get_profile(row["profile"]).name
         ftype = "안구 중심각" if row["fov_type"] == "internal" else "외부각"
         fov = f"{row['fov_deg']:g}°" if row["fov_deg"] else ""
+        guess = photos.field_guess(row)
+        if guess is not None:                   # 0.13.82: an unknown camera — the size its disc and macula give
+            fov = f"{guess:g}° (황반–유두로 추정)"
         span = (self._montage_definition(row) or {}).get("span")
         if span:                                # a montage made here: what it covers, not its map's circle
             fov = mt_span_text(span)
@@ -5798,6 +5845,10 @@ class MainWindow(QMainWindow):
             self.open_pano3d(side=key == "pano3d_side")
         elif key == "pano3d_loop":               # 반복 재생 (0.13.53): on — and it starts; off — the round ends there
             self.set_pano3d_loop(not self.settings.pano3d_loop)
+        elif key in ("pano3d_ax_h", "pano3d_ax_v", "pano3d_ax_hv"):   # 중심각 (0.13.82): 좌우 · 상하 · 둘 다
+            self.set_pano3d_axes(key[10:])
+        elif key == "pano3d_video":              # 동영상으로 저장 (0.13.82)
+            self.save_pano3d_video()
         elif key.startswith("view:"):            # Simple · Multi (16장) · Detail
             self._show_view(key[5:], toggle=True)
         elif key == "montage":
@@ -6197,7 +6248,7 @@ class MainWindow(QMainWindow):
             control.setEnabled(True)
         for w in (self.sp_fov, self.c_fovtype, self.c_proj, self.sp_roll):
             w.blockSignals(True)
-        self.sp_fov.setValue(row["fov_deg"] or prof.fov_deg)
+        self.sp_fov.setValue(photos.field_of(row))     # (0.13.82: an unknown camera — its own size)
         self.c_fovtype.setCurrentIndex(max(self.c_fovtype.findData(row["fov_type"] or prof.fov_type), 0))
         self.c_proj.setCurrentIndex(max(self.c_proj.findData(row["projection"] or prof.projection), 0))
         self.sp_roll.setValue(0)
@@ -6245,6 +6296,11 @@ class MainWindow(QMainWindow):
         if pl.by in ("fovea", "disc") and pl.offset_deg >= 0.5:
             where += f" — 사진 중심은 후극에서 {pl.offset_deg:.0f}°"
         lines.append(where)
+        row = self.current
+        guess = photos.field_guess(row) if row is not None else None
+        if guess is not None and abs(self.sp_fov.value() - guess) < 0.05:
+            lines.append(f"화각을 모르는 사진: 황반–유두 거리로 {guess:g}°로 맞춤 "
+                         f"(기본 {get_profile(row['profile']).fov_deg:g}° 대신 — 장비 화각을 알면 사진 맞춤에서 바꾸세요)")
         if pl.distance_deg is not None:
             off = abs(pl.distance_deg / placement.DISC_FOVEA_DEG - 1.0)
             lines.append(f"황반–유두 {pl.distance_deg:.1f}° · {pl.distance_mm:.1f} mm (보통 약 4.5 mm)"
@@ -6288,6 +6344,7 @@ class MainWindow(QMainWindow):
             return
         self.db.update_image(self.current["id"], fov_deg=self.sp_fov.value(),
                              fov_type=self.c_fovtype.currentData(), projection=self.c_proj.currentData())
+        photos.set_source(self.db, self.current["id"], "fov_deg", "manual")   # (no longer a guess: 0.13.82)
         self.current = self.db.get_image(self.current["id"])
         self._fill_info(self.current)
         self.lbl_status.setText("이 영상의 화각·투영을 저장했습니다")
@@ -6448,12 +6505,33 @@ class MainWindow(QMainWindow):
             return
         side = bool(self.settings.pano3d_side)
         self._intro = {"direction": self._show.direction, "side": side}
-        self._show.direction, self._show.turn_after = "right", False
+        axes = self._pano_axes()
+        self._show.direction, self._show.turn_after = self.PANO_WAYS[axes], False
+        self.eye3d.fov_both = axes == "hv"        # (both: the other section's angle under the number)
         self._toggle_scan()
         if not side and self.c_side3d.isChecked():
             self.c_side3d.setChecked(False)  # 안구만: the eye on the whole page
         self.lbl_status.setText("파노라마 3D" + (" 반복 재생" if self.settings.pano3d_loop else "")
-                                + " — 좌우 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)")
+                                + f" — {self.PANO_AXES_TEXT[axes]} 슬릿 스캔 다음 안구 안으로 들어갑니다 "
+                                  "(안구를 누르거나 돌리면 멈춥니다)")
+
+    # 파노라마 3D 중심각 (0.13.82): which section's central angle is shown — 좌우 (가로 단면, as before), 상하
+    # (세로 단면) or both, 상하 first (the way in then goes from above the 가로 단면, as before)
+    PANO_AXES = ("h", "v", "hv")
+    PANO_WAYS = {"h": "right", "v": "down", "hv": "down+right"}
+    PANO_AXES_TEXT = {"h": "좌우", "v": "상하", "hv": "상하 · 좌우"}
+
+    def _pano_axes(self) -> str:
+        return self.settings.pano3d_axes if self.settings.pano3d_axes in self.PANO_AXES else "h"
+
+    def set_pano3d_axes(self, axes: str) -> None:
+        """중심각: 좌우 (Horizontal) · 상하 (Vertical) · 둘 다 — kept, and played at once (0.13.82)."""
+        if axes not in self.PANO_AXES:
+            return
+        self.settings.pano3d_axes = axes
+        self.settings.save()
+        self._sync_pano3d_menu()
+        self.open_pano3d()
 
     def _end_intro3d(self) -> bool:
         """The intro's way of the slit and its end are put back as they were; True when it was playing."""
@@ -6462,6 +6540,7 @@ class MainWindow(QMainWindow):
             return False
         self._intro = None
         self._show.direction, self._show.turn_after = was["direction"], True
+        self.eye3d.fov_both = False               # (0.13.82: 상하 + 좌우 was the panorama's)
         return True
 
     PANO_IN_S = 9.0              # 파노라마 3D: from above the section to the retina, one move (seconds)
@@ -6996,6 +7075,7 @@ class MainWindow(QMainWindow):
         if self._show.playing:
             self._show.stop()
         self._end_intro3d()
+        self.eye3d.fov_both = False               # (0.13.82: 상하 + 좌우 was the panorama's)
         eye = self.eye3d
         eye.scan = None
         eye.scan_beam = 0.0
@@ -7066,15 +7146,14 @@ class MainWindow(QMainWindow):
         self._sync_rd3d_menu()
         way = self.settings.rd3d_way if self.settings.rd3d_way in self.RD3D_WAYS else "whole"
         if self.current is None:
-            self.lbl_status.setText("박리 3D — 사진을 먼저 고르세요")
+            self.lbl_status.setText("Detach 3D — 사진을 먼저 고르세요")
             self._sync_rd3d_lit()
             return
         if way == "eye":
             self._go_3d()
-            if self.eye3d.detail != "detailed":   # (the lifted retina is drawn in the anatomical eye)
-                self._set_3d_detail("detailed", save=False)
-            self.c_rd3d.setChecked(True)
-            self.lbl_status.setText("박리 3D — 안구 모양: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)")
+            self.set_detach3d(True)               # (0.13.82: the 3D page in its Detach 3D mode)
+            self.lbl_status.setText("Detach 3D — 안구 모양: 높이 · 범위는 3D 막대의 [Retinal Detachment (추정)] 에서 "
+                                    "(추정 · 참고용) · 일반 3D: 막대 왼쪽의 [3D]")
             self._sync_rd3d_lit()
             return
         self.toggle_field3d(False if again and self._field3d_on else True)
@@ -7111,7 +7190,7 @@ class MainWindow(QMainWindow):
             on = not self._field3d_on
         if not on:
             self._end_field3d()
-            self.lbl_status.setText("박리 3D — 평면 사진으로 돌아왔습니다")
+            self.lbl_status.setText("Detach 3D — 평면 사진으로 돌아왔습니다")
             return False
         row = self.current
         why = ""
@@ -7123,7 +7202,7 @@ class MainWindow(QMainWindow):
             why = "영상을 열 수 없습니다"
         if why:
             self._end_field3d()
-            self.lbl_status.setText(f"박리 3D — {why}")
+            self.lbl_status.setText(f"Detach 3D — {why}")
             return False
         if self._field3d_host(row) is None:       # 16장 보기 · 3D: the photo large first
             self._go("all")
@@ -7132,7 +7211,7 @@ class MainWindow(QMainWindow):
         self._sync_field3d()
         self._sync_rd3d_lit()
         if self._field3d_on:
-            self.lbl_status.setText("박리 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
+            self.lbl_status.setText("Detach 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
                                     "(높이는 추정 · 참고용)")
         return self._field3d_on
 
@@ -7173,7 +7252,9 @@ class MainWindow(QMainWindow):
         side = bool(self.settings.pano3d_side)
         menu = getattr(self, "menus", {}).get("pano3d")
         acts = [a for a in menu.actions() if not a.isSeparator()] if menu is not None else []
-        for a, on in zip(acts, (side, not side, bool(self.settings.pano3d_loop))):
+        axes = self._pano_axes()
+        for a, on in zip(acts, (side, not side, bool(self.settings.pano3d_loop),
+                                axes == "h", axes == "v", axes == "hv")):
             a.setCheckable(True)
             a.setChecked(on)
 
@@ -7259,7 +7340,7 @@ class MainWindow(QMainWindow):
             photos.append({
                 "id": iid, "label": self._multi_label(row), "rgb": rgb,
                 "alpha": imaging.fundus_alpha(rgb, circle), "circle": circle,
-                "mapping": dict(fov_deg=row["fov_deg"] or prof.fov_deg, fov_type=row["fov_type"] or prof.fov_type,
+                "mapping": dict(fov_deg=photo_field(row), fov_type=row["fov_type"] or prof.fov_type,
                                 projection=row["projection"] or prof.projection, viewpoint=prof.viewpoint,
                                 roll_deg=0.0, radial_c=prof.radial_c),
                 "laterality": row["laterality"], "disc": scaled(disc), "fovea": scaled(fovea),
@@ -7317,6 +7398,101 @@ class MainWindow(QMainWindow):
         p.drawPixmap(self.scan_photo.geometry().topLeft(), self.scan_photo.grab())
         p.end()
         return out
+
+    # -- 파노라마 3D → 동영상으로 저장 (0.13.82) -----------------------------------------------------------
+    VIDEO_FPS = 30
+    VIDEO_TAIL_S = 2.5            # after the turn to the oblique view: the eye turning this long
+
+    def save_pano3d_video(self) -> None:
+        """동영상으로 저장…: the selected photo's 상하 단면 and 좌우 단면 one after the other, each with its
+        central angle (Vertical · Horizontal), the slit crossing it, then the eye turned — an MP4 made frame
+        by frame (``write_pano3d_video``)."""
+        if self.current is None:
+            self.lbl_status.setText("파노라마 3D 동영상 — 사진을 먼저 고르세요")
+            return
+        name = Path(self.current["original_path"] or self.current["file_path"] or "eye").stem
+        path, _ = QFileDialog.getSaveFileName(self, "파노라마 3D 동영상 저장", f"{name}_panorama3d.mp4",
+                                              "MP4 동영상 (*.mp4)")
+        if not path:
+            return
+        if not path.lower().endswith(".mp4"):
+            path += ".mp4"
+        from PySide6.QtWidgets import QProgressDialog
+        dlg = QProgressDialog("동영상을 만드는 중…", "취소", 0, 100, self)
+        dlg.setWindowTitle("파노라마 3D 동영상")
+        dlg.setMinimumDuration(0)
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+
+        def progress(k: float) -> bool:
+            dlg.setValue(int(round(100 * k)))
+            QApplication.processEvents()
+            return not dlg.wasCanceled()
+
+        try:
+            done = self.write_pano3d_video(path, progress=progress)
+        except (RuntimeError, ValueError, OSError) as e:
+            dlg.close()
+            QMessageBox.warning(self, "파노라마 3D 동영상", str(e))
+            return
+        dlg.close()
+        if done is None:
+            self.lbl_status.setText("파노라마 3D 동영상을 취소했습니다")
+            try:
+                Path(path).unlink()
+            except OSError:
+                pass
+            return
+        self.lbl_status.setText(f"파노라마 3D 동영상을 저장했습니다 — {Path(path).name} ({done:.0f}초, 상하 · 좌우 단면)")
+
+    def write_pano3d_video(self, path, *, axes: str = "hv", fps: int | None = None, progress=None) -> float | None:
+        """The 파노라마 3D presentation of the selected photo written to ``path`` (MP4) frame by frame: the
+        sections of ``axes`` ("hv": 상하 then 좌우 — each with its central angle, the other's under it), the
+        slit across each, then the eye turned to the oblique view. Not recorded off the screen: every frame
+        is the timeline's (``SlitScanShow.frame``) drawn by the 3D view, so it is smooth whatever the PC.
+        Returns its length in seconds (None: ``progress(k)`` said stop)."""
+        from .. import video
+        if self.current is None:
+            raise ValueError("사진을 먼저 고르세요")
+        if self._tab() != "3d":
+            self._go("3d")
+        if self._show.active():
+            self._show.stop()
+        self._end_intro3d()
+        eye, show = self.eye3d, self._show
+        eye.stop_motion()
+        eye.journey_end()
+        QApplication.processEvents()
+        if self._3d_dirty:
+            self._update_3d()
+        fps = int(fps or self.VIDEO_FPS)
+        axes = axes if axes in self.PANO_AXES else "hv"
+        was = (show.direction, show.turn_after, eye.fov_both)
+        show.direction, show.turn_after = self.PANO_WAYS[axes], True
+        eye.fov_both = axes == "hv"
+        show.prepare()
+        show.playing = False                      # (not played: no status lines, no timer)
+        total = show.total + self.VIDEO_TAIL_S
+        n = int(math.ceil(total * fps))
+        first = eye.grabFramebuffer()
+        size = (first.width(), first.height())
+        try:
+            with video.VideoFile(path, fps, size) as out:
+                for i in range(n):
+                    show._apply(show.frame(i / fps))
+                    out.add(video.qimage_bgr(eye.grabFramebuffer()))
+                    if progress is not None and not progress((i + 1) / n):
+                        return None
+        finally:
+            show.direction, show.turn_after, eye.fov_both = was
+            show.playing = False
+            eye.scan = None
+            eye.scan_beam = 0.0
+            if show.photo is not None:
+                show.photo.set_scan(None)
+            self._apply_fov_marks()
+            self._sync_from_eye()
+            eye.update()
+        return n / fps
 
     def _save_3d(self) -> None:
         if self._tab() != "3d":
@@ -7509,7 +7685,7 @@ class MainWindow(QMainWindow):
             # 박리 입체 (0.13.71): the 3D page left, it is off — [3D] opens the plain eye again, whether 박리 3D
             # or the switch turned it on (before, it stayed on: every [3D] after it showed a lifted retina)
             if getattr(self, "c_rd3d", None) is not None and self.c_rd3d.isChecked():
-                self.c_rd3d.setChecked(False)
+                self.set_detach3d(False)      # (0.13.82: back to 3D, the look it had)
             self._tween._finish()
         if self._3d_dirty and (key == "3d" or (key == "all" and self._ov_gl)):
             self._update_3d()
@@ -7555,11 +7731,11 @@ class MainWindow(QMainWindow):
         # the two places looked at first, enlarged: the macula and the optic disc of the big photo
         self.ov_macula = ImageView()
         self.ov_zoom = ImageView()                       # the disc
-        for v, what in ((self.ov_macula, "황반"), (self.ov_zoom, "시신경 유두")):
+        for v, what in ((self.ov_macula, "Macula"), (self.ov_zoom, "Optic Disc")):
             v.set_navigator(False)
             v.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)   # a small pane:
             v.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)     # move by dragging
-            dbl = "유두 3D로" if v is self.ov_zoom else f"큰 사진을 {what} 쪽으로 확대"
+            dbl = "Optic Disc 3D로" if v is self.ov_zoom else f"큰 사진을 {what} 쪽으로 확대"
             v.setToolTip(f"{what} 확대 — 휠: 배율 · 드래그: 이동 · 더블클릭: {dbl}\n"
                          "잘못 찾았으면 여기나 큰 사진에서 오른쪽 클릭 → 황반 / 시신경유두로 지정")
             v.zoomChanged.connect(lambda _: self._ov_sync_roi())
@@ -7601,7 +7777,7 @@ class MainWindow(QMainWindow):
         self._ov3d_timer = QTimer(self)
         self._ov3d_timer.setSingleShot(True)
         self.ov_heads = {}
-        self._ov_titles = {"macula": "황반", "zoom": "시신경 유두"}
+        self._ov_titles = {"macula": "Macula", "zoom": "Optic Disc"}
         for key, body in (("macula", self.ov_macula), ("zoom", self.ov_zoom)):
             pane = QFrame()
             pane.setObjectName("ovPane")
@@ -7626,8 +7802,8 @@ class MainWindow(QMainWindow):
                 b.setIconSize(QSize(22, 22))
                 b.setFixedSize(34, 26)
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
-                b.setAccessibleName("유두 3D")
-                b.setToolTip("유두 3D")
+                b.setAccessibleName("Optic Disc 3D")
+                b.setToolTip("Optic Disc 3D")
                 b.toggled.connect(self._set_disc3d)
                 row.addWidget(b)
                 self.b_disc3d = b
@@ -7994,7 +8170,7 @@ class MainWindow(QMainWindow):
         prof = get_profile(row["profile"])
         circle = ((row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"]
                   else imaging.detect_circle(rgb))
-        geo = measure.Geometry(*circle, fov_deg=row["fov_deg"] or prof.fov_deg,
+        geo = measure.Geometry(*circle, fov_deg=photos.field_of(row),
                                fov_type=row["fov_type"] or prof.fov_type,
                                projection=row["projection"] or prof.projection,
                                viewpoint=prof.viewpoint, radial_c=prof.radial_c)
@@ -8579,7 +8755,7 @@ class MainWindow(QMainWindow):
         stem = safe_component(handout.file_stem(pid, row["exam_date"]), "설명자료")
         # 0.13.22: the line on the camera, and the marked places in words (numbered as on the photo)
         prof = get_profile(row["profile"])
-        device = handout.device_sentence(row["device"] or prof.name, row["fov_deg"] or prof.fov_deg,
+        device = handout.device_sentence(row["device"] or prof.name, photo_field(row),
                                          row["fov_type"] or prof.fov_type)
         eye = {"OD": "오른쪽 눈", "OS": "왼쪽 눈"}.get(self._glaucoma_eye(row) or "", "")
         marks = []
@@ -8661,7 +8837,7 @@ class MainWindow(QMainWindow):
             label = f"{row['exam_date'][5:]} {row['exam_time'][:8]}"
         return MontageSource(
             row["id"], rgb, imaging.fundus_alpha(rgb, circle), circle,
-            fov_deg=row["fov_deg"] or prof.fov_deg, fov_type=row["fov_type"] or prof.fov_type,
+            fov_deg=photos.field_of(row), fov_type=row["fov_type"] or prof.fov_type,
             projection=row["projection"] or prof.projection, viewpoint=prof.viewpoint, radial_c=prof.radial_c,
             label=label, disc=(row["disc_x"], row["disc_y"]) if row["disc_x"] is not None else None,
             laterality=row["laterality"] if row["laterality"] in ("OD", "OS") else None)

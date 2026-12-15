@@ -143,7 +143,7 @@ def disc_source(row, rgb: np.ndarray) -> discpair.DiscSource:
     prof = get_profile(row["profile"])
     circle = ((row["circle_cx"], row["circle_cy"], row["circle_r"]) if row["circle_r"]
               else imaging.detect_circle(rgb))
-    geo = measure.Geometry(*circle, fov_deg=row["fov_deg"] or prof.fov_deg,
+    geo = measure.Geometry(*circle, fov_deg=photos.field_of(row),
                            fov_type=row["fov_type"] or prof.fov_type,
                            projection=row["projection"] or prof.projection,
                            viewpoint=prof.viewpoint, radial_c=prof.radial_c)

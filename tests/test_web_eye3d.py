@@ -474,13 +474,13 @@ const { chromium } = require('playwright');
     # (0.13.46) the bar all pictures, each named (only) when the mouse is on it — no panel beside the eye
     # (0.13.75: 안구 모형 · 사진 · 화각 표시 · 슬릿 스캔 left the bar, as in the viewer)
     assert [n for n, _svg, _first in out["bar"]] == ["외부", "내부", "한 장", "두 장", "자동 회전", "사진 맞춤",
-                                                     "표시", "깊이·배율 막대", "병변 핀", "망막박리 (추정)", "크게 보기"]
+                                                     "표시", "깊이·배율 막대", "병변 핀", "Retinal Detachment (추정)", "크게 보기"]
     assert all(svg and first == n for n, svg, first in out["bar"]), out["bar"]
     if out["nogl"]:                                       # no WebGL 2 here: said in Korean, nothing broken
         assert out["nogl"] == [out["want"]] and "WebGL 2" in out["want"]
         return
     assert out["drawn"] > 30
-    assert out["cards"] == ["안구 모형", "사진", "사진 맞춤", "표시", "망막박리 (추정)", "슬릿 스캔"]
+    assert out["cards"] == ["안구 모형", "사진", "사진 맞춤", "표시", "Retinal Detachment (추정)", "슬릿 스캔"]
     assert out["open"] == ["사진 맞춤", "표시"]                   # (one at a time)
     assert out["popsOpen"] == 0 and out["fovOn"] == 0              # 화각 표시: no button (always on)
     assert out["side"] == [True, False, True]                      # 한 장 | 두 장
@@ -588,7 +588,7 @@ const { chromium } = require('playwright');
     for (let i = 0; i < d.length; i += 4 * 13) s += d[i] + 2 * d[i + 1] + 3 * d[i + 2];
     return s;
   });
-  const pop = async () => { if (!(await page.$('.e3 .e3-pop:not([hidden]) .e3-rd-note'))) await page.click('.e3 .e3-top button[aria-label="망막박리 (추정)"]'); };
+  const pop = async () => { if (!(await page.$('.e3 .e3-pop:not([hidden]) .e3-rd-note'))) await page.click('.e3 .e3-top button[aria-label="Retinal Detachment (추정)"]'); };
   try {
     await page.goto(base + '/');
     await page.fill('#key', 'test');
@@ -612,11 +612,14 @@ const { chromium } = require('playwright');
         new MutationObserver(() => { if (!w.hidden && w.textContent) window.__where.push(w.textContent); })
           .observe(w, {childList: true, characterData: true, subtree: true, attributes: true});
       });
-      await page.click('.e3 .e3-top button[aria-label="망막박리 (추정)"]');
-      out.rows = await page.$$eval('.e3 .e3-pop:not([hidden]) button, .e3 .e3-pop:not([hidden]) label', t => t.map(x => x.textContent.trim()));
+      // 0.13.82: 3D | Detach 3D — the plain 3D has no detachment card; Detach 3D chosen on the bar
+      out.plainRd = await page.$eval('.e3 .e3-top button[aria-label="Retinal Detachment (추정)"]', e => e.hidden);
       out.off = await note();
-      await page.click('.e3 .e3-pop:not([hidden]) label:has-text("박리 입체")');
+      await page.click('.e3 .e3-kind button:has-text("Detach 3D")');
       await page.waitForFunction(() => /^범위 |^박리 범위가 없습니다/.test(document.querySelector('.e3 .e3-rd-note').textContent), null, {timeout: 60000});
+      out.kind = await page.$$eval('.e3 .e3-kind button.on', t => t.map(x => x.textContent));
+      await page.click('.e3 .e3-top button[aria-label="Retinal Detachment (추정)"]');
+      out.rows = await page.$$eval('.e3 .e3-pop:not([hidden]) button, .e3 .e3-pop:not([hidden]) label', t => t.map(x => x.textContent.trim()));
       out.auto = await note();
       await page.click('.e3 .e3-pop:not([hidden]) button:has-text("모두 지우기")');
       await page.waitForFunction(() => document.querySelector('.e3 .e3-rd-note').textContent.startsWith('박리 범위가 없습니다'), null, {timeout: 30000});
@@ -664,7 +667,7 @@ const { chromium } = require('playwright');
       // ▶ 박리 진행: ■ 멈춤 while it plays, then back
       await page.click('.e3 .e3-pop:not([hidden]) button:has-text("박리 진행")');
       out.playing = await page.$eval('.e3 .e3-pop button:has-text("멈춤"), .e3 .e3-pop button:has-text("박리 진행")', e => e.textContent);
-      await page.waitForFunction(() => [...document.querySelectorAll('.e3 .e3-pop button')].some(b => b.textContent === '▶ 박리 진행'), null, {timeout: 30000});
+      await page.waitForFunction(() => [...document.querySelectorAll('.e3 .e3-pop button')].some(b => b.textContent === '▶ Detach 진행'), null, {timeout: 30000});
       out.where = await page.evaluate(() => window.__where);
     }
     await page.click('.e3 .sheet-head .x');
@@ -678,9 +681,9 @@ const { chromium } = require('playwright');
     assert out["text"] == info.text(0.55)
     if out["nogl"]:
         return
-    assert out["rows"] == ["박리 입체", "자동으로 찾기", "창백한 곳 잡기", "범위 그리기", "지우개", "열공 지정", "모두 지우기",
-                           "높이55", "▶ 박리 진행"]
-    assert out["off"] == "" and out["auto"]
+    assert out["rows"] == ["Detach 3D", "자동으로 찾기", "창백한 곳 잡기", "범위 그리기", "지우개", "열공 지정", "모두 지우기",
+                           "높이55", "▶ Detach 진행"]
+    assert out["off"] == "" and out["auto"] and out["plainRd"] is True and out["kind"] == ["Detach 3D"]
     assert out["cleared"] == "박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기" and out["playOff"]
     assert out["loupe"] == ["block", "block", "none"]
     assert out["toolPop"] == 0 and out["cursor"] == "crosshair"
