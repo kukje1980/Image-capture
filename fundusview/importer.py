@@ -47,7 +47,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import imaging, placement
+from . import imaging, photos, placement
 from .config import ACTION_MOVE, ACTION_REFERENCE, Settings, WatchFolder
 from .db import Database
 from .extract import extract_metadata, is_dicom
@@ -414,6 +414,18 @@ class Importer:
             rgb, w, h = imaging.load_for_import(path)
         fx, fy = w / rgb.shape[1], h / rgb.shape[0]
         circle = imaging.detect_circle(rgb)
+        if meta.modality not in ("montage", "anterior") and (
+                profile.key == "optos" or (profile.key == "generic"
+                                           and meta.sources.get("fov_deg") in photos.UNKNOWN_FIELD_SOURCES)):
+            # 0.13.83: an Optos photo — its data name the device, or a photo of no named camera has an Optos's
+            # colours (red + green, no blue): its 200° field across the frame, not 일반 안저카메라's 45° circle
+            wide = imaging.optos_field(rgb, known=profile.key == "optos" or imaging.optos_size((w, h)))
+            if wide is not None:
+                circle = wide
+                if profile.key != "optos":
+                    profile = get_profile("optos")
+                    meta.fov_deg, meta.fov_type, meta.projection = profile.fov_deg, profile.fov_type, None
+                    meta.raw["장비 판단"] = photos.OPTOS_BY_COLOUR
         disc = fovea = None             # together they say where the photo lies on the eye (3D)
         guessed = not meta.laterality and meta.modality not in ("montage", "anterior")
         if meta.modality not in ("montage", "anterior"):
@@ -424,7 +436,7 @@ class Importer:
             # eye the file does not name: the macula is looked for on both sides of the disc, and the
             # side it is on (temporal of the disc) tells the eye better than where the disc lies
             disc, found = imaging.detect_landmarks(rgb, cam, None if guessed else meta.laterality,
-                                                   search=profile.disc_search)
+                                                   search=profile.disc_search, reach=profile.disc_reach)
             if guessed:
                 meta.set("laterality", imaging.laterality_from_disc(disc, circle), "disc-estimate")
             if found is not None:
@@ -471,6 +483,7 @@ class Importer:
                 meta_dict["profile_name"] = profile.name
                 meta_dict["source_file"] = spath
                 meta_dict["landmarks"] = imaging.LANDMARKS_VERSION
+                meta_dict["optos"] = imaging.OPTOS_CHECK      # (looked at as an Optos may be: photos.optos_unchecked)
                 if action == ACTION_MOVE:       # its sidecars leave the folder with it (below): kept here
                     self._keep_sidecars(meta_dict, sidecars + stale)
                 image_id = self._insert(meta, profile, meta_dict, patient_ref, stored, display, thumb, spath,
@@ -740,6 +753,8 @@ class Importer:
             meta_json=meta, note=note,
         )
         values.update(fields)
+        if "circle_r" not in fields and values.get("profile") == "optos":
+            values.update(zip(("circle_cx", "circle_cy", "circle_r"), photos.circle_of(values, rgb)))
         # Existing sha256 values and their unique index stay intact. New derived records use
         # a unique record identity there and retain the actual file hash in content_sha256. Physical
         # equality alone must never return a record belonging to another patient/eye/exam.

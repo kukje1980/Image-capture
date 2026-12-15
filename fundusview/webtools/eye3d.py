@@ -57,10 +57,10 @@ TEXTURES = {   # unit name → file (the iris: its colour and its alpha apart �
 
 # 장비 (the 사진 card), as the viewer lists them: key, label
 DEVICES = (("generic", "일반 안저카메라 (45°)"), ("reticam", "RetiCam 3100 Plus (176°)"),
-           ("apollo", "APOLLO (135° · 165°)"), ("kowa_vk2", "Kowa VK-2 (45°)"))
+           ("apollo", "APOLLO (135° · 165°)"), ("kowa_vk2", "Kowa VK-2 (45°)"), ("optos", "Optos 초광각 (200°)"))
 # the photo's name line of the 사진 card (main_window.DEVICE_LABELS)
 DEVICE_LABELS = {"generic": "45°", "reticam": "RetiCam 176°", "apollo": "APOLLO", "kowa_vk2": "VK-2 45°",
-                 "kowa_vk2_id": "VK-2 45°"}
+                 "kowa_vk2_id": "VK-2 45°", "optos": "Optos 200°"}
 EYE_TEXT = {"OD": "우안", "OS": "좌안"}
 MAX_TEXTURE = 4096        # EyeView.set_image: at most 4096 pixels across on the eye
 
@@ -108,6 +108,8 @@ def photo_mapping(web, row, info: dict | None = None) -> dict:
         # set_mapping
         "fov_deg": fov, "fov_type": fov_type, "projection": projection,
         "fov_guess": photos.field_guess(row), "fov_default": float(prof.fov_deg),   # (0.13.82: _placement_text)
+        "piece_deg": photos.piece_deg(row),                     # (0.13.83: a piece of an Optos photo)
+        "piece_range": list(photos.piece_range(row) or []) or None,
         "viewpoint": float(prof.viewpoint), "radial_c": float(prof.radial_c), "roll_deg": 0.0,
         # set_landmarks (the page leaves out what was found automatically when 자동으로 찾기 is off)
         "laterality": lat, "circle": _xy(circle), "mark_circle": _xy(mark_circle),
