@@ -15,6 +15,10 @@ onto the 3D eye.
   (serial-numbered files without patient data -> 미분류).
 * ``kowa_vk2_id`` — a VK-2 "Copy Selected Images to Folder" target, where
   files are named by patient id only.
+* ``optos``   — Optos ultra-wide-field SLO (optomap: Daytona, California, P200):
+  200° eye-centre field across the 3900 × 3072 frame, equidistant. Its DICOM
+  names it; a photo of no named camera is taken for one by its colours (red +
+  green laser, no blue — ``imaging.optos_field``).
 * ``generic`` — any other camera (DICOM / EXIF / sidecar / generic names).
 """
 from __future__ import annotations
@@ -40,8 +44,10 @@ class CameraProfile:
     filename_patterns: tuple[str, ...] = ()
     id_only_filenames: bool = False
     vendor: str = ""               # vendor-specific extractor ("apollo")
-    # Fraction of the image-circle radius searched for the optic disc.
+    # Fraction of the image-circle radius searched for the optic disc (beyond: it must earn it) …
     disc_search: float = 0.7
+    # … and beyond which it is not looked for at all.
+    disc_reach: float = 0.9
     notes: str = ""
     match_devices: tuple[str, ...] = field(default=())
 
@@ -103,6 +109,15 @@ PROFILES: dict[str, CameraProfile] = {
         fov_deg=45.0, fov_type="external", projection="perspective",
         filename_patterns=KOWA_PATTERNS, id_only_filenames=True,
         notes="VK-2 'Copy Selected Images to Folder'처럼 파일 이름이 환자 ID인 폴더 전용.",
+    ),
+    "optos": CameraProfile(
+        key="optos",
+        name="Optos 초광각 (200°)",
+        fov_deg=200.0, fov_type="internal", projection="equidistant", disc_search=0.35, disc_reach=0.45,
+        notes="Optos optomap(Daytona · California · P200 등) 사진. 화각 200°(안구 중심각)가 3900 × 3072 사진의 "
+              "가로 폭이고, 가운데가 황반입니다. 장비를 알 수 없는 사진도 Optos의 색(빨강 + 초록 레이저, 파랑 없음)이면 "
+              "이 장비로 봅니다. 잘라 낸 사진은 장비 테두리(초록 곡선)가 보일 때만 위치를 알 수 있습니다.",
+        match_devices=("OPTOS",),
     ),
     "generic": CameraProfile(
         key="generic",

@@ -403,7 +403,7 @@ def _wide(row):
     ``(camera, outline, label, sentence, circle)`` or None. The outline: the 45° field's edge in the photo's
     pixels; circle: the photo's round field ``(cx, cy, r)`` when known (how far the field opens out)."""
     cam = photos.camera(row)
-    if not FC.worth_showing(cam):
+    if not FC.worth_showing(cam) or photos.piece_deg(row) is not None:   # (a piece of an Optos photo)
         return None
     circle, disc, fovea = photos.marks_of(row)
     centre = FC.aim(cam, disc=disc, fovea=fovea)

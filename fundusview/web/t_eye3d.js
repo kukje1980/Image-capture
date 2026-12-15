@@ -594,9 +594,14 @@ class EyeWindow {
     const E = this.eye.E, tmax = deg(E.thetaMax()), pl = this.eye.placement();
     let lines = [`망막 범위: 사진 중심에서 ${tmax.toFixed(0)}° (안구 중심각 ${(2 * tmax).toFixed(0)}°)`];
     if (E.fieldFromCover && this.spanText) lines = [`촬영 범위: ${this.spanText} (안구 중심각, 대략)`];
+    else if (this.m && this.m.piece_range && Math.abs(this.ui.fov - this.m.fov_deg) < 0.05)   // 0.13.83: a piece of an Optos photo
+      lines = [`망막 범위: 후극에서 ${this.m.piece_range[0].toFixed(0)}°–${this.m.piece_range[1].toFixed(0)}° (Optos 200° 사진의 한 조각)`];
     let where = {fovea: "황반을 안구 뒤쪽 한가운데(후극)에 맞춤", disc: "황반이 사진에 없어 시신경 유두를 코쪽 제자리에 맞춤",
       centre: "황반·시신경 유두를 찾지 못해 사진 중심을 후극에 둠", off: "사진 중심을 후극에 둠 (실제 위치에 맞춤 꺼짐)"}[pl.by];
     if ((pl.by === "fovea" || pl.by === "disc") && pl.offsetDeg >= 0.5) where += ` — 사진 중심은 후극에서 ${pl.offsetDeg.toFixed(0)}°`;
+    const piece = this.m && this.m.piece_deg;        // 0.13.83: a piece cut out of an Optos photo
+    if (piece != null && (pl.by === "centre" || pl.by === "off"))
+      where = `Optos 사진의 한 조각 — 황반·시신경 유두가 없어 장비 테두리(초록 곡선)로 자리를 찾음: 사진 가운데가 후극에서 ${piece.toFixed(0)}°`;
     lines.push(where);
     const guess = this.m && this.m.fov_guess;        // 0.13.82: an unknown camera — the size its disc and macula give
     if (guess != null && Math.abs(this.ui.fov - guess) < 0.05)

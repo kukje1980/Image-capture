@@ -111,6 +111,10 @@ THUMB_TEXT = Qt.ItemDataRole.UserRole + 1    # a thumbnail's text (date, kind) w
 SMALL_KEEP = 48                              # reduced photos of the multi cells kept for the next screens
 PREPARED_KEEP = 256 << 20                    # bytes of photos kept through their steps and channel filter
 UNKNOWN_EYE = "?"                            # 눈 filter: the photos of an unknown eye (미상) — not in 양안
+# 3D, a piece cut out of an Optos photo (0.13.83, photos.piece_deg): where it was put, and why there
+PIECE_TEXT = ("Optos 사진의 한 조각 — 황반·시신경 유두가 없어 장비 테두리(초록 곡선)로 자리를 찾음: "
+              "사진 가운데가 후극에서 {deg:.0f}°")
+PIECE_RANGE_TEXT = "망막 범위: 후극에서 {near:.0f}°–{far:.0f}° (Optos 200° 사진의 한 조각)"
 SECOND_PICK = QColor(SECOND_COLOR)           # background of the second picked photo (②)
 MAX_PICKS = 16                               # photos picked for the multi view (4×4)
 # The views (the 보기 menu; the command toolbar has the same as its Simple · Multi · Detail · 3D):
@@ -1882,7 +1886,8 @@ class MainWindow(QMainWindow):
         self.lbl_photo3d.setWordWrap(True)
         self.c_device3d = QComboBox()
         for key, label in (("generic", "일반 안저카메라 (45°)"), ("reticam", "RetiCam 3100 Plus (176°)"),
-                           ("apollo", "APOLLO (135° · 165°)"), ("kowa_vk2", "Kowa VK-2 (45°)")):
+                           ("apollo", "APOLLO (135° · 165°)"), ("kowa_vk2", "Kowa VK-2 (45°)"),
+                           ("optos", "Optos 초광각 (200°)")):
             self.c_device3d.addItem(label, key)
         self.c_device3d.setToolTip("장비를 고르면 그 장비의 화각·투영으로 사진을 안구에 얹습니다 (사진 맞춤에서 고칠 수 있음)")
         self.c_device3d.activated.connect(lambda _: self._on_device3d(self.c_device3d.currentData()))
@@ -6289,14 +6294,21 @@ class MainWindow(QMainWindow):
         span = self.eye3d.cover_span() if self.eye3d.field_from_cover else None
         if span:                                # a montage: the map is a circle around all its photos
             lines = [f"촬영 범위: {mt_span_text(span)} (안구 중심각, 대략)"]
+        row = self.current
+        reach = (photos.piece_range(row) if row is not None and not span
+                 and abs(self.sp_fov.value() - photo_field(row)) < 0.05 else None)
+        if reach is not None:                   # (0.13.83: a piece of an Optos photo — not 100° about its middle)
+            lines = [PIECE_RANGE_TEXT.format(near=reach[0], far=reach[1])]
         where = {"fovea": "황반을 안구 뒤쪽 한가운데(후극)에 맞춤",
                  "disc": "황반이 사진에 없어 시신경 유두를 코쪽 제자리에 맞춤",
                  "centre": "황반·시신경 유두를 찾지 못해 사진 중심을 후극에 둠",
                  "off": "사진 중심을 후극에 둠 (실제 위치에 맞춤 꺼짐)"}[pl.by]
         if pl.by in ("fovea", "disc") and pl.offset_deg >= 0.5:
             where += f" — 사진 중심은 후극에서 {pl.offset_deg:.0f}°"
+        piece = photos.piece_deg(row) if row is not None else None
+        if piece is not None and pl.by in ("centre", "off"):     # (0.13.83: a piece of an Optos photo)
+            where = PIECE_TEXT.format(deg=piece)
         lines.append(where)
-        row = self.current
         guess = photos.field_guess(row) if row is not None else None
         if guess is not None and abs(self.sp_fov.value() - guess) < 0.05:
             lines.append(f"화각을 모르는 사진: 황반–유두 거리로 {guess:g}°로 맞춤 "
@@ -6878,7 +6890,7 @@ class MainWindow(QMainWindow):
 
     # -- 사진: the device, the eye, the disc and the macula (as the web page's 사진 card) -----------------------
     DEVICE_LABELS = {"generic": "45°", "reticam": "RetiCam 176°", "apollo": "APOLLO", "kowa_vk2": "VK-2 45°",
-                     "kowa_vk2_id": "VK-2 45°"}
+                     "kowa_vk2_id": "VK-2 45°", "optos": "Optos 200°"}
 
     @staticmethod
     def _by_hand(row, field: str) -> bool:
@@ -8677,8 +8689,8 @@ class MainWindow(QMainWindow):
         from .. import fieldcompare as FC
 
         cam = self._photo_camera(row)
-        if not FC.worth_showing(cam):
-            return None
+        if not FC.worth_showing(cam) or photos.piece_deg(row) is not None:   # (a piece of an Optos photo:
+            return None                                                     #  the 45° field is not in it)
         circle, disc, fovea = self._marks_of(row)
         centre = FC.aim(cam, disc=disc, fovea=fovea)
         pts = FC.outline(cam, centre) if centre is not None else None
@@ -9075,7 +9087,7 @@ class MainWindow(QMainWindow):
         rgb = self._load(row) if row else None
         if rgb is None:
             return
-        circle = imaging.detect_circle(rgb)
+        circle = photos.circle_of(row, rgb)
         # found again: what is written below is no longer "marked by hand" (as 3D 설정 → [다시 찾기]) —
         # left so, the found places counted as the user's own and were never looked for again
         for field in ("disc", "fovea"):
