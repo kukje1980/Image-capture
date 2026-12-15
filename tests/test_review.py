@@ -399,9 +399,16 @@ def test_more_than_16_photos_page_by_16(win):
     assert w.grid.visible_ids() == order[32:] and w.grid.page() == 2
     pl.set_exam(pl.exam_dates()[0])
     assert w.grid.visible_ids() == order[:16]
-    # a photo opened large, and back with [Multi] (nothing picked): 16장 보기 as it was
+    # a photo opened large: it is selected (0.13.81 — what is on screen is what is selected), numbered on
+    # 16장 보기; [Detail] again: back to 16장 보기 as it was
     w.open_large(order[5])
-    assert w._tab() == "all" and w.current["id"] == order[5]
+    assert w._tab() == "all" and w.current["id"] == order[5] and w.picks() == [order[5]]
+    w.tb_cmd.widgetForAction(w.acts["view:all"]).click()
+    assert w._tab() == "grid" and w.grid.visible_ids() == order[:16] and w.grid._picks == {order[5]: 1}
+    # … [Multi] from Detail: the photo selected, alone on the 다중 보기 page; [Multi] again: 16장 보기
+    w.open_large(order[5])
+    w.tb_cmd.widgetForAction(w.acts["view:multi"]).click()
+    assert w._tab() == "multi" and w.picks() == [order[5]] and w.multi.count == 1
     w.tb_cmd.widgetForAction(w.acts["view:multi"]).click()
     assert w._tab() == "grid" and w.grid.visible_ids() == order[:16]
 

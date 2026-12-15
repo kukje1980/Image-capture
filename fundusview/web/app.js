@@ -54,7 +54,7 @@ const S = {
   procbar: localStorage.getItem("fv.procbar") !== "0", slideshow: null,
   gridPage: 0,                    // 16장 보기 (Multi): the page of 16
   // 보기: 사진 목록 미리 보기 (Dock) and its 배율, 큰 사진의 돋보기 — kept in this browser
-  peek: localStorage.getItem("fv.peek") !== "0", peekScale: +(localStorage.getItem("fv.peekScale") || 2),
+
   hoverLoupe: localStorage.getItem("fv.hoverLoupe") === "1",
   // 새 영상 자동 표시: a photo taken (or dropped in a watched folder) is opened at once — in this browser
   // only when asked for (off by default: tablets in other rooms would jump to another patient)
@@ -78,7 +78,7 @@ let detailView = null, cuMacula = null, cuDisc = null;
 // 유두 3D (0.13.68 · 0.13.70, t_disc3d.js): Detail's 시신경 유두 pane turned as a surface — remembered; nothing of it
 // is worked out until it is on
 let disc3dOn = localStorage.getItem("fv.disc3d") === "1", disc3d = null, disc3dLoading = null, b3d = null;
-// 전체 안저 입체 on the screen (0.13.74): on · the page it was turned on · its pane (made when first asked for)
+// 안저 입체 on the screen (0.13.74): on · the page it was turned on · its pane (made when first asked for)
 const F3D = {on: false, mode: null, pane: null};
 
 // the processing of a photo (kept while the patient is open, as the viewer keeps it for Simple's photos)
@@ -200,9 +200,9 @@ const PROCS = [
   // 0.13.43: 샘플 — 질환 샘플과 비교; 광각 비교 — on the photo itself
   ["samples", "샘플", "샘플 — 환자 사진과 질환 샘플 사진을 나란히 (Ctrl+D): 왼쪽은 보고 있는 환자 사진, 오른쪽은 고른 질환의 실제 샘플 사진과 설명", "samples"],
   ["wide_compare", "광각 비교", "광각 비교 — 보고 있는 초광각 사진 위에서: 일반 안저카메라(45°)가 찍는 범위만 보였다가 이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "wide"],
-  // 0.13.66: 박리 3D — the detached retina of the photo looked at, lifted (▾ 전체 안저 입체 · 안구 모형: the way chosen ticked;
-  // 0.13.74: 전체 안저 입체 on the photo itself — lit while it is on, pressed again: the flat photo)
-  ["rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보여 줍니다 (▾ 로 고르기)\n· 전체 안저 입체: 보고 있는 화면에서 바로 사진 전체를 돌려 보기 · 적청 안경 · 단면 (다시 누르면 평면 사진)\n· 안구 모형: 3D 안구 안에서 들뜬 망막\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
+  // 0.13.66: 박리 3D — the detached retina of the photo looked at, lifted (▾ 안저 입체 · 안구 모양: the way chosen ticked;
+  // 0.13.74: 안저 입체 on the photo itself — lit while it is on, pressed again: the flat photo)
+  ["rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보여 줍니다 (▾ 로 고르기)\n· 안저 입체: 보고 있는 화면에서 바로 사진 전체를 돌려 보기 · 적청 안경 · 단면 (다시 누르면 평면 사진)\n· 안구 모양: 3D 안구 안에서 들뜬 망막\n높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", true],
   ["undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터", "undo"],
   ["original", "원본", "모든 처리 · 조정 · 측정 해제 (O) — Ctrl+Z로 되살립니다", "fundus:original"],
   null,
@@ -329,8 +329,6 @@ function commandMenu(key, b) {
     menu([["화면 글자 표시 (사진 번호 · 눈)", () => { S.captions = !S.captions; render(); }, {on: S.captions}],
       ["황반 · 시신경 유두 표시", () => { S.showMarks = !S.showMarks; render(); }, {on: S.showMarks}],
       ["사진 목록 접기", () => { $("strip").classList.toggle("closed"); }, {on: $("strip").classList.contains("closed")}],
-      ["사진 목록에 마우스를 올리면 미리 보기", () => { S.peek = !S.peek; localStorage.setItem("fv.peek", S.peek ? "1" : "0"); }, {on: S.peek}],
-      "미리 보기 배율", ...[1.5, 2, 2.5, 3].map(k => [`  ${k}배`, () => { S.peekScale = k; localStorage.setItem("fv.peekScale", String(k)); }, {on: S.peekScale === k}]),
       ["큰 사진에 마우스를 올리면 돋보기", () => { S.hoverLoupe = !S.hoverLoupe; localStorage.setItem("fv.hoverLoupe", S.hoverLoupe ? "1" : "0"); for (const v of allViews()) applyTool(v); }, {on: S.hoverLoupe}], null,
       ["새 영상 자동 표시 — 새 사진이 들어오면 그 환자와 사진을 바로 엽니다", () => {
         S.follow = !S.follow; S.newest = null; localStorage.setItem("fv.follow", S.follow ? "1" : "0");
@@ -385,7 +383,13 @@ async function command(key, b) {
         if (S.picks.length && !S.picks.includes(S.current)) S.current = S.picks[0];
       }
       return render();
-    case "view:detail": if (S.current) { S.mode = "detail"; S.multi = false; render(); } return;
+    case "view:detail":
+      if (S.current || nothingShown()) {           // (nothing selected: Detail empty, 0.13.81)
+        if (S.current && !S.picks.includes(S.current) && S.mode !== "grid") joinPick(S.current);
+        S.mode = "detail"; S.multi = false; render();
+        if (!S.current) say(`Detail — ${BLANK_DETAIL}`);
+      }
+      return;
     case "view:multi": return toggleMulti();
     case "view3d": return tool("eye3d", "view");
     case "pano3d": return tool("eye3d", "pano");
@@ -459,8 +463,8 @@ const RD3D_WAYS = ["whole", "eye"];
 function rd3dWay() { const w = localStorage.getItem("fv.rd3dWay"); return RD3D_WAYS.includes(w) ? w : "whole"; }
 function rd3dItems() {
   const way = rd3dWay();
-  return [["전체 안저 입체 — 보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면", () => openRd3d("whole"), {on: way === "whole"}],
-    ["안구 모형 — 3D 안구 안에서 들뜬 망막", () => openRd3d("eye"), {on: way === "eye"}]];
+  return [["안저 입체", () => openRd3d("whole"), {on: way === "whole", title: "보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면"}],
+    ["안구 모양", () => openRd3d("eye"), {on: way === "eye", title: "3D 안구 안에서 들뜬 망막"}]];
 }
 function openRd3d(way = null) {
   const again = way === null;
@@ -472,7 +476,7 @@ function openRd3d(way = null) {
   return toggleField3d(!(again && F3D.on));
 }
 
-// -- 전체 안저 입체, on the screen (0.13.74 — the viewer's 0.13.72, MainWindow.toggle_field3d) -----------------------
+// -- 안저 입체, on the screen (0.13.74 — the viewer's 0.13.72, MainWindow.toggle_field3d) -----------------------
 // The photo being looked at turned where it is shown, no window opened: the whole photographed field as the inside
 // of the eye — the disc's hollow, the vessels, the retina lifted where the photo looks detached (an estimate), 단면
 // and 적청 안경 in its corner (t_glaucoma.js, FieldPane). Simple · Multi: on the selected photo's cell; Detail: on the
@@ -509,7 +513,7 @@ async function toggleField3d(on = !F3D.on) {
   F3D.on = true; F3D.mode = S.mode;
   await syncField3d();
   syncBars();
-  if (F3D.on) say("박리 3D — 전체 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 (높이는 추정 · 참고용)");
+  if (F3D.on) say("박리 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 (높이는 추정 · 참고용)");
   return F3D.on;
 }
 // while it is on: over the photo looked at where this page shows it, that photo handed to it. A photo that cannot be
@@ -596,7 +600,7 @@ async function showPhoto(id, mode = "detail") {
   S.current = id;
   S.multi = false;
   if (mode === "simple") { S.mode = "simple"; if (!S.picks.includes(id)) S.picks.push(id); }
-  else S.mode = "detail";
+  else { S.mode = "detail"; joinPick(id); }           // (the photo put up large is selected, 0.13.81)
   await render();
 }
 window.addEventListener("fv-unauthorized", () => showLogin());
@@ -723,7 +727,7 @@ async function toggleWide() {
   const v = activeView();
   if (!v || v.info?.id !== id || !v.W) return;
   const fx = fieldOpener(r.pts, r.circle, v.W, v.H, () => v.paint());
-  endField3d();                                                   // (전체 안저 입체 was over the same photo)
+  endField3d();                                                   // (안저 입체 was over the same photo)
   S.wide = id; S.wideMode = S.mode;
   v.setOverlay(fx);
   fx.play();
@@ -1102,7 +1106,7 @@ async function openPatient(ref, {exam = null, keep = false} = {}) {
     S.carried = S.carried.filter(id => ids.has(id));
     if (!S.exams.some(x => x.date === S.pairExam)) S.pairExam = S.exams[0]?.date ?? null;
     if (S.mode === "simple" && had && !S.picks.length) restorePair();   // (the photos picked deleted — not the empty page)
-    if (!ids.has(S.current)) S.current = S.picks[0] || S.photos[0]?.id || null;
+    if (S.current !== null && !ids.has(S.current)) S.current = S.picks[0] || (S.mode === "grid" ? S.photos[0]?.id : null) || null;
     if (!S.exams.some(x => x.date === S.book) && S.book !== "") S.book = S.exams[0]?.date ?? "";
   } else {
     const ex = S.exams.find(x => x.date === exam) || S.exams[0];
@@ -1121,6 +1125,16 @@ async function openPatient(ref, {exam = null, keep = false} = {}) {
   await render();
 }
 
+// nothing selected (0.13.81): every page empty until a photo is clicked — what each says (main_window.BLANK_*)
+const BLANK_SIMPLE = "아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다";
+const BLANK_DETAIL = "선택한 사진이 없습니다 — 아래 사진 목록에서 사진을 클릭하면 여기에 크게 나옵니다";
+// nothing selected: no photo picked, none shown — on Simple, Detail (and the 3D views) alike
+function showNothing() {
+  S.picks = []; S.defaultPicks = []; S.carried = [];
+  S.multi = false; S.split = 0;
+  S.current = null;
+}
+const nothingShown = () => S.current === null && !S.picks.length && S.mode !== "grid";
 // Simple's newest OD | OS: of the exam the patient was opened on (the other eye: of the exam before)
 function newestPair() {
   const ex = S.exams.find(x => x.date === S.pairExam) || S.exams[0], out = [];
@@ -1152,6 +1166,12 @@ function menuTargets(id) {
   const hand = handPicks();
   return hand.includes(id) ? hand : [id];
 }
+// what a photo's 삭제 acts on (0.13.81): the photos selected in the photo list (numbered by hand) — only those, however
+// many, one too — whichever photo the menu was opened on; nothing selected by hand: that photo alone
+function deleteTargets(id) {
+  const hand = handPicks();
+  return hand.length ? {ids: hand, picked: true} : {ids: [id], picked: false};
+}
 // everything kept of photos that are gone (deleted, put in the trash): their processing, their marks, their cells
 function forgetPhotos(list) {
   const gone = new Set(list);
@@ -1178,13 +1198,13 @@ async function ensureInfo(id, fresh = false) {
 
 async function render() {
   if (S.wide !== null && (S.wide !== S.current || S.wideMode !== S.mode)) endWide();   // (another photo, another page)
-  if (F3D.on && (F3D.mode !== S.mode || !S.current)) endField3d();                    // (전체 안저 입체: another page)
+  if (F3D.on && (F3D.mode !== S.mode || !S.current)) endField3d();                    // (안저 입체: another page)
   syncBars();
   renderStatus();
   renderStrip();
   const empty = $("empty");
   $("simple").hidden = S.mode !== "simple";
-  $("detail").hidden = S.mode !== "detail";
+  $("detail").hidden = S.mode !== "detail" || !S.current;
   $("grid").hidden = S.mode !== "grid";
   if (S.ref === null) {
     empty.hidden = false;
@@ -1203,12 +1223,15 @@ async function render() {
   empty.hidden = true;
   if (S.mode === "simple" && !S.picks.length) {    // nothing picked (the last one let go, 0.13.69): an empty page
     empty.hidden = false;
-    empty.textContent = "아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다\n\n[Simple]: 최신 OD | OS";
+    empty.textContent = `${BLANK_SIMPLE}\n\n[Simple]: 최신 OD | OS`;
+  } else if (S.mode === "detail" && !S.current) {  // Detail with nothing selected (0.13.81): empty as well
+    empty.hidden = false;
+    empty.textContent = `${BLANK_DETAIL}\n\n[Simple]: 최신 OD | OS`;
   }
   if (S.mode === "simple") await renderSimple(); else if (S.mode === "grid") renderGrid(); else await renderDetail();
   renderStatus();
   syncBars();
-  syncField3d();                                  // (전체 안저 입체 on the screen: this photo turned in its turn)
+  syncField3d();                                  // (안저 입체 on the screen: this photo turned in its turn)
 }
 
 function viewOptions() {
@@ -1225,7 +1248,7 @@ function viewOptions() {
     onMark: (v, what, p) => markPhoto(what, p),
     onContext: (v, pin, x, y, p) => photoMenu(v, pin, x, y, p),
     onPaint: v => { if (v === detailView) syncCloseups(); },
-    // (전체 안저 입체: the photo as processed now laid on it — or, loaded only now, turned)
+    // (안저 입체: the photo as processed now laid on it — or, loaded only now, turned)
     onLoaded: v => { v.lookRev = (v.lookRev || 0) + 1; if (F3D.on && v === field3dHost()) syncField3d(); },
   };
 }
@@ -1307,10 +1330,10 @@ function togglePick(id, addToShown = true) {
   } else if (S.picks.length >= MAX_PICKS) { say(`한 번에 ${MAX_PICKS}장까지 고를 수 있습니다`); return false; }
   else S.picks.push(id);
   if (S.picks.includes(id)) S.current = id;
-  else if (!S.picks.includes(S.current)) S.current = S.picks[Math.min(Math.max(0, i), S.picks.length - 1)] ?? S.current;
+  else if (!S.picks.includes(S.current)) S.current = S.picks[Math.min(Math.max(0, i), S.picks.length - 1)] ?? (simple ? null : S.current);
   render();
   if (simple && ownPicks()) say(`Simple ${S.picks.length}장 고정 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · 아래 사진을 더블클릭: 크게 보기 (Detail)`);
-  else if (S.mode === "simple" && !S.picks.length) say("선택을 모두 해제했습니다 — 아래 사진 목록에서 사진을 클릭하면 여기에 나옵니다 · [Simple]: 최신 OD | OS");
+  else if (S.mode === "simple" && !S.picks.length) say(`선택을 모두 해제했습니다 — ${BLANK_SIMPLE} · [Simple]: 최신 OD | OS`);
   return true;
 }
 // several photos at once join the photos picked by hand (up to 16) and come up together — Ctrl+A · Shift+클릭 ·
@@ -1340,13 +1363,13 @@ function pickRange(id) {
   const [a, b] = [order.indexOf(anchor), order.indexOf(id)].sort((x, y) => x - y);
   return pickMany(order.slice(a, b + 1));
 }
-// [전체 선택 해제]: nothing picked — Simple's newest OD | OS again (16장 보기: none picked)
+// [전체 선택 해제]: nothing selected — nothing shown on Simple or Detail until a photo is clicked (0.13.81; before,
+// Simple's newest OD | OS came back); [Simple] puts them up again. 16장 보기: none picked
 function clearPicks() {
   if (S.mode === "grid") { S.picks = []; render(); say("고른 사진을 모두 해제했습니다"); return; }
-  restorePair();
-  S.multi = false; S.split = 0;
-  if (S.picks.length && !S.picks.includes(S.current)) S.current = S.picks[0];
+  showNothing();
   render();
+  say(`선택을 모두 해제했습니다 — ${S.mode === "detail" ? BLANK_DETAIL : BLANK_SIMPLE} · [Simple]: 최신 OD | OS`);
 }
 
 // -- 16장 보기 (Multi) -------------------------------------------------------------------------------
@@ -1373,7 +1396,7 @@ function renderGrid() {
       renderGrid(); renderStatus(); renderStrip(); syncBars();
       say(S.picks.length ? `${S.picks.length}장 고름 — [Multi]를 다시 누르면 고른 사진만 한 화면에` : "");
     }, 230); };
-    c.ondblclick = () => { clearTimeout(t); S.current = id; S.mode = "detail"; render(); };
+    c.ondblclick = () => { clearTimeout(t); joinPick(id); S.current = id; S.mode = "detail"; render(); };
     c.oncontextmenu = e => { e.preventDefault(); menu(photoMenuItems(id), [e.clientX, e.clientY]); };
     cellsBox.append(c);
   }
@@ -1405,6 +1428,12 @@ async function renderDetail() {
     $("detailMain").append(re);
   }
   const id = S.current;
+  if (id === null) {                              // (nothing selected: no photo — the panes go with it)
+    detailView.setPhoto(null);
+    detailView.setCaptions("", "");
+    syncCloseups();
+    return;
+  }
   let info;
   try { info = await ensureInfo(id); } catch (e) { detailView.msg.textContent = e.message; return; }
   if (S.current !== id || S.mode !== "detail") return;
@@ -1521,6 +1550,7 @@ function step(d) {
     const order = stripOrder(), i = order.indexOf(S.current);
     const j = i < 0 ? 0 : i + d;
     if (j < 0 || j >= order.length) return;
+    passPick(order[j]);
     S.current = order[j];
     render();
     return;
@@ -1536,6 +1566,17 @@ function step(d) {
   if (k >= 0) S.picks[k] = same[j];
   S.current = same[j];
   render();
+}
+
+// ◀ ▶ on Detail (0.13.81): the photo shown is selected — the next one takes its place among the photos picked (its
+// number), as the viewer's _pass_pick
+function passPick(id) {
+  const k = S.picks.indexOf(S.current);
+  if (k < 0 || S.picks.includes(id)) return;
+  S.picks[k] = id;
+  S.carried = S.carried.filter(x => x !== S.current);
+  if (sameList(S.defaultPicks, S.picks)) return;
+  S.defaultPicks = S.defaultPicks.includes(S.current) ? [] : S.defaultPicks;
 }
 
 // -- the photo list ----------------------------------------------------------------------------------
@@ -1563,15 +1604,14 @@ function renderStrip() {
   const shown = listed();
   const groups = [["OD", shown.filter(p => p.laterality === "OD")], ["OS", shown.filter(p => p.laterality === "OS")],
     ["기타", shown.filter(p => p.laterality !== "OD" && p.laterality !== "OS")]];
-  // the numbers: Simple's · 16장 보기's picks; on Detail those picked by hand (a click on the photo shown takes it out)
-  const numbered = S.mode !== "detail" || ownPicks();
-  const blank = S.mode === "simple" && !S.picks.length;          // (the empty Simple page: no photo selected)
+  // the numbers: the photos selected, on every page (0.13.81 — Detail's photo is one of them; a click on it lets it go)
+  const blank = !S.current || (S.mode === "simple" && !S.picks.length);   // (nothing selected: no photo framed)
   for (const [eye, list] of groups) {
     if (!list.length && eye === "기타") continue;
     const row = el("div", {class: "srow"}, el("div", {class: "eye " + eye}, el("span", {class: "eye-badge " + (eye === "기타" ? "none" : eye), text: eye})));
     const l = el("div", {class: "list"});
     for (const p of list) {
-      const n = numbered ? S.picks.indexOf(p.id) : -1;
+      const n = S.picks.indexOf(p.id);
       const t = el("div", {class: "th" + (p.id === S.current && !blank ? " cur" : "") + (n >= 0 ? " pick" : ""), "data-id": p.id,
         tip: `${p.exam_date || ""} ${(p.exam_time || "").slice(0, 5)} · ${p.laterality || "눈 미상"} · ${p.modality_label || ""}${p.starred ? " · ★" : ""}${p.note ? " · " + p.note : ""}\n` +
           "클릭: Simple에 더하기 / 빼기 · 더블클릭: 크게 (Detail)\nShift+클릭: 사이의 사진 모두 고르기 · Ctrl+A: 이 날짜 모두 고르기 · Delete: 고른 사진 삭제 (휴지통)"},
@@ -1605,7 +1645,9 @@ $("rows").addEventListener("click", e => {
   clickTimer = setTimeout(() => clickPhoto(id), 230);
 });
 // a plain click on a photo of the list: Simple — it joins (numbered) or leaves; 16장 보기 — picked there; Detail —
-// another photo: Simple with the two side by side, the photo shown again: a photo picked by hand leaves (946e413)
+// the photo shown is one of the photos selected (0.13.81): clicked again it lets go of it (everywhere — the photo
+// in its place comes up; the last one: nothing shown); Detail empty: the photo clicked comes up, selected; another
+// photo: Simple with the photos selected and it (main_window._click_detail)
 function clickPhoto(id) {
   if (S.mode === "simple") return togglePick(id);
   if (S.mode === "grid") {
@@ -1614,20 +1656,45 @@ function clickPhoto(id) {
     S.current = id;
     return render();
   }
-  if (id === S.current) {
-    if (ownPicks() && S.picks.includes(id)) {
-      togglePick(id, false);
-      const n = S.picks.length;
-      say(n ? `선택을 해제했습니다 — ${n}장 고른 상태` : "선택을 모두 해제했습니다");
+  if (id === S.current && S.picks.includes(id)) {
+    const at = S.picks.indexOf(id);
+    S.picks.splice(at, 1);
+    S.carried = S.carried.filter(x => x !== id);
+    if (!S.picks.length) {
+      showNothing();
+      render();
+      say(`선택을 모두 해제했습니다 — ${BLANK_DETAIL} · [Simple]: 최신 OD | OS`);
+      return;
     }
+    if (!sameList(S.picks, S.defaultPicks)) S.defaultPicks = [];
+    S.current = S.picks[Math.min(at, S.picks.length - 1)];
+    render();
+    say(`선택을 해제했습니다 — ${S.picks.length}장 고른 상태 · 크게: 그 자리의 사진 · 다시 클릭하면 빠집니다`);
     return;
   }
-  const picks = ownPicks() ? [...S.picks] : [];
+  if (id === S.current || S.current === null) {   // (the photo shown not selected, or Detail empty: it is now)
+    if (!joinPick(id)) return;
+    S.current = id;
+    render();
+    say(`Detail — ${S.picks.length}장 고른 상태 · 다시 클릭하면 빠집니다 · 다른 사진을 클릭: Simple에서 함께 보기`);
+    return;
+  }
+  const picks = [...S.picks];
   for (const i of [S.current, id]) if (i && !picks.includes(i) && picks.length < MAX_PICKS) picks.push(i);
+  if (S.picks.length && sameList(S.picks, S.defaultPicks)) S.carried = [...S.defaultPicks];
   S.picks = picks; S.defaultPicks = []; S.carried = S.carried.filter(i => picks.includes(i));
   S.mode = "simple"; S.multi = false; S.split = 0; S.current = id;
   render();
   say(`Simple ${picks.length}장 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · 아래 사진을 더블클릭: 크게 보기 (Detail)`);
+}
+// a photo put up large (a double click, a click on empty Detail) is selected with the photos selected before
+// (0.13.81 — Simple's newest OD | OS stay beside it, as a click on Simple does). False: 16 picked already
+function joinPick(id) {
+  if (S.picks.includes(id)) return true;
+  if (S.picks.length >= MAX_PICKS) { say(`한 번에 ${MAX_PICKS}장까지 고를 수 있습니다`); return false; }
+  if (S.picks.length && sameList(S.picks, S.defaultPicks)) { S.carried = [...S.defaultPicks]; S.defaultPicks = []; }
+  S.picks.push(id);
+  return true;
 }
 function setStarsOnly(on) {
   S.starsOnly = !!on;
@@ -1648,47 +1715,22 @@ function bookMenu(book, at) {
     [`★ 즐겨찾기 — ${n}장`, () => starPhotos(ids, true), {...none, icon: "star"}], null,
     [`삭제 — ${n}장…`, () => removePhotos(ids), {...none, icon: "clear"}]], at);
 }
-// 미리 보기: the photos of the list grow toward the mouse like the Dock of a Mac (peek.py) — the one under the
-// mouse S.peekScale times its size, those beside it less and less
-const dock = el("div", {class: "dock", hidden: true});
-document.body.append(dock);
-let onRows = false, rowsMenu = false;         // (the photos grown stay as they are under the photo's menu, 0.13.41)
-$("rows").addEventListener("pointerenter", () => { onRows = true; });
-$("rows").addEventListener("pointermove", e => {
-  onRows = true;
-  if (!S.peek || e.pointerType !== "mouse" || rowsMenu) return;
-  const t = e.target.closest(".th");
-  if (!t) { dock.hidden = true; return; }
-  const list = [...t.parentElement.querySelectorAll(".th")], i = list.indexOf(t);
-  dock.innerHTML = "";
-  for (let d = -2; d <= 2; d++) {
-    const n = list[i + d];
-    if (!n) continue;
-    const k = d === 0 ? S.peekScale : 1 + (S.peekScale - 1) * (Math.abs(d) === 1 ? 0.5 : 0.2);
-    const r = n.querySelector("img").getBoundingClientRect(), w = r.width * k, h = r.height * k;
-    const src = d === 0 ? `/api/file/${n.dataset.id}/view` : n.querySelector("img").src;
-    const box = el("div", {class: "dock-th" + (d === 0 ? " c" : "")}, el("img", {src, alt: ""}));
-    box.style.cssText = `left:${r.left + r.width / 2 - w / 2}px;top:${r.bottom - h}px;width:${w}px;height:${h}px;z-index:${10 - Math.abs(d)}`;
-    dock.append(box);
-  }
-  dock.hidden = false;
-});
-$("rows").addEventListener("pointerleave", () => { onRows = false; if (!rowsMenu) dock.hidden = true; });
-$("rows").addEventListener("pointerdown", e => { if (e.button === 0) dock.hidden = true; });
-
+// the photos of the list under the mouse: only their frame changes (app.css .th:hover — 0.13.81; before, they grew
+// like the Dock of a Mac, the one under the mouse loaded large from the server — slow, and the list moved under the mouse)
 $("rows").addEventListener("dblclick", e => {
   const t = e.target.closest(".th");
   if (!t) return;
   clearTimeout(clickTimer);
-  S.current = +t.dataset.id; S.mode = "detail";
+  const id = +t.dataset.id;
+  joinPick(id);
+  S.current = id; S.mode = "detail"; S.multi = false;
   render();
 });
 $("rows").addEventListener("contextmenu", e => {
   const t = e.target.closest(".th");
   if (!t) return;
   e.preventDefault();
-  rowsMenu = true;
-  menu(photoMenuItems(+t.dataset.id), [e.clientX, e.clientY], {onClose: () => { rowsMenu = false; if (!onRows) dock.hidden = true; }});
+  menu(photoMenuItems(+t.dataset.id), [e.clientX, e.clientY]);
 });
 
 function renderStatus() {
@@ -1768,10 +1810,12 @@ async function reanalyseShown() {
 // Report. 삭제 · 내보내기 · 전송 · 옮기기 · ★ act on the photos picked by hand when this is one of them.
 function photoMenuItems(iid) {
   const targets = menuTargets(iid), n = targets.length >= 2 ? ` — 고른 사진 ${targets.length}장` : "";
+  const gone = deleteTargets(iid);                   // (삭제: the photos selected only — 0.13.81)
   const starred = targets.every(i => thumbOf(i)?.starred), p = thumbOf(iid);
-  const show = () => { if (S.current !== iid) { S.current = iid; if (S.mode === "detail" || cells.has(iid)) render(); else { renderStatus(); renderStrip(); syncBars(); } } };
+  const show = () => { if (S.current !== iid) { if (S.mode === "detail") joinPick(iid); S.current = iid; if (S.mode === "detail" || cells.has(iid)) render(); else { renderStatus(); renderStrip(); syncBars(); } } };
   const items = [
-    [`삭제${n}…`, () => removePhotos(targets), {icon: "clear", title: "지운 사진(휴지통)으로 보냅니다 — 설정 ▾ → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete"}],
+    [gone.picked ? `삭제 — 고른 사진 ${gone.ids.length}장…` : "삭제…", () => removePhotos(gone.ids, gone.picked), {icon: "clear",
+      title: (gone.picked ? "고른 사진(사진 목록에서 번호가 붙은 사진)만 " : "") + "지운 사진(휴지통)으로 보냅니다 — 설정 ▾ → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete"}],
     ["수정…", () => { show(); editPhoto(); }, {icon: "edit", title: "사진 정보 수정 · 환자 지정"}],
     [`내보내기${n}…`, () => exportPhotos(targets), {icon: "save", title: "사진 파일로 저장 — 형식 · 파일 이름은 설정 → 일반 → 내보내기"}],
     [targets.length >= 2 ? `DICOM 전송${n} (PACS)…` : "DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: targets}), {icon: "import"}],
@@ -1858,6 +1902,7 @@ async function editPhoto() {
       if (ref !== S.ref) toast(ref === "none" ? "사진이 미분류로 옮겨졌습니다" : "사진을 그 환자의 기록으로 옮겼습니다");
       await openPatient(ref, {keep: ref === S.ref});
       if (ref !== S.ref || !S.photos.some(x => x.id === id)) return;
+      if (S.mode === "detail") joinPick(id);
       S.current = id; render();
     } catch (err) { d.querySelector("[data-err]").textContent = err.message; }
   };
@@ -1924,10 +1969,15 @@ async function afterLibraryChange() {
 }
 
 // 삭제: the photos into 지운 사진 (휴지통) — the files stay; 설정 ▾ → 지운 사진 puts them back
-async function removePhotos(list) {
+async function removePhotos(list, picked = null) {
   const ids = [...new Set(list)].filter(id => thumbOf(id));
   if (!ids.length) return;
-  const what = ids.length === 1 ? "이 사진을" : `고른 사진 ${ids.length}장을`;
+  if (picked === null) picked = ids.length >= 2;
+  let what = picked ? `고른 사진 ${ids.length}장을` : "이 사진을";
+  if (ids.length === 1) {                            // (which one: its date and eye)
+    const p = thumbOf(ids[0]), which = [p.exam_date, p.laterality].filter(Boolean).join(" ");
+    if (which) what = `${what.slice(0, -1)}(${which})을`;
+  }
   if (!confirm(`${what} 지울까요?\n지운 사진은 설정 ▾ → 지운 사진 (휴지통)에서 복원할 수 있습니다.\n(원본 파일과 라이브러리 사본은 지우지 않습니다)`)) return;
   let r;
   try { r = await toolPost("manage", "delete", {ids}); } catch (e) { return fail(e); }
@@ -1940,7 +1990,7 @@ async function removePhotos(list) {
 function deleteKey() {
   const ids = handPicks();
   if (!ids.length) { say("Delete — 지울 사진을 사진 목록에서 먼저 고르세요 (측정 · 핀 지우기는 큰 사진을 누른 뒤 Delete)"); return; }
-  removePhotos(ids);
+  removePhotos(ids, true);
 }
 // [↩ 삭제 되돌리기]: for a while after a 삭제 (15 s), on the status bar
 function offerUndo(trash) {
@@ -2120,6 +2170,7 @@ async function showAllPhotos() {
       if (!thumbOf(id)) return;
       S.book = S.book === "" ? "" : thumbOf(id).exam_date || "";
       S.current = id; S.mode = "detail"; S.multi = false;
+      joinPick(id);
       await render();
       say("전체 보기에서 연 사진 — 다시 전체 보기: 환자 목록(Ctrl+0)의 [전체 보기]");
     } catch (e) { fail(e); }
@@ -2197,7 +2248,7 @@ async function saveRecord() {
     return;
   }
   if (field3dShown()) {                     // (an estimate drawn for explaining: not a photo of the record)
-    say("전체 안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 (평면 사진으로 돌아가면 저장됩니다)");
+    say("안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 (평면 사진으로 돌아가면 저장됩니다)");
     return;
   }
   let r;
@@ -2210,7 +2261,7 @@ async function saveRecord() {
     const id = await post("/api/derived", blob, {"X-Fundus-Args": encodeURIComponent(JSON.stringify({row_id: r.info.id, note}))});
     toast("편집 영상을 이 환자 기록에 추가했습니다");
     await openPatient(S.ref, {keep: true});
-    if (id) { S.current = id; render(); }
+    if (id) { if (S.mode === "detail") joinPick(id); S.current = id; render(); }
   } catch (e) { fail(e); }
 }
 // 원본 폴더 열기 (the viewer): on another computer the server's folder can't be opened — the file itself instead
@@ -2250,8 +2301,9 @@ function slideshow() {
   if (order.length < 2) return;
   S.mode = "detail";
   S.slideshow = setInterval(() => {
-    const o = stripOrder(), i = o.indexOf(S.current);
-    S.current = o[(i + 1) % o.length];
+    const o = stripOrder(), i = o.indexOf(S.current), next = o[(i + 1) % o.length];
+    if (S.current === null) joinPick(next); else passPick(next);   // (the photo shown stays the one selected)
+    S.current = next;
     render();
   }, 2500);
   say("연속 보기 — 클릭하거나 아무 키나 누르면 멈춥니다");
@@ -2378,7 +2430,7 @@ async function showImported(r) {
   if (!same || !p) return;
   S.book = S.book === "" ? "" : p.exam_date || "";
   S.current = p.id;
-  if (S.mode === "simple" && !S.picks.includes(p.id)) S.picks.push(p.id);
+  if (S.mode !== "grid") joinPick(p.id);
   await render();
 }
 // drop photos anywhere on the window
@@ -2443,7 +2495,7 @@ document.addEventListener("keydown", e => {
   if (k === "Escape") {
     const open = !$("menu").hidden || !$("pop").hidden;           // (a menu · 감마 … closed first)
     closeMenu(); closePop();
-    if (F3D.on && !open) { toggleField3d(false); return; }        // 전체 안저 입체: the flat photo again
+    if (F3D.on && !open) { toggleField3d(false); return; }        // 안저 입체: the flat photo again
     if (S.tool !== "pan") setTool("pan");
     for (const v of allViews()) { v.work = null; v.cd = null; v.paint(); }
   }

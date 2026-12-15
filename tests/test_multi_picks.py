@@ -323,13 +323,19 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
         _click(w, w.thumbs.item(1))
         assert w.picks() == [ids[0], ids[1]] and w.multi.count == 2
 
-        # double click = that photo large (Detail, whose big photo is the 2D view), the picks stay as they were
+        # double click = that photo large (Detail, whose big photo is the 2D view) — the photo on Detail is
+        # always a picked one: it joins the picks (0.13.81; before, it was large but not picked)
         _click(w, w.thumbs.item(2), double=True)
         assert w.current["id"] == ids[2] and w._tab() == "all"
-        assert w.picks() == [ids[0], ids[1]]
+        assert w.picks() == [ids[0], ids[1], ids[2]] and w.thumbs.item(2).data(PICK_ROLE) == 3
+        # clicked again on Detail: it leaves the picks, the photo picked in its place (here the last) comes up large
+        _click(w, w.thumbs.item(2))
+        app.processEvents()
+        assert w._tab() == "all" and w.picks() == [ids[0], ids[1]] and w.current["id"] == ids[1]
+        assert not w.thumbs.item(2).data(PICK_ROLE)
 
         # back to the picked photos: 16장 보기 has them numbered, [Multi] shows them only, in pick order,
-        # the first one selected
+        # the photo looked at on Detail still selected
         w.show_grid()
         app.processEvents()
         assert w._tab() == "grid" and w.grid._picks == {ids[0]: 1, ids[1]: 2} and w.lbl_grid_picks.isVisible()
@@ -339,8 +345,11 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
         assert w._tab() == "multi" and w.multi.count == 2 and w.acts["view:multi"].isChecked()
         cells = [c for c in w.multi.cells if c.isVisible()]
         assert [c.image_id for c in cells] == [ids[0], ids[1]]
-        assert w.current["id"] == ids[0] and "고정한 사진 2장" in w.multi.mode_text
+        assert w.current["id"] == ids[1] and "고정한 사진 2장" in w.multi.mode_text
         assert "OD" in cells[0].label.text() or "OS" in cells[0].label.text() or "미상" in cells[0].label.text()
+        QTest.mouseClick(cells[0].view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+        app.processEvents()
+        assert w._tab() == "multi" and w.current["id"] == ids[0]
 
         # processing applies to the selected cell's photo only
         before_second = cells[1].view._rgb.copy()
@@ -375,12 +384,19 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
         assert w._channel == "rgb"
         assert w._per_photo[ids[1]]["state"]["ops"] == ["sharpen"]
 
-        # clearing the picks: nothing pinned — the newest OD | OS again
+        # clearing the picks: nothing picked, nothing shown — not the newest OD | OS again (0.13.81)
         w.btn_clear_picks.click()
         app.processEvents()
-        assert w.picks() == pair and "최신 OD | OS" in w.multi.mode_text and _pinned(w) == 0
-        assert not w.btn_clear_picks.isVisible() and not w.multi.empty.isVisible()
-        assert [c.image_id for c in w.multi.cells if c.isVisible() and c.image_id] == pair
+        assert w.picks() == [] and w.current is None and _pinned(w) == 0 and not w.btn_clear_picks.isVisible()
+        assert not [c.image_id for c in w.multi.cells if c.isVisible() and c.image_id]
+        # … on Detail as well: its big photo is empty
+        w.acts["view:all"].trigger()
+        app.processEvents()
+        assert w._tab() == "all" and w.current is None and not w.view2d.has_image() and w.picks() == []
+        # [Simple]: the newest OD | OS
+        w.acts["view:simple"].trigger()
+        app.processEvents()
+        assert w._tab() == "multi" and w.picks() == pair and "최신 OD | OS" in w.multi.mode_text
 
         # another patient: the picks belong to the previous one — Simple again, that patient's own newest OD | OS
         _click(w, w.thumbs.item(0))

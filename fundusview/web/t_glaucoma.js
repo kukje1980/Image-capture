@@ -664,7 +664,7 @@ class DiscTab {
     this.W = new Map(); this.WI = new Map(); this.WT = new Map();          // 전체 안저 3D: the surface's parts · where the lines lie · the field
     this.WR = new Map(); this.rdHeight = RD_HEIGHT; this.sectionAngle = 0; this.sectionSet = false;   // … 망막박리 · 단면
     this.sectionAt = null;                                        // 단면: the place the cut goes through (texture px; null: the middle)
-    // 전체 안저 입체 on the main screen (0.13.74, FieldPane): what it is told of — the field alone at first (its
+    // 안저 입체 on the main screen (0.13.74, FieldPane): what it is told of — the field alone at first (its
     // detachment is looked for once that is on the screen), 단면 drawn by the pane itself, at its own width
     this.field = opts.field || null;
     if (opts.whole) { this.mode = "whole"; this.on.rd = !this.field; }   // (박리 3D, 0.13.66: 전체 안저 3D with [망막박리] on)
@@ -2346,14 +2346,14 @@ export async function tab_disc(box, ctx, opts = {}) {
 }
 
 // =====================================================================================================
-// 전체 안저 입체 on the main screen (0.13.74 — the viewer's ui/field3d_pane.py, 0.13.72)
+// 안저 입체 on the main screen (0.13.74 — the viewer's ui/field3d_pane.py, 0.13.72)
 // =====================================================================================================
 // The photo looked at, turned where the screen shows it (Detail's big photo, the selected cell of Simple · Multi) —
 // no window opened. The picture is 디스크 C/D · 3D's own 전체 안저 3D: a DiscTab that is never shown, its turned field
 // alone taken into the pane laid over the photo (the field first, the detachment looked for and lifted on it after).
 // What is chosen stays from photo to photo: 흔들기 · 박리 높이 · how it is turned · how near. (0.13.78: 단면 and
 // 적청 안경 are the window's — 디스크 C/D · 3D's 전체 안저 3D — not the screen's.)
-const F3 = {badge: "전체 안저 입체 · 추정", making: "입체로 만드는 중…", finding: "망막박리로 보이는 곳을 찾는 중…",
+const F3 = {badge: "안저 입체 · 추정", making: "입체로 만드는 중…", finding: "망막박리로 보이는 곳을 찾는 중…",
             failed: "이 사진은 입체로 만들 수 없습니다", delay: 150, lift: 30, zoom: [1, 6], step: 1.15, small: 520,
             first: [-22, 14]};
 const F3_TIPS = {
@@ -2574,7 +2574,7 @@ class FieldPane {
   dispose() { this.drop(); this.el.remove(); }
 }
 
-// the pane of 전체 안저 입체 (app.js lays it over the photo looked at): .attach(host, before) · .setPhoto(id) ·
+// the pane of 안저 입체 (app.js lays it over the photo looked at): .attach(host, before) · .setPhoto(id) ·
 // .detach() · .drop() · .picture() · .text() · .shown
 export function fieldPane(opts = {}) {
   loadCss("t_glaucoma.css");

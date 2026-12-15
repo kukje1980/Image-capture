@@ -1130,21 +1130,39 @@ def back_mean(tex: np.ndarray) -> np.ndarray:
     return px.mean(axis=0) if len(px) else np.float32([90.0, 90.0, 90.0])
 
 
-def whole_back_texture(tex: np.ndarray, H: np.ndarray, depth_px: float, R: np.ndarray) -> np.ndarray:
-    """The photo as the back of the retina shows it (float32, the texture's size): half-way to the field's mean
-    colour, a little greyer (:data:`WHOLE_BACK`…), and darker the more the surface there turns away from the viewer —
-    the slopes as :func:`shade` reads them. The web page's fragment shader does the same (t_glaucoma.js)."""
+_BACK_KEPT: tuple = ()   # ((tex, H, depth_px, (gx, gy, colour)), …): what whole_back_texture reads of a surface that
+                         # does not change as it turns — worked out once a surface, not once a picture (0.13.81)
+
+
+def _back_parts(tex: np.ndarray, H: np.ndarray, depth_px: float) -> tuple:
+    """The slopes (gx, gy) of the surface and the photo's colour as the back of the retina takes it — the parts of
+    :func:`whole_back_texture` that do not depend on how the field is turned (the last two surfaces kept: the
+    picture drawn in turn, from a thread or not)."""
+    global _BACK_KEPT
+    for t, h, d, parts in _BACK_KEPT:
+        if t is tex and h is H and d == depth_px:
+            return parts
     n = tex.shape[0]
     Hf = cv2.resize(H, (n, n), interpolation=cv2.INTER_CUBIC) if H.shape[0] != n else H
     z = cv2.GaussianBlur(Hf * depth_px, (0, 0), max(0.8, n / 256.0))
     gx = cv2.Sobel(z, cv2.CV_32F, 1, 0, ksize=3) / 8.0
     gy = cv2.Sobel(z, cv2.CV_32F, 0, 1, ksize=3) / 8.0
-    v = R[2]                                                     # towards the viewer, in the photo's frame
-    facing = np.abs(float(v[2]) - gx * float(v[0]) - gy * float(v[1])) / np.sqrt(gx * gx + gy * gy + 1.0)
     c = tex[..., :3].astype(np.float32)
     c = c * (1.0 - WHOLE_BACK_MEAN) + back_mean(tex) * WHOLE_BACK_MEAN
     grey = c @ np.float32([0.299, 0.587, 0.114])
     c = c * (1.0 - WHOLE_BACK_GREY) + grey[..., None] * WHOLE_BACK_GREY
+    parts = (gx, gy, c, np.sqrt(gx * gx + gy * gy + 1.0))
+    _BACK_KEPT = ((tex, H, depth_px, parts),) + _BACK_KEPT[:1]
+    return parts
+
+
+def whole_back_texture(tex: np.ndarray, H: np.ndarray, depth_px: float, R: np.ndarray) -> np.ndarray:
+    """The photo as the back of the retina shows it (float32, the texture's size): half-way to the field's mean
+    colour, a little greyer (:data:`WHOLE_BACK`…), and darker the more the surface there turns away from the viewer —
+    the slopes as :func:`shade` reads them. The web page's fragment shader does the same (t_glaucoma.js)."""
+    gx, gy, c, norm = _back_parts(tex, H, depth_px)
+    v = R[2]                                                     # towards the viewer, in the photo's frame
+    facing = np.abs(float(v[2]) - gx * float(v[0]) - gy * float(v[1])) / norm
     return c * (WHOLE_BACK * (WHOLE_BACK_EDGE + (1.0 - WHOLE_BACK_EDGE) * facing))[..., None]
 
 
@@ -1218,7 +1236,7 @@ def _whole_back(tex: np.ndarray, H: np.ndarray, depth_px: float, yaw_deg: float,
     qx, qy = (seen - cc) / q, (ry - cc) / q
     tx = (ct + cs * qx - sn * qy).astype(np.float32)
     ty = (ct + sn * qx + cs * qy).astype(np.float32)
-    rgb = cv2.remap(whole_back_texture(tex, Hf, depth_px, R), tx, ty, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    rgb = cv2.remap(whole_back_texture(tex, H, depth_px, R), tx, ty, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     return rgb, cover[..., None]
 
 

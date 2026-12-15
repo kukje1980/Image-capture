@@ -1227,7 +1227,7 @@ def disc_whole(req):
     field's angle (``fov``; None: not known) and why it is shown flat (``flat``; None: it is not). ``frame``: how
     the field was cut from the photo (``disc3d.whole_square`` — a pixel p of the photo, ``w`` × ``h``, at
     ``(p - (x0, y0)) · k`` of the texture; the field's circle ``cx, cy, r`` on the photo): the page cuts the photo
-    as its screen shows it (processed) the same way (전체 안저 입체 on the main screen, 0.13.74)."""
+    as its screen shows it (processed) the same way (안저 입체 on the main screen, 0.13.74)."""
     with req.work():
         core = _disc_core(req)
         fov = core.whole_fov()

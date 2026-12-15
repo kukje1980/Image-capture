@@ -164,9 +164,8 @@ def test_montage_from_the_main_window(app, tmp_path, montage_drop, import_and_wa
         montage = w.tb_cmd.widgetForAction(w.acts["montage"])     # [Montage] on the command toolbar
         assert w.thumbs.count() == 5 and not montage.isEnabled()
         ids = [w.thumbs.item(i).data(Qt.ItemDataRole.UserRole) for i in range(5)]
-        w.clear_picks()                                         # (the patient came with its newest OD picked: ①)
-        w._toggle_pick(w.picks()[0])                            # … clicked again: let go, nothing picked (0.13.69)
-        assert w.picks() == []
+        w.clear_picks()                                         # [선택 해제]: nothing picked, not the newest OD again (0.13.81)
+        assert w.picks() == [] and w.current is None
         w._toggle_pick(ids[0])
         assert not montage.isEnabled()                          # one photo is not a montage
         for i in ids[1:]:
