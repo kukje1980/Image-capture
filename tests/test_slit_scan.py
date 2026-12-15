@@ -184,6 +184,17 @@ def test_slit_in_four_directions(app):
     last = show.frame(show.total)
     assert last.half == 1.0 and last.pose["pitch"] > 80.0
     show.stop()
+    # 0.13.82: worked out, not played (a video made frame by frame) — and two shows in step (파노라마 3D
+    # 상하 + 좌우: two eyes at once)
+    show.direction = "down"
+    show.prepare()
+    assert not show.active() and show.playing
+    show.playing = False
+    import time
+    t0 = time.monotonic() - 2.0
+    show.start(t0)
+    assert show._t0 == t0 and show.active()
+    show.stop()
 
 
 def test_photo_panel_slit_and_privacy(app):

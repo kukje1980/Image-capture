@@ -1010,7 +1010,7 @@ const { chromium } = require('playwright');
     await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
     await page.waitForTimeout(600);
     const r = await page.evaluate(() => {
-      const rd = [...document.querySelectorAll('.e3 label.chk')].find(l => l.textContent.trim() === '박리 입체');
+      const rd = [...document.querySelectorAll('.e3 label.chk')].find(l => l.textContent.trim() === 'Detach 3D');
       const seg = [...document.querySelectorAll('.e3 .seg button[data-value="detailed"]')];
       return {rd: rd ? rd.querySelector('input').checked : null, detailed: seg.length ? seg.some(x => x.classList.contains('on')) : null,
               nogl: document.querySelectorAll('.e3 .e3-nogl').length, n: document.querySelectorAll('.e3').length};
@@ -1054,7 +1054,7 @@ const { chromium } = require('playwright');
     out.again = await eye();
     step = 'explain';
     out.explain = await menuOf('[data-key="explain"] .caret');
-    await page.hover('#menu button.sub:has-text("망막박리 입체로 보기")');
+    await page.hover('#menu button.sub:has-text("Detach 3D (망막박리 추정)")');
     await page.waitForTimeout(200);
     out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
     await page.click('.menu:not(#menu):not([hidden]) button:has-text("안저 입체")');
@@ -1091,26 +1091,26 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert keys[keys.index("wide_compare") + 1] == "rd3d"
     procbar = [x[0] for x in A.PROCBAR if x]
     assert procbar[procbar.index("wide_compare") + 1] == "rd3d"                 # (설정 → 화면 · 툴바: it can be taken off)
-    assert out["button"] == ["박리 3D", "박리 3D", True, True] and all(out["clear"]), out["clear"]
-    assert out["none"] == "박리 3D — 사진을 먼저 고르세요"
+    assert out["button"] == ["Detach 3D", "Detach 3D", True, True] and all(out["clear"]), out["clear"]
+    assert out["none"] == "Detach 3D — 사진을 먼저 고르세요"
     whole, eye = "안저 입체", "안구 모양"         # (0.13.81: the names only)
     assert [m[:2] for m in out["menu"]] == [[whole, True], [eye, False]]
     if not out["eye"]["nogl"]:
         assert out["eye"]["rd"] is True and out["eye"]["detailed"] is True and out["eye"]["n"] == 1
-        assert out["eye"]["msg"] == "박리 3D — 안구 모양: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)"
+        assert out["eye"]["msg"] == "Detach 3D — 안구 모양: 높이 · 범위는 3D 막대의 [Retinal Detachment (추정)] 에서 (추정 · 참고용) · 일반 3D: 막대 왼쪽의 [3D]"
         assert out["again"]["rd"] is True                                       # (the button: the way chosen last)
     assert out["way"] == "eye" and [m[:2] for m in out["menu2"]] == [[whole, False], [eye, True]]
-    sub = [m for m in out["explain"] if m[0] == "망막박리 입체로 보기 (추정)"]
+    sub = [m for m in out["explain"] if m[0] == "Detach 3D (망막박리 추정)"]
     assert sub and sub[0][2] and [m[0] for m in out["explain"]].index(sub[0][0]) == \
         [m[0] for m in out["explain"]].index("광각 비교 (초광각 사진 위에서)") + 1
     assert out["sub"] == [[whole, False], [eye, True]]
     w = out["whole"]
     assert w["mode"] == "whole" and w["rd"] is True and w["on"] and w["windows"] == 0 and w["lit"], w   # (on the photo)
     assert w["way"] == "whole" and w["pill"].startswith("안저 입체 · 추정")
-    assert out["wholeMsg"] == ("박리 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
+    assert out["wholeMsg"] == ("Detach 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
                                "(높이는 추정 · 참고용)")
-    assert out["flat"] == {"lit": False, "msg": "박리 3D — 평면 사진으로 돌아왔습니다"}
-    assert "보고 있는 화면에서 바로" in out["button"][1] or out["button"][1] == "박리 3D"     # (the short balloon)
+    assert out["flat"] == {"lit": False, "msg": "Detach 3D — 평면 사진으로 돌아왔습니다"}
+    assert "보고 있는 화면에서 바로" in out["button"][1] or out["button"][1] == "Detach 3D"     # (the short balloon)
     tip = next(x[2] for x in A.PROCBAR if x and x[0] == "rd3d")
     assert "안저 입체: 보고 있는 화면에서 바로" in tip and "다시 누르면 평면 사진" in tip
 
@@ -1338,7 +1338,7 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     on = out["on"]
     assert on["host"] == "cell" and on["id"] == od[-1]["id"] and on["windows"] == 0 and out["lit"], on
     assert on["over"] == "pv-canvas" and on["under"].startswith("pv-cap") and on["drawn"] and on["note"]
-    assert out["said"] == ("박리 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
+    assert out["said"] == ("Detach 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
                            "(높이는 추정 · 참고용)")
     t = on["tab"]
     assert t["mode"] == "whole" and t["rd"] is True and t["auto"] is True and t["gl"], t
@@ -1394,18 +1394,18 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     assert neg["inside"] < 6.0 and neg["outside"] == 0, neg
 
     # Esc · a photo that cannot be turned · Detail · a double click · another page · 16장 보기 · ✕
-    assert out["esc"] == {"lit": False, "msg": "박리 3D — 평면 사진으로 돌아왔습니다"}
-    assert out["cannot"] == {"msg": "박리 3D — 전안부 사진은 입체로 볼 수 없습니다", "lit": False, "pane": False}
+    assert out["esc"] == {"lit": False, "msg": "Detach 3D — 평면 사진으로 돌아왔습니다"}
+    assert out["cannot"] == {"msg": "Detach 3D — 전안부 사진은 입체로 볼 수 없습니다", "lit": False, "pane": False}
     assert out["detailBefore"] == {"pane": False, "lit": False}
     det = out["detail"]
     assert det["host"] == "detail" and det["id"] == od[-2]["id"] and det["reanalyse"] == "none" and det["windows"] == 0
     assert (det["rock"], det["height"]) == (False, 80) and det["found"] is True and det["strips"] == 0
     dbl = out["dbl"]                                                 # (still Detail; 다시 분석 is back on the flat photo)
-    assert dbl["lit"] is False and dbl["msg"] == "박리 3D — 평면 사진으로 돌아왔습니다" and dbl["mode"] is True
+    assert dbl["lit"] is False and dbl["msg"] == "Detach 3D — 평면 사진으로 돌아왔습니다" and dbl["mode"] is True
     assert dbl["reanalyse"] != "none"
     assert out["page"] == {"lit": False, "simple": True}
     assert out["grid"]["host"] == "detail" and out["gridMode"] is True
-    assert out["closed"] == {"lit": False, "msg": "박리 3D — 평면 사진으로 돌아왔습니다"}
+    assert out["closed"] == {"lit": False, "msg": "Detach 3D — 평면 사진으로 돌아왔습니다"}
 
 
 # -- the eye wall beyond the photo's frame (0.13.77) ----------------------------------------------------------------

@@ -1189,7 +1189,10 @@ class EyeView(QOpenGLWidget):
     SPIN_WAIT = 3.0                    # seconds left alone before 자동 회전 starts turning again
     DIST0, FOV0 = 3.3, 85.0            # start distance (outside) / field of view (inside)
     FOV_COLOR = QColor(56, 200, 255)   # field-of-view rays and label (세로 단면)
-    FOV_RAYS_GONE = 0.7                # the rays fade from here of the sweep: at its end the number alone
+    FOV_RAYS_GONE = 0.7                # the rays quieten from here of the sweep …
+    FOV_RAYS_KEEP = 0.62               # … to this (0.13.82: they stay with the number — before, they went)
+    FOV_ARC_R = 0.42                   # the arc between the rays (of the eye's radius), arrows at its ends
+    AXIS_NAMES = {"h": "Horizontal", "v": "Vertical"}
     BEAM_COLOR = QColor(255, 128, 64)  # slit light
     WALK_COLOR = QColor(100, 210, 255) # the picked anterior segment (휠로 들어가기)
 
@@ -1252,6 +1255,7 @@ class EyeView(QOpenGLWidget):
         self.fov_alpha = 0.0           # opacity of the rays and the angle label (section view)
         self.fov_ring = 0.0            # the edge of the photographed field marked on the retina
         self.field_from_cover = False  # a montage: its field is what it covers (alpha), not its map's circle
+        self._field_angles: dict = {}  # (field_angle, worked out once for a photo and a section)
         self.black = False             # plain black background (presentation)
         # 효과
         self.relief = 0.0              # 입체 조명 0 … 1: vessels and the disc in relief under the light
@@ -1634,6 +1638,25 @@ class EyeView(QOpenGLWidget):
             self.rdMissed.emit()
         else:
             self.rdStroke.emit(*px)
+
+    # what a second eye takes from the first (파노라마 3D 상하 + 좌우, 0.13.82): the photo, where it is on
+    # the eye, and how the eye is drawn — not the view, the cut or anything played on it
+    TWIN_KEYS = ("fov_deg", "fov_type", "projection", "viewpoint", "radial_c", "roll_deg", "laterality", "align",
+                 "_marks", "_center", "_radius", "field_from_cover", "show_nerve", "show_muscles", "relief",
+                 "glass", "simple", "relief_on", "relief_amount", "black")
+
+    def take_photo_from(self, other: "EyeView") -> None:
+        """The photo of ``other`` put on this eye where it is there, drawn the same way (0.13.82: 파노라마 3D
+        상하 + 좌우 — the 세로 단면 on a second eye beside the first)."""
+        for key in self.TWIN_KEYS:
+            setattr(self, key, getattr(other, key))
+        self._rgba = other._rgba
+        self._relief_rgb, self._relief_circle, self._vessel = other._relief_rgb, other._relief_circle, other._vessel
+        self._field_angles = {}
+        self.set_detail(other.detail)
+        self._replace()
+        self._tex_dirty = True
+        self.update()
 
     def set_detail(self, detail: str) -> None:
         """간단히 ("simple") or 자세히 ("detailed")."""
@@ -2326,9 +2349,11 @@ class EyeView(QOpenGLWidget):
         k, _ = self.half_plane(axis)
         return self._pose_from(-0.70 * k + np.array([0.0, -0.25, 0.65]), self._fit(3.8, 1.2))
 
-    def _meridian_rows(self, n: int = 721) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def _meridian_rows(self, n: int = 721, content: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The section's meridian through the photo: angles ``t`` from the posterior pole (+: up),
-        the photo row there (+1 top … −1 bottom of the image circle) and whether the photo covers it."""
+        the photo row there (+1 top … −1 bottom of the image circle) and whether the photo covers it
+        (``content``: where it has pixels — a photo cut at the top and the bottom covers less up and down
+        than across; a montage always so)."""
         t = np.linspace(-0.97 * math.pi, 0.97 * math.pi, n)
         m = self.meridian()
         d = np.sin(t)[:, None] * m[None, :] - np.cos(t)[:, None] * np.array([0.0, 0.0, 1.0])[None, :]
@@ -2342,24 +2367,60 @@ class EyeView(QOpenGLWidget):
         up, right = rho * np.sin(ph), rho * np.cos(ph)
         row = right if self.section_axis == "h" else up     # (가로 단면: the photo's column, −1 left … +1 right)
         inside = theta <= tmax
-        if self.field_from_cover and self._rgba is not None:     # only where the montage has a photo
+        if (self.field_from_cover or content) and self._rgba is not None:   # only where the photo has pixels
             h, w = self._rgba.shape[:2]
-            x = np.clip(np.rint((self._center[0] + right * self._radius[0]) * w), 0, w - 1).astype(int)
-            y = np.clip(np.rint((self._center[1] - up * self._radius[1]) * h), 0, h - 1).astype(int)
+            fx = np.rint((self._center[0] + right * self._radius[0]) * w)
+            fy = np.rint((self._center[1] - up * self._radius[1]) * h)
+            inside &= (fx >= 0) & (fx < w) & (fy >= 0) & (fy < h)      # (a circle cut by the frame: not there)
+            x = np.clip(fx, 0, w - 1).astype(int)
+            y = np.clip(fy, 0, h - 1).astype(int)
             inside &= self._rgba[y, x, 3] > 127
         return t, row, inside
 
     def _tilted(self) -> bool:
         return self.placement.offset_deg > 1e-6
 
-    def field_on_meridian(self) -> tuple[float, float]:
-        """Where the photo's field begins and ends on the section's meridian (angles from the pole)."""
-        if not self._tilted() and not self.field_from_cover:
+    def field_on_meridian(self, content: bool = False) -> tuple[float, float]:
+        """Where the photo's field begins and ends on the section's meridian (angles from the pole;
+        ``content``: where its pixels do — the angle marks, 0.13.82)."""
+        if not self._tilted() and not self.field_from_cover and not (content and self._rgba is not None):
             return -self.theta_max, self.theta_max
-        t, _, inside = self._meridian_rows()
+        t, _, inside = self._meridian_rows(content=content)
         if not inside.any():
             return -self.theta_max, self.theta_max
         return float(t[inside][0]), float(t[inside][-1])
+
+    def field_angle(self, axis: str | None = None) -> tuple[float, float, float]:
+        """The angle at the eye centre the photo covers on the section of ``axis`` ("h" 좌우 · "v" 상하;
+        None: the section shown) — ``(t0, t1, degrees)``: where it begins and ends, and the number the
+        marks say (0.13.82: the photo's own field when its pixels reach its circle there, else what they
+        cover; a montage to 5°)."""
+        axis = axis if axis in ("h", "v") else self.section_axis
+        key = (axis, self.theta_max, self.placement.matrix.tobytes(), self.projection, self.viewpoint,
+               self.radial_c, self.roll_deg, id(self._rgba), self.field_from_cover, self._center, self._radius)
+        hit = self._field_angles.get(key)
+        if hit is not None:
+            return hit
+        was = self.section_axis
+        self.section_axis = axis
+        try:
+            t0, t1 = self.field_on_meridian(content=True)
+        finally:
+            self.section_axis = was
+        out = self._field_angle_of(t0, t1)
+        if len(self._field_angles) > 8:
+            self._field_angles.clear()
+        self._field_angles[key] = out
+        return out
+
+    def _field_angle_of(self, t0: float, t1: float) -> tuple[float, float, float]:
+        span = math.degrees(t1 - t0)
+        if self.field_from_cover:
+            return t0, t1, float(round(span / 5.0) * 5.0)
+        full = math.degrees(2.0 * self.theta_max)
+        if span >= full - max(3.0, 0.04 * full):
+            return t0, t1, float(round(full))
+        return t0, t1, float(round(span))
 
     def cover_span(self) -> tuple[float, float] | None:
         """A montage: the degrees (eye-centre angle) it covers across and down its map, roughly."""
@@ -3387,15 +3448,44 @@ class EyeView(QOpenGLWidget):
 
         if self.fov_alpha > 0.005 and self.fov_sweep > 0.0:      # field of view at the eye centre
             a = self.fov_alpha * vis
-            t0, t1 = self.field_on_meridian()             # the photo's field where the section cuts it
-            mid, half = 0.5 * (t0 + t1), 0.5 * (t1 - t0) * min(1.0, self.fov_sweep)
-            # 0.13.78: the rays open, then give way to the number — once it is there, the number alone (no
-            # arc between the rays, no rays left over the eye as it turns or changes)
-            ra = a * (1.0 - _smooth(self.FOV_RAYS_GONE, 1.0, self.fov_sweep))
-            if ra > 0.005:
+            t0, t1, deg = self.field_angle()              # the photo's field where the section cuts it
+            sweep = min(1.0, self.fov_sweep)
+            mid, half = 0.5 * (t0 + t1), 0.5 * (t1 - t0) * sweep
+            # 0.13.82: the rays open from the centre with an arc between them (arrows at its ends, as a
+            # drawing gives an angle) and stay, quieter, with the number (0.13.78 let them go: nothing showed
+            # where the angle was taken)
+            ra = a * (1.0 - (1.0 - self.FOV_RAYS_KEEP) * _smooth(self.FOV_RAYS_GONE, 1.0, self.fov_sweep))
+            if ra > 0.005 and half > 1e-3:
+                # each ray: faint from the centre to the arc (the number sits there), full from the arc out
+                # to the retina where the photo's field ends
                 for edge_t in (mid + half, mid - half):
-                    glow([centre, to_screen(on_plane(edge_t, em.R_RET))], self.FOV_COLOR, ra, lw)
-                spot(centre, self.FOV_COLOR, ra, lw * 1.2)
+                    hit = to_screen(on_plane(edge_t, em.R_RET))
+                    at_arc = to_screen(on_plane(edge_t, self.FOV_ARC_R))
+                    glow([centre, at_arc], self.FOV_COLOR, ra * 0.35, lw * 0.7)
+                    glow([at_arc, hit], self.FOV_COLOR, ra, lw)
+                    if hit is not None:
+                        spot(hit, self.FOV_COLOR, ra * 0.9, lw * 0.9)
+                spot(centre, self.FOV_COLOR, ra * 0.6, lw * 0.9)
+                arc = [to_screen(on_plane(tt, self.FOV_ARC_R))
+                       for tt in np.linspace(mid - half, mid + half, max(8, int(48 * half / math.pi) + 8))]
+                glow(arc, self.FOV_COLOR, ra * 0.85, lw * 0.75)
+                aa = ra * _smooth(0.25, 0.6, self.fov_sweep)
+                if aa > 0.01:                             # the arrows: along the arc, onto the rays
+                    for edge_t, back in ((mid + half, -1.0), (mid - half, 1.0)):
+                        tip = to_screen(on_plane(edge_t, self.FOV_ARC_R))
+                        prev = to_screen(on_plane(edge_t + back * min(0.08, half), self.FOV_ARC_R))
+                        if tip is None or prev is None:
+                            continue
+                        dx, dy = tip.x() - prev.x(), tip.y() - prev.y()
+                        n = math.hypot(dx, dy)
+                        if n < 1e-3:
+                            continue
+                        dx, dy = dx / n, dy / n
+                        size = lw * 4.4
+                        for sgn in (1.0, -1.0):
+                            c, s_ = math.cos(math.radians(26.0)), sgn * math.sin(math.radians(26.0))
+                            wx, wy = dx * c - dy * s_, dx * s_ + dy * c
+                            glow([tip, QPointF(tip.x() - wx * size, tip.y() - wy * size)], self.FOV_COLOR, aa, lw * 0.75)
             la = a * _smooth(0.55, 1.0, self.fov_sweep)
             anchor = to_screen(base + zax * 0.33)
             if la > 0.01 and anchor is not None:
@@ -3404,23 +3494,25 @@ class EyeView(QOpenGLWidget):
                 font.setPixelSize(max(14, int(eye_px * 0.24)))
                 small = QFont(self.font())
                 small.setPixelSize(max(10, int(eye_px * 0.075)))
-                big = QPainterPath()
-                if self.field_from_cover:                 # a montage: what this section cuts of it, roughly
-                    big.addText(0.0, 0.0, font, f"약 {round(math.degrees(t1 - t0) / 5) * 5:.0f}°")
-                else:
-                    big.addText(0.0, 0.0, font, f"{math.degrees(2.0 * self.theta_max):.0f}°")
-                sub = QPainterPath()
-                sub.addText(0.0, 0.0, small, "좌우 · 안구 중심각" if self.section_axis == "h" else "안구 중심각")
-                bb, sb = big.boundingRect(), sub.boundingRect()
+                axis = "h" if self.section_axis == "h" else "v"
+                lines = [(font, f"{deg:.0f}°"), (small, f"{self.AXIS_NAMES[axis]} · Central Angle")]
+                paths = []
+                for f, text in lines:
+                    path = QPainterPath()
+                    path.addText(0.0, 0.0, f, text)
+                    paths.append((path, f))
                 gap = small.pixelSize() * 0.45
-                top = anchor.y() - (bb.height() + gap + sb.height()) / 2
-                big.translate(anchor.x() - bb.center().x(), top - bb.top())
-                sub.translate(anchor.x() - sb.center().x(), top + bb.height() + gap - sb.top())
+                total = sum(pth.boundingRect().height() for pth, _ in paths) + gap * (len(paths) - 1)
+                y = anchor.y() - total / 2
                 outline = QColor(0, 16, 28)
                 outline.setAlphaF(min(1.0, la * 0.85))
-                fill = QColor(self.FOV_COLOR)
-                fill.setAlphaF(min(1.0, la))
-                for path, ow in ((big, max(2.0, font.pixelSize() / 9.0)), (sub, max(1.5, small.pixelSize() / 5.0))):
+                for i, (path, f) in enumerate(paths):
+                    bb = path.boundingRect()
+                    path.translate(anchor.x() - bb.center().x(), y - bb.top())
+                    y += bb.height() + gap
+                    fill = QColor(self.FOV_COLOR)
+                    fill.setAlphaF(min(1.0, la * (1.0 if i < 2 else 0.8)))
+                    ow = max(2.0, f.pixelSize() / 9.0) if f is font else max(1.5, small.pixelSize() / 5.0)
                     painter.strokePath(path, QPen(outline, ow, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
                                                   Qt.PenJoinStyle.RoundJoin))
                     painter.fillPath(path, fill)

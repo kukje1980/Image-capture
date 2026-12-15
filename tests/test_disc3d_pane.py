@@ -110,7 +110,7 @@ def test_detail_disc_pane_turns_on_the_button_and_double_clicks(app, tmp_path, d
         assert w._tab() == "all"
         # off: the flat disc, and nothing of the 3D worked out — not on the next photo either
         assert w._ov_disc_stack.currentWidget() is w.ov_zoom and not w.b_disc3d.isChecked()
-        assert w.b_disc3d.toolTip() == "유두 3D" and not w.b_disc3d.icon().isNull()
+        assert w.b_disc3d.toolTip() == "Optic Disc 3D" and not w.b_disc3d.icon().isNull()
         w._on_action("next")
         w._on_action("prev")
         _settle(app, 0.3)

@@ -127,7 +127,7 @@ PROCESSING = (
     # 망막박리 ▾, or Glaucoma → 디스크 C/D · 3D → 전체 → 망막박리); ▾ which of the two ways
     # 0.13.72: 안저 입체 is drawn on the photo itself, where it is shown (before: the 녹내장 분석 window) —
     # the button is lit while it is, and pressed again shows the flat photo
-    ("rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보입니다 "
+    ("rd3d", "Detach 3D", "Detach 3D (망막박리 추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보입니다 "
      "(▾ 로 고르기)\n· 안저 입체: 보고 있는 화면에서 바로 — 사진 전체를 돌려 보기 · 적청 안경 · 단면 "
      "(다시 누르면 평면 사진)\n· 안구 모양: 3D 안구 안에서 들뜬 망막\n"
      "높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", "—"),
@@ -187,7 +187,11 @@ MENUS = {
             ("zoom8", "800%")),
     # 파노라마 3D (0.13.49): the photo beside the eye, or the eye alone (the one chosen is ticked)
     "pano3d": (("pano3d_side", "안저 사진 나란히 (오른쪽에 사진)"), ("pano3d_alone", "안구만 (사진 없이)"), None,
-               ("pano3d_loop", "반복 재생 — 안구를 누를 때까지 처음부터 되풀이")),
+               ("pano3d_loop", "반복 재생 — 안구를 누를 때까지 처음부터 되풀이"), None,
+               # 0.13.82: which central angle — 좌우 (Horizontal), 상하 (Vertical) or both, each on its section
+               ("pano3d_ax_h", "중심각: 좌우 (Horizontal)"), ("pano3d_ax_v", "중심각: 상하 (Vertical)"),
+               ("pano3d_ax_hv", "중심각: 상하 + 좌우 (두 안구에 함께)"), None,
+               ("pano3d_video", "동영상으로 저장… — 상하 · 좌우 단면을 두 안구에 (MP4)")),
     # 박리 3D (0.13.66): the 3D eye, or the whole field turned (the one chosen is ticked, and the button's own)
     "rd3d": (("rd3d_whole", "안저 입체", "보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면"),
              ("rd3d_eye", "안구 모양", "3D 안구 안에서 들뜬 망막")),

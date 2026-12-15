@@ -1259,11 +1259,11 @@ class ImageView(QGraphicsView):
             menu.addSeparator()
         from .icons import icon as line_icon
         if self.mark_menu:
-            act = QAction(line_icon("nerve"), "시신경유두", menu)
+            act = QAction(line_icon("nerve"), "Optic Disc", menu)
             act.setToolTip("클릭한 곳을 시신경 유두로 지정합니다 (3D 시신경 위치)")
             act.triggered.connect(lambda: self.discPicked.emit(sp.x(), sp.y()))
             menu.addAction(act)
-            act = QAction(line_icon("fovea"), "황반", menu)
+            act = QAction(line_icon("fovea"), "Macula", menu)
             act.setToolTip("클릭한 곳을 황반(중심와)으로 지정합니다 (3D에서 안구 뒤쪽 한가운데)")
             act.triggered.connect(lambda: self.foveaPicked.emit(sp.x(), sp.y()))
             menu.addAction(act)

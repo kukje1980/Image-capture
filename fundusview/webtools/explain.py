@@ -344,7 +344,7 @@ def _handout(req, row) -> dict:
                 pics.append((imaging.downscale(other_rgb, 1400), _caption(other)))
         who, pid = _patient_bits(req.db, row)
         prof = get_profile(row["profile"])
-        device = H.device_sentence(row["device"] or prof.name, row["fov_deg"] or prof.fov_deg,
+        device = H.device_sentence(row["device"] or prof.name, photos.field_of(row),
                                    row["fov_type"] or prof.fov_type)
         eye = EYE_WORDS.get(_side(row) or "", "")
         marks = []
