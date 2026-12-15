@@ -1003,7 +1003,7 @@ const { chromium } = require('playwright');
     await page.waitForSelector('#menu:not([hidden])');
     return page.$$eval('#menu button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on'), x.classList.contains('sub')]));
   };
-  const eye = async () => {                                // the 3D window 박리 3D opened: its 박리 입체 · 안구 모형
+  const eye = async () => {                                // the 3D window 박리 3D opened: its 박리 입체 · 안구 모양
     await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
     // (박리 입체 looks for the detachment first — the learned finder of 0.13.71 takes a moment — and then it is said)
     await page.waitForFunction(() => document.querySelector('.e3 .e3-nogl') || /안구 모양: 높이/.test(document.querySelector('#stMsg').textContent), null, {timeout: 120000});
@@ -1043,7 +1043,7 @@ const { chromium } = require('playwright');
     await page.waitForSelector('#simple .cell');
     await page.waitForTimeout(500);
     out.menu = await menuOf('#procbar [data-key="rd3d"] .caret');
-    await page.click('#menu button:has-text("안구 모형")');
+    await page.click('#menu button:has-text("안구 모양")');
     step = 'eye';
     out.eye = await eye();
     out.way = await page.evaluate(() => localStorage.getItem('fv.rd3dWay'));
@@ -1081,7 +1081,7 @@ const { chromium } = require('playwright');
 def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_browser):
     """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 shows the photo looked at lifted — ▾
     안저 입체 (0.13.74: the whole field turned on the photo itself, no window — the button lit, pressed again the
-    flat photo) or 안구 모형 (the 3D window's anatomical eye with 박리 입체 on); the way chosen is ticked and kept, the
+    flat photo) or 안구 모양 (the 3D window's anatomical eye with 박리 입체 on); the way chosen is ticked and kept, the
     button opens it; the same two under 설명 ▾ → 망막박리 입체로 보기 (추정); without a photo it says so."""
     from fundusview.webtools import admin as A
     c = web_served
