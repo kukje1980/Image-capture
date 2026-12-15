@@ -570,7 +570,7 @@ const { chromium } = require('playwright');
 
 def test_the_detachment_is_lifted_painted_and_played_on_the_eye(web_served, web_browser):
     """망막박리 (추정) in 3D (0.13.60): 박리 입체 on (nothing kept: 자동으로 찾기), 모두 지우기, the range painted on
-    the retina inside the eye (kept with the photo, the eye drawn anew), a tear marked, ▶ 박리 진행 — and what
+    the retina inside the eye (kept with the photo, the eye drawn anew), a tear marked, ▶ Detach 진행 — and what
     is said of it as detach.Info.text says it. 돋보기 inside the eye (0.13.46): the right button held."""
     from fundusview import detach
     c = web_served
@@ -624,7 +624,7 @@ const { chromium } = require('playwright');
       await page.click('.e3 .e3-pop:not([hidden]) button:has-text("모두 지우기")');
       await page.waitForFunction(() => document.querySelector('.e3 .e3-rd-note').textContent.startsWith('박리 범위가 없습니다'), null, {timeout: 30000});
       out.cleared = await note();
-      out.playOff = await page.$eval('.e3 .e3-pop:not([hidden]) button:has-text("박리 진행")', e => e.disabled);
+      out.playOff = await page.$eval('.e3 .e3-pop:not([hidden]) button:has-text("Detach 진행")', e => e.disabled);
       // 내부: the retina before the eye
       await page.keyboard.press('Escape');
       await page.click('.e3 .e3-top button[aria-label="내부"]');
@@ -665,8 +665,8 @@ const { chromium } = require('playwright');
       await page.waitForFunction(() => document.querySelector('.e3 .e3-rd-note').textContent.includes('열공 '), null, {timeout: 30000});
       out.torn = await note();
       // ▶ 박리 진행: ■ 멈춤 while it plays, then back
-      await page.click('.e3 .e3-pop:not([hidden]) button:has-text("박리 진행")');
-      out.playing = await page.$eval('.e3 .e3-pop button:has-text("멈춤"), .e3 .e3-pop button:has-text("박리 진행")', e => e.textContent);
+      await page.click('.e3 .e3-pop:not([hidden]) button:has-text("Detach 진행")');
+      out.playing = await page.$eval('.e3 .e3-pop button:has-text("멈춤"), .e3 .e3-pop button:has-text("Detach 진행")', e => e.textContent);
       await page.waitForFunction(() => [...document.querySelectorAll('.e3 .e3-pop button')].some(b => b.textContent === '▶ Detach 진행'), null, {timeout: 30000});
       out.where = await page.evaluate(() => window.__where);
     }

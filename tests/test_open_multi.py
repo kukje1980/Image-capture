@@ -949,7 +949,7 @@ def test_no_macula_and_disc_on_simple(win, tmp_path):
     od3, os3 = ids["od3"], ids["os3"]
     assert w._tab() == "multi" and w.multi_bar.isVisible()
     names = [b.text() for b in w.multi_bar.findChildren(QAbstractButton)]
-    assert not any("황반" in t or "디스크" in t for t in names)
+    assert not any(k in t for t in names for k in ("황반", "디스크", "Macula", "Optic Disc"))
     cells = [c for c in w.multi.cells if c.isVisible() and c.image_id]
     assert sorted(c.image_id for c in cells) == sorted([od3, os3])
     assert all(c.findChildren(ImageView) == [c.view] for c in cells)
