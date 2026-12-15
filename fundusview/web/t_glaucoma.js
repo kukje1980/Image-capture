@@ -2359,7 +2359,7 @@ const F3 = {badge: "안저 입체 · 추정", making: "입체로 만드는 중�
 const F3_TIPS = {
   rock: "흔들기 — 저절로 좌우로 조금씩 돌립니다 (끌면 멈춥니다)",
   height: "박리 높이 (추정) — 들뜬 망막을 얼마나 높게 보일지",
-  close: "평면 사진으로 (Esc · 더블클릭 · 박리 3D 단추를 다시)",
+  close: "평면 사진으로 (Esc · 더블클릭 · Detach 3D 단추를 다시)",
 };
 
 class FieldPane {
@@ -2453,7 +2453,7 @@ class FieldPane {
     if (this.drawn) { this.said = why; this.sync(); return; }     // (its picture stays: said under it)
     this.note.textContent = F3.failed + (why ? ` — ${why}` : "");
     this.note.hidden = false;
-    this.opts.onSay?.(`박리 3D — ${why || F3.failed}`);
+    this.opts.onSay?.(`Detach 3D — ${why || F3.failed}`);
   }
   // a picture of the field was drawn: the first one — its detachment is looked for now
   took(tab) {

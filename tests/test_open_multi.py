@@ -493,7 +493,7 @@ def test_nothing_selected_is_nothing_shown_on_every_page(win):
     w._on_action("chan:redfree")                           # (the tools with no photo: nothing to do)
     w._on_action("chan:redfree", False)
     w.open_rd3d("whole")
-    assert w.lbl_status.text() == "박리 3D — 사진을 먼저 고르세요" and not w._field3d_on
+    assert w.lbl_status.text() == "Detach 3D — 사진을 먼저 고르세요" and not w._field3d_on
     _press(w, "view3d")                                    # [3D]: the eye without a photo
     assert w._tab() == "3d" and w.current is None and w.eye3d._rgba is None and w.BLANK_3D in w.lbl_status.text()
     _press(w, "view3d")                                    # back to Detail, still empty
@@ -949,7 +949,7 @@ def test_no_macula_and_disc_on_simple(win, tmp_path):
     od3, os3 = ids["od3"], ids["os3"]
     assert w._tab() == "multi" and w.multi_bar.isVisible()
     names = [b.text() for b in w.multi_bar.findChildren(QAbstractButton)]
-    assert not any("황반" in t or "디스크" in t for t in names)
+    assert not any(k in t for t in names for k in ("황반", "디스크", "Macula", "Optic Disc"))
     cells = [c for c in w.multi.cells if c.isVisible() and c.image_id]
     assert sorted(c.image_id for c in cells) == sorted([od3, os3])
     assert all(c.findChildren(ImageView) == [c.view] for c in cells)

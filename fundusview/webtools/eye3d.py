@@ -57,17 +57,17 @@ TEXTURES = {   # unit name → file (the iris: its colour and its alpha apart �
 
 # 장비 (the 사진 card), as the viewer lists them: key, label
 DEVICES = (("generic", "일반 안저카메라 (45°)"), ("reticam", "RetiCam 3100 Plus (176°)"),
-           ("apollo", "APOLLO (135° · 165°)"), ("kowa_vk2", "Kowa VK-2 (45°)"))
+           ("apollo", "APOLLO (135° · 165°)"), ("kowa_vk2", "Kowa VK-2 (45°)"), ("optos", "Optos 초광각 (200°)"))
 # the photo's name line of the 사진 card (main_window.DEVICE_LABELS)
 DEVICE_LABELS = {"generic": "45°", "reticam": "RetiCam 176°", "apollo": "APOLLO", "kowa_vk2": "VK-2 45°",
-                 "kowa_vk2_id": "VK-2 45°"}
+                 "kowa_vk2_id": "VK-2 45°", "optos": "Optos 200°"}
 EYE_TEXT = {"OD": "우안", "OS": "좌안"}
 MAX_TEXTURE = 4096        # EyeView.set_image: at most 4096 pixels across on the eye
 
 # the viewer's 3D settings (config.Settings) the page starts from
 SETTINGS = ("view3d_detail", "panel3d", "wheel3d", "bars_movable3d", "relief3d", "auto_rotate3d", "glass3d",
             "align3d", "surface3d", "surface_height3d", "slit_dir3d", "autofind3d", "smooth_motion",
-            "bars_shown3d", "pano3d_side", "pano3d_loop", "rd3d", "rd_height3d")
+            "bars_shown3d", "pano3d_side", "pano3d_loop", "pano3d_axes", "rd3d", "rd_height3d")
 
 
 # -- a photo on the eye ---------------------------------------------------------------------------
@@ -90,7 +90,7 @@ def photo_mapping(web, row, info: dict | None = None) -> dict:
         rgb = web.load(row)
         if rgb is not None:
             circle = tuple(float(v) for v in imaging.detect_circle(rgb))
-    fov = float(row["fov_deg"] or prof.fov_deg)
+    fov = photos.field_of(row)
     fov_type = row["fov_type"] or prof.fov_type
     projection = row["projection"] or prof.projection
     lat = row["laterality"] if row["laterality"] in ("OD", "OS") else None
@@ -107,6 +107,9 @@ def photo_mapping(web, row, info: dict | None = None) -> dict:
         "id": row["id"], "width": row["width"], "height": row["height"],
         # set_mapping
         "fov_deg": fov, "fov_type": fov_type, "projection": projection,
+        "fov_guess": photos.field_guess(row), "fov_default": float(prof.fov_deg),   # (0.13.82: _placement_text)
+        "piece_deg": photos.piece_deg(row),                     # (0.13.83: a piece of an Optos photo)
+        "piece_range": list(photos.piece_range(row) or []) or None,
         "viewpoint": float(prof.viewpoint), "radial_c": float(prof.radial_c), "roll_deg": 0.0,
         # set_landmarks (the page leaves out what was found automatically when 자동으로 찾기 is off)
         "laterality": lat, "circle": _xy(circle), "mark_circle": _xy(mark_circle),
@@ -240,6 +243,7 @@ def save_mapping(req):
     if not 1.0 <= fov <= 300.0 or fov_type not in ("internal", "external") or projection not in proj.PROJECTIONS:
         raise ValueError("mapping: out of range")
     req.db.update_image(row["id"], fov_deg=fov, fov_type=fov_type, projection=projection)
+    photos.set_source(req.db, row["id"], "fov_deg", "manual")     # (no longer a guess: 0.13.82)
     row = req.db.get_image(row["id"])
     info, _ = req.web.photo(row["id"])
     return {"photo": photo_mapping(req.web, row, info), "text": "이 영상의 화각·투영을 저장했습니다"}
@@ -325,7 +329,7 @@ def _rd_grid(req, row):
                 _GRIDS.popitem(last=False)
     g, circle = hit
     prof = get_profile(row["profile"])
-    fov = req.float("fov_deg", 0.0) or float(row["fov_deg"] or prof.fov_deg)
+    fov = req.float("fov_deg", 0.0) or photos.field_of(row)
     fov_type = req.str("fov_type") or row["fov_type"] or prof.fov_type
     projection = req.str("projection") or row["projection"] or prof.projection
     if fov_type not in ("internal", "external") or projection not in proj.PROJECTIONS or not 1.0 <= fov <= 300.0:

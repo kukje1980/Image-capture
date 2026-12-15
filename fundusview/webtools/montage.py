@@ -41,6 +41,7 @@ from .. import APP_TITLE
 from .. import flat_montage as fm
 from .. import imaging
 from .. import montage as mt
+from .. import photos
 from .. import projection as proj
 from ..edits import EditError
 from ..models import MODALITY_LABELS
@@ -148,7 +149,7 @@ def _photo(req, row) -> tuple[_Source, mt.Shot]:
         _remember(_work, key, hit, WORK_CACHE)
     circle, shot = hit
     prof = get_profile(row["profile"])
-    src = _Source(row, row["id"], circle, fov_deg=row["fov_deg"] or prof.fov_deg,
+    src = _Source(row, row["id"], circle, fov_deg=photos.field_of(row),
                   fov_type=row["fov_type"] or prof.fov_type, projection=row["projection"] or prof.projection,
                   viewpoint=prof.viewpoint, radial_c=prof.radial_c, label=_label(row),
                   disc=(row["disc_x"], row["disc_y"]) if row["disc_x"] is not None else None,

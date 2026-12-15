@@ -164,7 +164,7 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
         assert detach.suggest(detach.grid(photo, c, 22.5)) is None, name
         assert rdnet.photo_score(photo, c, 22.5) < rdnet.SCORE - 1.0, name
     assert detach.suggest(_grid(_photo(False))) is None
-    # 0.13.82: the drawn fundus with its painted detachment (pale, folded, the upper temporal retina): found
+    # 0.13.84: the drawn fundus with its painted detachment (pale, folded, the upper temporal retina): found
     # there — and only there (0.13.71 took the drawing for nothing)
     painted, plain = _photo(True), _photo(False)
     g = _grid(painted)
@@ -176,7 +176,7 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
     assert mask[on].mean() > 0.3 and mask[~on & g.inside()].mean() < 0.02
 
 
-# 0.13.82: the head was fitted anew on three sets (JSIEC · RFMiD 2.0 · the Eye Disease Image Dataset's detachments
+# 0.13.84: the head was fitted anew on three sets (JSIEC · RFMiD 2.0 · the Eye Disease Image Dataset's detachments
 # and healthy eyes), drawn six ways each, colours and camera included — docs/detach_learn.md
 RD_MORE = ("rd_rfmid_folds.png", "rd_rfmid_total.png", "rd_rfmid_bullous.png")
 #                                  RFMiD 2.0 (CC BY 4.0; 448 px, 45°): a dark, bluish camera — folds everywhere ·
@@ -401,9 +401,19 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
             assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"] or "{}")
         # off at first: nothing is drawn, the tools wait
         assert not w.c_rd3d.isChecked() and not eye.rd_on and not w.rd_tools["paint"].isEnabled()
-        assert w.pop_rd3d is not None and w.b_rd3d.toolTip() == "망막박리 (추정)"
-        w.c_rd3d.setChecked(True)
+        assert w.pop_rd3d is not None and w.b_rd3d.toolTip() == "Retinal Detachment (추정)"
+        # 0.13.82: 3D | Detach 3D — two modes of the 3D page; the detachment card is Detach 3D's only
+        assert w.b_kind_plain.isChecked() and not w.b_kind_rd.isChecked() and w.b_rd3d.isHidden()
+        w.b_kind_rd.click()
         app.processEvents()
+        assert w.c_rd3d.isChecked() and w.b_kind_rd.isChecked() and not w.b_rd3d.isHidden()
+        assert eye.detail == "detailed"
+        w.b_kind_plain.click()
+        app.processEvents()
+        assert not w.c_rd3d.isChecked() and not eye.rd_on and w.b_rd3d.isHidden() and w.b_kind_plain.isChecked()
+        w.c_rd3d.setChecked(True)                       # (the card's switch: the mode follows)
+        app.processEvents()
+        assert w.b_kind_rd.isChecked() and not w.b_rd3d.isHidden()
         assert s.rd3d and eye.rd_on and w.rd_tools["paint"].isEnabled()
         assert w._rd_now is not None and w._rd_now["est"] is None            # a normal photo: nothing found
         assert "범위가 없습니다" in w.lbl_rd.text() and not w.b_rd_play.isEnabled()
@@ -449,7 +459,7 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
         assert w._rd_now["id"] == row["id"] and w._rd_now["est"] is not None and len(w._rd_now["tears"]) == 1
         # ▶ 박리 진행 (animations end at once in the tests): at its end, whole again
         w.b_rd_play.click()
-        assert eye.rd_grow == 1.0 and w.b_rd_play.text() == "▶ 박리 진행"
+        assert eye.rd_grow == 1.0 and w.b_rd_play.text() == "▶ Detach 진행"
         # 모두 지우기 · off
         w.b_rd_clear.click()
         assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"]) and eye._rd is None

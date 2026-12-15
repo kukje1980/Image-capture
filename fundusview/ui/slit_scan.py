@@ -287,6 +287,11 @@ class SlitScanShow(QObject):
     def total(self) -> float:
         return self.T_TURN[1] if self.turn_after else self.T_DONE
 
+    @property
+    def started(self) -> float:
+        """When the timeline started (time.monotonic) — for another show in step with it."""
+        return self._t0
+
     def passes(self) -> tuple:
         return SLIT_ALL if self.direction == "all" else (self.direction,)
 
@@ -296,7 +301,18 @@ class SlitScanShow(QObject):
     def active(self) -> bool:
         return self._timer.isActive()
 
-    def start(self) -> None:
+    def start(self, t0: float | None = None) -> None:
+        """Played from now — or in step with another show started at ``t0`` (time.monotonic; 0.13.82:
+        파노라마 3D 상하 + 좌우, two eyes at once)."""
+        self.prepare()
+        if t0 is not None:
+            self._t0 = t0
+        self._apply(self.frame(time.monotonic() - self._t0))
+        self._timer.start()
+
+    def prepare(self) -> None:
+        """The timeline worked out from the eye as it is, without playing it (start: and played; a video
+        made frame by frame: ``frame(t)`` at each time — 0.13.82)."""
         eye = self.eye
         eye.stop_motion()                     # a flick, a glide or 들어가며 보기 in progress ends here
         eye.journey_end()
@@ -335,8 +351,6 @@ class SlitScanShow(QObject):
             self._end = (dict(eye.HOME), 0.0, FRONT_CUT, 0.0)
         self._t0 = time.monotonic()
         self.playing = True
-        self._apply(self.frame(0.0))
-        self._timer.start()
 
     def stop(self) -> None:
         """Stop where it is, leaving a clean state: 세로 단면 cut through the axis (or the front opened)

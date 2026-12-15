@@ -3,7 +3,7 @@
     python tools/train_detach.py SET [SET ...] [--cv] [--loo] [--head linear|mlp] [--epochs 20] [--work DIR]
                                  [--review NAME=FILE] [--per-group 2] [--out fundusview/rd_model/detach.onnx] [--write]
 
-What 0.13.82 ships was fitted with (the three sets unpacked under ``data/``)::
+What 0.13.84 ships was fitted with (the three sets unpacked under ``data/``)::
 
     python tools/train_detach.py "jsiec=data/jsiec/1000images:jsiec" "rfmid2=data/rfmid2:rfmid2" \\
         "gh=data/eye_fundus_retinal_detachment:twofold" "synth=rd_work/synth:synth" \\
@@ -26,7 +26,7 @@ A ``SET`` is ``name=PATH:kind`` — the photos of one source, read as ``kind`` s
 * ``synth`` — no photos: 240 drawings of a normal fundus the program makes itself (``fundusview.demo.synth_fundus``:
   the waiting room's and the icons' picture, the tests' photo — any eye, tint, field and projection), written to
   PATH as 448 px tiles and all "not detached" — a head fitted on photos alone took these drawings for a
-  detachment (0.13.82's first fit), and the program must find nothing on them.
+  detachment (0.13.84's first fit), and the program must find nothing on them.
 
 ``--cv``: five-fold cross-validation (by photo, near-duplicate copies kept in one fold) instead of writing the
 model — what ``docs/detach_learn.md`` reports. ``--loo``: each set judged by a head fitted on the other sets
@@ -48,7 +48,7 @@ How it is fitted (see rdnet.py for what the model is):
   (nor JPEG's blocks) for a detachment;
 * the backbone's 576 numbers for each of the 28 × 28 cells; the head's answer for a cell is smoothed with its
   eight lit neighbours' (rdnet.smooth) before the loss;
-* the head — linear (one weight a number, as 0.13.71) or a small MLP (576 → 48 → 1, 0.13.82) — by Adam on:
+* the head — linear (one weight a number, as 0.13.71) or a small MLP (576 → 48 → 1, 0.13.84) — by Adam on:
   every cell of a photo without a detachment is "not detached" (cross-entropy on every cell); of a photo with
   one, the mean of the ``--top`` most detachment-like cells must be "detached".
 """

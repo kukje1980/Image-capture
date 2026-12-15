@@ -64,7 +64,7 @@ SMALL = 520              # a pane narrower than this (a cell of many): the butto
 TIPS = {
     "rock": "흔들기 — 저절로 좌우로 조금씩 돌립니다 (끌면 멈춥니다)",
     "height": "박리 높이 (추정) — 들뜬 망막을 얼마나 높게 보일지",
-    "close": "평면 사진으로 (Esc · 더블클릭 · 박리 3D 단추를 다시)",
+    "close": "평면 사진으로 (Esc · 더블클릭 · Detach 3D 단추를 다시)",
 }
 
 

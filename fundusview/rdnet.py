@@ -49,7 +49,7 @@ WINDOW = SIDE // CELL       # the window of a photo-level decision: 28 cells (45
 STEP = 4                    # … moved by this many cells over a wider field
 TOP = 0.30                  # the share of a window's cells whose mean is its score (as the head was fitted)
 VALID = 0.5                 # a window with less fundus than this share of its cells is not judged
-SCORE = 2.0                 # a window over this: a detachment (0.13.82's five-fold cross-validation over three sets:
+SCORE = 2.0                 # a window over this: a detachment (0.13.84's five-fold cross-validation over three sets:
                             # 7 of 2,868 photos without one — 0.24 % — and 171 of the 215 with one; docs/detach_learn.md)
 SCORE_WIDE = 2.5            # … on a wide field (many windows, and photos the model has not learned from: 5 of 2,868,
                             # 162 of 215)

@@ -218,6 +218,132 @@ def detect_circle(rgb: np.ndarray) -> tuple[float, float, float]:
     return ((cx + 0.5) * step, (cy + 0.5) * step, r * step)
 
 
+# 0.13.83 — Optos (초광각 SLO, optomap) photos brought from elsewhere. An Optos scans the retina with a red and
+# a green laser and no blue one: its colour picture is red + green, the blue channel empty (≈ 0.5 % of the
+# green on 32 Optos frames of DeepDRiD; 3 % on copies saved again as JPEG) — and the device's rim, the lids
+# and reflexes are green. Ordinary fundus cameras have blue (12 – 90 % of the green on 59 DeepDRiD photos and
+# the program's own samples); the one with almost none (amd_geographic_atrophy) is red, not green.
+OPTOS_BLUE_MAX = 0.06          # blue / green of the lit picture, and of its brightest green places
+OPTOS_GREEN_MIN = 0.65         # green / red …
+OPTOS_GREENER_MIN = 0.08       # … or this share of the picture greener than red (the rim, the lids)
+# An Optos photo as the device saves it is 3900 × 3072 (Daytona · California · P200): its field is centred
+# in the frame, and the device's rim — the edge of its 200° (eye-centre) field — runs along the left and
+# right edges. Measured on the 32 frames: the disc and the macula found with the field 200° across the
+# frame's width (equidistant) lie 21.5° apart at a median of 208° (p25 – p75: 190 – 220°).
+OPTOS_FRAME = 3900 / 3072
+OPTOS_SIZES = ((3900, 3072),)  # the frame as saved: an Optos photo whatever its colours (AF · red-free: grey)
+OPTOS_CHECK = 1                # a photo looked at for this (meta "optos"): photos imported before are once more
+
+
+def _lit(small: np.ndarray) -> np.ndarray:
+    """The illuminated pixels (as :func:`detect_circle` takes them)."""
+    lum = luminance(small.astype(np.float32))
+    top = float(np.percentile(lum, 99))
+    thr = max(10.0, 0.08 * top) if top >= 60.0 else max(3.0, 0.15 * top)
+    return lum > thr
+
+
+def optos_colour(rgb: np.ndarray) -> bool:
+    """The photo has an Optos's colours: red and green, no blue — even where it is brightest."""
+    if rgb.ndim != 3 or rgb.shape[2] < 3:
+        return False
+    small, _ = _downsample(rgb)
+    s = small[..., :3].astype(np.float32)
+    lit = _lit(s)
+    if lit.mean() < 0.05:
+        return False
+    px = s[lit]
+    r, g, b = (float(v) for v in px.mean(0))
+    if g < 8.0:
+        return False
+    top = px[:, 1] >= np.percentile(px[:, 1], 95)
+    top_blue = float(px[top, 2].mean()) / max(float(px[top, 1].mean()), 1.0)
+    greener = float((px[:, 1] > px[:, 0]).mean())
+    return (b / g < OPTOS_BLUE_MAX and top_blue < OPTOS_BLUE_MAX
+            and (g / max(r, 1.0) >= OPTOS_GREEN_MIN or greener >= OPTOS_GREENER_MIN))
+
+
+def _fit_circle(xs: np.ndarray, ys: np.ndarray) -> tuple[float, float, float] | None:
+    """Least-squares circle through points (Kåsa): ``x² + y² = 2a·x + 2b·y + c``."""
+    A = np.stack([xs, ys, np.ones_like(xs)], axis=1)
+    sol, *_ = np.linalg.lstsq(A, xs * xs + ys * ys, rcond=None)
+    a, b = sol[0] / 2.0, sol[1] / 2.0
+    r2 = sol[2] + a * a + b * b
+    return (float(a), float(b), math.sqrt(r2)) if r2 > 0 else None
+
+
+def optos_circle(rgb: np.ndarray) -> tuple[float, float, float] | None:
+    """The circle of an Optos photo's 200° field (centre, radius in pixels of ``rgb``) — ``None``: not found.
+
+    A whole frame (3900 × 3072, or that shape made smaller): centred, as wide as the frame. A piece cut out
+    of one (a photo of a lesion in the periphery): the device's rim, where it is in the piece, is the edge of
+    the field — the outermost lit pixels of each row and column that are not the piece's own edge, a circle
+    fitted to them (≥ 20° of it, within 1 %, wider than the piece). A piece with no rim in it says nothing of
+    where on the eye it lies or how large it is: ``None``."""
+    H, W = rgb.shape[:2]
+    if abs(W / H - OPTOS_FRAME) < 0.02:
+        return W / 2.0, H / 2.0, W / 2.0
+    small, step = _downsample(rgb)
+    h, w = small.shape[:2]
+    lit = _lit(small[..., :3])
+    m = max(2, int(0.01 * max(w, h)))
+    xs, ys = [], []
+    for y in range(h):
+        run = np.flatnonzero(lit[y])
+        if len(run) < 0.05 * w:
+            continue
+        if run[-1] < w - 1 - m:
+            xs.append(run[-1] + 0.5), ys.append(y + 0.5)
+        if run[0] > m:
+            xs.append(run[0] - 0.5), ys.append(y + 0.5)
+    for x in range(w):
+        run = np.flatnonzero(lit[:, x])
+        if len(run) < 0.05 * h:
+            continue
+        if run[-1] < h - 1 - m:
+            xs.append(x + 0.5), ys.append(run[-1] + 0.5)
+        if run[0] > m:
+            xs.append(x + 0.5), ys.append(run[0] - 0.5)
+    xs_a, ys_a = np.asarray(xs, float), np.asarray(ys, float)
+    if len(xs_a) < 20:
+        return None
+    fit = None
+    for _ in range(5):                       # (lashes and a lid's edge: off the circle, left out)
+        fit = _fit_circle(xs_a, ys_a)
+        if fit is None:
+            return None
+        res = np.abs(np.hypot(xs_a - fit[0], ys_a - fit[1]) - fit[2])
+        keep = res <= max(2.0, 2.5 * float(np.median(res)))
+        if keep.all() or keep.sum() < 20:
+            break
+        xs_a, ys_a = xs_a[keep], ys_a[keep]
+    cx, cy, r = fit
+    res = np.hypot(xs_a - cx, ys_a - cy) - r
+    ang = np.sort(np.arctan2(ys_a - cy, xs_a - cx))
+    gaps = np.diff(np.concatenate([ang, ang[:1] + 2 * math.pi]))
+    span = math.degrees(2 * math.pi - float(gaps.max()))
+    if float(np.sqrt((res ** 2).mean())) > 0.01 * r or span < 20.0 or r < max(w, h):
+        return None
+    return cx * step, cy * step, r * step          # (``small`` is every ``step``-th pixel)
+
+
+def optos_size(size) -> bool:
+    """A photo of an Optos frame's size (3900 × 3072): an Optos photo whatever its colours."""
+    try:
+        return (int(size[0]), int(size[1])) in OPTOS_SIZES
+    except (TypeError, ValueError, IndexError):
+        return False
+
+
+def optos_field(rgb: np.ndarray, *, known: bool = False) -> tuple[float, float, float] | None:
+    """The circle of the 200° field of an Optos photo (:func:`optos_circle`) — ``known``: its data or its
+    size (:func:`optos_size`) say it is an Optos; else only a photo of an Optos's colours
+    (:func:`optos_colour`) is taken for one."""
+    if not known and not optos_size((rgb.shape[1], rgb.shape[0])) and not optos_colour(rgb):
+        return None
+    return optos_circle(rgb)
+
+
 def gaussian_blur(a: np.ndarray, sigma: float) -> np.ndarray:
     """Separable Gaussian blur of a float image (reflect padding)."""
     rad = max(1, int(3 * sigma))
@@ -608,7 +734,8 @@ def _open_share(mean: np.ndarray, ix: int, iy: int, dr: float, cx: float, cy: fl
     return hits / seen if seen else 0.0
 
 
-def detect_landmarks(rgb: np.ndarray, cam, laterality: str | None = None, *, search: float = 0.7):
+def detect_landmarks(rgb: np.ndarray, cam, laterality: str | None = None, *, search: float = 0.7,
+                     reach: float = 0.9):
     """The optic disc and the fovea together: ``(disc, fovea)`` — ``(x, y, confidence)`` or ``None``
     each, the fovea with the eye its side tells as a fourth value (as :func:`detect_fovea` with
     ``with_side``).
@@ -616,7 +743,8 @@ def detect_landmarks(rgb: np.ndarray, cam, laterality: str | None = None, *, sea
     Every place that looks like a disc is a candidate (:func:`disc_candidates`: a bright blob of a
     disc's size with vessels running through it), and the one is taken that looks most like a disc
     *and* has a macula where a disc's macula lies (:func:`detect_fovea`). Beyond ``search`` × radius a
-    candidate must earn it (the rim of the field has reflexes, lashes and the lid).
+    candidate must earn it (the rim of the field has reflexes, lashes and the lid); beyond ``reach`` × radius
+    none is looked for (an Optos's field reaches 100° from the macula, its disc never past 45°: 0.45).
 
     Measured on 516 photos marked by experts (IDRiD) and on their poorly taken versions (blurred,
     dark, flared, hazy, uneven, noisy, with lashes): docs/landmarks.md.
@@ -628,7 +756,7 @@ def detect_landmarks(rgb: np.ndarray, cam, laterality: str | None = None, *, sea
     field = _Field(rgb, circle)
     best = None
     for x, y, conf, *_ in disc_candidates(rgb, circle, disc_frac=min(0.25, 3.8 / max(tmax, 5.0)),
-                                          search=search, count=4, _field=field):
+                                          search=search, reach=reach, count=4, _field=field):
         fovea = detect_fovea(rgb, cam, (x, y), laterality, with_side=True, _field=field)
         score = conf + (0.6 * min(fovea[2], 6.0) if fovea else 0.0)
         if math.hypot(x - cam.cx, y - cam.cy) > search * cam.r:
