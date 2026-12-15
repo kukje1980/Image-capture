@@ -34,12 +34,13 @@ TensorFlow (``pip install tensorflow-cpu``) for the fitting only — the program
 
 How it is fitted (see rdnet.py for what the model is):
 
-* every photo is drawn as rdnet reads it (the square round its image circle, 448 px), six times: as it is ·
+* every photo is drawn as rdnet reads it (the square round its image circle, 448 px), seven times: as it is ·
   mirrored · upside down and 1.25 × larger, colours shifted, JPEG · turned half round and 0.85 × smaller, colours
   shifted, blurred · **in pseudo-colour as a two-laser (red · green) scanning picture** (Optos-like), JPEG ·
   **dull, dark, bluish or hue-shifted as some clinics' cameras draw**, moved off centre (as a 45° window of a
-  wider field cuts the circle), JPEG — so the head does not lean on one camera's scale, orientation, tint,
-  sharpness or colour space (nor take JPEG's blocks for folds);
+  wider field cuts the circle), JPEG · **hazy: blurred hard and washed out** (media opacity, poor focus), JPEG —
+  so the head does not lean on one camera's scale, orientation, tint, sharpness or colour space, nor take haze
+  (nor JPEG's blocks) for a detachment;
 * the backbone's 576 numbers for each of the 28 × 28 cells; the head's answer for a cell is smoothed with its
   eight lit neighbours' (rdnet.smooth) before the loss;
 * the head — linear (one weight a number, as 0.13.71) or a small MLP (576 → 48 → 1, 0.13.82) — by Adam on:
@@ -70,7 +71,7 @@ from fundusview import rdnet as R  # noqa: E402
 FEAT = "functional_1/block_13_expand_relu/Relu6:0"          # the backbone's last layer in the model file
 W_NAME = "functional_1/detached/convolution/ReadVariableOp:0"
 B_NAME = "functional_1/detached/Squeeze:0"
-VARIANTS = 6
+VARIANTS = 7
 G = R.WINDOW
 C = 576
 SAME = 0.97             # cell features this alike (cosine): one photo, copied (a set augmented by its makers)
@@ -180,6 +181,18 @@ def dull(sq, rs):
     return np.clip(x, 0, 255).astype(np.uint8)
 
 
+def hazy(sq, rs):
+    """Blurred hard (media opacity, a poor focus) and washed towards its mean colour — so that haze alone is not
+    taken for a detachment (the bullous detachments of one set are hazy photos)."""
+    lit = sq.max(axis=2) > R.LIT
+    x = cv2.GaussianBlur(sq, (0, 0), float(rs.uniform(1.4, 3.2))).astype(np.float32)
+    mean = x[lit].mean(axis=0) if lit.any() else np.float32([80, 40, 20])
+    k = rs.uniform(0.1, 0.4)
+    x = (x * (1 - k) + mean * k * rs.uniform(0.9, 1.3)) * rs.uniform(0.7, 1.05)
+    x[~lit] = 0
+    return np.clip(x, 0, 255).astype(np.uint8)
+
+
 def shifted(sq, rs):
     """The square moved off centre (as a 45° window of a wider field cuts the circle)."""
     s = R.SIDE
@@ -211,8 +224,12 @@ def variant(sq: np.ndarray, v: int, seed: int) -> np.ndarray:
     if v == 4:
         out = pseudo_colour(sq, rs)
         return _jpeg(np.ascontiguousarray(out[:, ::-1] if rs.rand() < 0.5 else out), rs, 70, 95)
-    out = dull(sq, rs)
-    return _jpeg(shifted(np.ascontiguousarray(out[:, ::-1] if rs.rand() < 0.5 else out), rs), rs)
+    if v == 5:
+        out = dull(sq, rs)
+        return _jpeg(shifted(np.ascontiguousarray(out[:, ::-1] if rs.rand() < 0.5 else out), rs), rs)
+    rs = np.random.RandomState(seed * 11 + 6)
+    out = hazy(sq, rs)
+    return _jpeg(np.ascontiguousarray(out[:, ::-1] if rs.rand() < 0.5 else out), rs, 60, 92)
 
 
 # -- the features --------------------------------------------------------------------------------------------
@@ -350,8 +367,8 @@ def apply_head(h: dict, x: np.ndarray) -> np.ndarray:
 
 
 def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, hidden=48, batch=48, verbose=False, nv=2):
-    """``sets``: [(items, F, V)]; ``train_idx``: [(set, photo)]. Each epoch reads ``nv`` of the six drawings of
-    every photo (drawn at random; 20 epochs see each about seven times), by blocks of photos in a random order —
+    """``sets``: [(items, F, V)]; ``train_idx``: [(set, photo)]. Each epoch reads ``nv`` of the seven drawings of
+    every photo (drawn at random; 20 epochs see each about six times), by blocks of photos in a random order —
     the features do not fit in memory, so the reads are what takes the time."""
     import tensorflow as tf
     rs = np.random.RandomState(seed)
@@ -516,7 +533,7 @@ def main() -> None:
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--top", type=float, default=R.TOP)
     ap.add_argument("--l2", type=float, default=3e-4)
-    ap.add_argument("--nv", type=int, default=2, help="drawings of a photo read in one epoch, of 6 (default 2)")
+    ap.add_argument("--nv", type=int, default=2, help="drawings of a photo read in one epoch, of 7 (default 2)")
     ap.add_argument("--out", type=Path, default=R.MODEL)
     ap.add_argument("--write", action="store_true", help="write the fitted head into --out")
     ap.add_argument("--review", action="append", default=[], metavar="NAME=FILE",
