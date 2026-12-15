@@ -169,9 +169,10 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
 
 # 0.13.82: the head was fitted anew on three sets (JSIEC · RFMiD 2.0 · the Eye Disease Image Dataset's detachments
 # and healthy eyes), drawn six ways each, colours and camera included — docs/detach_learn.md
-RD_MORE = ("rd_rfmid_folds.png", "rd_rfmid_dark.png")         # RFMiD 2.0 (CC BY 4.0; 448 px, 45°): a dark, bluish
-#                                                                 camera — folds everywhere · a grey detachment above.
-#                                                                 0.13.71 saw neither (scores 2.2 and -0.3).
+RD_MORE = ("rd_rfmid_folds.png", "rd_rfmid_total.png", "rd_rfmid_bullous.png")
+#                                  RFMiD 2.0 (CC BY 4.0; 448 px, 45°): a dark, bluish camera — folds everywhere ·
+#                                  a total detachment, folds round the disc · a bullous fold across the top.
+#                                  0.13.71 saw the first two not (scores 2.2 · 2.0) and the third just (3.5).
 
 
 def _pseudo_colour(rgb: np.ndarray) -> np.ndarray:

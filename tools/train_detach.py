@@ -23,8 +23,8 @@ A ``SET`` is ``name=PATH:kind`` — the photos of one source, read as ``kind`` s
   https://github.com/gabyhernandez074-hub/eye_fundus_retinal_detachment);
 * ``folders`` — **the hospital's own photos**: a folder with ``rd`` (detachments), ``other`` (everything else)
   and, if wanted, ``unsure`` subfolders of JPEG · PNG files (names: anything);
-* ``synth`` — no photos: 240 drawings of a fundus the program makes itself (``fundusview.demo.synth_fundus``:
-  the waiting room's and the icons' picture, the tests' photo; a few with its drawn detachment), written to
+* ``synth`` — no photos: 240 drawings of a normal fundus the program makes itself (``fundusview.demo.synth_fundus``:
+  the waiting room's and the icons' picture, the tests' photo — any eye, tint, field and projection), written to
   PATH as 448 px tiles and all "not detached" — a head fitted on photos alone took these drawings for a
   detachment (0.13.82's first fit), and the program must find nothing on them.
 
@@ -156,19 +156,16 @@ def drawing(i: int) -> np.ndarray:
     projection = ["equidistant", "radial", "stereographic"][rs.randint(3)]
     fov = [45.0, 50.0, 60.0, 100.0, 135.0, 176.0, 200.0][rs.randint(7)]
     fov_type = "external" if fov <= 60 else "internal"
-    painted = rs.rand() < 0.15                                     # a drawing of a detachment: not one either
     if fov <= 60:
         circle = (R.SIDE / 2.0, R.SIDE / 2.0, R.SIDE / 2.0 * rs.uniform(0.9, 0.99))
         rgb = demo.synth_fundus(eye=eye, fov_deg=fov, fov_type=fov_type, projection=projection,
                                 size=(R.SIDE, R.SIDE), seed=int(rs.randint(1, 10 ** 6)), tint=tint, circle=circle)
-        return demo.paint_detachment(rgb, circle) if painted else rgb
+        return rgb
     r = math.degrees(proj.theta_max(fov, fov_type)) * R.PPD       # the circle's radius at the model's scale
     size = int(2 * r) + 16
     circle = (size / 2.0, size / 2.0, r)
     rgb = demo.synth_fundus(eye=eye, fov_deg=fov, fov_type=fov_type, projection=projection,
                             size=(size, size), seed=int(rs.randint(1, 10 ** 6)), tint=tint, circle=circle)
-    if painted:
-        rgb = demo.paint_detachment(rgb, circle)
     lit = rgb.mean(axis=2) > R.LIT
     tile = rgb[:R.SIDE, :R.SIDE]
     for _ in range(200):                                          # a 448 px tile, mostly lit

@@ -580,35 +580,6 @@
    "license_url": "https://creativecommons.org/licenses/by/4.0/",
    "source": "https://zenodo.org/records/7505822",
    "changes": [],
-   "file": "rd_rfmid_dark.jpg",
-   "note": "망막박리 — 위쪽의 회색으로 들뜬 망막과 그 경계 (어둡게 찍힌 사진)",
-   "title": "Retinal Fundus Multi-disease Image Dataset 2.0 (RFMiD 2.0) — Training_set/318.jpg",
-   "marks": [
-    {
-     "x": 0.5,
-     "y": 0.22,
-     "label": "들뜬 회색 망막"
-    },
-    {
-     "x": 0.62,
-     "y": 0.42,
-     "label": "박리의 경계"
-    },
-    {
-     "x": 0.33,
-     "y": 0.55,
-     "label": "시신경 유두"
-    }
-   ]
-  },
-  {
-   "disease": "망막박리",
-   "credit": "Sachin Panchal 외 (RFMiD 2.0) · CC BY 4.0 · Zenodo",
-   "author": "Sachin Panchal, Ankita Naik, Manesh Kokare, Samiksha Pachade, Rushikesh Naigaonkar, Prerana Phadnis, Archana Bhange",
-   "license": "CC BY 4.0",
-   "license_url": "https://creativecommons.org/licenses/by/4.0/",
-   "source": "https://zenodo.org/records/7505822",
-   "changes": [],
    "file": "rd_rfmid_total.jpg",
    "note": "열공성 망막박리 — 유두 둘레로 사방에 뻗은 회백색 주름, 들뜬 망막이 화면을 다 덮음 (어두운 카메라)",
    "title": "Retinal Fundus Multi-disease Image Dataset 2.0 (RFMiD 2.0) — Validation_set/303.jpg",
