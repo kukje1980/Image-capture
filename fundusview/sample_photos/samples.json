@@ -602,6 +602,74 @@
    ]
   },
   {
+   "disease": "망막박리",
+   "credit": "Sachin Panchal 외 (RFMiD 2.0) · CC BY 4.0 · Zenodo",
+   "author": "Sachin Panchal, Ankita Naik, Manesh Kokare, Samiksha Pachade, Rushikesh Naigaonkar, Prerana Phadnis, Archana Bhange",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "source": "https://zenodo.org/records/7505822",
+   "changes": [],
+   "file": "rd_rfmid_total.jpg",
+   "note": "열공성 망막박리 — 유두 둘레로 사방에 뻗은 회백색 주름, 들뜬 망막이 화면을 다 덮음 (어두운 카메라)",
+   "title": "Retinal Fundus Multi-disease Image Dataset 2.0 (RFMiD 2.0) — Validation_set/303.jpg",
+   "marks": [
+    {
+     "x": 0.28,
+     "y": 0.35,
+     "label": "들뜬 망막의 주름"
+    },
+    {
+     "x": 0.6,
+     "y": 0.4,
+     "label": "회백색으로 들뜬 망막"
+    },
+    {
+     "x": 0.46,
+     "y": 0.5,
+     "label": "시신경 유두"
+    },
+    {
+     "x": 0.42,
+     "y": 0.72,
+     "label": "아래쪽의 주름"
+    }
+   ]
+  },
+  {
+   "disease": "망막박리",
+   "credit": "Sachin Panchal 외 (RFMiD 2.0) · CC BY 4.0 · Zenodo",
+   "author": "Sachin Panchal, Ankita Naik, Manesh Kokare, Samiksha Pachade, Rushikesh Naigaonkar, Prerana Phadnis, Archana Bhange",
+   "license": "CC BY 4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "source": "https://zenodo.org/records/7505822",
+   "changes": [],
+   "file": "rd_rfmid_bullous.jpg",
+   "note": "망막박리 — 위쪽을 가로질러 크게 들뜬 망막의 주름(수포 모양), 황반은 아직 붙어 있음",
+   "title": "Retinal Fundus Multi-disease Image Dataset 2.0 (RFMiD 2.0) — Validation_set/423.jpg",
+   "marks": [
+    {
+     "x": 0.45,
+     "y": 0.22,
+     "label": "크게 들떠 접힌 망막"
+    },
+    {
+     "x": 0.3,
+     "y": 0.4,
+     "label": "박리의 경계"
+    },
+    {
+     "x": 0.7,
+     "y": 0.45,
+     "label": "시신경 유두"
+    },
+    {
+     "x": 0.52,
+     "y": 0.56,
+     "label": "황반 — 아직 붙어 있음"
+    }
+   ]
+  },
+  {
    "disease": "황반원공",
    "file": "mh_full_thickness.jpg",
    "note": "황반 가운데의 둥근 구멍 — 바닥의 작은 노란 점과 둘레의 들뜬 테두리 (오른쪽 눈)",

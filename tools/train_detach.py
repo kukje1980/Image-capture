@@ -6,7 +6,8 @@
 What 0.13.82 ships was fitted with (the three sets unpacked under ``data/``)::
 
     python tools/train_detach.py "jsiec=data/jsiec/1000images:jsiec" "rfmid2=data/rfmid2:rfmid2" \\
-        "gh=data/eye_fundus_retinal_detachment:twofold" --review gh=tools/detach_review_gh.json --head mlp --write
+        "gh=data/eye_fundus_retinal_detachment:twofold" "synth=rd_work/synth:synth" \\
+        --review gh=tools/detach_review_gh.json --head mlp --write
 
 (``--cv`` instead of ``--write`` for the measurements of ``docs/detach_learn.md``.)
 
@@ -21,7 +22,11 @@ A ``SET`` is ``name=PATH:kind`` — the photos of one source, read as ``kind`` s
   (the Eye Disease Image Dataset's detachment and healthy classes, doi:10.17632/s9bfhswzjb.1, as put together at
   https://github.com/gabyhernandez074-hub/eye_fundus_retinal_detachment);
 * ``folders`` — **the hospital's own photos**: a folder with ``rd`` (detachments), ``other`` (everything else)
-  and, if wanted, ``unsure`` subfolders of JPEG · PNG files (names: anything).
+  and, if wanted, ``unsure`` subfolders of JPEG · PNG files (names: anything);
+* ``synth`` — no photos: 240 drawings of a fundus the program makes itself (``fundusview.demo.synth_fundus``:
+  the waiting room's and the icons' picture, the tests' photo; a few with its drawn detachment), written to
+  PATH as 448 px tiles and all "not detached" — a head fitted on photos alone took these drawings for a
+  detachment (0.13.82's first fit), and the program must find nothing on them.
 
 ``--cv``: five-fold cross-validation (by photo, near-duplicate copies kept in one fold) instead of writing the
 model — what ``docs/detach_learn.md`` reports. ``--loo``: each set judged by a head fitted on the other sets
@@ -117,6 +122,13 @@ def photos(spec: str):
                 continue
             for f in sorted(d.iterdir()):
                 add(f, label, d.name)
+    elif kind == "synth":
+        root.mkdir(parents=True, exist_ok=True)
+        for i in range(SYNTH):
+            p = root / f"synth_{i:03d}.png"
+            if not p.exists():
+                Image.fromarray(drawing(i)).save(p)
+            add(p, 0, "drawing")
     else:
         for d, label in (("rd", 1), ("other", 0), ("unsure", -1)):
             if (root / d).is_dir():
@@ -127,9 +139,51 @@ def photos(spec: str):
     return name, out
 
 
+SYNTH = 240
+
+
+def drawing(i: int) -> np.ndarray:
+    """Drawing ``i`` of the ``synth`` set: a fundus the program draws (any eye, tint, field and projection),
+    as a 448 px canvas — a 45° … 60° one whole, a wider one as one of its tiles (as rdnet reads a wide field)."""
+    import math
+    from fundusview import demo, projection as proj
+    rs = np.random.RandomState(1000 + i)
+    eye = "OD" if rs.rand() < 0.5 else "OS"
+    tint = np.array([0.80, 0.40, 0.22]) * rs.uniform(0.75, 1.2, 3)
+    if rs.rand() < 0.2:                                           # a dull, bluish or pale camera
+        tint = tint * rs.uniform(0.7, 1.0) + rs.uniform(0.0, 0.25)
+    tint = tuple(float(t) for t in np.clip(tint, 0.1, 1.0))
+    projection = ["equidistant", "radial", "stereographic"][rs.randint(3)]
+    fov = [45.0, 50.0, 60.0, 100.0, 135.0, 176.0, 200.0][rs.randint(7)]
+    fov_type = "external" if fov <= 60 else "internal"
+    painted = rs.rand() < 0.15                                     # a drawing of a detachment: not one either
+    if fov <= 60:
+        circle = (R.SIDE / 2.0, R.SIDE / 2.0, R.SIDE / 2.0 * rs.uniform(0.9, 0.99))
+        rgb = demo.synth_fundus(eye=eye, fov_deg=fov, fov_type=fov_type, projection=projection,
+                                size=(R.SIDE, R.SIDE), seed=int(rs.randint(1, 10 ** 6)), tint=tint, circle=circle)
+        return demo.paint_detachment(rgb, circle) if painted else rgb
+    r = math.degrees(proj.theta_max(fov, fov_type)) * R.PPD       # the circle's radius at the model's scale
+    size = int(2 * r) + 16
+    circle = (size / 2.0, size / 2.0, r)
+    rgb = demo.synth_fundus(eye=eye, fov_deg=fov, fov_type=fov_type, projection=projection,
+                            size=(size, size), seed=int(rs.randint(1, 10 ** 6)), tint=tint, circle=circle)
+    if painted:
+        rgb = demo.paint_detachment(rgb, circle)
+    lit = rgb.mean(axis=2) > R.LIT
+    tile = rgb[:R.SIDE, :R.SIDE]
+    for _ in range(200):                                          # a 448 px tile, mostly lit
+        x0, y0 = rs.randint(0, size - R.SIDE + 1, 2)
+        tile = rgb[y0:y0 + R.SIDE, x0:x0 + R.SIDE]
+        if lit[y0:y0 + R.SIDE, x0:x0 + R.SIDE].mean() >= 0.6:
+            break
+    return np.ascontiguousarray(tile)
+
+
 # -- the drawings --------------------------------------------------------------------------------------------
 def square(path) -> np.ndarray:
     rgb = np.asarray(Image.open(path).convert("RGB"))
+    if rgb.shape[0] == rgb.shape[1] == R.SIDE:                    # already a canvas (a ``synth`` tile)
+        return rgb
     if rgb[0, 0].min() > 235 and rgb[-1, -1].min() > 235:        # a montage on a white sheet: white is not fundus
         rgb = rgb.copy()
         rgb[rgb.min(axis=2) > 235] = 0
