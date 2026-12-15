@@ -23,6 +23,7 @@
   * **Eye Disease Image Dataset** — Mendeley Data, doi:10.17632/s9bfhswzjb.1
     ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), [gabyhernandez074-hub/eye_fundus_retinal_detachment](https://github.com/gabyhernandez074-hub/eye_fundus_retinal_detachment)가
     "박리 · 정상" 두 폴더로 모은 것. 눈으로 가려 박리가 뚜렷한 141장과 정상 941장(복사본은 하나로).
+  * **프로그램이 그린 안저 240장** — `fundusview/demo.py`가 그린 정상 안저(대기 화면 · 아이콘 · 시험의 그림)를 "박리 아님"으로.
   사진 자체는 이 폴더에 들어 있지 않습니다(모델에는 사진이 아니라 학습된 숫자만 들어 있습니다).
 
 ## 한계

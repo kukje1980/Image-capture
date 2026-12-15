@@ -156,7 +156,7 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
     turned = rdnet.find(np.ascontiguousarray(rgb[::-1]), RD_CIRCLE, RD_TMAX)
     assert turned is not None and np.nonzero(turned.cells)[0].mean() < 0.45 * n
     # photos without a detachment: nothing — a normal eye, other diseases (photos the model was not fitted
-    # on: Wikimedia's), the drawn fundus with and without its painted "detachment"
+    # on: Wikimedia's), the drawn fundus
     for name in ("normal_od.jpg", "normal_os.jpg", "dr_proliferative.jpg", "dr_prp_laser.jpg", "amd_soft_drusen.jpg",
                  "rvo_central.jpg", "rao_cherry_red_1.jpg", "htn_retinopathy.jpg"):
         photo = np.asarray(Image.open(SAMPLES / name).convert("RGB"))
@@ -164,7 +164,16 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
         assert detach.suggest(detach.grid(photo, c, 22.5)) is None, name
         assert rdnet.photo_score(photo, c, 22.5) < rdnet.SCORE - 1.0, name
     assert detach.suggest(_grid(_photo(False))) is None
-    assert detach.suggest(_grid(_photo(True))) is None                       # (a drawing of one: not learned)
+    # 0.13.82: the drawn fundus with its painted detachment (pale, folded, the upper temporal retina): found
+    # there — and only there (0.13.71 took the drawing for nothing)
+    painted, plain = _photo(True), _photo(False)
+    g = _grid(painted)
+    mask = detach.suggest(g)
+    assert mask is not None
+    changed = np.abs(painted.astype(np.int16) - plain.astype(np.int16)).max(axis=2) > 12
+    on = changed[(np.arange(mask.shape[0])[:, None] * g.step).astype(int).clip(0, changed.shape[0] - 1),
+                 (np.arange(mask.shape[1])[None, :] * g.step).astype(int).clip(0, changed.shape[1] - 1)]
+    assert mask[on].mean() > 0.3 and mask[~on & g.inside()].mean() < 0.02
 
 
 # 0.13.82: the head was fitted anew on three sets (JSIEC · RFMiD 2.0 · the Eye Disease Image Dataset's detachments
