@@ -568,6 +568,71 @@ const { chromium } = require('playwright');
     assert out["side"] and out["inside"]                       # (안저 사진 나란히: the photo beside the eye)
 
 
+def test_pano3d_both_sections_play_at_once_on_two_eyes(web_served, web_browser):
+    """파노라마 3D ▾ 중심각: 상하 + 좌우 (0.13.82): a second eye left of the first — 상하 (세로 단면) there, 좌우 on
+    the first — the slit over both at once; then the first goes in on the whole window."""
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1366, height: 900}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  try {
+    await page.goto(base + '/');
+    await page.evaluate(() => localStorage.clear());
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click('[data-key="pano3d"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    out.menu = await page.$$eval('#menu button', t => t.map(x => x.textContent.trim()));
+    await page.click('#menu button:has-text("상하 + 좌우")');
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    out.nogl = await page.$$eval('.e3 .e3-nogl', t => t.length);
+    if (!out.nogl) {
+      await page.waitForSelector('.e3 .e3-twin:not([hidden]) canvas.e3-canvas', {timeout: 60000});
+      out.views = await page.$$eval('.e3 .e3-stage > .e3-view', vs => vs.filter(v => !v.hidden).map(v => {
+        const r = v.getBoundingClientRect();
+        return [v.classList.contains('e3-twin'), Math.round(r.left), Math.round(r.width)];
+      }));
+      out.side = await page.$eval('.e3 .e3-side', e => !e.hidden);
+      out.status = await page.$eval('.e3 .tw-status', e => e.textContent);
+      // the slit (orange) on both eyes at the same time
+      await page.waitForFunction(() => {
+        const orange = c => {
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 0; i < d.length; i += 4 * 5) if (d[i] > 190 && d[i + 1] > 60 && d[i + 1] < 175 && d[i + 2] < 90) n++;
+          return n;
+        };
+        const cs = [...document.querySelectorAll('.e3 .e3-stage > .e3-view:not([hidden]) canvas.e3-canvas')];
+        return cs.length === 2 && cs.every(c => orange(c) > 15);
+      }, null, {timeout: 90000, polling: 150});
+      out.both = true;
+      // the way in: the second eye goes, the first takes the window
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-twin').hidden, null, {timeout: 90000});
+      out.after = await page.$$eval('.e3 .e3-stage > .e3-view', vs => vs.filter(v => !v.hidden).length);
+    }
+    await page.click('.e3 .sheet-head .x');
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", web_served.base)
+    assert not out["errors"], out["errors"]
+    items = [t.lstrip("✓ ").strip() for t in out["menu"]]
+    assert "중심각: 상하 + 좌우 (두 안구에 함께)" in items and "동영상으로 저장… — 상하 · 좌우 단면을 두 안구에" in items, items
+    if out["nogl"]:
+        return
+    (twin, x0, w0), (main, x1, w1) = out["views"]
+    assert twin and not main and x0 < x1 and abs(w0 - w1) <= 2           # 상하 on the left, the same size
+    assert not out["side"] and "두 안구에서 함께" in out["status"], out["status"]
+    assert out["both"] and out["after"] == 1
+
+
 def test_the_detachment_is_lifted_painted_and_played_on_the_eye(web_served, web_browser):
     """망막박리 (추정) in 3D (0.13.60): 박리 입체 on (nothing kept: 자동으로 찾기), 모두 지우기, the range painted on
     the retina inside the eye (kept with the photo, the eye drawn anew), a tear marked, ▶ Detach 진행 — and what

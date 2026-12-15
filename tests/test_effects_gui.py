@@ -697,21 +697,34 @@ def test_pano3d_scans_left_to_right_and_goes_in(app, tmp_path, demo_dir, import_
         ticks = [a.isChecked() for a in w.menus["pano3d"].actions() if not a.isSeparator()]
         assert ticks == [False, True, False, True, False, False, False]
         show.stop()
-        # 0.13.82 ▾ 중심각 상하 + 좌우: the 세로 단면 then the 가로 단면, the other angle under the number —
-        # kept and ticked; a touch puts it all back
+        # 0.13.82 ▾ 중심각 상하 + 좌우: each on its own eye at once — 상하 (세로 단면) on a second eye on the
+        # left, 좌우 on the 3D eye — kept and ticked; a touch stops both
         assert s.pano3d_axes == "h"
         w._on_action("pano3d_ax_hv")
         assert _wait(app, lambda: show.playing, timeout=5.0)
-        assert s.pano3d_axes == "hv" and show.direction == "down+right" and eye.fov_both
-        assert show.passes() == ("down", "right") and show.first().stage == "section"
-        assert "상하 · 좌우" in w.lbl_status.text()
+        twin, tshow = w.eye3d_twin, w._show_twin
+        assert s.pano3d_axes == "hv" and show.direction == "right" and show.first().stage == "hsection"
+        assert w._twin_on() and tshow.playing and tshow.direction == "down" and tshow.first().stage == "section"
+        assert tshow.started == show.started and not w.scan_photo.isVisible()            # (in step)
+        assert w.split3d.indexOf(twin) == 0 and twin.geometry().right() < eye.geometry().left()
+        assert abs(twin.width() - eye.width()) <= 2 and twin._rgba is eye._rgba
+        assert "두 안구에서 함께" in w.lbl_status.text()
         ticks = [a.isChecked() for a in w.menus["pano3d"].actions() if not a.isSeparator()]
         assert ticks[3:6] == [False, False, True]
-        eye.interacted.emit()
-        assert not show.playing and show.direction == "down" and not eye.fov_both
-        w._on_action("pano3d_ax_v")                                            # 상하 alone: down, one number
+        twin.interacted.emit()                                                 # the second eye touched
+        assert not show.playing and not tshow.playing and show.direction == "down"
+        w._on_action("pano3d_ax_hv")                                           # to its end: the 3D eye goes in
+        assert _wait(app, lambda: show.playing, timeout=5.0) and tshow.playing
+        show._timer.stop()
+        show._apply(show.frame(show.total))
+        show.playing = False
+        show.finished.emit()
+        assert not tshow.active() and eye.journey_on()
+        assert _wait(app, lambda: not w._twin_on(), timeout=3.0)               # (its pane narrows away)
+        eye.journey_end()
+        w._on_action("pano3d_ax_v")                                            # 상하 alone: one eye, down
         assert _wait(app, lambda: show.playing, timeout=5.0)
-        assert show.direction == "down" and not show.turn_after and not eye.fov_both
+        assert show.direction == "down" and not show.turn_after and not w._twin_on()
         show.stop()
         w.set_pano3d_axes("h")
         assert _wait(app, lambda: show.playing, timeout=5.0) and show.direction == "right"

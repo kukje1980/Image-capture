@@ -6440,11 +6440,14 @@ class MainWindow(QMainWindow):
         self._apply_fov_marks()
 
     def _on_side_photo(self, on: bool) -> None:
+        if on:
+            self._twin_away()                     # (파노라마 3D 상하 + 좌우's second eye: the photo instead)
         self.scan_photo.setVisible(on)
         self.eye3d.black = on or self._full3d is not None
         if on:
             total = max(2, self.split3d.width())
-            self.split3d.setSizes([total // 2, total - total // 2])
+            sizes = [total // 2, total - total // 2]
+            self.split3d.setSizes([0] * (self.split3d.count() - 2) + sizes)
         self.eye3d.update()
 
     def _toggle_scan(self) -> None:
@@ -6459,7 +6462,7 @@ class MainWindow(QMainWindow):
             self._go("3d")
         if not self.r_out.isChecked():
             self.r_out.setChecked(True)
-        if not self.c_side3d.isChecked():
+        if not self.c_side3d.isChecked() and not self._twin_on():   # (상하 + 좌우: the two eyes instead)
             self.c_side3d.setChecked(True)
         self._tween._finish()
         if self.eye3d.detail != "detailed":   # the presentation shows the realistic eye (not saved as the look)
@@ -6506,20 +6509,99 @@ class MainWindow(QMainWindow):
         side = bool(self.settings.pano3d_side)
         self._intro = {"direction": self._show.direction, "side": side}
         axes = self._pano_axes()
+        two = axes == "hv"
         self._show.direction, self._show.turn_after = self.PANO_WAYS[axes], False
-        self.eye3d.fov_both = axes == "hv"        # (both: the other section's angle under the number)
+        self._twin_shown(two)                     # (laid out first: each eye's view is fitted to its pane)
         self._toggle_scan()
         if not side and self.c_side3d.isChecked():
             self.c_side3d.setChecked(False)  # 안구만: the eye on the whole page
+        if two and self._show.playing:
+            self._twin_play(self._show.started)
+        what = ("상하 · 좌우를 두 안구에서 함께 슬릿 스캔한" if two else f"{self.PANO_AXES_TEXT[axes]} 슬릿 스캔")
         self.lbl_status.setText("파노라마 3D" + (" 반복 재생" if self.settings.pano3d_loop else "")
-                                + f" — {self.PANO_AXES_TEXT[axes]} 슬릿 스캔 다음 안구 안으로 들어갑니다 "
-                                  "(안구를 누르거나 돌리면 멈춥니다)")
+                                + f" — {what} 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)")
 
     # 파노라마 3D 중심각 (0.13.82): which section's central angle is shown — 좌우 (가로 단면, as before), 상하
-    # (세로 단면) or both, 상하 first (the way in then goes from above the 가로 단면, as before)
+    # (세로 단면) or both at once, each on its own eye: 상하 on a second eye on the left, 좌우 on the 3D eye
+    # (which then goes in, as before)
     PANO_AXES = ("h", "v", "hv")
-    PANO_WAYS = {"h": "right", "v": "down", "hv": "down+right"}
+    PANO_WAYS = {"h": "right", "v": "down", "hv": "right"}
     PANO_AXES_TEXT = {"h": "좌우", "v": "상하", "hv": "상하 · 좌우"}
+    TWIN_WAY = "down"            # 상하 + 좌우: the second eye's slit (세로 단면, top to bottom)
+    TWIN_AWAY_S = 0.6            # … and how long it takes to make room as the 3D eye goes in
+
+    def _twin_eye(self) -> EyeView:
+        """The second eye of 파노라마 3D 상하 + 좌우 (made the first time it is wanted): left of the 3D eye,
+        the same photo cut 세로 (상하) while the 3D eye is cut 가로 (좌우), the slit over both at once."""
+        twin = getattr(self, "eye3d_twin", None)
+        if twin is None:
+            twin = EyeView()
+            twin.hide()
+            twin.wheel_mode, twin.pick_walk = "zoom", False
+            twin.glError.connect(lambda _msg: twin.hide())
+            twin.interacted.connect(self._pano_touched)
+            self.split3d.insertWidget(0, twin)
+            self.eye3d_twin = twin
+            self._show_twin = SlitScanShow(twin, None, self)
+            self._show_twin.stopped.connect(self._twin_stopped)
+        return twin
+
+    def _twin_on(self) -> bool:
+        twin = getattr(self, "eye3d_twin", None)
+        return twin is not None and not twin.isHidden()
+
+    def _twin_shown(self, on: bool) -> None:
+        """Two eyes side by side (상하 | 좌우) on the 3D page — the photo beside the eye put away meanwhile
+        (``_leave_pano3d`` puts it back) — or the 3D eye alone again."""
+        if not on:
+            self._twin_away()
+            return
+        twin = self._twin_eye()
+        if getattr(self, "_twin_tween", None) is not None:
+            self._twin_tween.stop()
+        if self.c_side3d.isChecked():
+            self.c_side3d.setChecked(False)
+        twin.take_photo_from(self.eye3d)
+        twin.show()
+        total = max(2, self.split3d.width())
+        self.split3d.setSizes([total // 2, total - total // 2, 0])
+
+    def _twin_play(self, t0: float | None = None) -> None:
+        """The second eye's slit scan, in step with the 3D eye's (started at ``t0``)."""
+        twin, show = self.eye3d_twin, self._show_twin
+        twin.take_photo_from(self.eye3d)                  # (and its look: 자세히, as the 3D eye's now)
+        show.direction, show.turn_after = self.TWIN_WAY, self._show.turn_after
+        show.show_fov, show.xray_after = self._show.show_fov, False
+        show.start(t0)
+
+    def _twin_stopped(self) -> None:
+        """The second eye touched (or stopped): the 3D eye's scan stops too."""
+        if self._show.active():
+            self._show.stop()
+
+    def _twin_away(self, animate: bool = False) -> None:
+        """The second eye put away: at once, or (``animate``, as the 3D eye goes in) its pane narrowing."""
+        twin = getattr(self, "eye3d_twin", None)
+        if twin is None:
+            return
+        if self._show_twin.active():
+            self._show_twin.stop()
+        if getattr(self, "_twin_tween", None) is not None:
+            self._twin_tween.stop()
+        if twin.isHidden():
+            return
+        sizes = self.split3d.sizes()
+        if not animate or not motion.enabled() or sizes[0] <= 1:
+            twin.hide()
+            return
+        w0, both = sizes[0], sizes[0] + sizes[1]
+
+        def narrow(k: float) -> None:
+            w = max(1, int(round(w0 * (1.0 - k))))
+            self.split3d.setSizes([w, both - w] + sizes[2:])
+
+        self._twin_tween = motion.Tween(narrow, self.TWIN_AWAY_S, motion.ease_in_out, twin.hide)
+        self._twin_tween.start()
 
     def _pano_axes(self) -> str:
         return self.settings.pano3d_axes if self.settings.pano3d_axes in self.PANO_AXES else "h"
@@ -6540,7 +6622,8 @@ class MainWindow(QMainWindow):
             return False
         self._intro = None
         self._show.direction, self._show.turn_after = was["direction"], True
-        self.eye3d.fov_both = False               # (0.13.82: 상하 + 좌우 was the panorama's)
+        if self._twin_on() and self._show_twin.active():
+            self._show_twin.stop()                # (상하 + 좌우: the second eye's scan with it)
         return True
 
     PANO_IN_S = 9.0              # 파노라마 3D: from above the section to the retina, one move (seconds)
@@ -6554,6 +6637,7 @@ class MainWindow(QMainWindow):
         eye.scan = None
         eye.scan_beam = 0.0
         self.scan_photo.set_scan(None)
+        self._twin_away(animate=True)             # (상하 + 좌우: the 3D eye goes in on the whole page)
         if self._tab() != "3d" or eye.moving():
             eye.section_axis = "v"
             self._apply_fov_marks()
@@ -7075,7 +7159,7 @@ class MainWindow(QMainWindow):
         if self._show.playing:
             self._show.stop()
         self._end_intro3d()
-        self.eye3d.fov_both = False               # (0.13.82: 상하 + 좌우 was the panorama's)
+        self._twin_away()
         eye = self.eye3d
         eye.scan = None
         eye.scan_beam = 0.0
@@ -7362,6 +7446,7 @@ class MainWindow(QMainWindow):
     def _update_3d(self) -> None:
         self._3d_dirty = False
         self._show.stop()                     # another photo: the presentation was about the last one
+        self._twin_away()
         row = self.current
         if row is None:
             # (0.13.81: no photo looked at may be nothing selected, the patient's photos still listed — their
@@ -7386,7 +7471,7 @@ class MainWindow(QMainWindow):
         """The 3D view as on the screen: with 사진 나란히 the eye and the photo side by side.
         (The eye comes from its framebuffer — QWidget.grab would lose the drawn field of view.)"""
         eye = self.eye3d.grabFramebuffer()
-        if not self.scan_photo.isVisible():
+        if not self.scan_photo.isVisible() and not self._twin_on():
             return eye
         dpr = eye.devicePixelRatio()
         out = QImage(round(self.split3d.width() * dpr), round(self.split3d.height() * dpr),
@@ -7395,7 +7480,10 @@ class MainWindow(QMainWindow):
         out.fill(QColor(0, 0, 0))
         p = QPainter(out)
         p.drawImage(self.eye3d.geometry().topLeft(), eye)
-        p.drawPixmap(self.scan_photo.geometry().topLeft(), self.scan_photo.grab())
+        if self._twin_on():                   # (파노라마 3D 상하 + 좌우: the second eye on the left)
+            p.drawImage(self.eye3d_twin.geometry().topLeft(), self.eye3d_twin.grabFramebuffer())
+        if self.scan_photo.isVisible():
+            p.drawPixmap(self.scan_photo.geometry().topLeft(), self.scan_photo.grab())
         p.end()
         return out
 
@@ -7404,9 +7492,9 @@ class MainWindow(QMainWindow):
     VIDEO_TAIL_S = 2.5            # after the turn to the oblique view: the eye turning this long
 
     def save_pano3d_video(self) -> None:
-        """동영상으로 저장…: the selected photo's 상하 단면 and 좌우 단면 one after the other, each with its
-        central angle (Vertical · Horizontal), the slit crossing it, then the eye turned — an MP4 made frame
-        by frame (``write_pano3d_video``)."""
+        """동영상으로 저장…: the selected photo's 상하 단면 and 좌우 단면 at once, each on its own eye with its
+        central angle (Vertical · Horizontal), the slit crossing them, then the eyes turned — an MP4 made
+        frame by frame (``write_pano3d_video``)."""
         if self.current is None:
             self.lbl_status.setText("파노라마 3D 동영상 — 사진을 먼저 고르세요")
             return
@@ -7442,14 +7530,14 @@ class MainWindow(QMainWindow):
             except OSError:
                 pass
             return
-        self.lbl_status.setText(f"파노라마 3D 동영상을 저장했습니다 — {Path(path).name} ({done:.0f}초, 상하 · 좌우 단면)")
+        self.lbl_status.setText(f"파노라마 3D 동영상을 저장했습니다 — {Path(path).name} ({done:.0f}초, 상하 · 좌우 단면을 두 안구에서 함께)")
 
     def write_pano3d_video(self, path, *, axes: str = "hv", fps: int | None = None, progress=None) -> float | None:
         """The 파노라마 3D presentation of the selected photo written to ``path`` (MP4) frame by frame: the
-        sections of ``axes`` ("hv": 상하 then 좌우 — each with its central angle, the other's under it), the
-        slit across each, then the eye turned to the oblique view. Not recorded off the screen: every frame
-        is the timeline's (``SlitScanShow.frame``) drawn by the 3D view, so it is smooth whatever the PC.
-        Returns its length in seconds (None: ``progress(k)`` said stop)."""
+        sections of ``axes`` — "hv": 상하 and 좌우 at once, each on its own eye side by side (상하 left) with its
+        central angle — the slit across them, then the eyes turned to the oblique view. Not recorded off the
+        screen: every frame is the timeline's (``SlitScanShow.frame``) drawn by the 3D view, so it is smooth
+        whatever the PC. Returns its length in seconds (None: ``progress(k)`` said stop)."""
         from .. import video
         if self.current is None:
             raise ValueError("사진을 먼저 고르세요")
@@ -7466,27 +7554,56 @@ class MainWindow(QMainWindow):
             self._update_3d()
         fps = int(fps or self.VIDEO_FPS)
         axes = axes if axes in self.PANO_AXES else "hv"
-        was = (show.direction, show.turn_after, eye.fov_both)
+        two = axes == "hv"
+        was = (show.direction, show.turn_after, self.c_side3d.isChecked(), eye.detail)
+        if eye.detail != "detailed":
+            self._set_3d_detail("detailed", save=False)
+        self._twin_shown(two)
+        QApplication.processEvents()              # (the panes laid out: each eye's view fitted to its own)
+        eyes = [(eye, show)]
         show.direction, show.turn_after = self.PANO_WAYS[axes], True
-        eye.fov_both = axes == "hv"
         show.prepare()
         show.playing = False                      # (not played: no status lines, no timer)
+        if two:
+            twin, tshow = self.eye3d_twin, self._show_twin
+            twin.take_photo_from(eye)
+            tshow.direction, tshow.turn_after, tshow.show_fov = self.TWIN_WAY, True, show.show_fov
+            tshow.prepare()
+            tshow.playing = False
+            eyes.insert(0, (twin, tshow))         # (상하 on the left)
         total = show.total + self.VIDEO_TAIL_S
         n = int(math.ceil(total * fps))
-        first = eye.grabFramebuffer()
-        size = (first.width(), first.height())
+        grabs = [e.grabFramebuffer() for e, _ in eyes]
+        x0 = eyes[0][0].geometry().left()
+        size = (sum(g.width() for g in grabs), max(g.height() for g in grabs))
         try:
             with video.VideoFile(path, fps, size) as out:
                 for i in range(n):
-                    show._apply(show.frame(i / fps))
-                    out.add(video.qimage_bgr(eye.grabFramebuffer()))
+                    frame = QImage(size[0], size[1], QImage.Format.Format_RGB32)
+                    frame.fill(QColor(0, 0, 0))
+                    p = QPainter(frame)
+                    for e, sh in eyes:
+                        sh._apply(sh.frame(i / fps))
+                        g = e.grabFramebuffer()
+                        g.setDevicePixelRatio(1.0)
+                        p.drawImage(round((e.geometry().left() - x0) * e.devicePixelRatio()), 0, g)
+                    p.end()
+                    out.add(video.qimage_bgr(frame))
                     if progress is not None and not progress((i + 1) / n):
                         return None
         finally:
-            show.direction, show.turn_after, eye.fov_both = was
+            show.direction, show.turn_after = was[0], was[1]
             show.playing = False
-            eye.scan = None
-            eye.scan_beam = 0.0
+            for e, sh in eyes:
+                e.scan = None
+                e.scan_beam = 0.0
+            if two:
+                self._show_twin.playing = False
+                self._twin_away()
+            if self.c_side3d.isChecked() != was[2]:
+                self.c_side3d.setChecked(was[2])
+            if eye.detail != was[3]:
+                self._set_3d_detail(was[3], save=False)
             if show.photo is not None:
                 show.photo.set_scan(None)
             self._apply_fov_marks()
@@ -7655,6 +7772,7 @@ class MainWindow(QMainWindow):
         key = self._tab()
         if key != "3d":
             self._pano3d = False
+            self._twin_away()                     # (파노라마 3D 상하 + 좌우's second eye)
         if key == "all" and self._shown_view not in ("", "all"):
             # where [Detail] again goes back to — 0.13.75: never 3D (another view puts 3D away): the photos
             # 3D was opened from; 3D opened from Detail itself: where Detail was opened from (0.13.81 — before,

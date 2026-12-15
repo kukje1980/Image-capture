@@ -287,13 +287,13 @@ class SlitScanShow(QObject):
     def total(self) -> float:
         return self.T_TURN[1] if self.turn_after else self.T_DONE
 
+    @property
+    def started(self) -> float:
+        """When the timeline started (time.monotonic) — for another show in step with it."""
+        return self._t0
+
     def passes(self) -> tuple:
-        """The ways of the slit in turn: one, 상하좌우 (``"all"``) or any joined by "+" (0.13.82: 파노라마 3D
-        상하 + 좌우 — ``"down+right"``)."""
-        if self.direction == "all":
-            return SLIT_ALL
-        ways = tuple(k for k in str(self.direction).split("+") if k in SLIT)
-        return ways or ("down",)
+        return SLIT_ALL if self.direction == "all" else (self.direction,)
 
     def first(self) -> Slit:
         return SLIT[self.passes()[0]]
@@ -301,9 +301,13 @@ class SlitScanShow(QObject):
     def active(self) -> bool:
         return self._timer.isActive()
 
-    def start(self) -> None:
+    def start(self, t0: float | None = None) -> None:
+        """Played from now — or in step with another show started at ``t0`` (time.monotonic; 0.13.82:
+        파노라마 3D 상하 + 좌우, two eyes at once)."""
         self.prepare()
-        self._apply(self.frame(0.0))
+        if t0 is not None:
+            self._t0 = t0
+        self._apply(self.frame(time.monotonic() - self._t0))
         self._timer.start()
 
     def prepare(self) -> None:

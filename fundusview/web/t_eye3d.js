@@ -24,8 +24,10 @@ const RELIEF = 0.6, SPIN = 10, HEIGHT_MAX = 0.08;
 const INSIDE_DEPTH0 = 56;             // 내부 깊이 (0.13.53): 100 동공 … 0 망막, at first where the way in ends
 const PANO_IN_S = 9.0;                // 파노라마 3D: from above the section to the retina, one move (seconds)
 const PANO_LOOP_PAUSE_MS = 2500;      // 반복 재생: the retina seen from inside this long, then from the start again
-// 파노라마 3D 중심각 (0.13.82, MainWindow.PANO_WAYS): 좌우 (가로 단면) · 상하 (세로 단면) · both, 상하 first
-const PANO_WAYS = {h: "right", v: "down", hv: "down+right"}, PANO_AXES_TEXT = {h: "좌우", v: "상하", hv: "상하 · 좌우"};
+// 파노라마 3D 중심각 (0.13.82, MainWindow.PANO_WAYS): 좌우 (가로 단면) · 상하 (세로 단면) · both at once, each on
+// its own eye — 상하 on a second eye left of this one (TWIN_WAY), 좌우 on this one (which then goes in)
+const PANO_WAYS = {h: "right", v: "down", hv: "right"}, PANO_AXES_TEXT = {h: "좌우", v: "상하", hv: "상하 · 좌우"};
+const TWIN_WAY = "down";
 const panoAxes = s => (PANO_WAYS[s.pano3d_axes] ? s.pano3d_axes : "h");
 const DETAILS = [["simple", "간단히", "가벼운 기본 모형 — 느린 PC에서도 부드럽게 움직입니다"],
   ["detailed", "자세히", "실제 해부 구조 — 각막·홍채·수정체·공막 층·외안근"]];
@@ -931,47 +933,114 @@ class EyeWindow {
     this.panoOn = true;
     this.playIntro();
   }
-  playIntro() {
+  async playIntro() {
     const eye = this.eye;
     if (!eye || this.tw.closed) return;
     if (eye.scanPlaying()) eye.stopScan();
+    let axes = this.recording ? "hv" : panoAxes(this.s);
+    if (!(await this.twinShown(axes === "hv"))) axes = "h";   // (no second eye: 좌우 alone)
+    if (!this.eye || this.tw.closed) return;
+    const two = axes === "hv";
     this.intro = {dir: this.s.slit_dir3d};
-    const axes = this.recording ? "hv" : panoAxes(this.s);
     eye.setSlitDir(PANO_WAYS[axes]);
-    eye.set({fovBoth: axes === "hv"});           // (both: the other section's angle under the number)
     eye.setScanTurn(false);
     this.panoStarted = performance.now();
     if (!this.toggleScan()) { this.endIntro(); this.endRecording(); return; }
-    if (!this.s.pano3d_side) this.setSide(false);   // 안구만: the eye on the whole page
-    this.tw.say(this.recording ? "파노라마 3D 동영상 — 녹화하는 중… 상하 · 좌우 단면 다음 안구 안으로 (안구를 누르면 거기까지 저장)"
-      : "파노라마 3D" + (this.s.pano3d_loop ? " 반복 재생" : "") + ` — ${PANO_AXES_TEXT[axes]} 슬릿 스캔 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)`);
+    if (!this.s.pano3d_side || two) this.setSide(false);   // 안구만: the eye on the whole page (or the two eyes)
+    if (two) {                                   // the second eye's 세로 단면, in step with this one's 가로 단면
+      const t = this.twin;
+      t.setSlitDir(TWIN_WAY);
+      t.setScanTurn(false);
+      t.setFovMarks(this.look.fov);
+      t.toggleScan(false);
+    }
+    const what = two ? "상하 · 좌우를 두 안구에서 함께 슬릿 스캔한" : `${PANO_AXES_TEXT[axes]} 슬릿 스캔`;
+    this.tw.say(this.recording ? "파노라마 3D 동영상 — 녹화하는 중… 상하 · 좌우 단면을 두 안구에서 함께, 다음 안구 안으로 (안구를 누르면 거기까지 저장)"
+      : "파노라마 3D" + (this.s.pano3d_loop ? " 반복 재생" : "") + ` — ${what} 다음 안구 안으로 들어갑니다 (안구를 누르거나 돌리면 멈춥니다)`);
+  }
+  // 파노라마 3D 상하 + 좌우 (0.13.82, MainWindow._twin_shown): a second eye left of this one, the same photo cut 세로
+  // (상하) while this one is cut 가로 (좌우), the slit over both at once — made the first time it is wanted
+  async twinShown(on) {
+    if (!on) { this.twinAway(); return true; }
+    if (!this.twinView) {
+      this.twinView = el("div", {class: "e3-view e3-twin", hidden: true});
+      this.stage.insertBefore(this.twinView, this.view);
+    }
+    try {
+      if (!this.twin) {
+        const twin = await createEye(this.twinView, {interacted: () => this.twinTouched()});
+        if (this.tw.closed || this.twin) { twin.dispose(); return !!this.twin; }
+        this.twin = twin;
+        twin.canvas.title = "";
+      }
+      const t = this.twin, m = this.m;
+      applyLook(t, this.s, {...this.look, black: true});
+      applyMapping(t, m, this.s, this.ui);
+      t.set({reliefOn: false});
+      t.setDetail("detailed");
+      t.setAutoRotate(0);
+      if (this.twinOf !== this.photo) {
+        await putPhoto(t, m, {max: 4096, st: this.look.adj ? this.ctx.state?.(this.id) : null});
+        this.twinOf = this.photo;
+      }
+    } catch (e) { console.error(e); this.twinAway(); return false; }
+    if (this.tw.closed || !this.twin) return false;
+    if (this.look.side) this.setSide(false);
+    this.twinView.hidden = false;
+    return true;
+  }
+  twinOn() { return !!(this.twin && this.twinView && !this.twinView.hidden); }
+  twinAway() {   // the second eye put away (as this one goes in, or the window is something else again)
+    if (this.twin?.scanPlaying()) this.twin.stopScan();
+    if (this.twinView) this.twinView.hidden = true;
+  }
+  twinTouched() {   // the second eye touched: this one's scan stops too (and 반복 재생 ends with this round)
+    if (this.eye?.scanPlaying()) this.eye.stopScan();
+    this.panoTouched();
   }
   // 동영상으로 저장 (0.13.82): the round recorded as it plays (상하 then 좌우 단면, each with its central angle, and the
   // way in) off the eye's picture — MP4 where this browser records it, else WebM (MainWindow.save_pano3d_video
   // makes it frame by frame)
   recordPano() {
-    const canvas = this.view.querySelector("canvas.e3-canvas");
-    if (!this.eye || !canvas || !canvas.captureStream || typeof MediaRecorder === "undefined") {
+    const out = document.createElement("canvas");
+    if (!this.eye || !out.captureStream || typeof MediaRecorder === "undefined") {
       this.tw.say("이 브라우저에서는 동영상을 만들 수 없습니다 — 프로그램(뷰어)의 파노라마 3D ▾ → 동영상으로 저장… 을 쓰세요");
       return false;
     }
+    // the stage as it is laid out (the two eyes side by side, then this one on the whole page), frame by frame
+    const k = Math.min(devicePixelRatio || 1, 1920 / Math.max(1, this.stage.clientWidth));
+    out.width = Math.max(2, Math.round(this.stage.clientWidth * k / 2) * 2);
+    out.height = Math.max(2, Math.round(this.stage.clientHeight * k / 2) * 2);
+    const g = out.getContext("2d", {alpha: false});
+    const draw = () => {
+      const s = this.stage.getBoundingClientRect();
+      g.fillStyle = "#000"; g.fillRect(0, 0, out.width, out.height);
+      for (const c of this.stage.querySelectorAll("canvas")) {
+        const r = c.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1 || c.closest("[hidden]")) continue;
+        g.drawImage(c, (r.left - s.left) * k, (r.top - s.top) * k, r.width * k, r.height * k);
+      }
+      if (this.recording) this.recFrame = requestAnimationFrame(draw);
+    };
     const type = ["video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm"].find(t => MediaRecorder.isTypeSupported(t)) || "";
-    const chunks = [], rec = new MediaRecorder(canvas.captureStream(30), type ? {mimeType: type, videoBitsPerSecond: 8e6} : {});
+    const chunks = [], rec = new MediaRecorder(out.captureStream(30), type ? {mimeType: type, videoBitsPerSecond: 8e6} : {});
     rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     rec.onstop = () => {
       const kind = (rec.mimeType || type || "video/webm").split(";")[0], ext = kind.endsWith("mp4") ? "mp4" : "webm";
       if (chunks.length) {
         download(new Blob(chunks, {type: kind}), `panorama3d.${ext}`);
-        this.tw.say(`파노라마 3D 동영상을 저장했습니다 (panorama3d.${ext} — 상하 · 좌우 단면)`);
+        this.tw.say(`파노라마 3D 동영상을 저장했습니다 (panorama3d.${ext} — 상하 · 좌우 단면을 두 안구에서 함께)`);
       }
     };
     this.recording = rec;
+    draw();
     rec.start(500);
     return true;
   }
   endRecording() {
     const rec = this.recording;
     this.recording = null;
+    cancelAnimationFrame(this.recFrame);
     if (rec && rec.state !== "inactive") rec.stop();
   }
   endIntro() {   // the intro's way of the slit and its end put back as they were; true when it was playing
@@ -980,7 +1049,7 @@ class EyeWindow {
     this.intro = null;
     this.eye?.setSlitDir(was.dir);
     this.eye?.setScanTurn(true);
-    this.eye?.set({fovBoth: false});              // (0.13.82: 상하 + 좌우 was the panorama's)
+    if (this.twin?.scanPlaying()) this.twin.stopScan();   // (상하 + 좌우: the second eye's scan with it)
     return true;
   }
   introInside() {
@@ -988,6 +1057,7 @@ class EyeWindow {
     if (!eye || this.tw.closed) return;
     eye.set({scan: null, scanBeam: 0});
     this.side.setScan(null);
+    this.twinAway();                            // (상하 + 좌우: this eye goes in on the whole page)
     const started = this.panoStarted;
     this.goingIn = true;
     this.fovFade?.stop();
@@ -999,7 +1069,7 @@ class EyeWindow {
     }
     eye.journeyGo(1, {duration: PANO_IN_S, cine: true, done: () => {
       this.goingIn = false;
-      eye.set({sectionAxis: "v", fovBoth: false});
+      eye.set({sectionAxis: "v"});
       if (this.recording) setTimeout(() => this.endRecording(), 1200);   // (the retina a moment, then saved)
       this.syncDepth();
       this.panoLoopAfter(started);
@@ -1047,7 +1117,7 @@ class EyeWindow {
     if (!this.eye) return;
     if (this.eye.scanPlaying()) { this.eye.stopScan(); return false; }
     if (!this.photo) { this.tw.say("사진을 먼저 고르세요"); return false; }
-    if (!this.look.side) this.setSide(true);
+    if (!this.look.side && !this.twinOn()) this.setSide(true);   // (상하 + 좌우: the two eyes instead)
     this.segMode.set("outside");
     this.ensureDetailed();
     if (this.eye.toggleScan(this.xrayOn)) {
@@ -1067,6 +1137,7 @@ class EyeWindow {
   }
   setSide(v) {   // 한 장 | 두 장 (사진 나란히): the eye alone, or the photo flat beside it
     v = !!v;
+    if (v) this.twinAway();                      // (파노라마 3D 상하 + 좌우's second eye: the photo instead)
     this.look.side = v;
     this.segSide.set(v ? "two" : "one");
     this.sideCanvas.hidden = !v;
@@ -1125,6 +1196,7 @@ class EyeWindow {
     this.fovFade?.stop(); this.darkTween?.stop();
     this.depthBar?.dispose(); this.zoomBar?.dispose();
     this.side.dispose(); this.previewView?.dispose();
+    this.twin?.dispose(); this.twin = null;
     this.eye?.dispose(); this.eye = null;
     if (this.changed) this.ctx.reload?.();     // the 2D screen shows the pins and marks as changed here
   }

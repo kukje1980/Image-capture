@@ -435,8 +435,8 @@ const TOOL_MENUS = {
     return [["안저 사진 나란히", "eye3d", "pano", {side: true}, {on: k.pano3d_side !== false}], ["안구만", "eye3d", "pano", {side: false}, {on: k.pano3d_side === false}],
       null, ["반복 재생", "eye3d", "pano_loop", {}, {on: !!k.pano3d_loop}],
       null, ["중심각: 좌우 (Horizontal)", "eye3d", "pano", {axes: "h"}, {on: ax === "h"}], ["중심각: 상하 (Vertical)", "eye3d", "pano", {axes: "v"}, {on: ax === "v"}],
-      ["중심각: 상하 + 좌우 (둘 다)", "eye3d", "pano", {axes: "hv"}, {on: ax === "hv"}],
-      null, ["동영상으로 저장… — 상하 · 좌우 단면과 중심각", "eye3d", "pano", {video: true}]];
+      ["중심각: 상하 + 좌우 (두 안구에 함께)", "eye3d", "pano", {axes: "hv"}, {on: ax === "hv"}],
+      null, ["동영상으로 저장… — 상하 · 좌우 단면을 두 안구에", "eye3d", "pano", {video: true}]];
   },
   montage: [["몽타주 만들기 (고른 사진)…", "montage", "montage"], ["몽타주 다시 편집 (보고 있는 몽타주)…", "montage", "edit"],
     null, ["몽타주를 3D 안구에서 보기", "eye3d", "view", {which: "current"}]],

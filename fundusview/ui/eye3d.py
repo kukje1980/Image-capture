@@ -1255,7 +1255,6 @@ class EyeView(QOpenGLWidget):
         self.fov_alpha = 0.0           # opacity of the rays and the angle label (section view)
         self.fov_ring = 0.0            # the edge of the photographed field marked on the retina
         self.field_from_cover = False  # a montage: its field is what it covers (alpha), not its map's circle
-        self.fov_both = False          # 0.13.82: 좌우 + 상하 — the other section's angle under the number
         self._field_angles: dict = {}  # (field_angle, worked out once for a photo and a section)
         self.black = False             # plain black background (presentation)
         # 효과
@@ -1639,6 +1638,25 @@ class EyeView(QOpenGLWidget):
             self.rdMissed.emit()
         else:
             self.rdStroke.emit(*px)
+
+    # what a second eye takes from the first (파노라마 3D 상하 + 좌우, 0.13.82): the photo, where it is on
+    # the eye, and how the eye is drawn — not the view, the cut or anything played on it
+    TWIN_KEYS = ("fov_deg", "fov_type", "projection", "viewpoint", "radial_c", "roll_deg", "laterality", "align",
+                 "_marks", "_center", "_radius", "field_from_cover", "show_nerve", "show_muscles", "relief",
+                 "glass", "simple", "relief_on", "relief_amount", "black")
+
+    def take_photo_from(self, other: "EyeView") -> None:
+        """The photo of ``other`` put on this eye where it is there, drawn the same way (0.13.82: 파노라마 3D
+        상하 + 좌우 — the 세로 단면 on a second eye beside the first)."""
+        for key in self.TWIN_KEYS:
+            setattr(self, key, getattr(other, key))
+        self._rgba = other._rgba
+        self._relief_rgb, self._relief_circle, self._vessel = other._relief_rgb, other._relief_circle, other._vessel
+        self._field_angles = {}
+        self.set_detail(other.detail)
+        self._replace()
+        self._tex_dirty = True
+        self.update()
 
     def set_detail(self, detail: str) -> None:
         """간단히 ("simple") or 자세히 ("detailed")."""
@@ -3478,9 +3496,6 @@ class EyeView(QOpenGLWidget):
                 small.setPixelSize(max(10, int(eye_px * 0.075)))
                 axis = "h" if self.section_axis == "h" else "v"
                 lines = [(font, f"{deg:.0f}°"), (small, f"{self.AXIS_NAMES[axis]} · Central Angle")]
-                if self.fov_both:                         # 좌우 + 상하: the other section's number under it
-                    other = "v" if axis == "h" else "h"
-                    lines.append((small, f"{self.AXIS_NAMES[other]} {self.field_angle(other)[2]:.0f}°"))
                 paths = []
                 for f, text in lines:
                     path = QPainterPath()

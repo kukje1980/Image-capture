@@ -190,8 +190,8 @@ MENUS = {
                ("pano3d_loop", "반복 재생 — 안구를 누를 때까지 처음부터 되풀이"), None,
                # 0.13.82: which central angle — 좌우 (Horizontal), 상하 (Vertical) or both, each on its section
                ("pano3d_ax_h", "중심각: 좌우 (Horizontal)"), ("pano3d_ax_v", "중심각: 상하 (Vertical)"),
-               ("pano3d_ax_hv", "중심각: 상하 + 좌우 (둘 다)"), None,
-               ("pano3d_video", "동영상으로 저장… — 상하 · 좌우 단면과 중심각 (MP4)")),
+               ("pano3d_ax_hv", "중심각: 상하 + 좌우 (두 안구에 함께)"), None,
+               ("pano3d_video", "동영상으로 저장… — 상하 · 좌우 단면을 두 안구에 (MP4)")),
     # 박리 3D (0.13.66): the 3D eye, or the whole field turned (the one chosen is ticked, and the button's own)
     "rd3d": (("rd3d_whole", "안저 입체", "보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면"),
              ("rd3d_eye", "안구 모양", "3D 안구 안에서 들뜬 망막")),

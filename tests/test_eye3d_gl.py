@@ -784,8 +784,7 @@ def test_past_the_frame_of_a_cut_off_image_circle_is_no_photo(eye):
 
 def test_the_central_angle_is_what_the_photo_covers_on_each_section(eye):
     """0.13.82: the number is the photo's own field where its pixels reach its circle on that section, else
-    what they cover — a photo cut off above and below covers less 상하 (Vertical) than 좌우 (Horizontal) — and
-    with both asked for, the other section's number is drawn under it."""
+    what they cover — a photo cut off above and below covers less 상하 (Vertical) than 좌우 (Horizontal)."""
     v, app, errors = eye
     assert v.field_angle("h")[2] == v.field_angle("v")[2] == 135.0
     saved = (v._rgba[..., :3].copy(), v._rgba[..., 3].copy(), v._marks[2])
@@ -801,18 +800,18 @@ def test_the_central_angle_is_what_the_photo_covers_on_each_section(eye):
         t0, t1, _ = v.field_angle("v")
         assert t1 - t0 < math.radians(115.0)                 # (the rays: where the pixels end)
         for axis in ("v", "h"):
-            _render(eye, "detailed", half=1.0, black=True, fov_sweep=1.0, fov_alpha=1.0, fov_both=True,
+            _render(eye, "detailed", half=1.0, black=True, fov_sweep=1.0, fov_alpha=1.0,
                     section_axis=axis, pose=v.section_pose(axis))
             assert not errors, errors
     finally:
-        v.fov_both, v.section_axis = False, "v"
+        v.section_axis = "v"
         v.set_image(saved[0], saved[1], saved[2])
         v.set_disc("OD", None, saved[2])
 
 
 def test_the_panorama_video_shows_both_sections(tmp_path, demo_dir, import_and_wait):
-    """파노라마 3D → 동영상으로 저장 (0.13.82): the 상하 단면 then the 좌우 단면, each with its central angle,
-    written frame by frame (MP4) — and the 3D page as it was afterwards."""
+    """파노라마 3D → 동영상으로 저장 (0.13.82): 상하 and 좌우 at once, each on its own eye side by side (상하 on
+    the left) with its central angle, written frame by frame (MP4) — and the 3D page as it was afterwards."""
     cv2 = pytest.importorskip("cv2")
     from PySide6.QtWidgets import QApplication
 
@@ -837,28 +836,41 @@ def test_the_panorama_video_shows_both_sections(tmp_path, demo_dir, import_and_w
         _settle(app, 0.5)
         w._go("3d")
         _settle(app)
-        stages, seen = [], []
-        show = w._show
-        real = show._apply
+        side = w.c_side3d.isChecked()
+        stages = {}
 
-        def spy(f):
-            real(f)
-            if f.phase == "scan" and (not stages or stages[-1] != f.slit.stage):
-                stages.append(f.slit.stage)
-            seen.append(w.eye3d.fov_both)
-        show._apply = spy
+        def spy(show, name):
+            real = show._apply
+
+            def apply(f):
+                real(f)
+                if f.phase == "scan":
+                    stages.setdefault(name, set()).add((f.slit.stage, round(f.scan, 1)))
+            show._apply = apply
+            return real
+        real = spy(w._show, "eye")
+        w._twin_eye()
+        real_twin = spy(w._show_twin, "twin")
         path = tmp_path / "pano.mp4"
         n = []
         length = w.write_pano3d_video(str(path), fps=4, progress=lambda k: n.append(k) or True)
-        show._apply = real
-        assert length and length > 10.0 and n[-1] == pytest.approx(1.0)
-        assert stages == ["section", "hsection"] and all(seen)      # 상하 then 좌우, both numbers drawn
+        w._show._apply, w._show_twin._apply = real, real_twin
+        assert length and length > 8.0 and n[-1] == pytest.approx(1.0)
+        # one scan on each eye at the same times: 좌우 on the 3D eye, 상하 on the second
+        assert {st for st, _ in stages["eye"]} == {"hsection"} and {st for st, _ in stages["twin"]} == {"section"}
+        assert {k for _, k in stages["eye"]} == {k for _, k in stages["twin"]}
         cap = cv2.VideoCapture(str(path))
-        frames = 0
-        while cap.read()[0]:
-            frames += 1
+        frames, size = 0, None
+        while True:
+            ok, img = cap.read()
+            if not ok:
+                break
+            frames, size = frames + 1, img.shape[:2]
         assert frames == round(length * 4)
-        assert show.direction == s.slit_dir3d and show.turn_after and not w.eye3d.fov_both and not show.playing
+        eye = w.eye3d.grabFramebuffer()
+        assert size[1] >= 2 * eye.width() - 4 and size[1] > size[0]            # (two eyes side by side)
+        assert not w._twin_on() and w.c_side3d.isChecked() == side
+        assert w._show.direction == s.slit_dir3d and w._show.turn_after and not w._show.playing
     finally:
         w.close()
         db.close()

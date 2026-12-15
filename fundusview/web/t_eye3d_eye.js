@@ -98,7 +98,7 @@ function makeEye(box, on) {
     fieldFromCover: false, pins: [], pinMode: false, pinHover: -1,
     // view
     detail: "detailed", mode: "outside", cut: 0.25, showNerve: true, showMuscles: false, showGrid: false,
-    half: 0, xray: 0, scan: null, scanDim: 1, scanBeam: 1, fovSweep: 0, fovAlpha: 0, fovRing: 0, fovBoth: false, black: false,
+    half: 0, xray: 0, scan: null, scanDim: 1, scanBeam: 1, fovSweep: 0, fovAlpha: 0, fovRing: 0, black: false,
     slitAxis: "v", scanSign: -1, sectionAxis: "v",   // (단면: along the vertical meridian, or the horizontal one)
     reliefOn: false, reliefAmount: 0.45 * 0.08, hmap: null, hmapTex: null, hmapVer: 0,   // 망막 높낮이
     // 망막박리 (추정): on, its height (of RD.MAX_LIFT), 박리 진행 (0 … 1), the estimate {D, G, w, h, step} on the
@@ -710,11 +710,7 @@ function makeEye(box, on) {
     T_SIDE: 1.6, T_FOV: [1.6, 3.4], SCAN: 5.2, SCAN_ALL: 4.2, GAP: 0.6, SWITCH: 2.8, DONE: 0.5, TURN: 3.3, END_HALF: 0.62, SPIN_RATE: 14,
     timerOn: false, playing: false, showFov: false, xrayAfter: false, t0: 0, dir: "down", segs: [],
     turnAfter: true,   // after the passes: turn to the showcase and spin (false: end on the last section — 파노라마 3D)
-    passes() {   // one way, 상하좌우 ("all") or any joined by "+" (0.13.82: 파노라마 3D 상하 + 좌우 — "down+right")
-      if (this.dir === "all") return SLIT_ALL;
-      const ways = String(this.dir).split("+").filter(k => SLIT[k]);
-      return ways.length ? ways : ["down"];
-    },
+    passes() { return this.dir === "all" ? SLIT_ALL : [this.dir]; },
     start() {
       stopMotion();
       journey.end();
@@ -1170,10 +1166,6 @@ function makeEye(box, on) {
         const big = Math.max(14, Math.round(eyePx * 0.24)), smallPx = Math.max(10, Math.round(eyePx * 0.075));
         const family = getComputedStyle(canvas).fontFamily, axis = E.sectionAxis === "h" ? "h" : "v";
         const lines = [[`${degs}°`, big], [`${AXIS_NAMES[axis]} · Central Angle`, smallPx]];
-        if (E.fovBoth) {                       // 좌우 + 상하: the other section's number under it
-          const other = axis === "h" ? "v" : "h";
-          lines.push([`${AXIS_NAMES[other]} ${fieldAngle(other)[2]}°`, smallPx]);
-        }
         const gap = smallPx * 0.45, total = lines.reduce((v, [, px]) => v + px, 0) + gap * (lines.length - 1);
         let y = anchor[1] - total / 2;
         ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
