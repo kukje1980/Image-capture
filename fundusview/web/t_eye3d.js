@@ -1238,7 +1238,7 @@ export async function detach(ctx, opts = {}) {
   if (w.tw.closed) return w;
   w.ensureDetailed();
   await w.setRd(true);
-  ctx.say("박리 3D — 안구 모형: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)");
+  ctx.say("박리 3D — 안구 모양: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)");
   return w;
 }
 

@@ -289,6 +289,21 @@ class ThumbStrip(QListWidget):
             rows.setdefault(eye_row(eye), eye)
         return [rows[k] for k in sorted(rows)]
 
+    def focusInEvent(self, e) -> None:
+        """Qt makes the first photo the current one when the list gets the focus with none current — and the
+        current photo is the one shown above: with nothing selected (0.13.81), or a photo of another bookmark
+        shown, a page change put the list's first photo up. None stays current."""
+        if self.currentRow() >= 0:
+            super().focusInEvent(e)
+            return
+        was = self.blockSignals(True)
+        try:
+            super().focusInEvent(e)
+            if self.currentRow() >= 0:
+                self.setCurrentRow(-1)
+        finally:
+            self.blockSignals(was)
+
     def keyPressEvent(self, e) -> None:
         if e.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right) and not e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
             self.stepped.emit(-1 if e.key() == Qt.Key.Key_Left else 1)

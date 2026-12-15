@@ -1006,7 +1006,7 @@ const { chromium } = require('playwright');
   const eye = async () => {                                // the 3D window 박리 3D opened: its 박리 입체 · 안구 모형
     await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
     // (박리 입체 looks for the detachment first — the learned finder of 0.13.71 takes a moment — and then it is said)
-    await page.waitForFunction(() => document.querySelector('.e3 .e3-nogl') || /안구 모형: 높이/.test(document.querySelector('#stMsg').textContent), null, {timeout: 120000});
+    await page.waitForFunction(() => document.querySelector('.e3 .e3-nogl') || /안구 모양: 높이/.test(document.querySelector('#stMsg').textContent), null, {timeout: 120000});
     await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
     await page.waitForTimeout(600);
     const r = await page.evaluate(() => {
@@ -1057,7 +1057,7 @@ const { chromium } = require('playwright');
     await page.hover('#menu button.sub:has-text("망막박리 입체로 보기")');
     await page.waitForTimeout(200);
     out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
-    await page.click('.menu:not(#menu):not([hidden]) button:has-text("전체 안저 입체")');
+    await page.click('.menu:not(#menu):not([hidden]) button:has-text("안저 입체")');
     step = 'whole';                                        // (0.13.74: on the photo itself — no window opened)
     await page.waitForFunction(() => { const e = document.querySelector('.f3'); return e && e.f3.drawn && e.f3.found() !== null; }, null, {timeout: 120000});
     out.whole = await page.evaluate(() => {
@@ -1080,7 +1080,7 @@ const { chromium } = require('playwright');
 
 def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_browser):
     """박리 3D (0.13.66) on the page: the 영상 처리 툴바's button after 광각 비교 shows the photo looked at lifted — ▾
-    전체 안저 입체 (0.13.74: the whole field turned on the photo itself, no window — the button lit, pressed again the
+    안저 입체 (0.13.74: the whole field turned on the photo itself, no window — the button lit, pressed again the
     flat photo) or 안구 모형 (the 3D window's anatomical eye with 박리 입체 on); the way chosen is ticked and kept, the
     button opens it; the same two under 설명 ▾ → 망막박리 입체로 보기 (추정); without a photo it says so."""
     from fundusview.webtools import admin as A
@@ -1093,11 +1093,11 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert procbar[procbar.index("wide_compare") + 1] == "rd3d"                 # (설정 → 화면 · 툴바: it can be taken off)
     assert out["button"] == ["박리 3D", "박리 3D", True, True] and all(out["clear"]), out["clear"]
     assert out["none"] == "박리 3D — 사진을 먼저 고르세요"
-    whole, eye = "전체 안저 입체 — 보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면", "안구 모형 — 3D 안구 안에서 들뜬 망막"
+    whole, eye = "안저 입체", "안구 모양"         # (0.13.81: the names only)
     assert [m[:2] for m in out["menu"]] == [[whole, True], [eye, False]]
     if not out["eye"]["nogl"]:
         assert out["eye"]["rd"] is True and out["eye"]["detailed"] is True and out["eye"]["n"] == 1
-        assert out["eye"]["msg"] == "박리 3D — 안구 모형: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)"
+        assert out["eye"]["msg"] == "박리 3D — 안구 모양: 높이 · 범위는 3D 막대의 [망막박리 (추정)] 에서 (추정 · 참고용)"
         assert out["again"]["rd"] is True                                       # (the button: the way chosen last)
     assert out["way"] == "eye" and [m[:2] for m in out["menu2"]] == [[whole, False], [eye, True]]
     sub = [m for m in out["explain"] if m[0] == "망막박리 입체로 보기 (추정)"]
@@ -1106,16 +1106,16 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
     assert out["sub"] == [[whole, False], [eye, True]]
     w = out["whole"]
     assert w["mode"] == "whole" and w["rd"] is True and w["on"] and w["windows"] == 0 and w["lit"], w   # (on the photo)
-    assert w["way"] == "whole" and w["pill"].startswith("전체 안저 입체 · 추정")
-    assert out["wholeMsg"] == ("박리 3D — 전체 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
+    assert w["way"] == "whole" and w["pill"].startswith("안저 입체 · 추정")
+    assert out["wholeMsg"] == ("박리 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
                                "(높이는 추정 · 참고용)")
     assert out["flat"] == {"lit": False, "msg": "박리 3D — 평면 사진으로 돌아왔습니다"}
     assert "보고 있는 화면에서 바로" in out["button"][1] or out["button"][1] == "박리 3D"     # (the short balloon)
     tip = next(x[2] for x in A.PROCBAR if x and x[0] == "rd3d")
-    assert "전체 안저 입체: 보고 있는 화면에서 바로" in tip and "다시 누르면 평면 사진" in tip
+    assert "안저 입체: 보고 있는 화면에서 바로" in tip and "다시 누르면 평면 사진" in tip
 
 
-# -- 전체 안저 입체 on the main screen (0.13.74 — the viewer's 0.13.72) ------------------------------------------------
+# -- 안저 입체 on the main screen (0.13.74 — the viewer's 0.13.72) ------------------------------------------------
 FIELD_PAGE = r"""
 const { chromium } = require('playwright');
 (async () => {
@@ -1303,7 +1303,7 @@ const { chromium } = require('playwright');
 
 
 def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser, monkeypatch):
-    """전체 안저 입체 on the page's own screen (0.13.74, as the viewer's 0.13.72): [박리 3D] turns the photo looked at
+    """안저 입체 on the page's own screen (0.13.74, as the viewer's 0.13.72): [박리 3D] turns the photo looked at
     where it is shown — the selected cell of Simple, Detail's big photo (16장 보기: Detail first) — and no window
     opens. The picture is 디스크 C/D · 3D's 전체 안저 3D with the detachment lifted (the server's words under it) — its
     buttons 흔들기 · 높이 · ✕ (0.13.78: no 단면, no 적청 안경); a drag turns it, the wheel brings it nearer, a right click
@@ -1326,7 +1326,7 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     c.db._exec("UPDATE images SET modality = 'anterior' WHERE id = ?", (od[0]["id"],))   # (no fundus field to turn)
     out = web_browser(FIELD_PAGE, c.base, timeout=500)
     assert not out["errors"] and not out["console"], out
-    badge = "전체 안저 입체 · 추정"
+    badge = "안저 입체 · 추정"
 
     def core_of(image_id):
         return W.DiscCore(W.make_photo(Req(c.web, {}), c.db.get_image(image_id)))
@@ -1338,7 +1338,7 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     on = out["on"]
     assert on["host"] == "cell" and on["id"] == od[-1]["id"] and on["windows"] == 0 and out["lit"], on
     assert on["over"] == "pv-canvas" and on["under"].startswith("pv-cap") and on["drawn"] and on["note"]
-    assert out["said"] == ("박리 3D — 전체 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
+    assert out["said"] == ("박리 3D — 안저 입체: 끌어서 돌리기 · 휠: 확대 · 단추를 다시 누르면 평면 사진 "
                            "(높이는 추정 · 참고용)")
     t = on["tab"]
     assert t["mode"] == "whole" and t["rd"] is True and t["auto"] is True and t["gl"], t
@@ -1373,7 +1373,7 @@ def test_the_whole_field_is_turned_on_the_screen_itself(web_served, web_browser,
     pic = out["picture"]
     assert pic["n"] == disc3d.WHOLE_PX and pic["size"] == [round(pic["n"] * pic["q"])] * 2
     assert max(pic["mid"][:3]) > 40
-    assert out["refused"] == ("전체 안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 "
+    assert out["refused"] == ("안저 입체는 환자 기록에 사진으로 저장하지 않습니다 — 파일 저장 · 복사 · 인쇄는 됩니다 "
                               "(평면 사진으로 돌아가면 저장됩니다)")
     assert out["file"].endswith("_3d.png")
     assert len(_patient_rows(c.db, "20260115001")) == len(rows)

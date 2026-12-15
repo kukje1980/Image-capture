@@ -1,5 +1,5 @@
-"""전체 안저 입체, 보고 있는 화면에서 (0.13.72): the photo looked at turned as the inside of the eye — in its own
-place on the screen (``main_window.toggle_field3d``; the bottom bar's 박리 3D → 전체 안저 입체).
+"""안저 입체, 보고 있는 화면에서 (0.13.72): the photo looked at turned as the inside of the eye — in its own
+place on the screen (``main_window.toggle_field3d``; the bottom bar's 박리 3D → 안저 입체).
 
 Before, that way of 박리 3D opened the 녹내장 분석 window at its 전체 안저 3D. Now the same picture is drawn
 where the photo is: a :class:`Field3DView` lies over the photo's own view — Detail's big photo, or the photo's
@@ -14,10 +14,15 @@ estimate) — and hands each picture over instead of showing it. What the
 screen shows of the photo (its processing, a filter) is what is laid on the surface; the shape and the
 detachment are read from the photo as taken.
 
-The work is done once the photos have stopped changing (``DELAY_MS``): the turned field first (about half a
-second), then the detachment (the finder: one to two seconds, once a photo). The photo before is kept
-(``ENGINES_KEPT``), so going back to it costs nothing; its processing changed, only the picture laid on the
-surface is cut again.
+The work is done once the photos have stopped changing (``DELAY_MS``): the turned field first, then the
+detachment (the finder: about a second, once a photo). The photos before are kept (``ENGINES_KEPT``), so going
+back to one costs nothing; its processing changed, only the picture laid on the surface is cut again.
+
+(0.13.81) The pictures are drawn in a thread of their own (``_frames``) and the finder looks in another
+(``_finder``): the screen never waits for them — 흔들기 and a drag go on, the photo list and ◀ ▶ answer at once,
+and a picture asked for while one is being drawn replaces any that waited (the last one counts). While the
+field is dragged it is drawn a little smaller (``DRAG_PX``), and never larger than the pane shows it; 복사 ·
+저장 · 인쇄 (:meth:`Field3DView.picture`) get the engine's own full picture.
 
 Drag: turn · wheel: nearer / farther · right click: the first view again · double click · Esc: flat again.
 (0.13.78) The pane's own buttons are 흔들기 · 박리 높이 · ✕ alone: 단면 and 적청 안경 are 녹내장 분석's (its 전체
@@ -26,11 +31,13 @@ Drag: turn · wheel: nearer / farther · right click: the first view again · do
 """
 from __future__ import annotations
 
+import math
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QSlider, QToolButton, QWidget
 
@@ -40,13 +47,15 @@ from .icons import icon
 from .image_view import to_qimage
 
 DELAY_MS = 150           # a new photo: worked out once the photos stop changing this long
-LIFT_MS = 30             # … and its detachment this long after the turned field is on the screen
-ROCK_MS = 60             # 흔들기: a picture this often (each takes longer than that: one after the other)
-ENGINES_KEPT = 2         # the photos worked out last, kept (there and back costs nothing)
+LIFT_MS = 30             # … and its detachment looked at this often until the finder (a thread) has answered
+ROCK_MS = 60             # 흔들기: a picture asked for this often (drawn in a thread, the last one asked counts)
+ENGINES_KEPT = 4         # the photos worked out last, kept (there and back costs nothing)
+DRAG_PX = 576            # a picture while the field is dragged: at most this wide (then the full one again)
+MIN_PX = 256             # … and never smaller than this, however small the pane
 ZOOM_RANGE = (1.0, 6.0)  # the wheel: from the whole picture to this many times nearer
 ZOOM_STEP = 1.15
 BG = (0, 0, 0)           # the black round the turned field (the picture's own: no seam at its sides)
-BADGE = "전체 안저 입체 · 추정"
+BADGE = "안저 입체 · 추정"
 MAKING = "입체로 만드는 중…"
 FINDING = "망막박리로 보이는 곳을 찾는 중…"
 FAILED = "이 사진은 입체로 만들 수 없습니다"
@@ -59,9 +68,24 @@ TIPS = {
 }
 
 
+_POOLS: dict = {}
+
+
+def _pool(name: str) -> ThreadPoolExecutor:
+    """One thread each for the pictures and for the finder (made when first needed)."""
+    if name not in _POOLS:
+        _POOLS[name] = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"field3d-{name}")
+    return _POOLS[name]
+
+
+class _Relay(QObject):
+    """A thread's answer brought to the screen's thread (a queued signal)."""
+    framed = Signal(int, object, object)     # ticket, the size drawn (None: full), the future
+
+
 class _Engine(DiscTab):
     """녹내장 분석's 디스크 탭, never shown: its 전체 안저 3D is drawn for the pane — every picture it would
-    show is handed to ``out`` instead."""
+    show is handed to ``out`` instead, as a job (:meth:`frame`) the pane draws in a thread."""
 
     _out = None
     _own = True                  # the picture on the surface is the photo as taken (``lay``)
@@ -69,9 +93,36 @@ class _Engine(DiscTab):
     def __init__(self, photo, method: str = "hybrid"):
         super().__init__(photo, method=method, view="2d")        # (2D: nothing turned until the pane asks)
 
+    # (never shown: the C/D numbers and the words on the shape — its side panel — are not worked out)
+    def _report(self) -> None:
+        pass
+
+    def _shape_text(self) -> tuple[str, bool]:
+        return "", False
+
     def _draw(self) -> None:
         if self._out is not None and self._turning():
-            self._out(self.compose())
+            self._out(self.frame())
+
+    def frame(self):
+        """:meth:`compose` as a job: what it reads of the tab (the surface, the photo laid on it, the angles) is
+        read now, on the screen's thread; ``job(px)`` draws the picture ``px`` wide (None: the engine's own size)
+        from those alone — in a thread. None: nothing to draw."""
+        if self.mode != "whole" or self.sw_ana.isChecked() or self.sw_section.isChecked():
+            img = self.compose()                                 # (not the pane's: drawn here, as the tab does)
+            return None if img is None else (lambda px=None: img)
+        found = self.whole_heights()
+        if found is None:
+            return None
+        yaw, pitch = self._angles()
+        self._shown, self._whole_shown = (yaw, pitch), found
+        tex, (H, depth) = self._texture_whole(), found
+        light = 1.0 if self.sw_light.isChecked() else 0.0
+
+        def job(px=None):
+            return disc3d.whole_render(tex, H, depth, yaw, pitch, out_px=px, light=light,
+                                       perspective=disc3d.VIEW_DIST)
+        return job
 
     def lay(self, shown: np.ndarray | None) -> None:
         """``shown``: the photo as the screen shows it (processed, perhaps a smaller copy) — laid on the field
@@ -120,8 +171,18 @@ class Field3DView(QWidget):
         self._engine: _Engine | None = None
         self._engines: OrderedDict = OrderedDict()               # key → _Engine (the last few photos)
         self._laid = None                    # the picture laid on the engine shown (the photo as on screen)
-        self._pic: np.ndarray | None = None  # the picture handed over last
+        self._pic: np.ndarray | None = None  # the picture drawn last
         self._image = None                   # … as a QImage
+        self._n = disc3d.WHOLE_PX            # … the engine's own size of it (what the pane lays out)
+        self._relay = _Relay(self)
+        self._relay.framed.connect(self._framed)
+        self._ticket = 0                     # pictures asked for (each its number) …
+        self._have = 0                       # … the number of the one shown, and its size (None: full)
+        self._have_px: int | None = None
+        self._last = None                    # (number, job) asked for last
+        self._drawing = False                # a picture being drawn in the thread
+        self._next = None                    # (number, job, size) to draw after it — the last one asked
+        self._finding = None                 # (engine, future): the finder looking in its thread
         self._note = ""                      # said while there is no picture (being made)
         self._busy = ""                      # said under the picture (the detachment being looked for)
         self._first: tuple[float, float] = (-22.0, 14.0)
@@ -222,6 +283,7 @@ class Field3DView(QWidget):
         self._lift.stop()
         self._rock.stop()
         self._job = None
+        self._finding = None                 # (what it finds is kept by its engine all the same)
         self._busy = ""
         self._held = False
         host, self._host = self._host, None
@@ -269,7 +331,7 @@ class Field3DView(QWidget):
             if self._engine is not None:
                 self._engine._out = None
             self._engine, self._key, self._laid = None, None, None
-            self._pic = self._image = None
+            self._drop()
             self._note, self._busy = MAKING, ""
             self.update()
         if self.isVisible():
@@ -286,22 +348,48 @@ class Field3DView(QWidget):
             eng._out = None
             eng.deleteLater()
         self._engines.clear()
-        self._pic = self._image = None
+        self._drop()
         self._note = self._busy = ""
         self.update()
 
+    def _drop(self, keep: bool = False) -> None:
+        """No picture (``keep``: the one shown stays until the next is drawn) — and none of those asked for
+        before comes up (another photo, nothing)."""
+        self._ticket += 1
+        self._have, self._have_px = self._ticket, None
+        self._last = self._next = None
+        self._finding = None
+        if not keep:
+            self._pic = self._image = None
+
     def pending(self) -> bool:
         """A photo handed in and not worked out yet (or its detachment not looked for yet)."""
-        return self._job is not None or self._lift.isActive()
+        return self._job is not None or self._lift.isActive() or self._finding is not None
 
     def flush(self) -> None:
-        """Work out what was handed in now (not after the delays)."""
+        """Work out what was handed in now (not after the delays, not in the threads): the photo, its
+        detachment, and the picture as asked last — the engine's own, full size."""
         if self._job is not None:
             self._work.stop()
             self._prepare()
-        if self._lift.isActive():
+        if self._lift.isActive() or self._finding is not None:
             self._lift.stop()
+            f, self._finding = self._finding, None
+            if f is not None:
+                try:
+                    f[1].result()
+                except Exception:                                # (looked for again here: it says why)
+                    pass
             self._find()
+        self._settle()
+
+    def _settle(self) -> None:
+        """The picture asked for last, drawn now (here) at the engine's own size, unless it is on the screen."""
+        last = self._last
+        if last is None or (self._have == last[0] and self._have_px is None):
+            return
+        self._next = None
+        self._show(last[0], None, last[1](None))
 
     def has_picture(self) -> bool:
         return self._pic is not None
@@ -371,8 +459,13 @@ class Field3DView(QWidget):
                 self._engine._out = None
             if eng is not self._engine or shown is not self._laid:
                 eng.lay(shown)
+            if eng is not self._engine:
+                self._drop(keep=True)                            # (the pictures of the engine before: not now)
             self._engine, self._key, self._laid = eng, key, shown
             self._note = ""
+            if not eng.sw_rd.isChecked() and eng._rd is None and (self._finding is None or self._finding[0] is not eng):
+                eng._whole_base()                                # (read here: the finder only looks)
+                self._finding = (eng, _pool("finder").submit(eng._rd_found))
             eng._out = self._took
             self._apply(eng)
             if eng.mode != "whole":
@@ -387,6 +480,7 @@ class Field3DView(QWidget):
             self._busy = FINDING
             self.update()
             self._lift.start()
+            self._run()                                          # (흔들기 goes on while the finder looks)
 
     def _apply(self, eng: _Engine) -> None:
         """The pane's state on an engine (as the photo before was left)."""
@@ -400,22 +494,24 @@ class Field3DView(QWidget):
             eng._out = out
 
     def _find(self) -> None:
-        """The detachment of the photo shown: looked for (the finder), the retina lifted there."""
+        """The detachment of the photo shown: looked for (the finder, in its thread — until it has answered this
+        looks again in a moment), the retina lifted there."""
         eng = self._engine
+        f = self._finding
+        if eng is not None and f is not None and f[0] is eng and not f[1].done():
+            self._lift.start()                                   # (still looking)
+            return
+        self._finding = None
         self._busy = ""
         if eng is None:
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        eng._out = None                                          # (one picture at the end, not one a switch)
         try:
-            eng._out = None                                      # (one picture at the end, not one a switch)
-            try:
-                eng.sw_rd.setChecked(True)
-            finally:
-                eng._out = self._took
-            eng._sync_hint()
-            eng._draw()
+            eng.sw_rd.setChecked(True)                           # (what the finder found: kept by the engine)
         finally:
-            QApplication.restoreOverrideCursor()
+            eng._out = self._took
+        eng._sync_hint()
+        eng._draw()
         self._run()
 
     def _run(self) -> None:
@@ -432,11 +528,63 @@ class Field3DView(QWidget):
         if eng is None or not eng.sw_auto.isChecked() or not self.isVisible():
             self._rock.stop()
             return
-        if self._lift.isActive() or QApplication.applicationState() != Qt.ApplicationState.ApplicationActive:
+        if QApplication.applicationState() != Qt.ApplicationState.ApplicationActive:
             return                                               # (another window in front: it rests)
-        eng._draw()
+        eng._draw()                          # (asked: cheap — drawn in the thread, the last one asked counts)
 
-    def _took(self, img: np.ndarray | None) -> None:
+    # -- the pictures, drawn in a thread ---------------------------------------------------------------
+    def _px(self) -> int | None:
+        """How wide to draw the next picture: as wide as the pane shows the field (its own screen pixels), at
+        most the engine's own size (None) — a little smaller while it is dragged."""
+        side = min(self.width(), self.height()) * self.zoom * max(1.0, float(self.devicePixelRatioF()))
+        px = int(math.ceil(side))
+        if self._held:
+            px = min(px, DRAG_PX)
+        return None if px >= disc3d.WHOLE_PX else max(MIN_PX, px)
+
+    def _took(self, job) -> None:
+        """A picture asked for (``job``: :meth:`_Engine.frame`'s) — drawn in the thread; while one is being drawn
+        it waits, and a later one asked for takes its place."""
+        self._ticket += 1
+        if job is None:
+            self._last = self._next = None
+            self._show(self._ticket, None, None)
+            return
+        self._last = (self._ticket, job)
+        ask = (self._ticket, job, self._px())
+        if self._drawing:
+            self._next = ask
+        else:
+            self._draw_in_thread(*ask)
+
+    def _draw_in_thread(self, ticket: int, job, px) -> None:
+        self._drawing = True
+        relay = self._relay
+
+        def done(f, ticket=ticket, px=px):
+            try:
+                relay.framed.emit(ticket, px, f)
+            except RuntimeError:                                 # (the pane is gone)
+                pass
+        _pool("frames").submit(job, px).add_done_callback(done)
+
+    def _framed(self, ticket: int, px, f) -> None:
+        self._drawing = False
+        try:
+            img = f.result()
+        except Exception:                                        # (a picture that could not be drawn: the next)
+            img = None
+        if ticket > self._have and img is not None:
+            self._show(ticket, px, img)
+        ask, self._next = self._next, None
+        if ask is not None:
+            self._draw_in_thread(*ask)
+        elif (self._last is not None and self._have == self._last[0] and self._have_px is not None
+              and not self._held and px != self._px()):
+            self._draw_in_thread(self._last[0], self._last[1], self._px())    # (held still: as wide as it is shown)
+
+    def _show(self, ticket: int, px, img: np.ndarray | None) -> None:
+        self._have, self._have_px = ticket, px
         self._pic = img
         self._image = to_qimage(img) if img is not None else None
         self.update()
@@ -498,7 +646,7 @@ class Field3DView(QWidget):
         (the field is the engine's square)."""
         if self._image is None:
             return None
-        n = float(self._image.width())
+        n = float(self._n)                   # (drawn smaller or not: laid out as the engine's own picture)
         room = self.height()
         s = min(self.width() / n, max(room, 1) / n) * self.zoom
         return (self.width() - n * s) / 2.0 + self._pan.x(), (room - n * s) / 2.0 + self._pan.y(), s
@@ -518,8 +666,8 @@ class Field3DView(QWidget):
         p.setFont(font)
         if f is not None:
             x, y, s = f
-            n = self._image.width()
-            p.drawImage(QRectF(x, y, n * s, n * s), self._image, QRectF(0, 0, n, n))
+            n, w, h = self._n, self._image.width(), self._image.height()
+            p.drawImage(QRectF(x, y, n * s, n * s * h / max(w, 1)), self._image, QRectF(0, 0, w, h))
             said = self.text()
             line = BADGE + (f"  —  {said}" if said else "")
             fm = p.fontMetrics()
@@ -593,6 +741,8 @@ class Field3DView(QWidget):
             if eng is not None:
                 eng._release()
                 self.view = (eng.yaw, eng.pitch)
+                if self._have_px != self._px() and not eng.sw_auto.isChecked():
+                    eng._draw()                  # (drawn smaller while dragged: as wide as it is shown again)
         e.accept()
 
     def mouseDoubleClickEvent(self, e) -> None:

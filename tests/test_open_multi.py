@@ -167,13 +167,16 @@ def test_a_patient_opens_on_simple_with_its_newest_od_and_os(win):
     app.processEvents()
     assert w._tab() == "3d" and w.current["id"] == ids["od3"] and w.picks() == [ids["od3"], ids["os3"]]
     assert _lit(w) == ["view3d"]
-    # … a click on the list puts that photo in 3D too (0.13.39: each on its own eye), a click again takes
-    # it out; a double click leaves 3D for Simple with the photos that were in 3D
+    # … a click on the list puts that photo in 3D too (0.13.39: each on its own eye) — selected, the other
+    # photos selected staying so (0.13.81: before, os3 was let go); a photo selected already joins the 3D, a
+    # click on one in 3D takes it out — and lets it go; a double click leaves 3D for Simple with the photos
+    # selected before the click
     _click(app, w, ids["rf3"])
-    assert w._tab() == "3d2" and w.current["id"] == ids["rf3"] and w.picks() == [ids["od3"], ids["rf3"]]
+    assert w._tab() == "3d2" and w.current["id"] == ids["rf3"] and w.picks() == [ids["od3"], ids["os3"], ids["rf3"]]
     assert w.pair3d.image_ids == [ids["od3"], ids["rf3"]] and _lit(w) == ["view3d"]
     _click(app, w, ids["os3"])
-    assert w._tab() == "3d2" and w.pair3d.image_ids == w.picks() == [ids["od3"], ids["rf3"], ids["os3"]]
+    assert w._tab() == "3d2" and w.pair3d.image_ids == [ids["od3"], ids["rf3"], ids["os3"]]
+    assert w.picks() == [ids["od3"], ids["os3"], ids["rf3"]]
     _click(app, w, ids["rf3"])
     assert w._tab() == "3d2" and w.pair3d.image_ids == w.picks() == [ids["od3"], ids["os3"]]
     w._press_photo(ids["rf3"])                # a double click on the list: its first click is taken back
@@ -186,10 +189,18 @@ def test_a_patient_opens_on_simple_with_its_newest_od_and_os(win):
     assert w._tab() == "3d2"
     _click(app, w, ids["os3"])
     assert w._tab() == "3d" and w.current["id"] == ids["od3"] and w.picks() == [ids["od3"]]
-    _click(app, w, ids["od3"])                # (the one photo in 3D stays)
-    assert w._tab() == "3d" and w.picks() == [ids["od3"]]
+    # the one photo in 3D clicked (0.13.81 — before, it stayed): let go — nothing selected, on any page
+    _click(app, w, ids["od3"])
+    assert w._tab() == "3d" and w.picks() == [] and w.current is None and w.thumbs.currentRow() == -1
+    assert w.eye3d._rgba is None                         # (the eye without a photo)
+    assert w.lbl_status.text().startswith("선택을 모두 해제했습니다") and w.BLANK_3D in w.lbl_status.text()
+    _click(app, w, ids["os3"])                # a click: that photo in 3D, selected
+    assert w._tab() == "3d" and w.current["id"] == ids["os3"] and w.picks() == [ids["os3"]]
+    _click(app, w, ids["od3"])
+    assert w._tab() == "3d2" and w.picks() == [ids["os3"], ids["od3"]]
     _click(app, w, ids["os3"])
-    assert w._tab() == "3d2" and w.picks() == [ids["od3"], ids["os3"]]
+    _click(app, w, ids["os3"])
+    assert w._tab() == "3d2" and w.pair3d.image_ids == w.picks() == [ids["od3"], ids["os3"]]
     w.pair3d.activated.emit()                 # a double click on one of the eyes: Simple with both
     app.processEvents()
     assert w._tab() == "multi" and _lit(w) == ["view:simple"]
@@ -291,25 +302,30 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     assert w.current["id"] == od2 and w._channel == "redfree"
     w._on_action("chan:redfree", False)
 
-    # a double click: that photo large (Detail) — the pinned ones stay as they were …
+    # a double click: that photo large (Detail) — selected with the pinned ones (0.13.81: numbered ③; before,
+    # it was large with nothing selected) …
     _click(app, w, od3, double=True)
-    assert w._tab() == "all" and w.current["id"] == od3 and w.picks() == [rf3, od2] and _lit(w) == ["view:all"]
-    # … on Detail a click on another photo of the list: Simple picking several — the pinned ones, the
-    # one that was large and the one clicked (selected); a click on the large one itself: nothing
+    assert w._tab() == "all" and w.current["id"] == od3 and w.picks() == [rf3, od2, od3] and _lit(w) == ["view:all"]
+    assert _item(w, od3).data(PICK_ROLE) == 3
+    # … a click on the large one itself lets it go (0.13.81 — before, nothing): the one selected in its place large
     _click(app, w, od3)
-    assert w._tab() == "all" and w.current["id"] == od3 and w.picks() == [rf3, od2]
+    assert w._tab() == "all" and w.current["id"] == od2 and w.picks() == [rf3, od2]
+    assert _item(w, od3).data(PICK_ROLE) == 0 and w.lbl_status.text().startswith("선택을 해제했습니다")
+    # … on Detail a click on another photo of the list: Simple picking several — the pinned ones, the
+    # one that was large and the one clicked (selected)
     _click(app, w, os3)
     assert w._tab() == "multi" and _lit(w) == ["view:simple"]
-    assert w.picks() == [rf3, od2, od3, os3] and _cells(w) == ([rf3, od2, od3, os3], os3)
-    _click(app, w, od3)                                    # … where more clicks add and take out, as ever
-    assert w.picks() == [rf3, od2, os3] and w._tab() == "multi"
-    # nothing pinned (the newest OD | OS): the one that was large and the one clicked, side by side
+    assert w.picks() == [rf3, od2, os3] and _cells(w) == ([rf3, od2, os3], os3)
+    _click(app, w, os3)                                    # … where more clicks add and take out, as ever
+    assert w.picks() == [rf3, od2] and w._tab() == "multi"
+    # the newest OD | OS (① ②): the photo large joins them (③), and a click on another photo shows them all on
+    # Simple (0.13.81 — before, the two were let go without a click on them)
     _press(w, "view:simple")
     _click(app, w, rf3, double=True)
-    assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [od3, os3]
+    assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [od3, os3, rf3]
     _click(app, w, od3)
-    assert w._tab() == "multi" and w.picks() == [rf3, od3] and _cells(w) == ([rf3, od3], od3)
-    assert _pinned(w) == 2
+    assert w._tab() == "multi" and w.picks() == [od3, os3, rf3] and _cells(w) == ([od3, os3, rf3], od3)
+    assert _pinned(w) == 3
     # … and [Simple] starts again from the newest OD | OS, whatever was pinned
     _press(w, "view:simple")
     assert w._tab() == "multi" and w.picks() == [od3, os3] and _cells(w)[0] == [od3, os3]
@@ -319,14 +335,19 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     assert w.picks() == [od3, os3, rf3] and w._own_picks()
     _click(app, w, rf3)
     assert w.picks() == [od3, os3] and not w._own_picks() and _cells(w)[0] == [od3, os3]
-    # … and so does [선택 해제] — a click on one of the two takes that one out, the other stays (0.13.53)
+    # a click on one of the two takes that one out, the other stays (0.13.53); [선택 해제]: nothing selected —
+    # the empty page, Detail and 3D empty too (0.13.81: before, the newest OD | OS came back, numbered ① ②)
     _click(app, w, os3)
     assert w.picks() == [od3] and w._own_picks()
     _click(app, w, rf3)
     assert w.picks() == [od3, rf3] and w.btn_clear_picks.isVisible()
     w.btn_clear_picks.click()
     app.processEvents()
-    assert w.picks() == [od3, os3] and not w.btn_clear_picks.isVisible() and _cells(w)[0] == [od3, os3]
+    assert w.picks() == [] and not w.btn_clear_picks.isVisible() and _cells(w)[0] == [] and w.current is None
+    assert w.multi.empty.isVisible() and w.thumbs.currentRow() == -1
+    assert all(w.thumbs.item(i).data(PICK_ROLE) == 0 for i in range(w.thumbs.count()))
+    _press(w, "view:simple")
+    assert w.picks() == [od3, os3] and _cells(w)[0] == [od3, os3]
     # a double click on a cell: that photo large (Detail, 0.13.12) — the photos of Simple as they were
     cell = next(c for c in w.multi.cells if c.image_id == os3)
     QTest.mouseDClick(cell.view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
@@ -367,6 +388,7 @@ def test_the_last_photo_picked_clicked_again_leaves_nothing_picked(win):
         assert w.thumbs.currentRow() == -1 and not w.thumbs.selectedItems()
         assert _cells(w)[0] == [] and w.multi.empty.isVisible() and w.BLANK_SIMPLE in w.multi.empty.text()
         assert w.lbl_status.text().startswith("선택을 모두 해제했습니다") and not w.btn_clear_picks.isVisible()
+        assert w.current is None                           # (0.13.81: no photo looked at — Detail · 3D empty too)
 
     _click(app, w, od1)
     nothing_picked()
@@ -387,15 +409,20 @@ def test_the_last_photo_picked_clicked_again_leaves_nothing_picked(win):
     assert w.thumbs.currentItem() is _item(w, od1)
     _press(w, "view:simple")
 
-    # on Detail the photo shown, numbered (① as Simple put it up), clicked again: let go there, too
+    # on Detail the photo shown, numbered (① as Simple put it up), clicked again: let go there, too — and Detail
+    # is empty, as every page (0.13.81: before, the photo stayed large, and a click on it again did nothing)
     w.open_large(od1)
     app.processEvents()
     assert w._tab() == "all" and _item(w, od1).data(PICK_ROLE) == 1
     w._press_photo(od1)
     assert w._tab() == "all" and w.picks() == [] and _item(w, od1).data(PICK_ROLE) == 0
-    assert w.lbl_status.text() == "선택을 모두 해제했습니다"
-    w._press_photo(od1)                                    # (not numbered now: nothing happens)
-    assert w._tab() == "all" and w.picks() == []
+    assert w.current is None and not w.view2d.has_image() and w.view2d.empty_text == w.BLANK_DETAIL
+    assert not w.ov_macula.has_image() and not w.ov_zoom.has_image() and w.thumbs.currentRow() == -1
+    assert w.lbl_status.text().startswith("선택을 모두 해제했습니다") and w.BLANK_DETAIL in w.lbl_status.text()
+    w._press_photo(od1)                                    # clicked again: large again, ①
+    assert w._tab() == "all" and w.picks() == [od1] and w.current["id"] == od1 and w.view2d.has_image()
+    assert _item(w, od1).data(PICK_ROLE) == 1 and w.thumbs.currentItem() is _item(w, od1)
+    assert w.view2d.empty_text == ""
     _press(w, "view:simple")
     # … a double click there goes back to Simple with the photo as it was picked (its first click taken back)
     w.open_large(od1)
@@ -423,11 +450,92 @@ def test_the_last_photo_picked_clicked_again_leaves_nothing_picked(win):
     assert w._tab() == "multi" and _lit(w) == ["view:multi"] and _cells(w)[0] == [rf3]
     _click(app, w, rf3)
     nothing_picked()
-    # [선택 해제] is as it was: the newest OD | OS
+    # [선택 해제]: nothing selected too (0.13.81 — before, the newest OD | OS came back, numbered)
     _click(app, w, rf3)
     w.btn_clear_picks.click()
     app.processEvents()
-    assert w.picks() == [od3, os3]
+    nothing_picked()
+
+
+def test_nothing_selected_is_nothing_shown_on_every_page(win):
+    """0.13.81: the photos selected are one selection for Simple · Detail · 3D. The last one let go, on any of
+    them: no photo looked at anywhere — [Detail] and [3D] open empty (before, the photo let go on Simple was still
+    large there), another 날짜 책갈피 or ← / → put no photo up (before, the list's first came up); a click on the
+    list puts that photo up, selected, where it was clicked. On Detail ◀ ▶ pass the selection on: the photo large
+    is the photo framed, with its number."""
+    from PySide6.QtCore import Qt
+
+    from fundusview.ui.thumbs import PICK_ROLE
+
+    app, w, db, refs, ids = win
+    od3, os3, rf3, od2, os2 = (ids[k] for k in ("od3", "os3", "rf3", "od2", "os2"))
+    _open(app, w, refs["kim"])
+    _all(w)
+    _click(app, w, os3)
+    _click(app, w, od3)                                    # Simple: the two let go — nothing selected
+    assert w.picks() == [] and w.current is None and _cells(w)[0] == [] and w.multi.empty.isVisible()
+
+    def empty_detail():
+        assert w._tab() == "all" and w.current is None and w.picks() == [] and w.thumbs.currentRow() == -1
+        assert not w.view2d.has_image() and w.view2d.empty_text == w.BLANK_DETAIL
+        assert not w.ov_macula.has_image() and not w.ov_zoom.has_image()
+
+    _press(w, "view:all")                                  # [Detail]: empty, saying so
+    empty_detail()
+    assert w.BLANK_DETAIL in w.lbl_status.text()
+    w._step(1)                                             # ← / →: no photo to go on from
+    w._on_action("next")
+    empty_detail()
+    w.set_book("2025-12-01")                               # another bookmark: no photo put up
+    empty_detail()
+    _all(w)
+    empty_detail()
+    w._on_action("chan:redfree")                           # (the tools with no photo: nothing to do)
+    w._on_action("chan:redfree", False)
+    w.open_rd3d("whole")
+    assert w.lbl_status.text() == "박리 3D — 사진을 먼저 고르세요" and not w._field3d_on
+    _press(w, "view3d")                                    # [3D]: the eye without a photo
+    assert w._tab() == "3d" and w.current is None and w.eye3d._rgba is None and w.BLANK_3D in w.lbl_status.text()
+    _press(w, "view3d")                                    # back to Detail, still empty
+    empty_detail()
+
+    # a click on the list on the empty Detail: that photo large, selected (①)
+    _click(app, w, od2)
+    assert w._tab() == "all" and w.current["id"] == od2 and w.picks() == [od2] and w.view2d.has_image()
+    assert _item(w, od2).data(PICK_ROLE) == 1 and w.thumbs.currentItem() is _item(w, od2)
+    # ◀ ▶: the photo stepped to takes its place among the photos selected, with its number
+    row = w.thumbs.currentRow()
+    nxt = w.thumbs.item(row + 1).data(Qt.ItemDataRole.UserRole)
+    w._step(1)
+    assert w.current["id"] == nxt and w.picks() == [nxt] and _item(w, nxt).data(PICK_ROLE) == 1
+    assert _item(w, od2).data(PICK_ROLE) == 0
+    w._step(-1)
+    assert w.current["id"] == od2 and w.picks() == [od2]
+    # [Detail] again: Simple, with the photo selected
+    _press(w, "view:all")
+    assert w._tab() == "multi" and _cells(w) == ([od2], od2) and _lit(w) == ["view:simple"]
+    # 3D: the one photo let go there — nothing selected on Simple and Detail either
+    _press(w, "view3d")
+    assert w._tab() == "3d" and w.current["id"] == od2
+    _click(app, w, od2)
+    assert w._tab() == "3d" and w.picks() == [] and w.current is None and w.eye3d._rgba is None
+    _press(w, "view3d")
+    assert w._tab() == "multi" and _cells(w)[0] == [] and w.multi.empty.isVisible()
+    _press(w, "view:all")
+    empty_detail()
+    # a double click on the list on the empty Detail: that photo large, selected (not the newest OD | OS on Simple)
+    w._press_photo(os2)
+    w._open_photo(os2)
+    app.processEvents()
+    assert w._tab() == "all" and w.current["id"] == os2 and w.picks() == [os2]
+    # from Simple's empty page a double click: Detail with that photo selected (before: large, nothing selected)
+    _click(app, w, os2)
+    empty_detail()
+    _press(w, "view:all")
+    assert w._tab() == "multi" and w.multi.empty.isVisible()
+    _click(app, w, rf3, double=True)
+    assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [rf3]
+    assert _item(w, rf3).data(PICK_ROLE) == 1
 
 
 def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
@@ -489,34 +597,34 @@ def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
     assert w._tab() == "all" and w.current["id"] == od2 and w.picks() == [od3, od2]
     _click(app, w, od2, double=True)                       # on Detail a double click on the photo shown goes back …
     assert w._tab() == "multi" and w.picks() == [od3, od2] and _cells(w)[0] == [od3, od2]
-    _click(app, w, rf3, double=True)                       # … and from there one not picked opens large, too
-    assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [od3, od2]
+    _click(app, w, rf3, double=True)                       # … and from there one not picked opens large, too —
+    assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [od3, od2, rf3]   # selected (0.13.81)
     # on Detail a double click on another photo: that one large — its first click went to Simple with it
-    # (as a click does), the double click takes that back
+    # (as a click does), the double click takes that back (the photo large is selected all the same)
     _click(app, w, od3)
     assert w._tab() == "multi" and w.picks() == [od3, od2, rf3]
     _click(app, w, od3, double=True)
-    assert w._tab() == "all" and w.current["id"] == od3 and w.picks() == [od3, od2]
+    assert w._tab() == "all" and w.current["id"] == od3 and w.picks() == [od3, od2, rf3]
 
     # [Multi] (from Detail, photos picked): those photos only, Multi lit; [Multi] again: 16장 보기 — every
     # photo, the picked ones still numbered
     _press(w, "view:multi")
-    assert w._tab() == "multi" and _lit(w) == ["view:multi"] and _cells(w)[0] == [od3, od2]
+    assert w._tab() == "multi" and _lit(w) == ["view:multi"] and _cells(w)[0] == [od3, od2, rf3]
     assert w.multi_bar.isVisible() and "16장 보기로" in w.lbl_status.text()
     _press(w, "view:multi")
     assert w._tab() == "grid" and _lit(w) == [] and not w.multi_bar.isVisible()
-    assert len(w.grid.items()) == 7 and w.grid._picks == {od3: 1, od2: 2}
-    assert w.lbl_grid_picks.isVisible() and w.lbl_grid_picks.text().startswith("2장 선택") and montage.isEnabled()
+    assert len(w.grid.items()) == 7 and w.grid._picks == {od3: 1, od2: 2, rf3: 3}
+    assert w.lbl_grid_picks.isVisible() and w.lbl_grid_picks.text().startswith("3장 선택") and montage.isEnabled()
     assert not hasattr(w, "btn_grid_open")                 # ([고른 사진 보기] was the same as [Multi]: gone)
     # a click on 16장 보기 picks there (numbered), again lets it go; [Multi]: the picked ones only
     w.grid.pressed.emit(os2)
-    assert w.picks() == [od3, od2, os2] and w.grid._picks[os2] == 3 and w._tab() == "grid"
+    assert w.picks() == [od3, od2, rf3, os2] and w.grid._picks[os2] == 4 and w._tab() == "grid"
     w.grid.pressed.emit(od3)
-    assert w.picks() == [od2, os2] and w.lbl_grid_picks.text().startswith("2장 선택")
+    assert w.picks() == [od2, rf3, os2] and w.lbl_grid_picks.text().startswith("3장 선택")
     _press(w, "view:multi")
-    assert w._tab() == "multi" and _lit(w) == ["view:multi"] and _cells(w)[0] == [od2, os2]
+    assert w._tab() == "multi" and _lit(w) == ["view:multi"] and _cells(w)[0] == [od2, rf3, os2]
     _press(w, "view:multi")
-    assert w._tab() == "grid" and w.picks() == [od2, os2]
+    assert w._tab() == "grid" and w.picks() == [od2, rf3, os2]
     # 선택 해제 lets them all go; with nothing picked [Multi] says to pick first and 16장 보기 stays
     w.btn_grid_clear.click()
     assert w.picks() == [] and w.grid._picks == {} and not w.lbl_grid_picks.isVisible() and w._tab() == "grid"
@@ -569,10 +677,14 @@ def test_a_double_click_opens_detail_and_another_goes_back(win):
     dclick(w.view2d)
     assert w._tab() == "multi" and _lit(w) == ["view:simple"] and w.picks() == [od3, os3, od2]
     assert _cells(w) == ([od3, os3, od2], os3) and not w.view2d.loupe_on
-    # from the photo list the same; ◀ ▶ on Detail in between do not change where it goes back to
+    # from the photo list the same; ◀ ▶ on Detail in between do not change where it goes back to (they pass the
+    # selection on, 0.13.81: the photo stepped to takes od2's place, ③)
     _click(app, w, od2, double=True)
     assert w._tab() == "all" and w.current["id"] == od2
     w._step(1)
+    assert w.current["id"] != od2 and w.picks() == [od3, os3, w.current["id"]]
+    w._step(-1)
+    assert w.current["id"] == od2 and w.picks() == [od3, os3, od2]
     dclick(w.view2d)
     assert w._tab() == "multi" and w.picks() == [od3, os3, od2]
     # 16장 보기 ([Multi] on Simple): a photo double clicked — Simple, the photos picked as they are
@@ -714,6 +826,7 @@ def test_arrows_at_the_sides_of_a_photo_and_the_arrow_keys(win):
     assert before.isVisible() and not after.isVisible() and before.x() < 40
     press(before)                                                 # ◀: the photo before it
     assert w._tab() == "all" and w.current["id"] == rf3 and w.thumbs.currentRow() == 0
+    assert w.picks() == [rf3, os3]                                # (0.13.81: in od3's place, ①, as it is large)
     assert nav.available() == (False, True) and not before.isVisible()   # the first one: nothing before it
     hover(w.view2d, "left")
     assert not before.isVisible()
@@ -735,7 +848,9 @@ def test_arrows_at_the_sides_of_a_photo_and_the_arrow_keys(win):
     assert w.current["id"] == os2
     QTest.keyClick(w, Qt.Key.Key_Left)                            # (a key no control took: the window's)
     assert w.current["id"] == os3
-    assert w.picks() == [od3, os3]                                # the two of Simple: as they were
+    # the photo large was selected in the place of the one before it (0.13.81): od2 last, as ①; os2 was put up
+    # without being selected (not by a click): stepping from it passes nothing on
+    assert w.picks() == [od2, os3]
 
     # -- Simple: ◀ ▶ on a cell — in its place the photo of the same eye before / after it (newer / older);
     #    ← / → in the cell the same; ← / → on the photo list go through the photos on it -------------------

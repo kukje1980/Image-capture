@@ -1,4 +1,4 @@
-"""전체 안저 입체, 보고 있는 화면에서 (0.13.72 — ui/field3d_pane.py): 박리 3D's whole field turned on the photo
+"""안저 입체, 보고 있는 화면에서 (0.13.72 — ui/field3d_pane.py): 박리 3D's whole field turned on the photo
 itself — Detail's big photo, the photo's cell in Simple · Multi — not in the 녹내장 분석 window."""
 import json
 import math
@@ -172,7 +172,11 @@ def test_the_pane_draws_the_dialogs_own_whole_field_over_its_host(app, monkeypat
         assert made == [1, 2] and pane._engine is eng and pane.found() is True
         pane.set_photo((3, "a", "hybrid"), lambda: make(other))
         pane.flush()
-        assert len(pane._engines) == F.ENGINES_KEPT == 2 and (2, "a", "hybrid") not in pane._engines
+        assert F.ENGINES_KEPT == 4 and len(pane._engines) == 3            # (0.13.81: the last four kept)
+        for k in (4, 5):
+            pane.set_photo((k, "a", "hybrid"), lambda: make(other))
+            pane.flush()
+        assert len(pane._engines) == F.ENGINES_KEPT and (2, "a", "hybrid") not in pane._engines
 
         pane.detach()
         assert pane.host() is None and pane.parentWidget() is None and not pane.isVisible()
@@ -187,7 +191,7 @@ def test_the_pane_draws_the_dialogs_own_whole_field_over_its_host(app, monkeypat
 
 
 def test_the_whole_field_is_turned_on_the_screen_being_looked_at(tmp_path):
-    """박리 3D → 전체 안저 입체: on Detail's big photo, on the selected cell of Simple, Detail first from any other
+    """박리 3D → 안저 입체: on Detail's big photo, on the selected cell of Simple, Detail first from any other
     page — it follows the photo and its processing, and the button again (✕ · another page) shows the flat photo."""
     from PySide6.QtWidgets import QApplication
 
@@ -241,7 +245,7 @@ def test_the_whole_field_is_turned_on_the_screen_being_looked_at(tmp_path):
         # Detail: over the big photo — the photo list, the tools and ◀ ▶ stay
         act.trigger()
         pane = w._field3d
-        assert w._field3d_on and act.isChecked() and "전체 안저 입체" in w.lbl_status.text()
+        assert w._field3d_on and act.isChecked() and "안저 입체" in w.lbl_status.text()
         assert pane.host() is w.view2d and pane.geometry() == w.view2d.rect() and pane._nav is w.nav2d
         assert w._tab() == "all" and not w.thumbs.isHidden()
         pane.flush()

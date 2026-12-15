@@ -389,8 +389,29 @@ class ImageView(QGraphicsView):
         self.viewport().update()
         self._update_navigator()
 
+    # what the view says in its middle while it has no photo (Detail with nothing selected, 0.13.81)
+    empty_text = ""
+
+    def set_empty_text(self, text: str) -> None:
+        if text != self.empty_text:
+            self.empty_text = text
+            self.viewport().update()
+
+    def _paint_empty(self) -> None:
+        p = QPainter(self.viewport())
+        f = QFont(self.font())
+        f.setPixelSize(max(13, min(17, self.viewport().height() // 36)))
+        p.setFont(f)
+        p.setPen(QColor(160, 160, 168))
+        p.drawText(self.viewport().rect().adjusted(24, 24, -24, -24),
+                   int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap), self.empty_text)
+        p.end()
+
     def paintEvent(self, e):
         super().paintEvent(e)
+        if self.empty_text and not self.has_image():
+            self._paint_empty()
+            return
         if not (self.show_captions and any(self._captions) and self.has_image()):
             return
         p = QPainter(self.viewport())

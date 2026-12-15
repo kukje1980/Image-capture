@@ -492,3 +492,103 @@ def test_the_last_photo_picked_clicked_again_leaves_nothing_picked_in_a_browser(
     assert one["cells"] == 1 and len(one["picks"]) == 1 and one["cur"] == 1 and one["empty"] is None
     simple = got["simple"]
     assert simple["picks"] == opened["picks"] and simple["cells"] == len(opened["picks"]) and simple["empty"] is None
+
+
+DETAIL_LET_GO = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1280, height: 860}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  const look = () => page.evaluate(() => ({
+    detail: !document.querySelector('#detail').hidden,
+    simple: document.querySelectorAll('#simple .cell').length,
+    picks: [...document.querySelectorAll('#rows .th.pick')].map(t => +t.dataset.id),
+    cur: [...document.querySelectorAll('#rows .th.cur')].map(t => +t.dataset.id),
+    empty: document.querySelector('#empty').hidden ? null : document.querySelector('#empty').innerText,
+    msg: document.querySelector('#stMsg').innerText}));
+  const th = id => `#rows .th[data-id="${id}"]`;
+  const click = async id => { await page.click(th(id)); await page.waitForTimeout(450); };
+  try {
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#key', '비밀 1234');
+    await page.click('#login button');
+    await page.waitForSelector('#plw:not([hidden])');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    out.opened = await look();
+    out.ids = await page.$$eval('#rows .th', t => t.map(x => +x.dataset.id));
+    const [a, c] = out.opened.picks;
+    await page.dblclick(th(a));                                // Detail: the photo, selected as it was
+    await page.waitForTimeout(450);
+    out.large = await look();
+    await click(a);                                            // the photo shown clicked again: it lets go
+    out.letGo = await look();
+    await click(c);                                            // … the last one: nothing selected, Detail empty
+    out.none = await look();
+    await click(out.ids[0]);                                   // a click on empty Detail: that photo, selected
+    out.one = await look();
+    await page.keyboard.press('ArrowRight');                   // ▶: the next photo takes its place (its number)
+    await page.waitForTimeout(450);
+    out.next = await look();
+    // the mouse on a photo of the list: its frame only — nothing grows, nothing is loaded large (0.13.81)
+    const size = id => page.$eval(th(id) + ' img', i => { const r = i.getBoundingClientRect(); return [r.width, r.height]; });
+    const before = await size(out.ids[0]);
+    await page.hover(th(out.ids[0]));
+    await page.waitForTimeout(200);
+    out.hover = {same: JSON.stringify(before) === JSON.stringify(await size(out.ids[0])),
+                 grown: await page.$$eval('.dock, .dock-th', d => d.length),
+                 frame: await page.$eval(th(out.ids[0]) + ' .ph', e => getComputedStyle(e).boxShadow)};
+    await page.click(th(out.ids[0]), {button: 'right'});       // a photo not selected: 삭제 is still the one selected
+    out.del = await page.$eval('#menu', m => m.innerText.split('\n')[0]);
+    await page.click('#menu >> text=전체 선택 해제');
+    await page.waitForTimeout(450);
+    out.cleared = await look();
+    await page.keyboard.press('Control+5');                    // [Detail] with nothing selected: Detail, empty
+    await page.waitForTimeout(450);
+    out.detail = await look();
+    await page.keyboard.press('Control+1');                    // [Simple]: the newest OD | OS again
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    out.simple = await look();
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def test_detail_shows_only_the_photos_selected_in_a_browser(served, tmp_path):
+    """As the viewer's 0.13.81: the photo put up on Detail is one of the photos selected; clicked again it lets go
+    of it (the photo in its place comes up), the last one — nothing selected, Detail empty saying what to do; a
+    click there puts the photo up, selected; ▶ passes its number on; 전체 선택 해제 and [Detail] leave Detail
+    empty and [Simple] puts the newest OD | OS up again. The mouse on the photo list changes a photo's frame only
+    (nothing grows), and 삭제 acts on the photo selected whichever photo its menu is on."""
+    node = _browser()
+    if node is None:
+        pytest.skip("node with playwright not installed")
+    script = tmp_path / "detail_let_go.js"
+    script.write_text(DETAIL_LET_GO, encoding="utf-8")
+    out = subprocess.run([node, str(script), served[2]], capture_output=True, text=True, timeout=240,
+                         cwd=str(tmp_path))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert not got["errors"], got["errors"]
+    a, c = got["opened"]["picks"]
+    ids = got["ids"]
+    assert got["large"]["detail"] and got["large"]["picks"] == [a, c] and got["large"]["cur"] == [a]
+    assert got["letGo"]["detail"] and got["letGo"]["picks"] == [c] and got["letGo"]["cur"] == [c]
+    assert got["letGo"]["msg"].startswith("선택을 해제했습니다")
+    for blank in (got["none"], got["cleared"], got["detail"]):
+        assert not blank["detail"] and blank["picks"] == [] and blank["cur"] == []
+        assert blank["empty"].startswith("선택한 사진이 없습니다")
+    assert got["none"]["msg"].startswith("선택을 모두 해제했습니다")
+    one = got["one"]
+    assert one["detail"] and one["picks"] == [ids[0]] and one["cur"] == [ids[0]] and one["empty"] is None
+    assert got["next"]["picks"] == [ids[1]] and got["next"]["cur"] == [ids[1]]
+    assert got["hover"]["same"] and got["hover"]["grown"] == 0 and got["hover"]["frame"] not in ("", "none")
+    assert got["del"].startswith("삭제 — 고른 사진 1장")
+    simple = got["simple"]
+    assert simple["picks"] == [a, c] and simple["simple"] == 2 and simple["empty"] is None

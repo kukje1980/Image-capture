@@ -539,7 +539,7 @@ def test_the_whole_field_3d_lifts_the_detached_retina(app, monkeypatch):
 
 
 def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypatch):
-    """박리 3D (0.13.66): on the 영상 처리 toolbar — 전체 안저 입체 (0.13.72: on the photo itself, where it is
+    """박리 3D (0.13.66): on the 영상 처리 toolbar — 안저 입체 (0.13.72: on the photo itself, where it is
     shown — no 녹내장 분석 window any more), or the 3D eye with 박리 입체 on; ▾ chooses, and the button shows the
     one chosen last."""
     import time
@@ -556,7 +556,8 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
     app = QApplication.instance() or QApplication([])
     keys = [spec[0] for spec in PROCBAR if spec]
     assert keys[keys.index("wide_compare") + 1] == "rd3d"
-    assert [k for k, _label in MENUS["rd3d"]] == ["rd3d_whole", "rd3d_eye"]
+    assert [k for k, *_ in MENUS["rd3d"]] == ["rd3d_whole", "rd3d_eye"]
+    assert [x[1] for x in MENUS["rd3d"]] == ["안저 입체", "안구 모양"]        # (0.13.81: the names only)
     s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
                  watch_on_startup=False, auto_detect=False)
     assert s.rd3d_way == "whole"
@@ -600,7 +601,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
         assert pic.shape == (768, 768, 3) and eng.mode == "whole" and eng.sw_rd.isChecked()
         assert eng.photo.image_id == row["id"] and "망막박리" in pane.text()
 
-        menu.actions()[1].trigger()                     # ▾ 안구 모형: the 3D page, 박리 입체 on — and kept
+        menu.actions()[1].trigger()                     # ▾ 안구 모양: the 3D page, 박리 입체 on — and kept
         app.processEvents()
         assert not opened and w._tab() == "3d" and w.c_rd3d.isChecked() and w.eye3d.detail == "detailed"
         assert not w._field3d_on and pane.host() is None and not act.isChecked()    # (the page changed: off the photo)
@@ -622,7 +623,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
         assert not w2.c_rd3d.isChecked() and not w2.eye3d.rd_on
         w2.close()
         w2.deleteLater()
-        menu.actions()[0].trigger()                     # ▾ 전체 안저 입체: from the 3D page — Detail, the photo turned
+        menu.actions()[0].trigger()                     # ▾ 안저 입체: from the 3D page — Detail, the photo turned
         app.processEvents()
         assert not opened and s.rd3d_way == "whole" and w._tab() == "all" and w._field3d_on and act.isChecked()
         assert pane.host() is w.view2d and pane.picture().shape == (768, 768, 3)

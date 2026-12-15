@@ -78,7 +78,12 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
         # (0.13.49) one picked in the list beside one of Simple's newest OD | OS: only the one picked
         w._picks, w._default_picks = [a, b], [a]
         assert w._menu_targets(b) == [b] and w._menu_targets(a) == [a]
-        assert labels(b)[0][0] == "삭제…" and [r["id"] for r in w._dicom_rows("picked")] == [b]
+        assert [r["id"] for r in w._dicom_rows("picked")] == [b]
+        # (0.13.81) 삭제: the photo selected only — one too, whichever photo the menu is on
+        assert w._delete_targets(b) == ([b], True) and w._delete_targets(a) == ([b], True)
+        assert labels(b)[0][0] == labels(a)[0][0] == "삭제 — 고른 사진 1장…"
+        w._picks, w._default_picks = [a, b], [a, b]
+        assert w._delete_targets(a) == ([a], False) and labels(a)[0][0] == "삭제…"   # (none selected: this one)
         w._picks, w._default_picks = [b, a], []
         next(x for x in menu.actions() if x.text() == "전체 선택 해제").trigger()
         assert not w._own_picks()
@@ -174,8 +179,11 @@ def test_delete_takes_only_the_photos_picked_in_the_list(tmp_path, demo_dir, imp
         monkeypatch.setattr(QMessageBox, "question",
                             staticmethod(lambda *x, **k: asked.append(x[2]) or QMessageBox.StandardButton.Yes))
         w._picks, w._default_picks = [a, b], [a]                  # b picked in the list, a Simple's own
-        next(x for x in w._build_photo_menu(b).actions() if x.text().startswith("삭제")).trigger()
-        assert db.get_image(b) is None and db.get_image(a) is not None and "이 사진을" in asked[-1]
+        # (0.13.81) the menu opened on a — not selected —: still b only, the one selected; the question says which
+        row = db.get_image(b)
+        next(x for x in w._build_photo_menu(a).actions() if x.text().startswith("삭제")).trigger()
+        assert db.get_image(b) is None and db.get_image(a) is not None
+        assert f"고른 사진 1장({row['exam_date']} {row['laterality']})을" in asked[-1]
         assert b not in w._picks and "1장을 지웠습니다" in w.lbl_status.text()
     finally:
         w.close()

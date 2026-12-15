@@ -147,7 +147,7 @@ def test_delete_key_ctrl_a_shift_click_and_the_bookmark_menu(window, monkeypatch
         app.processEvents()
 
     removed = []
-    monkeypatch.setattr(w, "_remove_images", lambda x: removed.append(list(x)))
+    monkeypatch.setattr(w, "_remove_images", lambda x, **k: removed.append(list(x)))
     # Simple's newest OD | OS are not picked by hand: Delete asks for a pick, and removes nothing
     key(Qt.Key.Key_Delete)
     assert removed == [] and "먼저 고르세요" in w.lbl_status.text()

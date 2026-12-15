@@ -125,11 +125,11 @@ PROCESSING = (
      "이 장비의 범위로 넓어집니다 (노란 선 = 45° · 다시 누르면 끝 · 초광각 사진에서만)", "explain_wide", "—"),
     # 0.13.66: 박리 3D — the detached retina lifted, straight from the photo looked at (before: the 3D tab's
     # 망막박리 ▾, or Glaucoma → 디스크 C/D · 3D → 전체 → 망막박리); ▾ which of the two ways
-    # 0.13.72: 전체 안저 입체 is drawn on the photo itself, where it is shown (before: the 녹내장 분석 window) —
+    # 0.13.72: 안저 입체 is drawn on the photo itself, where it is shown (before: the 녹내장 분석 window) —
     # the button is lit while it is, and pressed again shows the flat photo
     ("rd3d", "박리 3D", "박리 3D (추정) — 보고 있는 사진의 망막박리를 입체로: 누르면 마지막에 고른 방식으로 보입니다 "
-     "(▾ 로 고르기)\n· 전체 안저 입체: 보고 있는 화면에서 바로 — 사진 전체를 돌려 보기 · 적청 안경 · 단면 "
-     "(다시 누르면 평면 사진)\n· 안구 모형: 3D 안구 안에서 들뜬 망막\n"
+     "(▾ 로 고르기)\n· 안저 입체: 보고 있는 화면에서 바로 — 사진 전체를 돌려 보기 · 적청 안경 · 단면 "
+     "(다시 누르면 평면 사진)\n· 안구 모양: 3D 안구 안에서 들뜬 망막\n"
      "높이는 사진에서 추정한 값입니다 — 설명용 · 참고용", "detach", "—"),
     ("undo", "실행취소", "마지막 처리 되돌리기 (Ctrl+Z) — 병변 핀을 그 뒤에 바꿨으면 핀부터 (지운 핀 되살리기)", "undo", "UNDO"),
     ("original", "원본", "모든 처리·조정·측정 해제 (O) — 보정은 Ctrl+Z로 되살립니다", "fundus:original", "ORIGINAL"),
@@ -189,8 +189,8 @@ MENUS = {
     "pano3d": (("pano3d_side", "안저 사진 나란히 (오른쪽에 사진)"), ("pano3d_alone", "안구만 (사진 없이)"), None,
                ("pano3d_loop", "반복 재생 — 안구를 누를 때까지 처음부터 되풀이")),
     # 박리 3D (0.13.66): the 3D eye, or the whole field turned (the one chosen is ticked, and the button's own)
-    "rd3d": (("rd3d_whole", "전체 안저 입체 — 보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면"),
-             ("rd3d_eye", "안구 모형 — 3D 안구 안에서 들뜬 망막")),
+    "rd3d": (("rd3d_whole", "안저 입체", "보고 있는 화면에서 사진 전체를 돌려 보기 · 적청 안경 · 단면"),
+             ("rd3d_eye", "안구 모양", "3D 안구 안에서 들뜬 망막")),
     "import": (("import_files", "파일 가져오기…"), ("import_dir", "폴더 가져오기…"),
                ("scan", "감시 폴더 지금 검사")),
     "save": (("save_file", "파일로 저장…"), ("save_record", "환자 기록에 새 사진으로 저장"),
