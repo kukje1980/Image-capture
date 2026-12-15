@@ -167,6 +167,55 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
     assert detach.suggest(_grid(_photo(True))) is None                       # (a drawing of one: not learned)
 
 
+# 0.13.82: the head was fitted anew on three sets (JSIEC · RFMiD 2.0 · the Eye Disease Image Dataset's detachments
+# and healthy eyes), drawn six ways each, colours and camera included — docs/detach_learn.md
+RD_MORE = ("rd_rfmid_folds.png", "rd_rfmid_dark.png")         # RFMiD 2.0 (CC BY 4.0; 448 px, 45°): a dark, bluish
+#                                                                 camera — folds everywhere · a grey detachment above.
+#                                                                 0.13.71 saw neither (scores 2.2 and -0.3).
+
+
+def _pseudo_colour(rgb: np.ndarray) -> np.ndarray:
+    """A colour photo as a two-laser (red · green) scanning picture draws it: no blue, green as strong as red."""
+    x = rgb.astype(np.float32)
+    out = np.stack([x[..., 0] * 0.7, np.minimum(x[..., 0] * 0.45 + x[..., 1] * 0.5, 255.0), np.zeros_like(x[..., 0])], axis=2)
+    out[rgb.max(axis=2) <= rdnet.LIT] = 0
+    return out.astype(np.uint8)
+
+
+def _dull(rgb: np.ndarray) -> np.ndarray:
+    """A dull, dark, bluish camera."""
+    x = rgb.astype(np.float32)
+    x = (x * 0.5 + x.mean(axis=2, keepdims=True) * 0.5) * np.float32([0.75, 0.85, 1.1])
+    x = np.power(np.clip(x / 255.0, 0, 1), 1.2) * 255.0 * 0.85
+    x[rgb.max(axis=2) <= rdnet.LIT] = 0
+    return x.astype(np.uint8)
+
+
+def test_detachments_from_another_camera_and_in_other_colours_are_found_too():
+    from PIL import Image
+    for name in RD_MORE:
+        rgb = np.asarray(Image.open(RD_PHOTO.with_name(name)).convert("RGB"))
+        found = rdnet.find(rgb, RD_CIRCLE, RD_TMAX)
+        assert found is not None and found.score > rdnet.SCORE, (name, rdnet.photo_score(rgb, RD_CIRCLE, RD_TMAX))
+        g = detach.grid(rgb, RD_CIRCLE, RD_TMAX)
+        mask = detach.suggest(g)
+        assert mask is not None and 0.05 < mask[g.inside()].mean() < 0.8, name
+    rgb = _real()
+    n = rdnet.WINDOW
+    for how in (_pseudo_colour, _dull):                        # the JSIEC detachment, drawn as other cameras draw
+        found = rdnet.find(how(rgb), RD_CIRCLE, RD_TMAX)
+        assert found is not None and found.score > rdnet.SCORE, (how.__name__, rdnet.photo_score(how(rgb), RD_CIRCLE, RD_TMAX))
+        ys, xs = np.nonzero(found.cells)
+        assert xs.mean() > 0.5 * n and ys.mean() > 0.5 * n, how.__name__    # (and at the same place: down and right)
+    # the normal eyes, drawn so, are still nothing
+    for name in ("normal_od.jpg", "normal_os.jpg"):
+        photo = np.asarray(Image.open(SAMPLES / name).convert("RGB"))
+        from fundusview import imaging
+        c = imaging.detect_circle(photo)
+        for how in (_pseudo_colour, _dull):
+            assert rdnet.photo_score(how(photo), c, 22.5) < rdnet.SCORE, (name, how.__name__)
+
+
 def _wide(at=None):
     """A drawn 176° fundus (a normal one) with the real detachment's photo laid in, its middle ``at`` (parts of
     the image circle's radius from the middle) — at the size it has on such a photo."""

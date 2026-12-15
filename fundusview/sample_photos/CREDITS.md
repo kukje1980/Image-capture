@@ -8,6 +8,10 @@
   [1000 Fundus images with 39 categories](https://zenodo.org/records/3477553) (doi:10.5281/zenodo.3477553). Zenodo의
   라이선스 표시는 "Other (Open)"이고, 공개하면서 "사진의 저작권은 JSIEC에 있으며 어떤 목적으로든 자유롭게 쓸 수 있다"고
   밝혔습니다. 사진마다 JSIEC를 출처로 적었습니다.
+* **RFMiD 2.0 (Zenodo)**: Sachin Panchal, Ankita Naik, Manesh Kokare, Samiksha Pachade, Rushikesh Naigaonkar, Prerana Phadnis,
+  Archana Bhange가 공개한 [Retinal Fundus Multi-disease Image Dataset 2.0](https://zenodo.org/records/7505822)
+  (doi:10.5281/zenodo.7505822, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). 인도의 한 병원에서 찍은 보통 화각
+  안저 사진 860장에 질환 표시가 붙어 있습니다. 망막박리 샘플 2장이 여기서 왔습니다(512 px 그대로).
 * 바꾼 점: 뷰어에 넣으면서 **크기를 줄였고**(긴 쪽 1200 픽셀 이하), 일부는 **잘라 냈거나**(여러 그림이 붙은 그림에서 사진
   한 장만) 사진 가장자리에 찍힌 **글자를 지웠습니다**. 색이나 내용은 바꾸지 않았습니다.
 * CC BY · CC BY-SA 사진은 만든 사람과 라이선스를 밝히고 쓸 수 있습니다. 바꾼 CC BY-SA 사진은 같은 라이선스(CC BY-SA)로
@@ -33,6 +37,8 @@
 | 고혈압망막병증 | `htn_retinopathy.jpg` | 고혈압망막병증 — 가늘어진 동맥 · 동정맥 교차 현상 (오른쪽 눈) | Frank Wood | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | [Hypertensiveretinopathy.jpg](https://commons.wikimedia.org/wiki/File:Hypertensiveretinopathy.jpg) | 크기 줄임 |
 | 망막박리 | `rd_horseshoe_tear.jpg` | 열공성 망막박리 — 말굽 모양 열공 둘레로 들뜬 망막 (초광각 사진, 색이 실제와 다름) | Amaris5 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [Rhegmatogene amotio retinae.jpg](https://commons.wikimedia.org/wiki/File:Rhegmatogene_amotio_retinae.jpg) | — |
 | 망막박리 | `rd_round_hole.jpg` | 망막 원형 열공 — 떨어진 덮개가 떠 있음 (초광각 사진, 색이 실제와 다름) | Amaris5 | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [Netzhautloch Rundforamen.jpg](https://commons.wikimedia.org/wiki/File:Netzhautloch_Rundforamen.jpg) | — |
+| 망막박리 | `rd_rfmid_folds.jpg` | 열공성 망막박리 — 화면 가득 주름지고 들뜬 회백색 망막 (어두운 카메라) | Sachin Panchal 외 (RFMiD 2.0) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [RFMiD 2.0 — Training_set/408.jpg](https://zenodo.org/records/7505822) | — |
+| 망막박리 | `rd_rfmid_dark.jpg` | 망막박리 — 위쪽의 회색으로 들뜬 망막과 그 경계 (어둡게 찍힌 사진) | Sachin Panchal 외 (RFMiD 2.0) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [RFMiD 2.0 — Training_set/318.jpg](https://zenodo.org/records/7505822) | — |
 | 황반원공 | `mh_full_thickness.jpg` | 황반 가운데의 둥근 구멍 — 바닥의 작은 노란 점과 둘레의 들뜬 테두리 (오른쪽 눈) | Joint Shantou International Eye Centre (JSIEC) | [자유 이용](https://zenodo.org/records/3477553) | [1000 Fundus images with 39 categories (JSIEC) — 1000images/8.MH/1ffa92e2-8d87-11e8-9daf-6045cb817f5b..JPG](https://zenodo.org/records/3477553) | 크기 줄임 |
 | 황반원공 | `mh_full_thickness_os.jpg` | 황반 가운데의 둥글고 붉은 구멍과 바닥의 노란 점 (왼쪽 눈) | Joint Shantou International Eye Centre (JSIEC) | [자유 이용](https://zenodo.org/records/3477553) | [1000 Fundus images with 39 categories (JSIEC) — 1000images/8.MH/1ffa92cf-8d87-11e8-9daf-6045cb817f5b..JPG](https://zenodo.org/records/3477553) | 크기 줄임 |
 | 황반전막 | `erm_cellophane.jpg` | 황반 위쪽을 덮은 얇은 막 — 하얗게 반짝이는 셀로판 모양 반사 (오른쪽 눈) | Joint Shantou International Eye Centre (JSIEC) | [자유 이용](https://zenodo.org/records/3477553) | [1000 Fundus images with 39 categories (JSIEC) — 1000images/7.ERM/1ffa9320-8d87-11e8-9daf-6045cb817f5b..JPG](https://zenodo.org/records/3477553) | 크기 줄임 |

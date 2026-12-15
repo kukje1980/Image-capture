@@ -1,32 +1,60 @@
-"""Fit the detachment model of ``fundusview/rdnet.py`` and write ``fundusview/rd_model/detach.onnx``.
+"""Fit the detachment head of ``fundusview/rdnet.py`` and write ``fundusview/rd_model/detach.onnx``.
 
-    python tools/train_detach.py PATH [--cv] [--work DIR] [--epochs 40] [--top 0.3] [--l2 0.001]
+    python tools/train_detach.py SET [SET ...] [--cv] [--loo] [--head linear|mlp] [--epochs 20] [--work DIR]
+                                 [--review NAME=FILE] [--per-group 2] [--out fundusview/rd_model/detach.onnx] [--write]
 
-``PATH``: the unpacked ``1000images`` folder of https://zenodo.org/records/3477553 (JSIEC: 1000 fundus
-photos in 39 folders, one a class; ``4.Rhegmatogenous RD`` are the detachments). ``--cv``: five-fold
-cross-validation (by photo) instead of writing the model — what ``docs/detach_learn.md`` reports.
-``--work``: where the features are kept between runs (about 4 GB; default ``./rd_work``).
+What 0.13.82 ships was fitted with (the three sets unpacked under ``data/``)::
 
-Needs TensorFlow (``pip install tensorflow-cpu``) for the fitting and the export only — the program runs
-the written model with OpenCV. The ImageNet weights of MobileNetV2 are fetched by Keras.
+    python tools/train_detach.py "jsiec=data/jsiec/1000images:jsiec" "rfmid2=data/rfmid2:rfmid2" \\
+        "gh=data/eye_fundus_retinal_detachment:twofold" --review gh=tools/detach_review_gh.json --head mlp --write
+
+(``--cv`` instead of ``--write`` for the measurements of ``docs/detach_learn.md``.)
+
+A ``SET`` is ``name=PATH:kind`` — the photos of one source, read as ``kind`` says:
+
+* ``jsiec`` — the unpacked ``1000images`` folder of https://zenodo.org/records/3477553 (JSIEC: 1000 photos in
+  39 folders, one a class; ``4.Rhegmatogenous RD`` are the detachments);
+* ``rfmid2`` — the unpacked RFMiD 2.0 of https://zenodo.org/records/7505822 (``Training_set`` · ``Validation_set``
+  · ``Test_set`` folders and their label CSVs): ``RD`` and ``GRT`` are detachments; ``RT`` · ``RTR`` · ``RS`` · ``CRS``
+  (traction, a tear, retinoschisis, chorioretinitis) are *unsure* and left out of the fit;
+* ``twofold`` — a folder with ``Train`` and ``Test`` (or none) holding ``Retinal detachment`` and ``Healthy`` folders
+  (the Eye Disease Image Dataset's detachment and healthy classes, doi:10.17632/s9bfhswzjb.1, as put together at
+  https://github.com/gabyhernandez074-hub/eye_fundus_retinal_detachment);
+* ``folders`` — **the hospital's own photos**: a folder with ``rd`` (detachments), ``other`` (everything else)
+  and, if wanted, ``unsure`` subfolders of JPEG · PNG files (names: anything).
+
+``--cv``: five-fold cross-validation (by photo, near-duplicate copies kept in one fold) instead of writing the
+model — what ``docs/detach_learn.md`` reports. ``--loo``: each set judged by a head fitted on the other sets
+(how the head does on a camera it has not seen). Without either the head is fitted on every photo and, with
+``--write``, written into the model file. ``--work``: where the features are kept between runs (about 1.8 MB a
+photo; default ``./rd_work``).
+
+Needs ``onnxruntime`` and ``onnx`` (the features: the backbone of the shipped model file, run fast) and
+TensorFlow (``pip install tensorflow-cpu``) for the fitting only — the program runs the written model with OpenCV.
 
 How it is fitted (see rdnet.py for what the model is):
 
-* every photo is drawn as rdnet reads it (the square round its image circle, 448 px), four times: as it
-  is · mirrored · upside down and 1.25 × larger · turned half round and 0.85 × smaller — the last three
-  with their colours and brightness shifted a little, two of them squeezed as a JPEG at that size and one
-  blurred, so the head does not lean on one camera's scale, orientation, tint or sharpness (nor take
-  JPEG's blocks for folds: without this a photo saved small lost half its score);
-* the backbone's 576 numbers for each of the 28 × 28 cells, each with its eight neighbours (rdnet.smooth);
-* the head — one weight a number — by Adam on: every cell of a photo without a detachment is "not
-  detached" (cross-entropy on every cell); of a photo with one, the mean of the ``--top`` most
-  detachment-like cells must be "detached".
+* every photo is drawn as rdnet reads it (the square round its image circle, 448 px), six times: as it is ·
+  mirrored · upside down and 1.25 × larger, colours shifted, JPEG · turned half round and 0.85 × smaller, colours
+  shifted, blurred · **in pseudo-colour as a two-laser (red · green) scanning picture** (Optos-like), JPEG ·
+  **dull, dark, bluish or hue-shifted as some clinics' cameras draw**, moved off centre (as a 45° window of a
+  wider field cuts the circle), JPEG — so the head does not lean on one camera's scale, orientation, tint,
+  sharpness or colour space (nor take JPEG's blocks for folds);
+* the backbone's 576 numbers for each of the 28 × 28 cells; the head's answer for a cell is smoothed with its
+  eight lit neighbours' (rdnet.smooth) before the loss;
+* the head — linear (one weight a number, as 0.13.71) or a small MLP (576 → 48 → 1, 0.13.82) — by Adam on:
+  every cell of a photo without a detachment is "not detached" (cross-entropy on every cell); of a photo with
+  one, the mean of the ``--top`` most detachment-like cells must be "detached".
 """
 from __future__ import annotations
 
 import argparse
+import collections
+import csv
+import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -39,19 +67,126 @@ from PIL import Image  # noqa: E402
 
 from fundusview import rdnet as R  # noqa: E402
 
-LAYER = "block_13_expand_relu"
-RD_CLASS = "4."
-VARIANTS = 4
-G = R.SIDE // R.CELL
+FEAT = "functional_1/block_13_expand_relu/Relu6:0"          # the backbone's last layer in the model file
+W_NAME = "functional_1/detached/convolution/ReadVariableOp:0"
+B_NAME = "functional_1/detached/Squeeze:0"
+VARIANTS = 6
+G = R.WINDOW
+C = 576
+SAME = 0.97             # cell features this alike (cosine): one photo, copied (a set augmented by its makers)
+IMAGES = (".jpg", ".jpeg", ".png")
 
 
-def photos(root: Path):
-    """``[(path, class name, is a detachment)]`` of the JSIEC folder."""
+# -- the sets ----------------------------------------------------------------------------------------------
+def photos(spec: str):
+    """``[{"path", "label" (1 · 0 · -1 unsure), "src", "cls"}]`` of one ``name=PATH:kind``."""
+    name, rest = spec.split("=", 1)
+    path, _, kind = rest.rpartition(":")
+    if not path:
+        path, kind = kind, "folders"
+    root = Path(path)
     out = []
-    for d in sorted(p for p in root.iterdir() if p.is_dir()):
-        for f in sorted(d.iterdir()):
-            if f.suffix.lower() in (".jpg", ".jpeg", ".png"):
-                out.append((f, d.name, d.name.startswith(RD_CLASS)))
+
+    def add(p, label, cls):
+        if p.suffix.lower() in IMAGES:
+            out.append({"path": str(p), "label": label, "src": name, "cls": cls})
+
+    if kind == "jsiec":
+        for d in sorted(p for p in root.iterdir() if p.is_dir()):
+            for f in sorted(d.iterdir()):
+                add(f, int(d.name.startswith("4.")), d.name)
+    elif kind == "rfmid2":
+        pos, unsure = ("RD", "GRT"), ("RTR", "RS", "RT", "CRS")
+        for sub in ("Training_set", "Validation_set", "Test_set"):
+            labels = next(root.glob(f"RFMiD_2_{sub.split('_')[0][:5]}*labels.csv"), None)
+            if labels is None:
+                continue
+            for r in csv.DictReader(open(labels, encoding="latin-1")):
+                on = [k.strip() for k, v in r.items() if k != "ID" and (v or "").strip() and float(v) > 0]
+                for ext in (".jpg", ".JPG", ".png"):
+                    p = root / sub / (r["ID"] + ext)
+                    if p.exists():
+                        add(p, 1 if any(k in on for k in pos) else (-1 if any(k in on for k in unsure) else 0), "+".join(on))
+                        break
+    elif kind == "twofold":
+        for d in sorted(p for p in root.rglob("*") if p.is_dir()):
+            low = d.name.lower()
+            label = 1 if "detach" in low else (0 if "health" in low or "heathy" in low else None)
+            if label is None:
+                continue
+            for f in sorted(d.iterdir()):
+                add(f, label, d.name)
+    else:
+        for d, label in (("rd", 1), ("other", 0), ("unsure", -1)):
+            if (root / d).is_dir():
+                for f in sorted((root / d).rglob("*")):
+                    add(f, label, d)
+    if not out:
+        raise SystemExit(f"no photos in {spec}")
+    return name, out
+
+
+# -- the drawings --------------------------------------------------------------------------------------------
+def square(path) -> np.ndarray:
+    rgb = np.asarray(Image.open(path).convert("RGB"))
+    if rgb[0, 0].min() > 235 and rgb[-1, -1].min() > 235:        # a montage on a white sheet: white is not fundus
+        rgb = rgb.copy()
+        rgb[rgb.min(axis=2) > 235] = 0
+    return R.canvas(rgb, R.field_of(rgb), R.FIELD_DEG / 2.0)[0]
+
+
+def _jitter(out, rs):
+    gain = rs.uniform(0.9, 1.1, 3).astype(np.float32)
+    gamma = float(rs.uniform(0.85, 1.18))
+    x = np.power(np.ascontiguousarray(out).astype(np.float32) / 255.0, gamma) * gain
+    return np.clip(x * 255.0, 0, 255).astype(np.uint8)
+
+
+def _jpeg(out, rs, lo=55, hi=93):
+    ok, buf = cv2.imencode(".jpg", out[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, int(rs.randint(lo, hi))])
+    return cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1] if ok else out
+
+
+def pseudo_colour(sq, rs):
+    """A colour photo drawn as a two-laser (red · green) picture: no blue, green lifted against red (the pictures
+    seen have green at 0.7 … 1.0 of red)."""
+    x = sq.astype(np.float32)
+    r, g, b = x[..., 0], x[..., 1], x[..., 2]
+    lit = sq.max(axis=2) > R.LIT
+    kr = rs.uniform(0.5, 0.9)
+    want = rs.uniform(0.55, 1.1)
+    have = (g[lit].mean() + r[lit].mean() * 0.25) / max(r[lit].mean() * kr, 1.0)
+    k = want / max(have, 1e-3)
+    out = np.stack([r * kr, np.minimum(g * k + r * 0.25 * k, 255.0), b * rs.uniform(0.0, 0.06) + rs.uniform(0, 6)], axis=2)
+    out[~lit] = 0
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def dull(sq, rs):
+    """A dull, dark, bluish camera — or a hue turned a little."""
+    x = sq.astype(np.float32)
+    if rs.rand() < 0.6:
+        grey = x.mean(axis=2, keepdims=True)
+        k = rs.uniform(0.3, 0.7)
+        x = x * (1 - k) + grey * k
+        x = x * np.float32([rs.uniform(0.6, 0.9), rs.uniform(0.7, 1.0), rs.uniform(0.9, 1.3)])
+        x = np.power(np.clip(x / 255.0, 0, 1), rs.uniform(1.0, 1.4)) * 255.0 * rs.uniform(0.75, 1.05)
+    else:
+        hsv = cv2.cvtColor(sq, cv2.COLOR_RGB2HSV).astype(np.float32)
+        hsv[..., 0] = (hsv[..., 0] + rs.uniform(-14, 14)) % 180
+        hsv[..., 1] = np.clip(hsv[..., 1] * rs.uniform(0.6, 1.3), 0, 255)
+        x = cv2.cvtColor(np.clip(hsv, 0, 255).astype(np.uint8), cv2.COLOR_HSV2RGB).astype(np.float32)
+    x[~(sq.max(axis=2) > R.LIT)] = 0
+    return np.clip(x, 0, 255).astype(np.uint8)
+
+
+def shifted(sq, rs):
+    """The square moved off centre (as a 45° window of a wider field cuts the circle)."""
+    s = R.SIDE
+    dx, dy = int(rs.uniform(-0.22, 0.22) * s), int(rs.uniform(-0.22, 0.22) * s)
+    out = np.zeros_like(sq)
+    xs0, xs1, ys0, ys1 = max(0, dx), min(s, s + dx), max(0, dy), min(s, s + dy)
+    out[ys0:ys1, xs0:xs1] = sq[ys0 - dy:ys1 - dy, xs0 - dx:xs1 - dx]
     return out
 
 
@@ -62,194 +197,393 @@ def variant(sq: np.ndarray, v: int, seed: int) -> np.ndarray:
     rs = np.random.RandomState(seed * 7 + v)
     s = R.SIDE
     if v == 1:
-        out = sq[:, ::-1]
-    elif v == 2:
+        return np.ascontiguousarray(sq[:, ::-1])
+    if v == 2:
         c = int(round(s / 1.25 / 2))
         out = cv2.resize(sq[s // 2 - c:s // 2 + c, s // 2 - c:s // 2 + c][::-1], (s, s), interpolation=cv2.INTER_LINEAR)
-    else:
+        return _jpeg(_jitter(out, rs), rs)
+    if v == 3:
         small = int(round(s * 0.85 / 2)) * 2
         out = np.zeros_like(sq)
         o = (s - small) // 2
         out[o:o + small, o:o + small] = cv2.resize(sq[::-1, ::-1], (small, small), interpolation=cv2.INTER_AREA)
-    gain = rs.uniform(0.9, 1.1, 3).astype(np.float32)
-    gamma = float(rs.uniform(0.85, 1.18))
-    x = np.power(np.ascontiguousarray(out).astype(np.float32) / 255.0, gamma) * gain
-    out = np.clip(x * 255.0, 0, 255).astype(np.uint8)
-    if v == 3:                               # a soft photo
-        return cv2.GaussianBlur(out, (0, 0), float(rs.uniform(0.6, 1.1)))
-    # a photo kept small and squeezed: JPEG's blocks at the size the model reads are not folds
-    ok, buf = cv2.imencode(".jpg", out[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, int(rs.randint(55, 93))])
-    return cv2.imdecode(buf, cv2.IMREAD_COLOR)[..., ::-1] if ok else out
+        return cv2.GaussianBlur(_jitter(out, rs), (0, 0), float(rs.uniform(0.6, 1.1)))
+    if v == 4:
+        out = pseudo_colour(sq, rs)
+        return _jpeg(np.ascontiguousarray(out[:, ::-1] if rs.rand() < 0.5 else out), rs, 70, 95)
+    out = dull(sq, rs)
+    return _jpeg(shifted(np.ascontiguousarray(out[:, ::-1] if rs.rand() < 0.5 else out), rs), rs)
 
 
-def backbone():
-    import tensorflow as tf
-    base = tf.keras.applications.MobileNetV2(weights="imagenet", include_top=False, input_shape=(R.SIDE, R.SIDE, 3))
-    return tf.keras.Model(base.input, base.get_layer(LAYER).output)
+# -- the features --------------------------------------------------------------------------------------------
+def backbone_session():
+    """onnxruntime on the shipped model file, giving the backbone's features too."""
+    import onnx
+    import onnxruntime as ort
+    m = onnx.load(str(R.MODEL))
+    m.graph.output.append(onnx.helper.make_tensor_value_info(FEAT, onnx.TensorProto.FLOAT, None))
+    so = ort.SessionOptions()
+    so.intra_op_num_threads = max(1, os.cpu_count() or 1)
+    return ort.InferenceSession(m.SerializeToString(), so, providers=["CPUExecutionProvider"])
 
 
-def smooth_features(f: np.ndarray, valid: np.ndarray) -> np.ndarray:
-    """rdnet.smooth on the features (the head is linear: the same as on its answers)."""
-    v = valid.astype(np.float32)
-    p = np.pad(f * v[..., None], ((1, 1), (1, 1), (0, 0)))
-    pv = np.pad(v, 1)
-    num = sum(p[dy:dy + G, dx:dx + G] for dy in range(3) for dx in range(3))
-    den = sum(pv[dy:dy + G, dx:dx + G] for dy in range(3) for dx in range(3))
-    return num / np.maximum(den, 1e-3)[..., None]
-
-
-def extract(items, work: Path):
-    """The smoothed features of every drawing (a memmap ``n × VARIANTS × G·G × 576``, float16) and the
-    cells that show fundus."""
+def extract(items, work: Path, name: str):
+    """The features of every drawing of every photo (``n × VARIANTS × 784 × 576``, float16, on disk) and the
+    cells that show fundus — kept in ``work`` between runs."""
     work.mkdir(parents=True, exist_ok=True)
-    fpath, vpath = work / "features.npy", work / "valid.npy"
+    fpath, vpath = work / f"{name}.raw.npy", work / f"{name}.valid.npy"
     n = len(items)
     if fpath.exists() and vpath.exists():
         F = np.load(fpath, mmap_mode="r")
         if F.shape[:2] == (n, VARIANTS):
             return F, np.load(vpath)
-    net = backbone()
-    C = net.output_shape[3]
+    s = backbone_session()
     F = np.lib.format.open_memmap(fpath, mode="w+", dtype=np.float16, shape=(n, VARIANTS, G * G, C))
     V = np.zeros((n, VARIANTS, G * G), bool)
-    for i, (path, _cls, _rd) in enumerate(items):
-        rgb = np.asarray(Image.open(path).convert("RGB"))
-        sq = R.canvas(rgb, R.field_of(rgb), R.FIELD_DEG / 2.0)[0]
-        assert sq.shape[0] == R.SIDE
+    t0 = time.time()
+    for i, item in enumerate(items):
+        try:
+            sq = square(item["path"])
+        except Exception as e:  # noqa: BLE001
+            print(f"  skipped {item['path']}: {e}")
+            continue
         imgs = [variant(sq, v, i) for v in range(VARIANTS)]
-        f = net.predict(np.stack(imgs).astype(np.float32) / 127.5 - 1.0, verbose=0)
+        f = s.run([FEAT], {"keras_tensor": np.stack(imgs).astype(np.float32) / 127.5 - 1.0})[0]
+        f = np.transpose(f, (0, 2, 3, 1))                                  # (V, 28, 28, 576)
         for v in range(VARIANTS):
-            valid = R.lit_cells(imgs[v])
-            V[i, v] = valid.ravel()
-            F[i, v] = smooth_features(f[v], valid).reshape(G * G, C)
-        if i % 100 == 0:
-            print(f"  features {i}/{n}", flush=True)
+            V[i, v] = R.lit_cells(imgs[v]).ravel()
+            F[i, v] = f[v].reshape(G * G, C)
+        if i % 200 == 0:
+            print(f"  {name}: features {i}/{n} ({time.time() - t0:.0f}s)", flush=True)
     F.flush()
     np.save(vpath, V)
     return np.load(fpath, mmap_mode="r"), V
 
 
-def fit(F, V, y, idx, top: float, l2: float, epochs: int, seed: int = 0):
-    """The head on the photos ``idx`` (all their drawings): ``(w, b)`` on the raw features."""
+def group_copies(items, F):
+    """``items[i]["group"]``: photos that are copies of one another (as a set's makers augment it: mirrored,
+    brightened, turned) get one group, by the cosine of their cell features (the mirror image also tried)."""
+    n = len(items)
+    sel = np.arange(0, G * G, 2)
+    X = np.zeros((n, len(sel) * C), np.float32)
+    Xm = np.zeros_like(X)
+    for i in range(n):
+        X[i] = np.asarray(F[i, 0], np.float32)[sel].ravel()
+        Xm[i] = np.asarray(F[i, 1], np.float32)[sel].ravel()
+    X /= np.linalg.norm(X, axis=1, keepdims=True) + 1e-6
+    Xm /= np.linalg.norm(Xm, axis=1, keepdims=True) + 1e-6
+    parent = list(range(n))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    for s in range(0, n, 256):
+        S = np.maximum(X[s:s + 256] @ X.T, X[s:s + 256] @ Xm.T)
+        for k in range(S.shape[0]):
+            S[k, s + k] = 0
+        for a, b in zip(*np.nonzero(S > SAME)):
+            ra, rb = find(a + s), find(b)
+            if ra != rb:
+                parent[max(ra, rb)] = min(ra, rb)
+    roots = [find(i) for i in range(n)]
+    for i, it in enumerate(items):
+        it["group"] = roots[i]
+    return len(set(roots))
+
+
+# -- the head ------------------------------------------------------------------------------------------------
+def smooth_logits_tf(logit, valid):
+    """(B, 784) → each cell's logit with its eight lit neighbours' (rdnet.smooth)."""
     import tensorflow as tf
-    C = F.shape[3]
-    K = int(top * G * G)
+    L = tf.reshape(logit * valid, (-1, G, G, 1))
+    V = tf.reshape(valid, (-1, G, G, 1))
+    k = tf.ones((3, 3, 1, 1))
+    num = tf.nn.conv2d(L, k, 1, "SAME")
+    den = tf.nn.conv2d(V, k, 1, "SAME")
+    return tf.reshape(tf.where(V > 0, num / tf.maximum(den, 1e-3), 0.0), (-1, G * G))
+
+
+class Head:
+    """Linear, or 576 → hidden → 1, on standardised features."""
+
+    def __init__(self, kind, mu, sd, hidden=48, seed=0):
+        import tensorflow as tf
+        self.kind = kind
+        self.mu, self.sd = tf.constant(mu, tf.float32), tf.constant(sd, tf.float32)
+        rs = np.random.RandomState(seed)
+        if kind == "linear":
+            self.vars = [tf.Variable(tf.zeros((C,))), tf.Variable(-2.0)]
+        else:
+            self.vars = [tf.Variable(rs.normal(0, 0.05, (C, hidden)).astype(np.float32)), tf.Variable(tf.zeros((hidden,))),
+                         tf.Variable(rs.normal(0, 0.05, (hidden,)).astype(np.float32)), tf.Variable(-2.0)]
+
+    def __call__(self, x):
+        import tensorflow as tf
+        z = (x - self.mu) / self.sd
+        if self.kind == "linear":
+            return tf.tensordot(z, self.vars[0], 1) + self.vars[1]
+        h = tf.nn.relu(tf.tensordot(z, self.vars[0], 1) + self.vars[1])
+        return tf.tensordot(h, self.vars[2], 1) + self.vars[3]
+
+    def l2(self):
+        import tensorflow as tf
+        return sum(tf.reduce_sum(v * v) for v in self.vars[::2])
+
+    def numpy(self) -> dict:
+        """The head on the raw features (the standardising folded in)."""
+        mu, sd = self.mu.numpy(), self.sd.numpy()
+        if self.kind == "linear":
+            w = self.vars[0].numpy() / sd
+            return {"kind": "linear", "w": w.astype(np.float32), "b": float(self.vars[1].numpy() - (w * mu).sum())}
+        W1 = self.vars[0].numpy() / sd[:, None]
+        return {"kind": "mlp", "W1": W1.astype(np.float32), "b1": (self.vars[1].numpy() - mu @ W1).astype(np.float32),
+                "w2": self.vars[2].numpy().astype(np.float32), "b2": float(self.vars[3].numpy())}
+
+
+def apply_head(h: dict, x: np.ndarray) -> np.ndarray:
+    if h["kind"] == "linear":
+        return x @ h["w"] + h["b"]
+    return np.maximum(x @ h["W1"] + h["b1"], 0.0) @ h["w2"] + h["b2"]
+
+
+def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, hidden=48, batch=48, verbose=False):
+    """``sets``: [(items, F, V)]; ``train_idx``: [(set, photo)] — all their drawings are used. The drawings are
+    read from disk in blocks of whole photos (one sequential read each), the blocks in a random order."""
+    import tensorflow as tf
     rs = np.random.RandomState(seed)
-    take = rs.choice(idx, min(len(idx), 200), replace=False)
-    x = np.asarray(F[np.sort(take), 0], np.float32)
-    v = V[np.sort(take), 0][..., None].astype(np.float32)
+    take = rs.choice(len(train_idx), min(len(train_idx), 300), replace=False)
+    x = np.stack([np.asarray(sets[train_idx[t][0]][1][train_idx[t][1], 0], np.float32) for t in take])
+    v = np.stack([sets[train_idx[t][0]][2][train_idx[t][1], 0] for t in take])[..., None].astype(np.float32)
     mu = (x * v).sum((0, 1)) / v.sum()
     sd = np.sqrt((((x - mu) ** 2) * v).sum((0, 1)) / v.sum()) + 1e-3
     tf.keras.utils.set_random_seed(seed)
-    w, b = tf.Variable(tf.zeros((C,))), tf.Variable(-2.0)
-    opt = tf.keras.optimizers.Adam(2e-3)
-    pairs = np.array([(i, k) for i in idx for k in range(VARIANTS)])
-    yy = y[pairs[:, 0]].astype(np.float32)
-    pw = 0.5 * float((1 - yy).sum() / max(yy.sum(), 1.0))
-    mu_t, sd_t = tf.constant(mu, tf.float32), tf.constant(sd, tf.float32)
+    head = Head(kind, mu, sd, hidden, seed)
+    opt = tf.keras.optimizers.Adam(lr)
+    y_all = np.array([sets[a][0][j]["label"] for a, j in train_idx], np.float32)
+    pw = 0.5 * float((1 - y_all).sum() / max(y_all.sum(), 1.0))
+    K = int(top * G * G)
 
     @tf.function
     def step(xb, vb, yb):
         with tf.GradientTape() as tape:
-            logit = tf.tensordot((xb - mu_t) / sd_t, w, 1) + b
+            logit = smooth_logits_tf(head(xb), vb)
             neg = tf.reduce_sum(tf.nn.softplus(logit) * vb, 1) / tf.maximum(tf.reduce_sum(vb, 1), 1.0)
             best = tf.reduce_mean(tf.math.top_k(logit - 1e4 * (1.0 - vb), k=K).values, 1)
-            loss = tf.reduce_mean((1 - yb) * neg + yb * pw * tf.nn.softplus(-best)) + l2 * tf.reduce_sum(w * w)
-        grads = tape.gradient(loss, [w, b])
-        opt.apply_gradients(zip(grads, [w, b]))
+            loss = tf.reduce_mean((1 - yb) * neg + yb * pw * tf.nn.softplus(-best)) + l2 * head.l2()
+        grads = tape.gradient(loss, head.vars)
+        opt.apply_gradients(zip(grads, head.vars))
         return loss
 
-    for _ep in range(epochs):
-        order = rs.permutation(len(pairs))
-        for s in range(0, len(order), 64):
-            sel = pairs[np.sort(order[s:s + 64])]
-            xb = np.stack([F[i, k] for i, k in sel]).astype(np.float32)
-            vb = np.stack([V[i, k] for i, k in sel]).astype(np.float32)
-            step(tf.constant(xb), tf.constant(vb), tf.constant(y[sel[:, 0]].astype(np.float32)))
-    wn = w.numpy() / sd
-    return wn.astype(np.float32), float(b.numpy() - (wn * mu).sum())
+    by_set = collections.defaultdict(list)
+    for a, j in train_idx:
+        by_set[a].append(j)
+    blocks = []
+    for a, js in by_set.items():
+        js = np.sort(js)
+        blocks += [(a, js[s0:s0 + 24]) for s0 in range(0, len(js), 24)]
+    for ep in range(epochs):
+        order = rs.permutation(len(blocks))
+        tot, steps = 0.0, 0
+        for g0 in range(0, len(order), 3):
+            xs, vs, ys = [], [], []
+            for bi in order[g0:g0 + 3]:
+                a, js = blocks[bi]
+                items, F, V = sets[a]
+                lo, hi = int(js[0]), int(js[-1]) + 1
+                chunk, vchunk = np.asarray(F[lo:hi], np.float32), V[lo:hi]
+                for j in js:
+                    xs.append(chunk[j - lo])
+                    vs.append(vchunk[j - lo])
+                    ys.append(np.full(F.shape[1], items[j]["label"], np.float32))
+            X, Vv, Y = np.concatenate(xs), np.concatenate(vs).astype(np.float32), np.concatenate(ys)
+            perm = rs.permutation(len(X))
+            for s0 in range(0, len(perm), batch):
+                sel = perm[s0:s0 + batch]
+                tot += float(step(tf.constant(X[sel]), tf.constant(Vv[sel]), tf.constant(Y[sel])))
+                steps += 1
+        if verbose:
+            print(f"    epoch {ep + 1}/{epochs}: loss {tot / max(1, steps):.4f}", flush=True)
+    return head.numpy()
 
 
-def score(F, V, i: int, w, b) -> float:
-    """rdnet's photo-level score of photo ``i`` as it is (its one 45° window)."""
-    logit = (np.asarray(F[i, 0], np.float32) @ w + b).reshape(G, G)
-    valid = V[i, 0].reshape(G, G)
-    return max((s[0] for s in R.window_scores(np.where(valid, logit, 0.0), valid)), default=-1e4)
+def score_photo(h, F, V, j) -> float:
+    """rdnet's photo score of photo ``j`` as the program reads it: it and its mirror image averaged."""
+    l0 = apply_head(h, np.asarray(F[j, 0], np.float32)).reshape(G, G)
+    l1 = apply_head(h, np.asarray(F[j, 1], np.float32)).reshape(G, G)[:, ::-1]
+    valid = V[j, 0].reshape(G, G)
+    L = 0.5 * (l0 + l1)
+    return max((s[0] for s in R.window_scores(R.smooth(np.where(valid, L, 0.0), valid), valid)), default=-1e4)
 
 
-def report(y, s, classes, names):
-    neg, pos = s[y == 0], s[y == 1]
+def auc(y, s):
+    pos, neg = s[y == 1], s[y == 0]
+    if len(pos) == 0 or len(neg) == 0:
+        return float("nan")
     order = np.argsort(-s)
     rank = np.empty(len(s))
     rank[order] = np.arange(len(s))
-    auc = 1.0 - (rank[y == 1].sum() - len(pos) * (len(pos) - 1) / 2.0) / (len(pos) * len(neg))
-    print(f"photos: {len(pos)} detachments, {len(neg)} others — AUC {auc:.4f}")
+    return 1.0 - (rank[y == 1].sum() - len(pos) * (len(pos) - 1) / 2.0) / (len(pos) * len(neg))
+
+
+def report(tag, y, s, classes=None):
+    y, s = np.asarray(y), np.asarray(s)
+    print(f"  {tag}: {int((y == 1).sum())} detachments, {int((y == 0).sum())} others — AUC {auc(y, s):.4f}")
     for t in sorted({1.5, 2.0, R.SCORE, R.SCORE_WIDE, 4.0}):
-        print(f"  score > {t:.1f}: {100 * (pos > t).mean():5.1f} % of the detachments found, "
-              f"{(neg > t).sum()} of {len(neg)} others taken for one ({100 * (neg > t).mean():.2f} %)")
-    wrong = [names[c] for c in classes[(y == 0) & (s > R.SCORE)]]
-    print(f"  taken for a detachment at {R.SCORE}: " + (", ".join(sorted(wrong)) or "none"))
+        p, n = s[y == 1], s[y == 0]
+        print(f"     score > {t:.1f}: {int((p > t).sum())}/{len(p)} of the detachments found ({100 * (p > t).mean() if len(p) else 0:.1f} %), "
+              f"{int((n > t).sum())}/{len(n)} others taken for one ({100 * (n > t).mean() if len(n) else 0:.2f} %)")
+    if classes is not None:
+        wrong = sorted(np.asarray(classes)[(y == 0) & (s > R.SCORE)])
+        print(f"     taken for a detachment at {R.SCORE}: " + (", ".join(map(str, wrong)) or "none"))
 
 
-def export(w, b, out: Path):
-    """The backbone and the head as one ONNX file (a 448 px picture in, 28 × 28 cell answers out — rdnet
-    gives it tiles of that size only)."""
-    import tensorflow as tf
-    net = backbone()
-    head = tf.keras.layers.Conv2D(1, 1, name="detached")
-    model = tf.keras.Model(net.input, head(net.output))
-    head.set_weights([w.reshape(1, 1, -1, 1), np.array([b], np.float32)])
-    model.predict(np.zeros((1, R.SIDE, R.SIDE, 3), np.float32), verbose=0)
+# -- the model file --------------------------------------------------------------------------------------------
+def export(h: dict, out: Path):
+    """The head written into a copy of the model file (the backbone as it is): a linear head replaces the
+    numbers of its 1 × 1 convolution; an MLP head replaces that convolution by Conv · Relu · Conv."""
+    import onnx
+    from onnx import helper, numpy_helper
+    m = onnx.load(str(R.MODEL))
+    g = m.graph
+    inits = {i.name: i for i in g.initializer}
+    conv = next(n for n in g.node if n.op_type == "Conv" and (W_NAME in n.input or n.name == "rd_out_conv"))
+    if h["kind"] == "linear":
+        w, b = h["w"].reshape(1, C, 1, 1).astype(np.float32), np.array([h["b"]], np.float32)
+        if W_NAME in inits:
+            inits[W_NAME].CopyFrom(numpy_helper.from_array(w, W_NAME))
+            inits[B_NAME].CopyFrom(numpy_helper.from_array(b, B_NAME))
+        else:                                                      # the file holds an MLP head: back to one convolution
+            for n in [n for n in g.node if n.name in ("rd_hidden_conv", "rd_hidden_relu")]:
+                g.node.remove(n)
+            for name in ("rd_W1", "rd_b1", "rd_w2", "rd_b2"):
+                g.initializer.remove(inits[name])
+            g.initializer.extend([numpy_helper.from_array(w, W_NAME), numpy_helper.from_array(b, B_NAME)])
+            conv.input[0], conv.input[1], conv.input[2] = FEAT, W_NAME, B_NAME
+    else:
+        H = h["W1"].shape[1]
+        for name in ("rd_W1", "rd_b1", "rd_w2", "rd_b2", W_NAME, B_NAME):
+            if name in inits:
+                g.initializer.remove(inits[name])
+        g.initializer.extend([numpy_helper.from_array(np.ascontiguousarray(h["W1"].T.reshape(H, C, 1, 1)).astype(np.float32), "rd_W1"),
+                              numpy_helper.from_array(h["b1"].astype(np.float32), "rd_b1"),
+                              numpy_helper.from_array(h["w2"].reshape(1, H, 1, 1).astype(np.float32), "rd_w2"),
+                              numpy_helper.from_array(np.array([h["b2"]], np.float32), "rd_b2")])
+        idx = list(g.node).index(conv)
+        final = conv.output[0]
+        g.node.remove(conv)
+        for n in [n for n in g.node if n.name in ("rd_hidden_conv", "rd_hidden_relu")]:
+            g.node.remove(n)
+        idx = min(idx, len(g.node))
+        for k, n in enumerate((helper.make_node("Conv", [FEAT, "rd_W1", "rd_b1"], ["rd_hidden"], name="rd_hidden_conv", kernel_shape=[1, 1]),
+                               helper.make_node("Relu", ["rd_hidden"], ["rd_hidden_relu"], name="rd_hidden_relu"),
+                               helper.make_node("Conv", ["rd_hidden_relu", "rd_w2", "rd_b2"], [final], name="rd_out_conv", kernel_shape=[1, 1]))):
+            g.node.insert(idx + k, n)
+    onnx.checker.check_model(m)
     out.parent.mkdir(parents=True, exist_ok=True)
-    model.export(str(out), format="onnx", verbose=False)
-    return model
+    onnx.save(m, str(out))
+
+
+def check_written(h: dict, out: Path, sets, allidx, n=8) -> float:
+    """The written file, read by OpenCV as the program does, against the fit: the largest difference in a
+    photo's score."""
+    net = cv2.dnn.readNetFromONNX(np.frombuffer(out.read_bytes(), np.uint8))
+    worst = 0.0
+    for a, j in allidx[:n]:
+        items, F, V = sets[a]
+        img = square(items[j]["path"])
+        valid = R.lit_cells(img)
+        x = (img.astype(np.float32) / 127.5 - 1.0)[None]
+        net.setInput(np.ascontiguousarray(x))
+        L = np.asarray(net.forward(), np.float32).reshape(G, G)
+        got = max(s[0] for s in R.window_scores(R.smooth(np.where(valid, L, 0.0), valid), valid))
+        want = apply_head(h, np.asarray(F[j, 0], np.float32)).reshape(G, G)
+        want = max(s[0] for s in R.window_scores(R.smooth(np.where(valid, want, 0.0), valid), valid))
+        worst = max(worst, abs(got - want))
+    return worst
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("path", type=Path)
+    ap.add_argument("sets", nargs="+", help="name=PATH:kind (kinds: jsiec, rfmid2, twofold, folders)")
     ap.add_argument("--cv", action="store_true")
+    ap.add_argument("--loo", action="store_true")
+    ap.add_argument("--head", default="mlp", choices=("linear", "mlp"))
+    ap.add_argument("--hidden", type=int, default=48)
     ap.add_argument("--work", type=Path, default=Path("rd_work"))
-    ap.add_argument("--epochs", type=int, default=40)
+    ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--top", type=float, default=R.TOP)
-    ap.add_argument("--l2", type=float, default=1e-3)
+    ap.add_argument("--l2", type=float, default=3e-4)
     ap.add_argument("--out", type=Path, default=R.MODEL)
+    ap.add_argument("--write", action="store_true", help="write the fitted head into --out")
+    ap.add_argument("--review", action="append", default=[], metavar="NAME=FILE",
+                    help="a JSON {file name: rd | not | unsure} that overrides a set's detachment labels — the photos "
+                         "judged by eye (tools/detach_review_gh.json for the Eye Disease Image Dataset, whose "
+                         "detachment class holds many healthy-looking photos): 'rd' stays a detachment, the rest are "
+                         "left out of the fit")
+    ap.add_argument("--per-group", type=int, default=2, help="at most this many copies of a photo are used (default 2)")
     a = ap.parse_args()
-    items = photos(a.path)
-    names = sorted({c for _p, c, _r in items})
-    classes = np.array([names.index(c) for _p, c, _r in items])
-    y = np.array([int(r) for _p, _c, r in items])
-    print(f"{len(items)} photos, {int(y.sum())} detachments")
-    F, V = extract(items, a.work)
+    reviews = {r.split("=", 1)[0]: json.load(open(r.split("=", 1)[1], encoding="utf-8")) for r in a.review}
+    sets, names = [], []
+    for spec in a.sets:
+        name, items = photos(spec)
+        for it in items:
+            seen = reviews.get(name, {}).get(Path(it["path"]).name)
+            if it["label"] == 1 and seen is not None:
+                it["label"] = 1 if seen == "rd" else -1
+        F, V = extract(items, a.work, name)
+        groups = group_copies(items, F)
+        print(f"{name}: {len(items)} photos ({groups} once copies are counted once), "
+              f"{sum(i['label'] == 1 for i in items)} detachments, {sum(i['label'] == -1 for i in items)} unsure")
+        sets.append((items, F, V))
+        names.append(name)
+    used = collections.Counter()
+    allidx = []
+    for i, (items, F, V) in enumerate(sets):
+        for j in range(len(items)):
+            if items[j]["label"] >= 0 and V[j, 0].any() and used[(i, items[j]["group"])] < a.per_group:
+                used[(i, items[j]["group"])] += 1
+                allidx.append((i, j))
+    y = np.array([sets[i][0][j]["label"] for i, j in allidx])
+    cls = [sets[i][0][j]["cls"] for i, j in allidx]
     if a.cv:
-        s = np.zeros(len(y))
-        rs = np.random.RandomState(0)
-        fold = np.zeros(len(y), int)
-        for cls in (0, 1):
-            idx = rs.permutation(np.nonzero(y == cls)[0])
-            fold[idx] = np.arange(len(idx)) % 5
+        groups = np.array([f"{names[i]}:{sets[i][0][j]['group']}" for i, j in allidx])
+        ug = np.unique(groups)
+        gfold = dict(zip(ug, np.random.RandomState(0).permutation(len(ug)) % 5))
+        fold = np.array([gfold[g] for g in groups])
+        s = np.zeros(len(allidx))
         for k in range(5):
-            w, b = fit(F, V, y, np.nonzero(fold != k)[0], a.top, a.l2, a.epochs, seed=k)
+            h = fit(sets, [allidx[i] for i in np.nonzero(fold != k)[0]], a.head, a.top, a.l2, a.epochs, seed=k, hidden=a.hidden)
             for i in np.nonzero(fold == k)[0]:
-                s[i] = score(F, V, i, w, b)
+                s[i] = score_photo(h, sets[allidx[i][0]][1], sets[allidx[i][0]][2], allidx[i][1])
             print(f"  fold {k + 1}/5 done", flush=True)
         np.save(a.work / "cv_scores.npy", s)
-        report(y, s, classes, names)
+        print("five-fold cross-validation (every photo judged by a head that did not see it, nor its copies):")
+        report("all", y, s, cls)
+        for i, n in enumerate(names):
+            m = np.array([si == i for si, _j in allidx])
+            report(n, y[m], s[m])
         return
-    w, b = fit(F, V, y, np.arange(len(y)), a.top, a.l2, a.epochs)
-    s = np.array([score(F, V, i, w, b) for i in range(len(y))])
-    print("on the photos it was fitted on (not a measure of how good it is — see --cv):")
-    report(y, s, classes, names)
-    export(w, b, a.out)
-    # the written file, read by OpenCV as the program does, must say the same
+    if a.loo:
+        for i, n in enumerate(names):
+            h = fit(sets, [x for x in allidx if x[0] != i], a.head, a.top, a.l2, a.epochs, hidden=a.hidden)
+            te = [k for k, x in enumerate(allidx) if x[0] == i]
+            s = np.array([score_photo(h, sets[i][1], sets[i][2], allidx[k][1]) for k in te])
+            report(f"{n}, judged by a head fitted on the other sets", y[te], s)
+        return
+    h = fit(sets, allidx, a.head, a.top, a.l2, a.epochs, hidden=a.hidden, verbose=True)
+    s = np.array([score_photo(h, sets[i][1], sets[i][2], j) for i, j in allidx])
+    print("on the photos it was fitted on (not a measure of how good it is — see --cv and --loo):")
+    report("all", y, s, cls)
+    np.savez(a.work / "head.npz", **{k: v for k, v in h.items()})
+    if not a.write:
+        print(f"the head is in {a.work / 'head.npz'} — run again with --write to put it into {a.out}")
+        return
+    export(h, a.out)
     R._net, R._error = None, ""
-    worst = 0.0
-    for i in list(np.nonzero(y == 1)[0][:6]) + list(np.nonzero(y == 0)[0][:6]):
-        rgb = np.asarray(Image.open(items[i][0]).convert("RGB"))
-        img = R.canvas(rgb, R.field_of(rgb), R.FIELD_DEG / 2.0)[0]
-        valid = R.lit_cells(img)
-        got = max(x[0] for x in R.window_scores(R.smooth(R.cell_logits(img), valid), valid))
-        worst = max(worst, abs(got - s[i]))
+    worst = check_written(h, a.out, sets, allidx)
     print(f"wrote {a.out} ({a.out.stat().st_size / 1e6:.1f} MB) — OpenCV against the fit: off by {worst:.3f} at most")
 
 
