@@ -6068,11 +6068,14 @@ class MainWindow(QMainWindow):
         roi = self._ov_roi.isVisible()          # the 확대 화면 frames are for the screen only
         for item in self._ov_rois.values():
             item.setVisible(False)
+        spots = any(it.isVisible() for it in self._spot_marks.items)    # so are the 의심 부위 frames
+        self._spot_marks.set_visible(False)
         try:
             return self.view2d.render_image()
         finally:
             self._ov_roi.setVisible(roi)
             self._ov_sync_roi()
+            self._spot_marks.set_visible(spots)
 
     def _copy_view(self) -> None:
         img = self._rendered()

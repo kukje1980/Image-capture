@@ -188,6 +188,13 @@ def test_detail_frames_the_spots_and_enlarges_them_under_the_macula_and_the_disc
         QTest.mouseClick(w.view2d.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos)
         app.processEvents()
         assert w._spot_index == 0 and heads["spot"].text().startswith("Suspicious 1/2")
+        # the frames are for the screen: not in a copy / saved / printed picture, and still there after one
+        shown = w._rendered()
+        w._spot_marks.set_visible(False)
+        assert shown == w._rendered()
+        w._spot_marks.set_visible(True)
+        w._rendered()
+        assert all(it.isVisible() for it in w._spot_marks.items)
         # the answer is kept: the photo shown again is not read again
         n = len(asked)
         w._fill_overview()
