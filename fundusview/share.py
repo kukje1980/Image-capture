@@ -386,6 +386,14 @@ class ShareServer:
         and nearly 1 MB — is asked again by every browser after every change anywhere (their 4-second look at
         /api/rev): with eight browsers each change kept the database from everyone else for a third of a
         second (0.13.79). The tag is the answer's own, so a change elsewhere (a pin) is "the one you have"."""
+        # the answer kept: given at once, without the lock. Before 0.13.84 every browser took the lock first and
+        # then waited for the database (for its revision) while holding it — with the database busy for other
+        # browsers (photos, exams) the requests for 환자 목록 queued one behind the other: with 100 browsers a
+        # page waited 3 s for the list, up to 12 s (극한 테스트)
+        rev = self.rev()
+        hit = self._kept.get(key)
+        if hit is not None and hit[0] == rev:
+            return hit[1], hit[2], hit[3]
         with self._kept_lock:                    # (the browsers asking at the same moment wait for the one making it)
             rev = self.rev()
             hit = self._kept.get(key)
@@ -489,6 +497,15 @@ class _Handler(BaseHTTPRequestHandler):
     # second waited for the other computer's delayed "received" (Nagle): every request took 40 ms
     # (Linux) to 200 ms (Windows) instead of well under one — a patient's 24 thumbnails a second or more.
     disable_nagle_algorithm = True
+    # A connection that sends nothing (a browser's kept-open one left idle, a computer that went away mid-request,
+    # a request that never ends) is closed after this long. Until 0.13.84 there was no limit: each kept a thread
+    # for good (a limit test: 600 silent connections held 600 threads; 30 uploads that stopped half-way, 30).
+    timeout = 120
+    # A wrong password (or 접속 토큰) is answered only after this long, one at a time: the password is six digits
+    # by default and the server checked about 5 000 guesses a second (all of them in three minutes). A right one
+    # never waits.
+    WRONG_KEY_DELAY = 0.4
+    _wrong_key = threading.Lock()
 
     def log_message(self, *args) -> None:        # no console in the packaged program
         pass
@@ -513,12 +530,22 @@ class _Handler(BaseHTTPRequestHandler):
         return self.rfile.read(n) if n > 0 else b""
 
     def _authorized(self) -> bool:
+        if (known := getattr(self, "_auth", None)) is not None and known[0] is self.headers:
+            return known[1]
         want = token_for(self.share.key)
         got = self.headers.get("X-Fundus-Token") or ""
         if not got:
             m = re.search(r"(?:^|;\s*)fvtoken=([0-9a-f]+)", self.headers.get("Cookie") or "")
             got = m.group(1) if m else ""
-        return hmac.compare_digest(got, want)
+        ok = hmac.compare_digest(got, want)
+        if not ok and got:                       # a guess (none sent: someone who has not logged in yet)
+            self._wrong_wait()
+        self._auth = (self.headers, ok)          # asked again in the same request: no second wait
+        return ok
+
+    def _wrong_wait(self) -> None:
+        with _Handler._wrong_key:
+            time.sleep(self.WRONG_KEY_DELAY)
 
     def _guard(self) -> bool:
         if self._authorized():
@@ -548,8 +575,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif path.startswith("/icon/fundus/"):          # the processing buttons' pictures (no patient's photo)
                 self._fundus_icon(path[len("/icon/fundus/"):])
             elif path == "/api/ping":
-                self._json({"app": APP_NAME, "version": __version__, "auth": self._authorized(),
-                            "rev": self.share.rev() if self._authorized() else "",
+                auth = self._authorized()
+                self._json({"app": APP_NAME, "version": __version__, "auth": auth,
+                            "rev": self.share.rev() if auth else "",
                             "id": self.share.id, "name": self.share.name})
             elif path == "/api/rev":
                 if self._guard():
@@ -561,8 +589,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._web_get(path, parse_qs(url.query))
             elif not path.startswith("/api/"):
                 self._json({"error": "not found"}, 404)
-        except (BrokenPipeError, ConnectionError):
-            pass
+        except (BrokenPipeError, ConnectionError, TimeoutError):
+            self.close_connection = True
         except Exception as exc:
             self._fail(exc)
 
@@ -724,11 +752,15 @@ class _Handler(BaseHTTPRequestHandler):
         path, query = url.path, parse_qs(url.query)
         try:
             if path == "/api/login":
-                key = json.loads(self._body() or b"{}").get("key") or ""
+                req = json.loads(self._body() or b"{}")
+                key = req.get("key") if isinstance(req, dict) else None
+                if not isinstance(key, str):
+                    raise ValueError("key")
                 if hmac.compare_digest(token_for(key), token_for(self.share.key)):
                     self._json({"ok": True}, headers={
                         "Set-Cookie": f"fvtoken={token_for(key)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000"})
                 else:
+                    self._wrong_wait()
                     self._json({"ok": False}, 401)
                 return
             if path == "/api/logout":            # 나가기 on the web page: the browser forgets the password
@@ -741,6 +773,8 @@ class _Handler(BaseHTTPRequestHandler):
             before = self.share.rev()
             if path == "/api/db":
                 req = json.loads(self._body())
+                if not isinstance(req, dict):
+                    raise ValueError("request")
                 method = req.get("method") or ""
                 result = self.share.call(method, req.get("args") or [], req.get("kwargs") or {})
                 changed = method in WRITES and method != "log"
@@ -777,8 +811,8 @@ class _Handler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
             self._json({"result": result, "before": before, "rev": self.share.rev()})
-        except (BrokenPipeError, ConnectionError):
-            pass
+        except (BrokenPipeError, ConnectionError, TimeoutError):
+            self.close_connection = True
         except Exception as exc:
             self._fail(exc)
 
@@ -826,7 +860,8 @@ class _Handler(BaseHTTPRequestHandler):
                 pass
             self.close_connection = True
             return
-        code = (403 if isinstance(exc, PermissionError) else 404 if isinstance(exc, LookupError)
+        # (OverflowError: a number in the address too big for the database — /api/photo/99999999999999999999)
+        code = (403 if isinstance(exc, PermissionError) else 404 if isinstance(exc, (LookupError, OverflowError))
                 else 400 if isinstance(exc, (ValueError, TypeError)) else 500)
         try:
             self._json({"error": f"{type(exc).__name__}: {exc}"}, code, {"Connection": "close"})
@@ -934,6 +969,7 @@ class RemoteDatabase:
             raise ShareError("서버에 연결할 수 없습니다")
         head = {"X-Fundus-Token": self.token, **(headers or {})}
         last: Exception | None = None
+        resp = None
         for attempt in (0, 1):                    # a kept-open connection may have been closed: once more
             try:
                 con = self._conn(fresh=attempt == 1)
@@ -942,9 +978,14 @@ class RemoteDatabase:
                 data = resp.read()
                 break
             except (OSError, http.client.HTTPException) as exc:
-                last = exc
+                last, resp = exc, None
                 self._local.con = None
-        else:
+                # a kept-open connection the server closed fails at once (reset, closed): tried again on a new
+                # one. No answer in time is not tried again — the server is not answering, and until 0.13.84
+                # the window waited twice as long (a server that hung: 12 s at a click, not 6)
+                if isinstance(exc, TimeoutError):
+                    break
+        if resp is None:
             self._down_until = time.monotonic() + self.RETRY_AFTER
             self.online = False
             raise ShareError(f"서버({self.host})에 연결할 수 없습니다: {last}")

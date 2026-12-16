@@ -2505,11 +2505,23 @@ document.addEventListener("keydown", e => {
   }
 });
 
-setInterval(async () => {
+// "Has anything changed?" every 4 s — one at a time, and given up after 8 s: a server that stopped answering
+// (its computer froze, the 와이파이 dropped without a word) showed "서버 연결" for good, and an ask was added
+// every 4 s until the browser's 6 connections to the server were all waiting and nothing else went (0.13.84)
+const REV_WAIT = 8000;
+let revAsking = false;
+setInterval(() => {
+  if (revAsking) return;
+  revAsking = true;
+  askRev().finally(() => { revAsking = false; });
+}, 4000);
+async function askRev() {
   if ($("app").hidden || document.hidden || document.querySelector("dialog[open]")) return;
   let now, follow = null;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), REV_WAIT);
   try {
-    const r = await fetch(S.follow ? `/api/rev?after=${S.newest ?? -1}` : "/api/rev", {credentials: "same-origin"});
+    const r = await fetch(S.follow ? `/api/rev?after=${S.newest ?? -1}` : "/api/rev",
+                          {credentials: "same-origin", signal: stop.signal});
     if (r.status === 401) return showLogin();
     if (!r.ok) return;
     const j = await r.json();
@@ -2521,6 +2533,7 @@ setInterval(async () => {
     }
     setConn(true);
   } catch (e) { setConn(false); return; }
+  finally { clearTimeout(timer); }
   if (S.rev === null) { S.rev = now; return; }
   if (now === S.rev && !follow) return;
   S.rev = now;
@@ -2533,7 +2546,7 @@ setInterval(async () => {
       await openPatient(S.ref, {keep: true});
     }
   } catch (e) { /* the next round */ }
-}, 4000);
+}
 
 // 새 영상 자동 표시: the new photo's patient opened (the patient list makes way); Simple's newest OD | OS
 // follow it when they were not changed by hand, otherwise — or when it is not among them — Detail shows it.
