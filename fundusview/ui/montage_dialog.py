@@ -9,8 +9,8 @@
   a neighbour.
 * 수동 합치기 (원본 사진 그대로)… opens ``flat_montage_dialog.py``: the photos as they are (not drawn on
   the eye), the one at the back opaque and the others semi-transparent, placed by hand and blended.
-* 완성 tab: the blended montage (brightness matched, two-band blend: no seams, no doubled
-  vessels); 3D tab: it on the eyeball, with the field of view worked out from the
+* 완성 tab: the blended montage (brightness and the camera's vignetting matched, two-band blend:
+  no seams, no doubled vessels); 3D tab: it on the eyeball, with the field of view worked out from the
   photos (몽타주 화각 자동) or set by hand.
 * 환자 기록에 저장 stores it as a new photo of the patient (modality 몽타주, its eye
   geometry and the arrangement for 다시 편집); 파일로 저장 writes the picture.
@@ -88,7 +88,7 @@ def _qimage(rgb: np.ndarray) -> QImage:
 
 def _clone(shots: list[mt.Shot]) -> list[mt.Shot]:
     """Copies a worker thread may change (the pictures are shared, read-only)."""
-    return [dataclasses.replace(s, R=s.R.copy(), gain=s.gain.copy()) for s in shots]
+    return [dataclasses.replace(s, R=s.R.copy(), gain=s.gain.copy(), shade=s.shade.copy()) for s in shots]
 
 
 class _Job(QThread):
@@ -715,7 +715,8 @@ class MontageDialog(QDialog):
         g_out = QGroupBox("완성")
         self.c_gain = QCheckBox("밝기 맞추기")
         self.c_gain.setChecked(True)
-        self.c_gain.setToolTip("겹친 부분의 밝기를 비교해 사진마다 밝기·색을 맞춥니다")
+        self.c_gain.setToolTip("겹친 부분의 밝기를 비교해 사진마다 밝기·색을 맞추고,\n"
+                               "카메라 때문에 사진 가장자리가 어두워진 것(주변부 감광)도 고르게 폅니다")
         self.c_gain.toggled.connect(self._changed)
         self.c_auto_fov = QCheckBox("몽타주 화각 자동")
         self.c_auto_fov.setChecked(True)
@@ -911,8 +912,8 @@ class MontageDialog(QDialog):
 
     # -- undo -------------------------------------------------------------------------------------
     def _snapshot(self):
-        return [(s.R.copy(), s.fov_scale, s.fov_deg, s.fov_type, s.projection, s.gain.copy(), s.radial_c, s.alpha, s.cut)
-                for s in self.shots]
+        return [(s.R.copy(), s.fov_scale, s.fov_deg, s.fov_type, s.projection, s.gain.copy(), s.radial_c, s.alpha, s.cut,
+                 s.shade.copy()) for s in self.shots]
 
     def _push_undo(self) -> None:
         self._undo.append(self._snapshot())
@@ -922,8 +923,8 @@ class MontageDialog(QDialog):
         if not self._undo:
             self._set_status("되돌릴 것이 없습니다")
             return
-        for s, (r, fs, fov, ft, pj, g, rc, al, cut) in zip(self.shots, self._undo.pop()):
-            s.R, s.fov_scale, s.fov_deg, s.fov_type, s.projection, s.gain = r, fs, fov, ft, pj, g
+        for s, (r, fs, fov, ft, pj, g, rc, al, cut, sh) in zip(self.shots, self._undo.pop()):
+            s.R, s.fov_scale, s.fov_deg, s.fov_type, s.projection, s.gain, s.shade = r, fs, fov, ft, pj, g, sh
             if al is not s.alpha:
                 s._edge = None
             s.radial_c, s.alpha, s.cut = rc, al, cut
@@ -1102,7 +1103,7 @@ class MontageDialog(QDialog):
         self._busy(False)
         for k, w in zip(idx, work):
             s = self.shots[k]
-            s.R, s.fov_scale, s.gain = w.R, w.fov_scale, w.gain
+            s.R, s.fov_scale, s.gain, s.shade = w.R, w.fov_scale, w.gain, w.shade   # shade: the vignetting
             # the lens found from the photos and what was left out of them (glare, flare)
             s.projection, s.fov_deg, s.radial_c = w.projection, w.fov_deg, w.radial_c
             if w.alpha is not s.alpha:
@@ -1217,7 +1218,7 @@ class MontageDialog(QDialog):
         def run(say):
             if not smooth_gain:
                 for s in act:
-                    s.gain = np.ones(3)
+                    s.gain, s.shade = np.ones(3), np.zeros(3)
             geom = mt.map_for(act, max_size=PREVIEW_SIZE)
             rgb, alpha, geom = mt.render(act, geom)
             return gen, rgb, alpha, geom
@@ -1301,7 +1302,8 @@ class MontageDialog(QDialog):
             a = src.alpha if src.alpha is not None else np.full(src.rgb.shape[:2], 255, np.uint8)
             a = mt.full_alpha(s, a)                 # glare and flare stay out of the saved montage too
             full.append(dataclasses.replace(s, rgb=src.rgb, alpha=a, circle=tuple(src.circle), scale=1.0,
-                                            R=s.R.copy(), gain=s.gain.copy() if gains else np.ones(3)))
+                                            R=s.R.copy(), gain=s.gain.copy() if gains else np.ones(3),
+                                            shade=s.shade.copy() if gains else np.zeros(3)))
         fov, lat = round(self.montage_fov(), 1), self.laterality()
         definition = mt.definition(self.shots, self.ref) | {
             "included": idx, "auto_fov": self.c_auto_fov.isChecked(), "brightness": gains, "fov_deg": fov,

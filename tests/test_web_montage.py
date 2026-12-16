@@ -134,6 +134,8 @@ def test_the_web_montage_is_the_viewers(app, web_library):
         for d, s in zip(st["shots"], dlg.shots):
             assert np.allclose(d["R"], s.R.ravel(), atol=1e-6) and d["fov_scale"] == pytest.approx(s.fov_scale)
             assert np.allclose(d["gain"], s.gain, atol=1e-6) and d["projection"] == s.projection
+            assert np.allclose(d["shade"], s.shade, atol=1e-6)        # the camera's vignetting, taken out alike
+        assert any(np.any(s.shade) for s in dlg.shots)
         assert auto["range"] == dlg.lbl_range.text()
         # 완성 미리보기
         pre = _job(web, _web(web, "preview", {"ids": ids, "state": st}))

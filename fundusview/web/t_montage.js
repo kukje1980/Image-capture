@@ -60,9 +60,16 @@ function thetaOf(g, p, d, tmax, c) {
 }
 
 // a photo: {id, label, w, h, circle [cx, cy, r] (working copy), viewpoint} + its placement
-// {R (3×3, rows), fov_deg, fov_type, projection, fov_scale, gain, radial_c, mask}
+// {R (3×3, rows), fov_deg, fov_type, projection, fov_scale, gain, shade, radial_c, mask}
 const tmaxOf = s => thetaMax(s.fov_deg, s.fov_type, s.viewpoint) * s.fov_scale;
 const gmaxOf = s => { const t = tmaxOf(s); return gOf(t, s.projection, s.viewpoint, t, s.radial_c); };
+// Shot.shading: the camera's vignetting taken out — the colour at rho (0 … 1) × exp(s0 ρ² + s1 ρ⁴ + s2 ρ⁶), 0.8 … 2.5
+function shadeOf(s, rho) {
+  const sh = s.shade;
+  if (!sh || !(sh[0] || sh[1] || sh[2])) return 1;
+  const r2 = Math.min(rho, 1) ** 2;
+  return Math.min(2.5, Math.max(0.8, Math.exp(r2 * (sh[0] + r2 * (sh[1] + r2 * sh[2])))));
+}
 // Shot.dirs: a pixel of the working copy → a direction in the photo's own frame
 function dirOf(s, u, v) {
   const [cx, cy, r] = s.circle, t = tmaxOf(s), dx = (u - cx) / r, dy = (cy - v) / r, rho = Math.hypot(dx, dy);
@@ -275,7 +282,7 @@ class Overlay {
     if (!b) return;
     const R = s.R, t = tmaxOf(s) + 1e-9, gm = gmaxOf(s), [cx, cy, r] = s.circle, p = s.projection, vp = s.viewpoint;
     const tm = tmaxOf(s), c = s.radial_c, W = s.w, H = s.h, rgb = img.rgb, al = img.alpha, D = this.dirs, w = this.w;
-    const g0 = s.gain[0], g1 = s.gain[1], g2 = s.gain[2], k = r / gm;
+    const g0 = s.gain[0], g1 = s.gain[1], g2 = s.gain[2], k = r / gm, shaded = !!(s.shade && (s.shade[0] || s.shade[1] || s.shade[2]));
     for (let j = b[1]; j < b[3]; j++) {
       for (let i = b[0]; i < b[2]; i++) {
         const n = j * w + i, q = 3 * n, x = D[q], y = D[q + 1], z = D[q + 2];
@@ -304,9 +311,9 @@ class Overlay {
             cr += wt * rgb[3 * o]; cg += wt * rgb[3 * o + 1]; cb += wt * rgb[3 * o + 2]; ca += wt * al[o];
           }
         }
-        const a = ca / 255;
-        if (add) { col[q] += cr * g0 * a; col[q + 1] += cg * g1 * a; col[q + 2] += cb * g2 * a; cov[n] += a; }
-        else { col[q] = cr * g0; col[q + 1] = cg * g1; col[q + 2] = cb * g2; cov[n] = a; }
+        const a = ca / 255, f = shaded ? shadeOf(s, gv / gm) : 1;
+        if (add) { col[q] += cr * g0 * f * a; col[q + 1] += cg * g1 * f * a; col[q + 2] += cb * g2 * f * a; cov[n] += a; }
+        else { col[q] = cr * g0 * f; col[q + 1] = cg * g1 * f; col[q + 2] = cb * g2 * f; cov[n] = a; }
       }
     }
   }
@@ -358,7 +365,7 @@ class Overlay {
     return out;
   }
 }
-const keyOf = s => `${s.id}:${s.R.join(",")}:${s.fov_deg}:${s.fov_type}:${s.projection}:${s.fov_scale}:${s.radial_c}:${s.gain.join(",")}:${s.mask || ""}`;
+const keyOf = s => `${s.id}:${s.R.join(",")}:${s.fov_deg}:${s.fov_type}:${s.projection}:${s.fov_scale}:${s.radial_c}:${s.gain.join(",")}:${(s.shade || []).join(",")}:${s.mask || ""}`;
 
 // =====================================================================================================
 // 맞추기 — MontageCanvas: the map of the eye with the photos over each other; drag to place them
@@ -730,12 +737,12 @@ class MontageEditor {
   }
   _placement(d) {
     return {R: d.R.slice(), fov_deg: d.fov_deg, fov_type: d.fov_type, projection: d.projection, fov_scale: d.fov_scale ?? 1,
-            gain: (d.gain || [1, 1, 1]).slice(), radial_c: d.radial_c, mask: d.mask || null};
+            gain: (d.gain || [1, 1, 1]).slice(), shade: (d.shade || [0, 0, 0]).slice(), radial_c: d.radial_c, mask: d.mask || null};
   }
   // the arrangement as the server reads it
   state() {
     return {shots: this.shots.map(s => ({image_id: s.id, R: s.R, fov_deg: s.fov_deg, fov_type: s.fov_type, projection: s.projection,
-                                        fov_scale: s.fov_scale, gain: s.gain, radial_c: s.radial_c, mask: s.mask})),
+                                        fov_scale: s.fov_scale, gain: s.gain, shade: s.shade, radial_c: s.radial_c, mask: s.mask})),
             ref: this.ref, centre: this.centre, included: this.included(), brightness: this.brightness,
             auto_fov: this.autoFov, mfov: this.mfov, ref_chosen: this.refChosen, fast: this.fast};
   }
