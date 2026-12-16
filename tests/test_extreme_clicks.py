@@ -1,0 +1,322 @@
+"""극한 테스트 — clicks (0.13.84): the mouse as a person moves it, through the window (Qt itself tells a click
+from a double click), on the photo list, the views and the command toolbar. What it found:
+
+* a double click on a photo of the list on Detail opened the photo *beside* it: the first click went to Simple,
+  the page change shrank the grown row (미리 보기) under the resting mouse and grew it again, and the second
+  click came down on another photo;
+* a patient opened, or [Simple] pressed, on 16장 보기: Simple's newest OD | OS framed without their ① ②;
+* [3D] with three photos picked and the question cancelled: [3D] stayed lit on Simple;
+* 16장 보기 with nothing selected: a double click on a photo did nothing;
+* [Detail] from 16장 보기 with a photo picked and none looked at: Detail empty — and a click on the photo
+  showed it but let it go;
+* a patient opened on Multi's page: Simple shown, [Multi] lit;
+* back on Simple with fewer cells, the keyboard stayed in a cell out of the layout: ← → went on from its
+  old photo, not on screen (the photo adjusted was then one not shown).
+
+The last test runs random mouse work (a fixed seed) and checks after every step what is on screen against
+what is selected."""
+import os
+import random
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from test_open_multi import _all, _item, _open, _press, win  # noqa: E402,F401  (the fixture)
+
+
+def _win_pos(w, widget, pos):
+    return widget.mapTo(w, pos)
+
+
+def _under(w, pos):
+    from PySide6.QtCore import Qt
+
+    it = w.thumbs.itemAt(pos)
+    return it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+
+
+def _hover(app, w, pos):
+    from PySide6.QtTest import QTest
+
+    QTest.mouseMove(w.windowHandle(), _win_pos(w, w.thumbs.viewport(), pos))
+    app.processEvents()
+
+
+def test_a_double_click_on_a_grown_photo_opens_that_photo_large(win):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    app, w, db, refs, ids = win
+    w.resize(1400, 900)
+    _open(app, w, refs["kim"])
+    _all(w)
+    app.processEvents()
+    w.open_large(ids["od3"])
+    assert w._tab() == "all" and w.current["id"] == ids["od3"]
+    t, vp = w.thumbs, w.thumbs.viewport()
+    y = t.gridSize().height() // 2                         # (the OD row)
+    # a place where the grown row has another photo under the mouse than the row as it is laid out (near the
+    # start of the row the grown photos only move right)
+    spot = None
+    for x in range(2, vp.width(), 3):
+        _hover(app, w, QPoint(x, y))
+        grown = _under(w, QPoint(x, y))
+        flat = t.indexAt(QPoint(x, y))
+        flat = t.model().data(flat, Qt.ItemDataRole.UserRole) if flat.isValid() else None
+        if grown not in (None, ids["od3"]) and flat is not None and grown != flat:
+            spot = QPoint(x, y)
+            break
+    assert spot is not None and t.dock_row() == 0
+    aimed = _under(w, spot)
+    QTest.mouseDClick(w.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      _win_pos(w, vp, spot))
+    app.processEvents()
+    assert w._tab() == "all" and w.current["id"] == aimed            # (was: the photo beside it)
+    assert t.dock_row() == 0 and _under(w, spot) == aimed             # the row stayed grown under the mouse
+
+
+def test_the_newest_od_and_os_keep_their_numbers_after_16_photos(win):
+    from fundusview.ui.thumbs import PICK_ROLE
+
+    app, w, db, refs, ids = win
+    od3, os3 = ids["od3"], ids["os3"]
+    _open(app, w, refs["kim"])
+    assert (_item(w, od3).data(PICK_ROLE), _item(w, os3).data(PICK_ROLE)) == (1, 2)
+    _press(w, "view:multi")
+    assert w._tab() == "grid"
+    _open(app, w, refs["kim"])                              # a patient opened on 16장 보기
+    assert w._tab() == "multi" and w.picks() == [od3, os3]
+    assert (_item(w, od3).data(PICK_ROLE), _item(w, os3).data(PICK_ROLE)) == (1, 2)    # (was: -1, framed only)
+    _press(w, "view:multi")
+    _press(w, "view:simple")                                # [Simple] on 16장 보기
+    assert (_item(w, od3).data(PICK_ROLE), _item(w, os3).data(PICK_ROLE)) == (1, 2)
+
+
+def test_the_3d_question_cancelled_leaves_simple_lit(win, monkeypatch):
+    from fundusview.ui.main_window import MainWindow
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    w._click_pick(ids["rf3"])
+    assert len(w.picks()) == 3
+    monkeypatch.setattr(MainWindow, "_ask_3d_which", lambda self, n: None)
+    _press(w, "view3d")
+    assert w._tab() == "multi"
+    assert [k for k in ("view:simple", "view3d") if w.acts[k].isChecked()] == ["view:simple"]
+
+
+def test_a_patient_opened_on_multi_lights_simple(win):
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    w._click_pick(ids["rf3"])
+    _press(w, "view:multi")                                  # (Simple: 16장 보기, then [Multi]: the picked ones)
+    _press(w, "view:multi")
+    assert w._tab() == "multi" and w._split_via == "multi" and w.acts["view:multi"].isChecked()
+    _open(app, w, refs["kim"])
+    assert w._tab() == "multi" and w._split_via == "simple"
+    assert [k for k in ("view:simple", "view:multi") if w.acts[k].isChecked()] == ["view:simple"]   # (was: Multi)
+
+
+def test_the_arrow_keys_stay_on_the_photos_on_screen_when_a_cell_went_out(win):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    od3, os3 = ids["od3"], ids["os3"]
+    cell = next(c for c in w.multi.cells if c.image_id == os3)
+    QTest.mouseClick(w.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     _win_pos(w, cell.view.viewport(), cell.view.viewport().rect().center()))
+    app.processEvents()
+    assert cell.view.hasFocus() and w.current["id"] == os3
+    _press(w, "view:multi")                                  # 16장 보기: one photo picked, double click: Simple
+    iid, at = _grid_spot(w)
+    for double in (False, True):
+        (QTest.mouseDClick if double else QTest.mouseClick)(
+            w.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, _win_pos(w, w.grid, at))
+        app.processEvents()
+    assert w._tab() == "multi" and len(w.picks()) == 1 and not cell.isVisible()
+    QTest.keyClick(w.windowHandle(), Qt.Key.Key_Right)
+    app.processEvents()
+    assert w.current["id"] in w.picks()                       # (was: the photo after os3, not on screen)
+
+
+def _grid_spot(w, image_id=None):
+    from PySide6.QtCore import QPoint
+
+    g = w.grid
+    for y in range(20, g.height(), 20):
+        for x in range(20, g.width(), 20):
+            k = g._id_at(QPoint(x, y))
+            if k is not None and image_id in (None, k):
+                return k, QPoint(x, y)
+    return None, None
+
+
+def test_a_double_click_on_16_photos_with_nothing_selected_goes_to_simple(win):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    w.clear_picks()
+    _press(w, "view:multi")
+    assert w._tab() == "grid" and w.current is None and w.picks() == []
+    iid, at = _grid_spot(w)
+    QTest.mouseDClick(w.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      _win_pos(w, w.grid, at))
+    app.processEvents()
+    assert w._tab() == "multi" and w.picks() == [ids["od3"], ids["os3"]]     # (was: nothing happened)
+
+
+def test_detail_from_16_photos_shows_the_photo_picked_and_a_click_keeps_it(win):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    w.clear_picks()
+    _press(w, "view:multi")
+    iid, at = _grid_spot(w)
+    QTest.mouseClick(w.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     _win_pos(w, w.grid, at))
+    app.processEvents()
+    assert w.picks() == [iid] and w.current is None
+    _press(w, "view:all")
+    assert w._tab() == "all" and w.current["id"] == iid and w.picks() == [iid]   # (was: Detail empty)
+    # Detail empty with the photo picked (as it was before): a click shows it, and it stays picked
+    w.current, w._none_chosen = None, True
+    w._click_detail(iid)
+    assert w.current["id"] == iid and w.picks() == [iid]                        # (was: shown, let go)
+
+
+# -- random mouse work ---------------------------------------------------------------------------------------
+def _check(w, what):
+    """What is on screen agrees with what is selected (the photo list's numbers, Simple's cells, Detail,
+    the toolbar, the photo list's selection)."""
+    from PySide6.QtCore import Qt
+
+    from fundusview.ui.thumbs import PICK_ROLE
+
+    tab, picks = w._tab(), list(w._picks)
+    cur = w.current["id"] if w.current is not None else None
+    assert len(picks) == len(set(picks)), what
+    numbered = w._numbered()
+    for i in range(w.thumbs.count()):
+        it = w.thumbs.item(i)
+        iid, k = it.data(Qt.ItemDataRole.UserRole), it.data(PICK_ROLE)
+        if iid in picks:
+            assert k and (not numbered or k == picks.index(iid) + 1), f"{what}: {iid} marked {k}, picks {picks}"
+        else:
+            assert not k, f"{what}: {iid} marked {k}, picks {picks}"
+    lit = [k for k in ("view:simple", "view:multi", "view:all", "view3d") if w.acts[k].isChecked()]
+    want = {"multi": ["view:multi" if w._split_via == "multi" else "view:simple"], "all": ["view:all"],
+            "3d": ["view3d"], "3d2": ["view3d"], "grid": []}.get(tab)
+    assert want is None or lit == want, f"{what}: page {tab}, lit {lit}"
+    if tab == "multi" and picks:
+        cells = [c.image_id for c in w.multi.cells if c.isVisible() and c.image_id is not None]
+        assert cells == picks and cur in picks, f"{what}: cells {cells}, picks {picks}, current {cur}"
+    if tab == "all":
+        assert (cur is None) == (not picks) and (cur is None or cur in picks), f"{what}: Detail {cur}, picks {picks}"
+    if tab == "3d2":
+        assert set(w.pair3d.image_ids) <= set(picks), what
+    if cur is not None and tab != "grid":
+        row = w._thumb_row(cur)
+        assert row is None or w.thumbs.currentRow() == row, f"{what}: current {cur}, list row {w.thumbs.currentRow()}"
+    if cur is None and tab != "grid":
+        assert w.thumbs.currentRow() < 0, what
+
+
+@pytest.mark.parametrize("seed", [3, 5])
+def test_random_mouse_work_keeps_the_screen_and_the_selection_together(win, monkeypatch, seed):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from fundusview.ui.main_window import MainWindow
+
+    app, w, db, refs, ids = win
+    rng = random.Random(seed)
+    monkeypatch.setattr(MainWindow, "_ask_3d_which", lambda self, n: rng.choice(["one", "all", None]))
+    w.resize(1400, 900)
+    _open(app, w, refs["kim"])
+    left, none = Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    win_ = w.windowHandle()
+
+    def strip_photo(double):
+        t = w.thumbs
+        items = [t.item(i) for i in range(t.count())]
+        if not items or not t.isVisible():
+            return "no photos"
+        it = rng.choice(items)
+        iid = it.data(Qt.ItemDataRole.UserRole)
+        at = t.visualItemRect(it).center()
+        _hover(app, w, at)
+        if _under(w, at) != iid:                              # (grown: where the photo is now)
+            for x in sorted(range(0, t.viewport().width(), 3), key=lambda x: abs(x - at.x())):
+                _hover(app, w, QPoint(x, at.y()))
+                if _under(w, QPoint(x, at.y())) == iid:
+                    at = QPoint(x, at.y())
+                    break
+        before = (w._tab(), list(w._picks), w.current["id"] if w.current is not None else None, w._split_via)
+        (QTest.mouseDClick if double else QTest.mouseClick)(win_, left, none, _win_pos(w, t.viewport(), at))
+        app.processEvents()
+        if double and before[0] == "multi" and before[3] == "simple":
+            assert w._tab() == "all" and w.current["id"] == iid, f"double click {iid} on Simple"
+        if double and before[0] == "all" and before[2] not in (None, iid):
+            assert w._tab() == "all" and w.current["id"] == iid, f"double click {iid} on Detail"
+        return f"{'double ' if double else ''}click {iid} on {before[0]}"
+
+    def grid_photo(double):
+        iid, at = _grid_spot(w)
+        if at is None:
+            return "grid: no photos"
+        (QTest.mouseDClick if double else QTest.mouseClick)(win_, left, none, _win_pos(w, w.grid, at))
+        app.processEvents()
+        return f"grid {'double ' if double else ''}click {iid}"
+
+    def photo(double=False):
+        return grid_photo(double) if w._tab() == "grid" else strip_photo(double)
+
+    def button():
+        key = rng.choice(["view:simple", "view:simple", "view:all", "view3d", "view:multi"])
+        b = w.tb_cmd.widgetForAction(w.acts[key])
+        if b is None or not b.isVisible() or not b.isEnabled():
+            return f"{key} hidden"
+        QTest.mouseClick(win_, left, none, _win_pos(w, b, b.rect().center()))
+        app.processEvents()
+        return f"[{key}]"
+
+    def cell(double=False):
+        cells = [c for c in w.multi.cells if c.isVisible() and c.image_id is not None]
+        if w._tab() != "multi" or not cells:
+            return photo(double)
+        c = rng.choice(cells)
+        vp = c.view.viewport()
+        (QTest.mouseDClick if double else QTest.mouseClick)(win_, left, none, _win_pos(w, vp, vp.rect().center()))
+        app.processEvents()
+        return f"cell {'double ' if double else ''}click {c.image_id}"
+
+    def other():
+        k = rng.random()
+        if k < 0.3 and w.btn_clear_picks.isVisible():
+            w.btn_clear_picks.click()
+            return "선택 해제"
+        if k < 0.6 and w.book_bar.isVisible() and w.book_bar.count() > 1:
+            i = rng.randrange(w.book_bar.count())
+            QTest.mouseClick(win_, left, none, _win_pos(w, w.book_bar, w.book_bar.tabRect(i).center()))
+            return f"bookmark {i}"
+        if k < 0.9:
+            QTest.keyClick(win_, rng.choice([Qt.Key.Key_Left, Qt.Key.Key_Right]))
+            return "arrow"
+        _open(app, w, refs[rng.choice(["kim", "kim", "park"])])
+        return "patient opened"
+
+    steps = [(lambda: photo(False), 30), (lambda: photo(True), 12), (lambda: cell(False), 8),
+             (lambda: cell(True), 4), (button, 14), (other, 12)]
+    acts, weights = zip(*steps)
+    for n in range(120):
+        what = f"step {n}: " + rng.choices(acts, weights)[0]()
+        app.processEvents()
+        _check(w, what)
