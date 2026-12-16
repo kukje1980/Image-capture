@@ -124,7 +124,7 @@ MAX_PICKS = 16                               # photos picked for the multi view 
 # OD | OS, taking photos in and out as they are clicked. Detail is the page "all", 3D "3d".
 VIEWS = (
     ("simple", "Simple", "Ctrl+1"),
-    ("multi", "Multi (고른 사진만 ↔ 16장)", "Ctrl+2"),
+    ("multi", "Multi", "Ctrl+2"),
     ("all", "Detail", "Ctrl+5"),
     ("3d", "3D", "Ctrl+3"),
 )
@@ -620,11 +620,13 @@ class MainWindow(QMainWindow):
     def _build_menus(self) -> None:
         mb = self.menuBar()
         A = self.acts
-        self.act_worklist = QAction("워크리스트 (예약 환자)…", self)
+        self.act_worklist = QAction("워크리스트…", self)
         self.act_worklist.setShortcut(QKeySequence("Ctrl+L"))
         self.act_worklist.setStatusTip(keys("워크리스트 서버의 오늘 예약 환자 — 두 번 누르면 그 환자를 엽니다 (Ctrl+L)"))
+        self.act_worklist.setToolTip("예약 환자 (Ctrl+L)")
         self.act_worklist.triggered.connect(lambda: self.open_worklist())
         m = mb.addMenu("파일(&F)")
+        m.setToolTipsVisible(True)
         for a in self.menus["import"].actions():
             m.addAction(a)
         m.addSeparator()
@@ -636,7 +638,8 @@ class MainWindow(QMainWindow):
             "지운 사진을 보고 복원하거나 완전히 지웁니다")
         m.addAction("작업 기록…", lambda: self.open_activity()).setToolTip(
             "삭제 · 복원 · 옮기기 · 합치기 · 내보내기 · DICOM 전송 — 언제 무엇을 했는지")
-        self.act_dbadmin = m.addAction("데이터베이스 관리 (백업 · 점검)…", self.open_dbadmin)
+        self.act_dbadmin = m.addAction("데이터베이스 관리…", self.open_dbadmin)
+        self.act_dbadmin.setToolTip("백업 · 점검")
         self.act_dbadmin.setEnabled(not self.remote)       # (공유: the server's database is the server's)
         m.addSeparator()
         sub = m.addMenu("저장")                       # (0.13.22: the analyses are in 분석, the handout in 환자 설명)
@@ -660,11 +663,14 @@ class MainWindow(QMainWindow):
         self.act_patients.setToolTip("환자 목록 창 — 환자를 찾아 누르면 그 환자의 사진이 한 화면에 16장씩 나옵니다")
 
         m = mb.addMenu("보기(&V)")
+        m.setToolTipsVisible(True)
         self.view_acts = {}
         for key, label, shortcut in VIEWS:
             # as the command toolbar's icon (0.13.14): 3D again goes back, and Simple's two go on two eyes
             a = m.addAction(label, lambda k=key: self._show_view(k, toggle=True))
             a.setShortcut(QKeySequence(shortcut))
+            if key == MULTI:                       # (0.13.85: the menu says Multi only — the rest here)
+                a.setToolTip("고른 사진만 ↔ 16장")
             self.view_acts[key] = a
         m.addAction("대기실 화면 (홍보 슬라이드)…", lambda: self.open_waiting_room()).setToolTip(
             "대기실 TV에 장비 소개 · 일반 사진과 비교 · 질환 그림 · 검진 권고를 차례로 (가상 사진만 — 환자 사진 · 이름은 나오지 않음)")
@@ -681,20 +687,20 @@ class MainWindow(QMainWindow):
         view = m
         m = view.addMenu("사진 목록")
         m.setToolTipsVisible(True)
-        self.act_stars_only = m.addAction("★ 표시한 사진만 보기")
+        self.act_stars_only = m.addAction("★만 보기")
         self.act_stars_only.setCheckable(True)
-        self.act_stars_only.setToolTip("즐겨찾기(★)로 표시한 사진만 사진 목록에 — 표시: 사진 오른쪽 클릭 → ★ 즐겨찾기")
+        self.act_stars_only.setToolTip("즐겨찾기(★)로 표시한 사진만 사진 목록에 — 표시: 사진 오른쪽 클릭 → 즐겨찾기")
         self.act_stars_only.toggled.connect(self.set_stars_only)
         m.addSeparator()
         # 내리기 · 올리기: the photos of the list go down out of sight (the bookmarks and ▲ stay), and up again
-        self.act_thumbs_fold = m.addAction("사진 목록 내리기 (날짜 책갈피만)")
+        self.act_thumbs_fold = m.addAction("사진 목록 내리기")
         self.act_thumbs_fold.setCheckable(True)
         self.act_thumbs_fold.setChecked(self._strip_folded)
         self.act_thumbs_fold.setShortcut(QKeySequence(FOLD_KEY))
-        self.act_thumbs_fold.setToolTip(keys(f"아래 OD · OS 사진 줄을 내려 큰 사진을 더 크게 — 날짜 책갈피 줄의 ▲ 또는 "
+        self.act_thumbs_fold.setToolTip(keys(f"아래 OD · OS 사진 줄을 내려 큰 사진을 더 크게 (날짜 책갈피만 남음) — 날짜 책갈피 줄의 ▲ 또는 "
                                              f"{FOLD_KEY}로 다시 올립니다"))
         self.act_thumbs_fold.toggled.connect(lambda on: self.set_strip_folded(on))
-        self.act_thumbs_auto = m.addAction("내린 사진 목록: 마우스를 올리면 보이기")
+        self.act_thumbs_auto = m.addAction("내린 목록 자동으로 보이기")
         self.act_thumbs_auto.setCheckable(True)
         self.act_thumbs_auto.setChecked(self._strip_auto)
         self.act_thumbs_auto.setToolTip("사진 목록을 내린 동안 아래 날짜 책갈피 줄에 마우스를 올리면 OD · OS 사진 줄이 큰 사진 위로 "
@@ -714,9 +720,9 @@ class MainWindow(QMainWindow):
         sub = m.addMenu("사진 목록 표시")
         self.act_thumb_date = sub.addAction("날짜")
         self.act_thumb_date.setToolTip("사진 목록의 사진 위(왼쪽 위)에 검사일을 씁니다")
-        self.act_thumb_kind = sub.addAction("종류 (컬러 · 몽타주 …)")
-        self.act_thumb_kind.setToolTip("사진 목록의 사진 위(왼쪽 아래)에 촬영 종류를 씁니다")
-        self.act_thumb_eyes = sub.addAction("눈별로 두 줄 (OD 위 · OS 아래)")
+        self.act_thumb_kind = sub.addAction("종류")
+        self.act_thumb_kind.setToolTip("사진 목록의 사진 위(왼쪽 아래)에 촬영 종류를 씁니다 (컬러 · 몽타주 …)")
+        self.act_thumb_eyes = sub.addAction("눈별로 두 줄")
         self.act_thumb_eyes.setToolTip("위 줄 OD · 아래 줄 OS, 눈은 줄 왼쪽에 한 번만 표시 — 끄면 한 줄 (OD 다음 OS, 사진마다 눈 표시)")
         sub.setToolTipsVisible(True)
         for a, on in ((self.act_thumb_date, self.settings.thumb_date), (self.act_thumb_kind, self.settings.thumb_kind),
@@ -726,7 +732,7 @@ class MainWindow(QMainWindow):
         self.act_thumb_date.toggled.connect(lambda on: self._set_thumb_text(date=on))
         self.act_thumb_kind.toggled.connect(lambda on: self._set_thumb_text(kind=on))
         self.act_thumb_eyes.toggled.connect(lambda on: self._set_thumb_rows(2 if on else 1, save=True))
-        self.act_peek = m.addAction("사진 목록에 마우스를 올리면 미리 보기")
+        self.act_peek = m.addAction("미리 보기")
         self.act_peek.setCheckable(True)
         self.act_peek.setChecked(bool(self.settings.hover_preview))
         self.act_peek.setToolTip("아래 사진 목록에 마우스를 올리면 Mac의 Dock처럼 마우스 아래 사진이 가장 크게, "
@@ -743,7 +749,7 @@ class MainWindow(QMainWindow):
             self.peek_scale_acts[k] = a
         self._set_preview_scale(self.settings.preview_scale, save=False)
         m = view
-        self.act_hover_loupe = m.addAction("큰 사진에 마우스를 올리면 돋보기")
+        self.act_hover_loupe = m.addAction("마우스 돋보기")
         self.act_hover_loupe.setCheckable(True)
         self.act_hover_loupe.setChecked(bool(self.settings.hover_loupe))
         self.act_hover_loupe.setToolTip("Simple · Multi · Detail의 큰 사진에 마우스를 올리면 버튼을 누르지 않아도 그 자리에 "
@@ -823,25 +829,28 @@ class MainWindow(QMainWindow):
         self.menu_analysis = m
         m.addAction(A["glaucoma"])
         m.addAction(A["discpair"])                   # 스테레오 보기 (고른 두 사진)
-        m.addAction("시간별 비교 (이 눈의 유두 사진 여러 장)…", lambda: self.open_glaucoma(start="timeline"))
-        m.addAction("변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…", lambda: self.open_change_map())
+        m.setToolTipsVisible(True)
+        m.addAction("시간별 비교…", lambda: self.open_glaucoma(start="timeline")).setToolTip(
+            "이 눈의 유두 사진 여러 장")
+        m.addAction("변화 지도…", lambda: self.open_change_map()).setToolTip("같은 눈의 예전 사진과 겹쳐 보기")
         m.addSeparator()
-        m.addAction("몽타주 만들기 (고른 사진)…", lambda: self.open_montage())
+        m.addAction("몽타주 만들기…", lambda: self.open_montage()).setToolTip("고른 사진을 한 장으로")
 
         # 환자 설명: what is shown and given to the patient (0.13.22 — before, in 파일 and 질환 샘플)
         m = mb.addMenu("환자 설명(&E)")
         self.menu_explain = m
-        self.act_explain_mode = m.addAction("진료실 설명 모드 (화면 전체)", lambda: self.open_explain_mode())
+        self.act_explain_mode = m.addAction("설명 모드", lambda: self.open_explain_mode())
         self.act_explain_mode.setShortcut(QKeySequence("F5"))
-        self.act_explain_mode.setToolTip("사진 · 표시한 곳 → 초광각 vs 일반 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
+        self.act_explain_mode.setToolTip("진료실 설명 모드 (화면 전체) — 사진 · 표시한 곳 → 초광각 vs 일반 → 질환 설명 → 환자가 보는 모습을 화면 전체에 차례로 "
                                          "(F5) — ← → 넘기기 · Esc 끝내기")
         m.addAction(A["wide_compare"])
-        sub = m.addMenu("Detach 3D (망막박리 추정)")      # 박리 3D (0.13.66): the toolbar button's two ways
+        sub = m.addMenu("Detach 3D")      # 박리 3D (0.13.66): the toolbar button's two ways
+        sub.menuAction().setToolTip("망막박리 추정")
         for a in self.menus["rd3d"].actions():
             sub.addAction(a)
         m.addSeparator()
-        m.addAction("환자용 한 장 요약 (PDF · 인쇄)…", lambda: self.open_handout())
-        m.addAction("환자가 보는 모습 (시야 시뮬레이션)…", self.open_sight)
+        m.addAction("Report…", lambda: self.open_handout()).setToolTip("환자용 한 장 요약 (PDF · 인쇄)")
+        m.addAction("시야 시뮬레이션…", self.open_sight).setToolTip("환자가 보는 모습")
         m.addSeparator()
         self.act_explain = m.addAction("질환 설명 그림…", self.open_disease_explain)
         self.act_explain.setShortcut(QKeySequence("Ctrl+Shift+D"))
@@ -874,7 +883,8 @@ class MainWindow(QMainWindow):
         m.addAction("카메라 각도 보정…", self.open_calibration)
         # 질환 샘플: the sample photos kept by disease (sample_compare.py) — looking at them is in 환자 설명
         sub = m.addMenu("질환 샘플")
-        sub.addAction("보고 있는 사진을 질환 샘플로 등록…", self.register_sample)
+        sub.addAction("이 사진을 샘플로…", self.register_sample).setToolTip("보고 있는 사진을 질환 샘플로 등록")
+        sub.setToolTipsVisible(True)
         sub.addSeparator()
         sub.addAction("프로그램 기본 샘플 다시 넣기", self.restore_builtin_samples)
         sub.addAction("질환 샘플 보관 폴더 열기", lambda: QDesktopServices.openUrl(
@@ -1004,7 +1014,7 @@ class MainWindow(QMainWindow):
         self.btn_stars.setCheckable(True)
         self.btn_stars.setText("★만")
         self.btn_stars.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.btn_stars.setToolTip("즐겨찾기(★)로 표시한 사진만 보기 — 표시: 사진 오른쪽 클릭 → ★ 즐겨찾기")
+        self.btn_stars.setToolTip("즐겨찾기(★)로 표시한 사진만 보기 — 표시: 사진 오른쪽 클릭 → 즐겨찾기")
         self.btn_stars.toggled.connect(self.set_stars_only)
         # (never what the bookmarks' row is as high as: with it deciding, the row — and with it the photos
         # above — settled a few pixels later on Windows, after Detail's frames had been laid out)
@@ -4135,7 +4145,7 @@ class MainWindow(QMainWindow):
                 self._default_picks = []               # (0.13.53: picked already — this one leaves, the other stays;
                                                        #  0.13.69: the only one — none left)
             elif add_to_shown and image_id not in self._picks and len(self._picks) < MAX_PICKS:
-                self._carried = list(self._default_picks)   # (not clicked: 삭제 · 내보내기 leave them, 0.13.49)
+                self._carried = list(self._default_picks)   # (not clicked, but numbered: 삭제 · 내보내기 count them, 0.13.85)
                 self._default_picks = []               # (0.13.43: the two shown stay — the click adds to them)
             else:
                 self._picks, self._default_picks = [], []
@@ -4761,10 +4771,10 @@ class MainWindow(QMainWindow):
         # 0.13.49: 삭제 · 내보내기 · DICOM 전송 — the photos picked in the photo list (numbered there) when
         # this is one of them, only those (not Simple's newest OD | OS beside them); else this one alone
         targets = self._menu_targets(iid)
-        n = f" — 고른 사진 {len(targets)}장" if len(targets) >= 2 else ""
+        n = f" ({len(targets)}장)" if len(targets) >= 2 else ""          # (0.13.85: short — 삭제 (5장)…)
         # (0.13.81) 삭제: the photos selected only — one too, whichever photo this menu is on
         gone, picked = self._delete_targets(iid)
-        menu.addAction(line_icon("annot_clear"), f"삭제 — 고른 사진 {len(gone)}장…" if picked else "삭제…",
+        menu.addAction(line_icon("annot_clear"), f"삭제 ({len(gone)}장)…" if picked else "삭제…",
                        lambda: self._remove_images(gone, picked=picked)).setToolTip(
             ("고른 사진(사진 목록에서 번호가 붙은 사진)만 " if picked else "") +
             "지운 사진(휴지통)으로 보냅니다 — 파일 → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete")
@@ -4773,15 +4783,16 @@ class MainWindow(QMainWindow):
         menu.addAction(line_icon("save"), f"내보내기{n}…", lambda: self.export_photos(list(targets))).setToolTip(
             "사진 파일로 저장 — 형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기")
         if len(targets) >= 2:
-            menu.addAction(line_icon("import"), f"DICOM 전송{n} (PACS)…",
-                           lambda: self.dicom_send("ids", ids=list(targets)))
+            menu.addAction(line_icon("import"), f"DICOM 전송{n}…",
+                           lambda: self.dicom_send("ids", ids=list(targets))).setToolTip("PACS로 보냅니다")
         else:
-            menu.addAction(line_icon("import"), "DICOM 전송 (PACS)…", lambda: self.dicom_send("one", iid))
+            menu.addAction(line_icon("import"), "DICOM 전송…", lambda: self.dicom_send("one", iid)).setToolTip(
+                "PACS로 보냅니다")
         menu.addAction(line_icon("patient_move"), f"다른 환자로 옮기기{n}…", lambda: self.move_photos(list(targets))).setToolTip(
             "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다 (여러 장을 한 번에)")
         rows = [r for r in (self.db.get_image(i) for i in targets) if r is not None]
         starred = bool(rows) and all(self._starred(r) for r in rows)
-        menu.addAction(line_icon("star"), ("★ 즐겨찾기 해제" if starred else "★ 즐겨찾기") + n,
+        menu.addAction(line_icon("star"), ("즐겨찾기 해제" if starred else "즐겨찾기") + n,
                        lambda: self.toggle_star(list(targets))).setToolTip(
             "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다")
         menu.addSeparator()
@@ -4803,7 +4814,7 @@ class MainWindow(QMainWindow):
         ids = self._picked_ids()
         if len(ids) >= 2 and iid in ids:
             n = min(len(ids), MAX_3D)
-            menu.addAction(line_icon("eye3d"), f"3D — 화면의 사진 {n}장", lambda: self._cell_3d(iid, ids)).setToolTip(
+            menu.addAction(line_icon("eye3d"), f"3D ({n}장)", lambda: self._cell_3d(iid, ids)).setToolTip(
                 "화면의 사진을 각각 3D 안구로 나란히")
         menu.addAction(line_icon("explain"), "환자 설명", lambda: (self._show_image(iid) if iid != cur else None,
                                                              self.open_explain_mode())).setToolTip("진료실 설명 모드 (화면 전체 · F5)")
@@ -7088,11 +7099,12 @@ class MainWindow(QMainWindow):
                                 "부드러운 움직임을 껐습니다 — 확대·회전·전환이 바로 바뀝니다")
 
     def _hand_picked_ids(self) -> list[int]:
-        """The photos picked by hand in the photo list (its numbers) — not Simple's newest OD | OS that
-        stay beside them."""
+        """The photos picked in the photo list (its numbers): those clicked, and (0.13.85) Simple's newest
+        OD | OS kept beside them once one was clicked — numbered as they are, they count too (before, the
+        menu said 4장 with 5 numbered). Simple's newest OD | OS alone, nothing clicked: none."""
         if self._grid_mode():
             return self._picked_ids()
-        return [i for i in self._picked_ids() if i not in self._default_picks and i not in self._carried]
+        return [i for i in self._picked_ids() if i not in self._default_picks]
 
     def _menu_targets(self, image_id: int) -> list[int]:
         """What a photo's 내보내기 · DICOM 전송 · 옮기기 · ★ act on (0.13.49): the photos picked in the photo
@@ -9372,7 +9384,7 @@ class MainWindow(QMainWindow):
             w.blockSignals(was)
         self._fill_thumbs(keep=True)
         if on and not self._listed:
-            self.lbl_status.setText("★ 표시한 사진이 없습니다 — 사진 오른쪽 클릭 → ★ 즐겨찾기로 표시하세요")
+            self.lbl_status.setText("★ 표시한 사진이 없습니다 — 사진 오른쪽 클릭 → 즐겨찾기로 표시하세요")
         else:
             self.lbl_status.setText("★ 표시한 사진만 봅니다" if on else "모든 사진을 봅니다")
 
