@@ -2507,7 +2507,7 @@ document.addEventListener("keydown", e => {
 
 // "Has anything changed?" every 4 s — one at a time, and given up after 8 s: a server that stopped answering
 // (its computer froze, the 와이파이 dropped without a word) showed "서버 연결" for good, and an ask was added
-// every 4 s until the browser's 6 connections to the server were all waiting and nothing else went (0.13.84)
+// every 4 s until the browser's 6 connections to the server were all waiting and nothing else went (0.13.85)
 const REV_WAIT = 8000;
 let revAsking = false;
 setInterval(() => {

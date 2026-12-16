@@ -156,7 +156,7 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
     turned = rdnet.find(np.ascontiguousarray(rgb[::-1]), RD_CIRCLE, RD_TMAX)
     assert turned is not None and np.nonzero(turned.cells)[0].mean() < 0.45 * n
     # photos without a detachment: nothing — a normal eye, other diseases (photos the model was not fitted
-    # on: Wikimedia's), the drawn fundus with and without its painted "detachment"
+    # on: Wikimedia's), the drawn fundus
     for name in ("normal_od.jpg", "normal_os.jpg", "dr_proliferative.jpg", "dr_prp_laser.jpg", "amd_soft_drusen.jpg",
                  "rvo_central.jpg", "rao_cherry_red_1.jpg", "htn_retinopathy.jpg"):
         photo = np.asarray(Image.open(SAMPLES / name).convert("RGB"))
@@ -164,7 +164,66 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
         assert detach.suggest(detach.grid(photo, c, 22.5)) is None, name
         assert rdnet.photo_score(photo, c, 22.5) < rdnet.SCORE - 1.0, name
     assert detach.suggest(_grid(_photo(False))) is None
-    assert detach.suggest(_grid(_photo(True))) is None                       # (a drawing of one: not learned)
+    # 0.13.84: the drawn fundus with its painted detachment (pale, folded, the upper temporal retina): found
+    # there — and only there (0.13.71 took the drawing for nothing)
+    painted, plain = _photo(True), _photo(False)
+    g = _grid(painted)
+    mask = detach.suggest(g)
+    assert mask is not None
+    changed = np.abs(painted.astype(np.int16) - plain.astype(np.int16)).max(axis=2) > 12
+    on = changed[(np.arange(mask.shape[0])[:, None] * g.step).astype(int).clip(0, changed.shape[0] - 1),
+                 (np.arange(mask.shape[1])[None, :] * g.step).astype(int).clip(0, changed.shape[1] - 1)]
+    assert mask[on].mean() > 0.3 and mask[~on & g.inside()].mean() < 0.02
+
+
+# 0.13.84: the head was fitted anew on three sets (JSIEC · RFMiD 2.0 · the Eye Disease Image Dataset's detachments
+# and healthy eyes), drawn six ways each, colours and camera included — docs/detach_learn.md
+RD_MORE = ("rd_rfmid_folds.png", "rd_rfmid_total.png", "rd_rfmid_bullous.png")
+#                                  RFMiD 2.0 (CC BY 4.0; 448 px, 45°): a dark, bluish camera — folds everywhere ·
+#                                  a total detachment, folds round the disc · a bullous fold across the top.
+#                                  0.13.71 saw the first two not (scores 2.2 · 2.0) and the third just (3.5).
+
+
+def _pseudo_colour(rgb: np.ndarray) -> np.ndarray:
+    """A colour photo as a two-laser (red · green) scanning picture draws it: no blue, green as strong as red."""
+    x = rgb.astype(np.float32)
+    out = np.stack([x[..., 0] * 0.7, np.minimum(x[..., 0] * 0.45 + x[..., 1] * 0.5, 255.0), np.zeros_like(x[..., 0])], axis=2)
+    out[rgb.max(axis=2) <= rdnet.LIT] = 0
+    return out.astype(np.uint8)
+
+
+def _dull(rgb: np.ndarray) -> np.ndarray:
+    """A dull, dark, bluish camera."""
+    x = rgb.astype(np.float32)
+    x = (x * 0.5 + x.mean(axis=2, keepdims=True) * 0.5) * np.float32([0.75, 0.85, 1.1])
+    x = np.power(np.clip(x / 255.0, 0, 1), 1.2) * 255.0 * 0.85
+    x[rgb.max(axis=2) <= rdnet.LIT] = 0
+    return x.astype(np.uint8)
+
+
+def test_detachments_from_another_camera_and_in_other_colours_are_found_too():
+    from PIL import Image
+    for name in RD_MORE:
+        rgb = np.asarray(Image.open(RD_PHOTO.with_name(name)).convert("RGB"))
+        found = rdnet.find(rgb, RD_CIRCLE, RD_TMAX)
+        assert found is not None and found.score > rdnet.SCORE, (name, rdnet.photo_score(rgb, RD_CIRCLE, RD_TMAX))
+        g = detach.grid(rgb, RD_CIRCLE, RD_TMAX)
+        mask = detach.suggest(g)
+        assert mask is not None and 0.05 < mask[g.inside()].mean() < 0.8, name
+    rgb = _real()
+    n = rdnet.WINDOW
+    for how in (_pseudo_colour, _dull):                        # the JSIEC detachment, drawn as other cameras draw
+        found = rdnet.find(how(rgb), RD_CIRCLE, RD_TMAX)
+        assert found is not None and found.score > rdnet.SCORE, (how.__name__, rdnet.photo_score(how(rgb), RD_CIRCLE, RD_TMAX))
+        ys, xs = np.nonzero(found.cells)
+        assert xs.mean() > 0.5 * n and ys.mean() > 0.5 * n, how.__name__    # (and at the same place: down and right)
+    # the normal eyes, drawn so, are still nothing
+    for name in ("normal_od.jpg", "normal_os.jpg"):
+        photo = np.asarray(Image.open(SAMPLES / name).convert("RGB"))
+        from fundusview import imaging
+        c = imaging.detect_circle(photo)
+        for how in (_pseudo_colour, _dull):
+            assert rdnet.photo_score(how(photo), c, 22.5) < rdnet.SCORE, (name, how.__name__)
 
 
 def _wide(at=None):

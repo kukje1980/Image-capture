@@ -1,4 +1,4 @@
-"""극한 테스트 — clicks (0.13.84): the mouse as a person moves it, through the window (Qt itself tells a click
+"""극한 테스트 — clicks (0.13.85): the mouse as a person moves it, through the window (Qt itself tells a click
 from a double click), on the photo list, the views and the command toolbar. What it found:
 
 * a double click on a photo of the list on Detail opened the photo *beside* it: the first click went to Simple,

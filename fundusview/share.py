@@ -386,7 +386,7 @@ class ShareServer:
         and nearly 1 MB — is asked again by every browser after every change anywhere (their 4-second look at
         /api/rev): with eight browsers each change kept the database from everyone else for a third of a
         second (0.13.79). The tag is the answer's own, so a change elsewhere (a pin) is "the one you have"."""
-        # the answer kept: given at once, without the lock. Before 0.13.84 every browser took the lock first and
+        # the answer kept: given at once, without the lock. Before 0.13.85 every browser took the lock first and
         # then waited for the database (for its revision) while holding it — with the database busy for other
         # browsers (photos, exams) the requests for 환자 목록 queued one behind the other: with 100 browsers a
         # page waited 3 s for the list, up to 12 s (극한 테스트)
@@ -498,7 +498,7 @@ class _Handler(BaseHTTPRequestHandler):
     # (Linux) to 200 ms (Windows) instead of well under one — a patient's 24 thumbnails a second or more.
     disable_nagle_algorithm = True
     # A connection that sends nothing (a browser's kept-open one left idle, a computer that went away mid-request,
-    # a request that never ends) is closed after this long. Until 0.13.84 there was no limit: each kept a thread
+    # a request that never ends) is closed after this long. Until 0.13.85 there was no limit: each kept a thread
     # for good (a limit test: 600 silent connections held 600 threads; 30 uploads that stopped half-way, 30).
     timeout = 120
     # A wrong password (or 접속 토큰) is answered only after this long, one at a time: the password is six digits
@@ -981,7 +981,7 @@ class RemoteDatabase:
                 last, resp = exc, None
                 self._local.con = None
                 # a kept-open connection the server closed fails at once (reset, closed): tried again on a new
-                # one. No answer in time is not tried again — the server is not answering, and until 0.13.84
+                # one. No answer in time is not tried again — the server is not answering, and until 0.13.85
                 # the window waited twice as long (a server that hung: 12 s at a click, not 6)
                 if isinstance(exc, TimeoutError):
                     break
