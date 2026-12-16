@@ -758,8 +758,28 @@ def _full_mask(mask: np.ndarray, shot: Shot) -> np.ndarray:
     return (cv2.resize(mask * 255, (w, h), interpolation=cv2.INTER_LINEAR) > 127).astype(np.uint8)
 
 
-def _bright_blobs(shot: Shot) -> np.ndarray:
-    """Soft bright spots that stand out from their surroundings (flare, reflections)."""
+GLARE_ARC_DEG = 20.0  # a bright patch along this much of the rim (or larger than 2 % of the field) is glare
+GLARE_HALO = 1.3     # … and its orange fringe: red or green this many times the field's own, joined to it
+GLARE_FRINGE = 0.3   # … and within half this share of the radius of it (the fringe is narrow)
+FLARE_LIFT = 10.0    # a flare spot: green this much above its surroundings, at the same place in most gazes
+FLARE_SAME = 2.5    # … and about as bright in every photo (the optic disc, far brighter, is not a flare)
+SOFT_CUT = 0.012     # what is left out fades over this share of the radius (no hard, ragged edge)
+
+
+def _lit_edge(shot: Shot) -> np.ndarray:
+    """Distance (pixels) of every pixel from the edge of the lit field — the image circle, the frame that
+    crops it and what is masked (the black outside)."""
+    cx, cy, r = shot.circle
+    h, w = shot.alpha.shape
+    yy, xx = np.ogrid[0:h, 0:w]
+    lit = ((shot.alpha > 128) & ((xx - cx) ** 2 + (yy - cy) ** 2 <= r * r)).astype(np.uint8)
+    lit = cv2.copyMakeBorder(lit, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    return cv2.distanceTransform(lit, cv2.DIST_L2, 5)[1:-1, 1:-1]
+
+
+def _lift(shot: Shot) -> tuple[np.ndarray, np.ndarray]:
+    """How much brighter (green) each pixel is than its surroundings, and where that may be asked (inside
+    the field, away from its rim)."""
     g = cv2.GaussianBlur(shot.rgb[..., 1], (0, 0), 2.0 * shot.circle[2] / 760.0).astype(np.float32)
     cx, cy, r = shot.circle
     # the surroundings of a pixel = the lit field around it (the black outside does not count), and
@@ -770,65 +790,146 @@ def _bright_blobs(shot: Shot) -> np.ndarray:
     inner = cv2.erode((lit > 0).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     yy, xx = np.ogrid[0:g.shape[0], 0:g.shape[1]]
     inner[(xx - cx) ** 2 + (yy - cy) ** 2 > (0.9 * r) ** 2] = 0
-    return (((g - back) > 22.0) & (inner > 0)).astype(np.uint8)
+    return g - back, inner
+
+
+def _bright_blobs(shot: Shot, lift: float = FLARE_LIFT) -> np.ndarray:
+    """Small bright spots that stand out from their surroundings (flare, reflections) — round, not
+    the long bright stripes of the choroid."""
+    up, inner = _lift(shot)
+    return ((up > lift) & (inner > 0)).astype(np.uint8)
+
+
+def _spots(mask: np.ndarray, r: float) -> np.ndarray:
+    """The round spots of ``mask`` (thin lines and specks left out)."""
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    out = np.zeros_like(mask)
+    least = max(4.0, 0.0003 * math.pi * r * r)
+    for k in range(1, n):
+        area = stats[k, cv2.CC_STAT_AREA]
+        span = max(stats[k, cv2.CC_STAT_WIDTH], stats[k, cv2.CC_STAT_HEIGHT])
+        if area >= least and area >= 0.3 * math.pi * (span / 2.0) ** 2:
+            out[lab == k] = 1
+    return out
 
 
 def _glare(shot: Shot) -> np.ndarray:
-    """Washed-out light at the edge of the field (eyelid, lashes): bright, wide and reaching the rim."""
+    """Washed-out light at the edge of the field (eyelid, lashes): bright, reaching the rim, and wide —
+    larger than a disc could be, or along a long stretch of the rim — with the orange fringe round it."""
     cx, cy, r = shot.circle
     sig = max(0.6, 3.0 * r / 760.0)
     v = cv2.GaussianBlur(shot.rgb.max(axis=2), (0, 0), sig)
     g = cv2.GaussianBlur(shot.rgb[..., 1], (0, 0), sig)
-    bright = ((v > 200) & (g > 120) & (shot.alpha > 128)).astype(np.uint8)
+    lit = shot.alpha > 128
+    bright = ((v > 200) & (g > 120) & lit).astype(np.uint8)
     n, lab, stats, _ = cv2.connectedComponentsWithStats(bright, 8)
-    yy, xx = np.ogrid[0:bright.shape[0], 0:bright.shape[1]]
-    rim = ((xx - cx) ** 2 + (yy - cy) ** 2) > (0.9 * r) ** 2
+    if n <= 1:
+        return np.zeros_like(bright)
+    rim = _lit_edge(shot) < 0.1 * r                       # near the circle or the frame that cuts it
+    yy, xx = np.mgrid[0:bright.shape[0], 0:bright.shape[1]]
+    ang = np.degrees(np.arctan2(yy - cy, xx - cx))
     out = np.zeros_like(bright)
     for k in range(1, n):
-        if stats[k, cv2.CC_STAT_AREA] < 0.02 * math.pi * r * r:
-            continue                                   # the optic disc is small, even at the edge of a photo
         m = lab == k
-        if (m & rim).any():
+        on_rim = m & rim
+        if not on_rim.any():
+            continue
+        a = np.sort(ang[on_rim])
+        gaps = np.diff(np.concatenate([a, a[:1] + 360.0]))
+        arc = 360.0 - float(gaps.max())                   # how much of the rim it runs along
+        # the optic disc is small, even at the edge of a photo, and short along the rim
+        if stats[k, cv2.CC_STAT_AREA] >= 0.02 * math.pi * r * r or arc >= GLARE_ARC_DEG:
             out[m] = 1
-    if out.any():
-        grow = max(3, int(0.1 * r) | 1)
-        out = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
-    return out
+    if not out.any():
+        return out
+    # the fringe: much redder or brighter than the field itself — and than the rest of the field as far
+    # out (a wide photo's periphery is often redder all round) — joined to the glare and near it
+    rho = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2) / r
+    inner = lit & (rho < 0.7)
+    if inner.sum() > 100:
+        red = cv2.GaussianBlur(shot.rgb[..., 0], (0, 0), sig)
+        far = lit & (cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(0.5 * r) | 1,) * 2)) == 0)
+        near = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(GLARE_FRINGE * r) | 1,) * 2)) > 0
+        ring = np.minimum((rho * 20).astype(np.int32), 19)  # 20 rings; the last one to the very edge
+        top = []
+        for ch in (red, g):
+            level = np.full(20, float(np.median(ch[inner])))
+            for q in range(20):
+                here = far & (ring == q)
+                if here.sum() > 50:
+                    level[q] = max(level[q], float(np.median(ch[here])))
+            top.append(ch > GLARE_HALO * level[ring])
+        halo = ((top[0] | top[1]) & lit & near).astype(np.uint8) | out
+        n, lab = cv2.connectedComponents(halo, connectivity=8)
+        keep = np.unique(lab[out > 0])
+        out = np.isin(lab, keep[keep > 0]).astype(np.uint8)
+    grow = max(3, int(0.06 * r) | 1)
+    return cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
+
+
+def _smooth_cut(bad: np.ndarray, r: float) -> np.ndarray:
+    """What is left out, its outline smoothed (a glare's ragged edge would show in the montage)."""
+    k = max(3, int(0.08 * r) | 1)
+    e = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    bad = cv2.morphologyEx(bad, cv2.MORPH_CLOSE, e)
+    return cv2.morphologyEx(bad, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+
+
+def _keep(cut: np.ndarray, r: float) -> np.ndarray:
+    """``cut`` (uint8, 255 = left out) as a factor for the alpha: 0 on it, rising to 1 over a soft band
+    outside it (``SOFT_CUT`` × the radius)."""
+    soft = cv2.GaussianBlur(cut.astype(np.float32) / 255.0, (0, 0), max(1.0, SOFT_CUT * r))
+    return np.clip(1.0 - 2.0 * soft, 0.0, 1.0) * (cut < 128)
+
+
+def _same_light(flare: np.ndarray, up: np.ndarray, others: list[np.ndarray]) -> np.ndarray:
+    """The spots of ``flare`` that are about as bright here as in the other photos: a flare of the lens
+    adds the same light in every gaze. Something much brighter in this photo — the optic disc that
+    happens to sit where the flare is in the others — is the retina, and stays."""
+    n, lab = cv2.connectedComponents(flare, connectivity=8)
+    for c in range(1, n):
+        m = lab == c
+        here = float(np.percentile(up[m], 90))
+        there = float(np.median([np.percentile(o[m], 90) for o in others]))
+        if here > FLARE_SAME * max(there, FLARE_LIFT):
+            flare[m] = 0
+    return flare
 
 
 def mask_artifacts(shots: list[Shot], placed: list[int]) -> int:
     """Leave out of the blend what the camera added: eyelid glare, and bright spots that sit at the
     same place of the picture in photos taken at different gazes (a flare of the lens — the retina
-    would have moved). Changes ``alpha`` of the working copies; returns how many photos were cut."""
+    would have moved; with that agreement even faint spots are taken). Changes ``alpha`` of the
+    working copies; returns how many photos were cut."""
     small = {k: _small(shots[k]) for k in placed}
-    blobs = {k: _bright_blobs(small[k]) for k in placed}
+    lifts = {k: _lift(small[k]) for k in placed}
+    blobs = {k: ((up > FLARE_LIFT) & (inner > 0)).astype(np.uint8) for k, (up, inner) in lifts.items()}
     cut = 0
     for k in placed:
         s = shots[k]
         bad = _glare(small[k])
         r = small[k].circle[2]
-        still = np.zeros_like(bad)
-        votes = 0
+        still = np.zeros(bad.shape, np.int32)
+        voters = []
         for j in placed:
             if j == k or blobs[j].shape != blobs[k].shape:
                 continue
             moved = float(angle_deg(s.centre()[None], shots[j].centre()[None])[0])
             if moved < 4.0:                             # the same gaze: the retina is at the same place too
                 continue
-            votes += 1
-            still = still + (blobs[k] & cv2.dilate(blobs[j], np.ones((3, 3), np.uint8)))
-        if votes:
-            flare = (still >= max(1, math.ceil(0.5 * votes))).astype(np.uint8)
+            voters.append(j)
+            still += blobs[k] & cv2.dilate(blobs[j], np.ones((3, 3), np.uint8))
+        if voters:
+            flare = _spots((still >= max(1, math.ceil(0.5 * len(voters)))).astype(np.uint8), r)
+            flare = _same_light(flare, lifts[k][0], [lifts[j][0] for j in voters])
             if flare.any():
                 grow = int(0.05 * r) | 1
                 bad = bad | cv2.dilate(flare, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
         if bad.any():
-            bad = _full_mask(bad, s)
-            r = s.circle[2]
-            a = s.alpha.copy()
-            a[bad > 0] = 0
-            s.alpha = cv2.GaussianBlur(a, (0, 0), max(1.0, 0.004 * r))
+            bad = _full_mask(_smooth_cut(bad, r), s)
             s.cut = np.maximum(s.cut, bad * 255) if s.cut is not None else (bad * 255).astype(np.uint8)
+            s.alpha = (s.alpha * _keep(bad * 255, s.circle[2])).astype(np.uint8)
             s._edge = None
             cut += 1
     return cut
@@ -1522,6 +1623,4 @@ def full_alpha(shot: Shot, alpha: np.ndarray) -> np.ndarray:
         return alpha
     h, w = alpha.shape[:2]
     cut = cv2.resize(shot.cut, (w, h), interpolation=cv2.INTER_LINEAR)
-    out = alpha.copy()
-    out[cut > 127] = 0
-    return cv2.GaussianBlur(out, (0, 0), max(1.0, 0.004 * shot.circle[2] * shot.scale))
+    return (alpha * _keep(cut, shot.circle[2] * shot.scale)).astype(np.uint8)

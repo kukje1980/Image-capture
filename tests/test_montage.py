@@ -369,6 +369,43 @@ def test_glare_and_a_flare_spot_stay_out_of_the_montage():
     assert full.shape == photos[0].shape[:2] and full[fy, fx] < 30 and full[h // 2, w // 2] > 200
 
 
+def test_a_thin_glare_along_the_rim_and_its_fringe_are_cut():
+    """Eyelid glare that is only a thin crescent at the rim (smaller than a disc, but long along the rim),
+    with the orange fringe inside it: both are cut, with a smooth, soft edge."""
+    photos = [p.copy() for p in _wide_series(110.0)]
+    h, w = photos[1].shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w]
+    rr = np.hypot(xx - w / 2, yy - h / 2)
+    low = yy > 0.62 * h
+    photos[1][low & (rr > 0.455 * w) & (rr < 0.5 * w)] = (252, 246, 190)          # the crescent
+    fringe = low & (rr > 0.42 * w) & (rr <= 0.455 * w)
+    photos[1][fringe] = (248, 125, 45)                                           # its orange fringe
+    shots = _wide_shots(photos, 110.0, "equidistant")
+    rep = mt.auto_align(shots, 0)
+    assert 1 in rep.placed and shots[1].cut is not None
+    k = shots[1].rgb.shape[1] / w
+    at = lambda x, y: int(shots[1].alpha[int(y * k), int(x * k)])
+    assert at(w / 2, h / 2 + 0.47 * w) < 30                                      # the crescent
+    assert at(w / 2, h / 2 + 0.44 * w) < 30                                      # its fringe
+    assert at(w / 2, h / 2) > 200 and at(w / 2, h / 2 - 0.44 * w) > 200          # the rest of the field stays
+    assert all(s.cut is None for j, s in enumerate(shots) if j != 1)
+    # the edge of the cut fades instead of stepping from 0 to 255 between neighbours
+    a = shots[1].alpha.astype(np.int16)
+    inner = (np.hypot(*(np.indices(a.shape)[::-1] - np.array([a.shape[1] / 2, a.shape[0] / 2])[:, None, None])) < 0.3 * a.shape[1])
+    assert np.abs(np.diff(a, axis=0))[inner[1:]].max() < 160
+
+
+def test_the_optic_disc_where_the_flare_is_in_the_other_photos_stays():
+    """A spot at the same place of the picture in every gaze is a flare — unless in one photo it is far
+    brighter than the flare is in the others: that is the optic disc, which happens to sit there."""
+    flare = np.zeros((60, 60), np.uint8)
+    flare[20:40, 20:40] = 1
+    disc_here = np.full((60, 60), 95.0, np.float32)
+    faint = [np.full((60, 60), 16.0, np.float32), np.full((60, 60), 12.0, np.float32)]
+    assert not mt._same_light(flare.copy(), disc_here, faint).any()
+    assert mt._same_light(flare.copy(), np.full((60, 60), 22.0, np.float32), faint).sum() == 400
+
+
 def test_clean_photos_are_not_cut():
     """Nothing is left out of clean photos — not the optic disc either, bright and near the rim in one."""
     shots = _wide_shots(_wide_series(110.0), 110.0, "equidistant")
