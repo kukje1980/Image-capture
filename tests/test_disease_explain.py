@@ -13,7 +13,8 @@ from fundusview.samples import BUILTIN_DIR, BUILTIN_INDEX, DEFAULT_DISEASES, Sam
 
 FREE = ("CC0", "퍼블릭 도메인", "CC BY 2.0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 2.0", "CC BY-SA 3.0", "CC BY-SA 4.0",
         "자유 이용")                                              # JSIEC: "freely used for any purpose"
-SOURCES = ("https://commons.wikimedia.org/wiki/File:", "https://zenodo.org/records/3477553")
+SOURCES = ("https://commons.wikimedia.org/wiki/File:", "https://zenodo.org/records/3477553",
+           "https://zenodo.org/records/7505822")                 # JSIEC · RFMiD 2.0 (CC BY 4.0)
 
 
 def _builtin(folder, n=2):

@@ -170,6 +170,12 @@ def detect_circle(rgb: np.ndarray) -> tuple[float, float, float]:
     lum = luminance(small.astype(np.float32))
     top = float(np.percentile(lum, 99))
     thr = max(10.0, 0.08 * top) if top >= 60.0 else max(3.0, 0.15 * top)    # (a dark photo: by its own brightness)
+    # A surround that is dark but not black (some cameras export navy · grey, e.g. RFMiD 2.0's ≈ 17): the four
+    # corners alike and dark — the circle is what is brighter than they are
+    k = max(2, min(h, w) // 25)
+    corners = np.array([lum[:k, :k].mean(), lum[:k, -k:].mean(), lum[-k:, :k].mean(), lum[-k:, -k:].mean()])
+    if corners.max() < 40.0 and corners.max() - corners.min() < 6.0:
+        thr = max(thr, float(corners.max()) + 4.0)
     mask = lum > thr
     ys, x0s, x1s = [], [], []
     for y in range(h):
