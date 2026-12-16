@@ -1530,7 +1530,7 @@ export async function montage(ctx, opts = {}) {
     finally { w.busy(null); }
   };
   // both eyes among the photos picked (Simple's OD | OS — the usual case): chosen here at once, not first
-  // sent to the server to be told so (0.13.85: an error in the browser's console, and the window left with
+  // sent to the server to be told so (0.13.86: an error in the browser's console, and the window left with
   // [몽타주 만들기] lit and nothing chosen)
   const eyes = new Set(ids.map(id => ctx.photos.find(p => p.id === id)?.laterality).filter(Boolean));
   const mixed = eyes.size > 1;

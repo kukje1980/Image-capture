@@ -652,7 +652,7 @@ const { chromium } = require('playwright');
     await page.waitForTimeout(500);
     out.modeLeft = await page.$$eval('.xp-mode', t => t.length);
     // 환자용 한 장 요약
-    await entry('환자용 한 장 요약');
+    await entry('Report');
     await page.waitForSelector('.xp-split select');
     await page.selectOption('.xp-split select', '당뇨망막병증');
     await page.waitForTimeout(2500);
@@ -661,7 +661,7 @@ const { chromium } = require('playwright');
     await closeTop();
     step('handout');
     // 환자가 보는 모습
-    await entry('환자가 보는 모습');
+    await entry('시야 시뮬레이션');
     await page.waitForSelector('.xp-split');
     await page.waitForTimeout(2000);
     out.sightDrawn = await drawn('.sheet.tw .xp-split canvas');

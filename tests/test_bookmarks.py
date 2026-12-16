@@ -348,7 +348,7 @@ def test_the_list_grows_as_soon_as_the_mouse_is_on_it(win):
         app.processEvents()
         assert t.dock_row() == row
         w._go("all")                                   # another view (a key): the list grows there too —
-        assert t.dock_row() == row                     # (0.13.85: as it was, not shrunk and grown again under
+        assert t.dock_row() == row                     # (0.13.86: as it was, not shrunk and grown again under
         app.processEvents()                            #  the resting mouse: the second click of a double click)
         assert w._tab() == "all" and t.dock_row() == row and w.dock.isVisible()
         w.show_patient_list()                          # the patient list over it: not on the list …

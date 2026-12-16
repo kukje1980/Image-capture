@@ -218,7 +218,7 @@ def test_the_three_windows_open_from_the_photo_on_screen(tmp_path):
         assert w.current["id"] == row["id"]
         # the menus have them
         assert "pin_sight" not in {k for k, _ in MENUS["tool:pin"]}        # (0.13.36: 환자 설명 menu only)
-        assert "환자가 보는 모습 (시야 시뮬레이션)…" in [a.text() for a in w.menu_explain.actions()]
+        assert "시야 시뮬레이션…" in [a.text() for a in w.menu_explain.actions()]
         def every(menu):                    # (0.13.22: in the sub-menus 분석 ▸ · 환자 설명 ▸)
             for x in menu.actions():
                 yield x.text()
@@ -316,14 +316,14 @@ def test_menus_are_grouped_by_what_they_are_for(tmp_path):
             return [a.text() for a in menu.actions() if a.text()]
         file_ = texts(bars["파일"])
         assert len(file_) <= 16 and "저장" in file_ and not any("변화 지도" in t or "요약" in t or t == "Glaucoma" for t in file_)
-        assert texts(bars["분석"])[:4] == ["Glaucoma", "스테레오 보기", "시간별 비교 (이 눈의 유두 사진 여러 장)…",
-                                           "변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…"]
+        assert texts(bars["분석"])[:4] == ["Glaucoma", "스테레오 보기", "시간별 비교…",
+                                           "변화 지도…"]
         explain = texts(bars["환자 설명"])
-        assert explain == ["진료실 설명 모드 (화면 전체)", "광각 비교", "Detach 3D (망막박리 추정)", "환자용 한 장 요약 (PDF · 인쇄)…", "환자가 보는 모습 (시야 시뮬레이션)…", "질환 설명 그림…",
+        assert explain == ["설명 모드", "광각 비교", "Detach 3D", "Report…", "시야 시뮬레이션…", "질환 설명 그림…",
                            "질환 샘플과 비교…"]
         assert w.act_samples.shortcut().toString() == "Ctrl+D" and w.act_explain.shortcut().toString() == "Ctrl+Shift+D"
         samples = next(a.menu() for a in bars["설정"].actions() if a.text() == "질환 샘플")
-        assert "보고 있는 사진을 질환 샘플로 등록…" in texts(samples)
+        assert "이 사진을 샘플로…" in texts(samples)
         # 0.13.35: each in one place — 환자 목록 · 워크리스트 in 환자 (Ctrl+0 · Ctrl+L), 화면 분할 in Simple's top
         # row; the 사진 목록 on/off went (내리기 does it, keeping the 날짜 책갈피)
         view = texts(bars["보기"])
@@ -331,7 +331,7 @@ def test_menus_are_grouped_by_what_they_are_for(tmp_path):
         # 0.13.36: 사진 목록 ▸ · 툴바 ▸ hold their settings; 화면 맞춤 · 배율 · 후극부 … are on [화면 맞춤 ▾] only
         subs = {a.text(): a.menu() for a in bars["보기"].actions() if a.menu()}
         assert {"사진 목록", "툴바"} <= set(subs) and len(view) <= 14
-        assert "사진 목록 내리기 (날짜 책갈피만)" in texts(subs["사진 목록"]) and "미리 보기 배율" in texts(subs["사진 목록"])
+        assert "사진 목록 내리기" in texts(subs["사진 목록"]) and "미리 보기 배율" in texts(subs["사진 목록"])
         assert {"아이콘 모양", "명령 툴바 위치", "툴바 기본 위치로"} <= set(texts(subs["툴바"]))
         assert not {"화면에 맞춤", "100%", "후극부"} & set(view)
         # 영상 처리: the photo's processing only — the measuring tools are in 측정; 컬러 · 초기화 lines went

@@ -1,4 +1,4 @@
-"""극한 테스트 of the sharing server's network (0.13.85): what a limit test found, kept from coming back.
+"""극한 테스트 of the sharing server's network (0.13.86): what a limit test found, kept from coming back.
 
 - 환자 목록 kept: answered at once while another browser's list is being made (100 browsers: up to 12 s)
 - a connection that says nothing is closed after a while (600 silent connections held 600 threads for good)
@@ -157,7 +157,7 @@ def test_the_viewer_waits_once_for_a_server_that_does_not_answer(tmp_path):
         with pytest.raises(share.ShareError):
             remote.request("GET", "/api/rev")
         took = time.monotonic() - t
-        assert 0.5 < took < 1.1, took             # once: 0.6 s (before 0.13.85 twice as long, a new connection)
+        assert 0.5 < took < 1.1, took             # once: 0.6 s (before 0.13.86 twice as long, a new connection)
         assert len(accepted) == 1 and not remote.online
     finally:
         stop.set()
