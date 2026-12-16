@@ -56,12 +56,14 @@ from fundusview import rdnet as R  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import train_detach as TD  # noqa: E402  (the colour changes)
+import lesion_artifacts as ART  # noqa: E402  (dust · reflexes · rim glare · lash shadow)
 
 FEAT = TD.FEAT
 C = 576
 KINDS = [k.key for k in L.KINDS]          # ("MA", "HE", "EX", "SE")
 POS_SHARE = {"MA": 0.0, "HE": 0.04, "EX": 0.02, "SE": 0.04}
-VARIANTS = 6
+VARIANTS = 7                              # 6: the photo with artifacts painted on (lesion_artifacts.py)
+ARTIFACTS = 6
 NEG_KEEP = 0.35                           # the share of a lesion-free photo's cells kept (they are many and alike)
 IMAGES = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp")
 IDRID_DIRS = {"MA": "1. Microaneurysms", "HE": "2. Haemorrhages", "EX": "3. Hard Exudates", "SE": "4. Soft Exudates"}
@@ -158,6 +160,9 @@ def variant(img, M, v: int, seed: int):
     if v == 0:
         return img, M
     rs = np.random.RandomState(seed * 13 + v)
+    if v == ARTIFACTS:                    # the same photo with a camera's artifacts: none of them a lesion
+        out, _ = ART.paint(img, M, rs)
+        return TD._jpeg(out, rs, 80, 95), M
     s = img.shape[0]
     if v == 1:
         return _geo(img, M, flip_x=True)
@@ -253,9 +258,9 @@ def extract(items, ppd: float, work: Path, tag: str):
         except Exception as e:  # noqa: BLE001
             print(f"  skipped {item['path']}: {e}")
             continue
-        nv = VARIANTS if not item["neg"] else 3
+        nv = VARIANTS if not item["neg"] else 4
         for v in range(nv):
-            vv = v if not item["neg"] else (0, 4, 5)[v]
+            vv = v if not item["neg"] else (0, 4, 5, ARTIFACTS)[v]
             img, M = variant(img0, M0, vv, i)
             f = sess.run(None, {inp: (img.astype(np.float32) / 127.5 - 1.0)[None]})[0][0]
             f = np.transpose(f, (1, 2, 0))
@@ -388,11 +393,12 @@ def grid(values, I_rows, n):
     return g
 
 
-def spots_report(items, I, T, logit, thr: dict):
+def spots_report(items, I, T, logit, thr: dict, variant: int = 0):
     """Per kind: lesions found (cell components of the truth touched by a spot) · spots that touch the truth
-    (of any kind) · spots on lesion-free photos — on the as-taken drawing (variant 0) of the photos judged."""
+    (of any kind) · spots on lesion-free photos — on one drawing of the photos judged (0: as taken,
+    ARTIFACTS: with artifacts painted on)."""
     out = {}
-    v0 = I[:, 1] == 0
+    v0 = I[:, 1] == variant
     photos_ = sorted(set(I[v0, 0].tolist()))
     for c, kind in enumerate(KINDS):
         found = total = hit = spots = neg_spots = neg_photos = 0
@@ -443,6 +449,8 @@ def main() -> None:
                      help="photos (file names without extension, comma separated) left out of the written model: the "
                           "tests' photo (tests/data/lesions_idrid59.jpg) is one it has not seen")
     ap_.add_argument("--tag", default="", help="a name for this run's cross-validation files")
+    ap_.add_argument("--no-artifacts", action="store_true",
+                     help="leave the drawings with artifacts out of the training (they are still judged with --cv)")
     ap_.add_argument("--thr", default="", help="kind=logit,… the spot thresholds written (default: from --cv's file)")
     a = ap_.parse_args()
     items = []
@@ -450,18 +458,19 @@ def main() -> None:
         got = photos(spec)
         print(f"{spec.split('=')[0]}: {len(got)} photos ({sum(not g['neg'] for g in got)} with lesions)")
         items += got
-    tag = f"lesions_{int(a.ppd)}_{len(items)}"
+    tag = f"lesions_{int(a.ppd)}_{len(items)}_v{VARIANTS}"
     X, T, I, _ = extract(items, a.ppd, Path(a.work), tag)
     print(f"cells: {len(X)} · features {X.shape[1]}")
     negw = np.where(np.array([it["neg"] for it in items])[I[:, 0]], a.negw, 1.0).astype(np.float32)
     for c, k in enumerate(KINDS):
         print(f"  {k}: {(T[:, c] == 1).sum()} positive · {(T[:, c] == 0).sum()} negative cells")
+    train_rows = np.ones(len(I), bool) if not a.no_artifacts else I[:, 1] != ARTIFACTS
     if a.cv:
         rs = np.random.RandomState(1)
         fold = rs.permutation(len(items)) % a.folds
         logit = np.zeros((len(X), len(KINDS)), np.float32)
         for f in range(a.folds):
-            tr = np.nonzero(fold[I[:, 0]] != f)[0]
+            tr = np.nonzero((fold[I[:, 0]] != f) & train_rows)[0]
             te = np.nonzero(fold[I[:, 0]] == f)[0]
             t0 = time.time()
             head = fit(X, T, tr, a.hidden, a.epochs, negw=negw, posk=a.posk)
@@ -482,13 +491,21 @@ def main() -> None:
                 f"{k} found {r['found']}/{r['lesions']} · true spots {r['true_spots']}/{r['spots']} · "
                 f"on {r['neg_photos']} clean photos {r['neg_spots']}" for k, r in rep.items()))
         res["spots"] = {str(t): v for t, v in table.items()}
+        art = {}
+        for t in (1.0, 2.0, 3.0):
+            rep = spots_report(items, I, T, logit, {k: t for k in KINDS}, variant=ARTIFACTS)
+            art[str(t)] = rep
+            print(f"with artifacts, threshold {t:+.1f}: " + " | ".join(
+                f"{k} found {r['found']}/{r['lesions']} · true spots {r['true_spots']}/{r['spots']} · "
+                f"on {r['neg_photos']} clean photos {r['neg_spots']}" for k, r in rep.items()))
+        res["artifacts"] = art
         Path(a.work, f"{tag}{a.tag}.cv.json").write_text(json.dumps(res, indent=1))
         np.save(Path(a.work, f"{tag}{a.tag}.cvlogit.npy"), logit)
         return
     hold = {h for h in a.hold.split(",") if h}
     held = np.array([Path(it["path"]).stem in hold for it in items])
     print(f"left out: {int(held.sum())} photo(s)")
-    head = fit(X, T, np.nonzero(~held[I[:, 0]])[0], a.hidden, a.epochs, verbose=True, negw=negw, posk=a.posk)
+    head = fit(X, T, np.nonzero(~held[I[:, 0]] & train_rows)[0], a.hidden, a.epochs, verbose=True, negw=negw, posk=a.posk)
     thr = dict(L.DEFAULT_THRESHOLDS)
     for part in filter(None, a.thr.split(",")):
         k, v = part.split("=")

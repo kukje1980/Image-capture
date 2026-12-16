@@ -210,6 +210,10 @@ class Settings:
     detail_disc3d_lines: bool = True
     # Detail's 의심 부위 pane (0.13.85, lesions.py): the places a learned model takes for a lesion, found and framed
     detail_spots: bool = True
+    # … and marked on the big photo only when [표시] is on (the photo stays readable), in one of ui/spots.STYLES
+    detail_spot_marks: bool = False
+    detail_spot_style: str = "arrow"
+    detail_spot_names: bool = False      # the lesions' names in the pane's heading and on the marks
     # 카메라 각도 보정 (calibrate.py): the lens curve measured from the photos, {camera profile: radial_c}
     lens_curves: dict[str, float] = field(default_factory=dict)
     montage_fast: bool = False      # 몽타주 빠르게: the saved picture at most 2400 px instead of 4000

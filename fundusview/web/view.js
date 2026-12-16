@@ -107,6 +107,106 @@ function arrowHead(ctx, a, b, size) {
   ctx.stroke();
 }
 
+// 의심 부위 (0.13.85 · main_window's SpotMarks): a mark a group, numbered, drawn so the photo stays readable —
+// "arrow" (default) an arrow's outline from outside, from the side away from the photo's centre, its tip short of
+// the place; "corners" four corner brackets; "box" a thin frame; "number" the number only. The group in the pane
+// drawn stronger. Arrows and numbers keep their screen size whatever the zoom.
+export const SPOT_STYLES = [["arrow", "화살표 (테두리만)"], ["corners", "모서리"], ["box", "네모 (얇게)"], ["number", "번호만"]];
+export const ARROW_PX = 26, ARROW_GAP = 3, NUMBER_PX = 10;
+// where each group's mark is on the screen: its frame (screen box), where the arrow meets it and the way out
+export function spotPlaces(spots, toScreen) {
+  const pad = Math.max(0.25 * (spots.ppd || 10), 3);
+  const c = spots.centre ? toScreen(spots.centre[0], spots.centre[1]) : null;
+  return spots.groups.map(g => {
+    const [bx, by, bw, bh] = g.box;
+    const pts = [[bx - pad, by - pad], [bx + bw + pad, by - pad], [bx + bw + pad, by + bh + pad], [bx - pad, by + bh + pad]].map(p => toScreen(p[0], p[1]));
+    const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+    const r = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    const mx = (r[0] + r[2]) / 2, my = (r[1] + r[3]) / 2;
+    let ux = c ? mx - c[0] : -1, uy = c ? my - c[1] : -1;
+    const n = Math.hypot(ux, uy);
+    if (n > 1e-6) { ux /= n; uy /= n; } else { ux = uy = -Math.SQRT1_2; }     // (from the upper left)
+    const hw = (r[2] - r[0]) / 2, hh = (r[3] - r[1]) / 2;
+    const t = Math.min(Math.abs(ux) > 1e-9 ? hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-9 ? hh / Math.abs(uy) : Infinity);
+    return {pts, r, edge: [mx + ux * t, my + uy * t], ux, uy};
+  });
+}
+// the group whose mark is at screen point (sx, sy) — the smallest frame holding it, or (arrows) the arrow under it
+export function spotAt(spots, toScreen, sx, sy, reach = 6) {
+  const places = spotPlaces(spots, toScreen);
+  let best = -1, area = Infinity;
+  places.forEach(({r}, i) => {
+    const a = (r[2] - r[0]) * (r[3] - r[1]);
+    if (sx >= r[0] - reach && sx <= r[2] + reach && sy >= r[1] - reach && sy <= r[3] + reach && a < area) { best = i; area = a; }
+  });
+  if (best >= 0 || (spots.style || "arrow") !== "arrow") return best;
+  let near = -1, bd = 8;
+  places.forEach(({edge, ux, uy}, i) => {
+    const ax = edge[0] + ux * ARROW_GAP, ay = edge[1] + uy * ARROW_GAP, L = ARROW_PX * 1.15;
+    const t = Math.max(0, Math.min(L, (sx - ax) * ux + (sy - ay) * uy));
+    const d = Math.hypot(sx - (ax + ux * t), sy - (ay + uy * t));
+    if (d <= bd) { near = i; bd = d; }
+  });
+  return near;
+}
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
+function drawSpots(ctx, toScreen, u, spots) {
+  const style = SPOT_STYLES.some(s => s[0] === spots.style) ? spots.style : "arrow";
+  const places = spotPlaces(spots, toScreen);
+  ctx.save();
+  ctx.lineCap = "butt"; ctx.lineJoin = "miter";
+  ctx.font = `bold ${Math.round(NUMBER_PX * u)}px system-ui, sans-serif`;
+  ctx.textBaseline = "middle";
+  // a small tag: the number in white on a see-through dark ground, edged in the kind's colour (white: the pane's)
+  const tag = (text, x, y, color, on, ax = 0, ay = 0) => {
+    const w = ctx.measureText(text).width + 4 * u, h = (NUMBER_PX + 3) * u;
+    const left = x - w / 2 + ax * w / 2, top = y - h / 2 + ay * h / 2;
+    ctx.fillStyle = on ? "rgba(0,0,0,.59)" : "rgba(0,0,0,.43)";
+    ctx.fillRect(left, top, w, h);
+    ctx.lineWidth = u; ctx.setLineDash([]);
+    ctx.strokeStyle = on ? "rgba(255,255,255,.9)" : rgba(color, 0.78);
+    ctx.strokeRect(left + 0.5 * u, top + 0.5 * u, w - u, h - u);
+    ctx.fillStyle = "#fff"; ctx.fillText(text, left + 2 * u, top + h / 2 + 0.5 * u);
+  };
+  const order = spots.groups.map((g, i) => i).sort((a, b) => (a === spots.at) - (b === spots.at));    // the pane's on top
+  for (const i of order) {
+    const g = spots.groups[i], p = places[i], on = i === spots.at, color = g.color || "#ffffff";
+    const label = spots.names && g.name ? `${i + 1} ${g.name}` : String(i + 1);
+    const [x0, y0, x1, y1] = p.r;
+    if (style === "arrow") {
+      const len = ARROW_PX * (on ? 1.15 : 1) * u, head = 10 * u, half = 5.5 * u, shaft = 1.6 * u;
+      const {edge: [ex, ey], ux, uy} = p, vx = -uy, vy = ux;          // tip ARROW_GAP off the frame, pointing in
+      const tx = ex + ux * ARROW_GAP * u, ty = ey + uy * ARROW_GAP * u;
+      const at = (along, side) => [tx + ux * along + vx * side, ty + uy * along + vy * side];
+      const path = [at(len, -shaft), at(head, -shaft), at(head, -half), at(0, 0), at(head, half), at(head, shaft), at(len, shaft)];
+      ctx.beginPath(); path.forEach((q, k) => k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
+      // the outline only (the photo shows through): the kind's colour over a faint dark edge
+      ctx.lineJoin = "miter";
+      ctx.lineWidth = (on ? 3.2 : 2.6) * u; ctx.strokeStyle = on ? "rgba(0,0,0,.43)" : "rgba(0,0,0,.31)"; ctx.stroke();
+      ctx.lineWidth = (on ? 1.7 : 1.2) * u; ctx.strokeStyle = rgba(color, on ? 0.96 : 0.69); ctx.stroke();
+      const d = len + ARROW_GAP * u + 4 * u;
+      tag(label, ex + ux * d, ey + uy * d, color, on, ux, uy);
+      continue;
+    }
+    if (style === "box") {
+      ctx.lineWidth = (on ? 1.8 : 1) * u; ctx.setLineDash(on ? [] : [5 * u, 3 * u]);
+      ctx.strokeStyle = rgba(color, on ? 0.9 : 0.67);
+      ctx.beginPath(); p.pts.forEach((q, k) => k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.stroke();
+    } else if (style === "corners") {
+      const k = Math.max(Math.min(x1 - x0, y1 - y0) * 0.28, 1);
+      ctx.lineWidth = (on ? 2.2 : 1.4) * u; ctx.setLineDash([]);
+      ctx.strokeStyle = rgba(color, on ? 0.94 : 0.75);
+      ctx.beginPath();
+      for (const [cx, cy, sx, sy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]]) {
+        ctx.moveTo(cx + sx * k, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + sy * k);
+      }
+      ctx.stroke();
+    }
+    tag(label, x1, y0, color, on, 1, -1);         // by the frame's upper right corner, off the place itself
+  }
+  ctx.restore();
+}
+
 // The marks, pins and measurements of a photo, drawn by ``toScreen`` (image → canvas pixels) at the
 // line width ``u`` — on the screen, and on a saved picture at the photo's own size.
 export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, cd = null, showMarks = false, rois = null, hidePins = false, spots = null}) {
@@ -134,26 +234,7 @@ export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, cd 
     }
     ctx.restore();
   }
-  if (spots?.groups?.length) {   // 의심 부위 (0.13.85): a numbered frame a group, the one in the pane solid (main_window's SpotMarks)
-    ctx.save();
-    ctx.lineCap = "butt";
-    ctx.font = `bold ${Math.round(13 * u)}px system-ui, sans-serif`;
-    ctx.textBaseline = "bottom";
-    const pad = Math.max(0.25 * (spots.ppd || 10), 3);
-    spots.groups.forEach((g, i) => {
-      const [bx, by, bw, bh] = g.box, on = i === spots.at;
-      const pts = [[bx - pad, by - pad], [bx + bw + pad, by - pad], [bx + bw + pad, by + bh + pad], [bx - pad, by + bh + pad]].map(P);
-      ctx.lineWidth = (on ? 2.6 : 1.4) * u;
-      ctx.setLineDash(on ? [] : [5 * u, 3 * u]);
-      ctx.strokeStyle = g.color;
-      ctx.beginPath(); pts.forEach((q, k) => k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.stroke();
-      const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), tx = Math.max(...xs) + 2 * u, ty = Math.min(...ys);
-      ctx.lineWidth = 3 * u; ctx.setLineDash([]); ctx.strokeStyle = "rgba(0,0,0,.8)";
-      ctx.strokeText(String(i + 1), tx, ty + 12 * u);
-      ctx.fillStyle = g.color; ctx.fillText(String(i + 1), tx, ty + 12 * u);
-    });
-    ctx.restore();
-  }
+  if (spots?.groups?.length) drawSpots(ctx, toScreen, u, spots);
   const line = (a, b, color) => {
     const p = P(a), q = P(b);
     ctx.strokeStyle = color;

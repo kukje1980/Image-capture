@@ -89,6 +89,21 @@ def test_spots_near_one_another_are_one_place_to_look():
     assert (cx, cy) == (150, 100) and w == pytest.approx(lesions.VIEW_MAX_DEG * 10.0)
 
 
+def test_the_pane_steps_through_one_place_a_kind():
+    """Twenty haemorrhages are marked, one of them enlarged: ◀ ▶ step through the most certain place of each kind;
+    a place clicked on the big photo is shown, and ◀ ▶ go on from its kind."""
+    S = lesions.Spot
+    gs = [[S("HE", 0, 0, 5, 5, 0.95)], [S("EX", 50, 0, 5, 5, 0.9)], [S("HE", 100, 0, 5, 5, 0.85)],
+          [S("HE", 150, 0, 5, 5, 0.8)], [S("SE", 200, 0, 5, 5, 0.7)], [S("EX", 250, 0, 5, 5, 0.6)]]
+    reps = lesions.representatives(gs)
+    assert reps == [0, 1, 4]
+    assert lesions.step(reps, gs, 0, 1) == 1 and lesions.step(reps, gs, 4, 1) == 0 and lesions.step(reps, gs, 0, -1) == 4
+    assert lesions.step(reps, gs, 3, 1) == 1 and lesions.step(reps, gs, 5, 1) == 4     # from a clicked one: its kind's
+    out = lesions.summary([g[0] for g in gs], px_per_deg=1.0)
+    assert [g["rep"] for g in out] == [True, True, False, False, True, False]
+    assert out[0]["name"] == "출혈"
+
+
 def test_cells_over_the_threshold_are_joined_into_spots():
     P = np.full((10, 10), -5.0, np.float32)
     P[2:4, 2:5] = 3.0
@@ -129,7 +144,8 @@ def test_detail_frames_the_spots_and_enlarges_them_under_the_macula_and_the_disc
                                                                                 monkeypatch):
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QApplication, QGraphicsPathItem, QGraphicsRectItem
 
     asked = []
 
@@ -166,22 +182,43 @@ def test_detail_frames_the_spots_and_enlarges_them_under_the_macula_and_the_disc
         assert asked[-1][3] is not None and asked[-1][3][:2] == (row["disc_x"], row["disc_y"])   # its disc left out
         # two groups: the haemorrhage with the microaneurysm next to it (the more certain), the exudate
         assert len(w._spot_groups) == 2 and [len(g) for g in w._spot_groups] == [2, 1]
-        assert heads["spot"].text().startswith("Suspicious 1/2 · 출혈 · 미세동맥류")
+        assert heads["spot"].text().startswith("Suspicious 1/2 · #1")
+        assert "출혈" not in heads["spot"].text()                      # the names: only when asked (▾)
+        w.act_spot_names.trigger()
+        assert w.settings.detail_spot_names and heads["spot"].text().startswith("Suspicious 1/2 · #1 · 출혈 · 미세동맥류")
+        w.act_spot_names.trigger()
+        assert not w.settings.detail_spot_names and "출혈" not in heads["spot"].text()
         assert w.b_spot_prev.isEnabled() and w.b_spot_next.isEnabled()
-        # the pane shows the group (enlarged), the frames are on the big photo — the first one solid
+        # the pane shows the group (enlarged); the big photo is left alone — no marks until [표시]
         app.processEvents()
         (x, y), _ = w._ov_targets["spot"]
         vis = w.ov_spot.mapToScene(w.ov_spot.viewport().rect()).boundingRect()
         assert vis.contains(QPointF(x, y)) and vis.width() < row["width"] / 3
-        frames = [it for it in w._spot_marks.items if hasattr(it, "rect")]
-        assert len(frames) == 2 and all(f.isVisible() for f in frames)
-        assert frames[0].pen().style() == Qt.PenStyle.SolidLine and frames[1].pen().style() == Qt.PenStyle.DashLine
+        assert not w.settings.detail_spot_marks and not w.b_spots.isChecked()
+        assert w._spot_marks.items and not any(it.isVisible() for it in w._spot_marks.items)
+        # [표시]: outlined arrows (no fill) pointing at the places from outside, the one in the pane stronger; small numbers
+        w.b_spots.click()
+        assert w.settings.detail_spot_marks and w._spot_marks.style == "arrow"
+        arrows = [it for it in w._spot_marks.items if isinstance(it, QGraphicsPathItem)]
+        assert len(arrows) == 2 and all(a.isVisible() for a in arrows)
+        assert all(a.brush().style() == Qt.BrushStyle.NoBrush for a in arrows)         # the outline only
+        assert arrows[0].pen().color().alpha() > arrows[1].pen().color().alpha() > 0      # the pane's stronger
+        assert arrows[0].pen().widthF() > arrows[1].pen().widthF()
+        nums = [t for a in arrows for c in a.childItems() if c.data(0) == "tag" for t in c.childItems()]
+        assert [n.text() for n in nums] == ["1", "2"] and all(n.font().pixelSize() <= 11 for n in nums)
+        assert all(n.brush().color() == QColor(255, 255, 255) for n in nums)     # white on a see-through tag
+        for a, r in zip(arrows, w._spot_marks.rects):              # nothing drawn over the place itself
+            box = w.view2d.mapFromScene(r).boundingRect()
+            shape = a.deviceTransform(w.view2d.viewportTransform()).map(a.path()).boundingRect().toRect()
+            assert not box.adjusted(2, 2, -2, -2).intersects(shape)
         # ▶: the next place
         w.b_spot_next.click()
-        assert heads["spot"].text().startswith("Suspicious 2/2 · 경성삼출물")
+        assert heads["spot"].text().startswith("Suspicious 2/2 · #2")
         (x2, y2), _ = w._ov_targets["spot"]
         assert (x2, y2) != (x, y)
-        # a click on the first frame of the big photo: that one again
+        # a click on the first place, or on its arrow: that one again — enlarged at the top of the column
+        side = w._ov_side
+        assert side.indexOf(w._spot_pane) == 2                   # (under 황반 · 시신경 유두 until a number is chosen)
         w.view2d.fit()
         app.processEvents()
         r0 = w._spot_marks.rects[0]
@@ -189,25 +226,58 @@ def test_detail_frames_the_spots_and_enlarges_them_under_the_macula_and_the_disc
         QTest.mouseClick(w.view2d.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos)
         app.processEvents()
         assert w._spot_index == 0 and heads["spot"].text().startswith("Suspicious 1/2")
-        # the frames are for the screen: not in a copy / saved / printed picture, and still there after one
+        assert side.indexOf(w._spot_pane) == 0 and w._spot_pane.y() < heads["macula"].mapTo(side, QPoint()).y()
+        w.b_spot_next.click()
+        arrow0 = [it for it in w._spot_marks.items if isinstance(it, QGraphicsPathItem)][0]
+        dev = arrow0.deviceTransform(w.view2d.viewportTransform()).map(arrow0.path())
+        assert 20 <= max(dev.boundingRect().width(), dev.boundingRect().height()) <= 40    # screen size, any zoom
+        QTest.mouseClick(w.view2d.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                         dev.boundingRect().center().toPoint())
+        app.processEvents()
+        assert w._spot_index == 0
+        # ▾ the other looks: corner brackets · a thin frame · the numbers only (remembered)
+        w.spot_style_acts["corners"].trigger()
+        assert w.settings.detail_spot_style == "corners" and w._spot_marks.style == "corners"
+        corners = [it for it in w._spot_marks.items if isinstance(it, QGraphicsPathItem)]
+        assert len(corners) == 2 and corners[0].path().elementCount() == 12      # four L's of 3 points
+        w.spot_style_acts["box"].trigger()
+        frames = [it for it in w._spot_marks.items if isinstance(it, QGraphicsRectItem) and it.data(0) != "tag"]
+        assert len(frames) == 2 and frames[0].pen().style() == Qt.PenStyle.SolidLine
+        assert frames[1].pen().style() == Qt.PenStyle.DashLine and frames[0].pen().widthF() <= 2.0
+        w.spot_style_acts["number"].trigger()
+        assert [it.data(0) for it in w._spot_marks.items] == ["tag", "tag"]
+        for it, r in zip(w._spot_marks.items, w._spot_marks.rects):     # by the place, not on it
+            assert not r.adjusted(1, 1, -1, -1).contains(it.pos())
+        w.spot_style_acts["arrow"].trigger()
+        # the marks are for the screen: not in a copy / saved / printed picture, and still there after one
         shown = w._rendered()
         w._spot_marks.set_visible(False)
         assert shown == w._rendered()
         w._spot_marks.set_visible(True)
         w._rendered()
         assert all(it.isVisible() for it in w._spot_marks.items)
+        # [표시] off again: no marks, the pane back under 황반 · 시신경 유두, and a click on the photo is the photo's
+        w.b_spots.click()
+        assert not w.settings.detail_spot_marks and not any(it.isVisible() for it in w._spot_marks.items)
+        assert side.indexOf(w._spot_pane) == 2
+        w.b_spot_next.click()
+        QTest.mouseClick(w.view2d.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pos)
+        app.processEvents()
+        assert w._spot_index == 1 and heads["spot"].text().startswith("Suspicious 2/2")
         # the answer is kept: the photo shown again is not read again
         n = len(asked)
         w._fill_overview()
         app.processEvents()
         assert len(asked) == n and len(w._spot_groups) == 2
-        # [표시] off: no frames, nothing worked out, the pane says so — and it is remembered
-        w.b_spots.click()
+        # ▾ 의심 부위 찾기 off: nothing worked out, the pane says so — and it is remembered
+        w.act_spot_find.trigger()
         assert not w.settings.detail_spots and not w._spot_marks.items
         assert "꺼져" in w.ov_spot.empty_text and not w.ov_spot.has_image()
-        w.b_spots.click()
+        w.act_spot_find.trigger()
         assert w.settings.detail_spots and len(w._spot_groups) == 2
-        # off Detail: the frames go with the pane
+        # off Detail: the marks go with the pane
+        w.b_spots.click()
+        assert any(it.isVisible() for it in w._spot_marks.items)
         w._go("3d")
         app.processEvents()
         assert not any(it.isVisible() for it in w._spot_marks.items)
@@ -273,13 +343,48 @@ const { chromium } = require('playwright');
   page.on('pageerror', e => out.errors.push(e.message));
   let step = 'start';
   const pane = () => page.evaluate(() => {
-    const cu = [...document.querySelectorAll('#closeups .cu')][2];
+    const cu = document.querySelector('#cuSpot'), others = [...document.querySelectorAll('#closeups .cu')].filter(c => c !== cu);
     const btn = [...cu.querySelectorAll('.cu-head button.cu-3d')];
-    const box = cu.getBoundingClientRect(), disc = [...document.querySelectorAll('#closeups .cu')][1].getBoundingClientRect();
+    const box = cu.getBoundingClientRect(), disc = others[1].getBoundingClientRect(), mac = others[0].getBoundingClientRect();
     return {name: cu.querySelector('.cu-name').textContent, msg: cu.querySelector('.cu-msg').hidden ? '' : cu.querySelector('.cu-msg').textContent,
-            steps: btn.slice(0, 2).map(x => x.disabled), on: btn[2].getAttribute('aria-pressed'), kept: localStorage.getItem('fv.spots'),
-            under: box.top >= disc.bottom - 1, wide: Math.abs(box.width - disc.width) < 2};
+            steps: btn.slice(0, 2).map(x => x.disabled), on: btn[2].getAttribute('aria-pressed'),
+            kept: [localStorage.getItem('fv.spots'), localStorage.getItem('fv.spotMarks')],
+            under: box.top >= disc.bottom - 1, top: box.bottom <= mac.top + 1, wide: Math.abs(box.width - disc.width) < 2};
   });
+  const big = () => page.evaluate(() => {
+    const c = document.querySelector('#detailMain canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    return {w: c.width, h: c.height, px: Array.from(d.filter((v, i) => i % 4 !== 3))};
+  });
+  // the marks: where the big photo differs from itself without them, in clusters — each cluster's pixel nearest the
+  // photo's middle is an arrow's tip (they point in from outside)
+  const marks = (a, m) => {
+    const G = 6, gw = Math.ceil(a.w / G), gh = Math.ceil(a.h / G), cell = new Map();
+    for (let i = 0; i < a.w * a.h; i++) {
+      const k = 3 * i;
+      if (Math.abs(a.px[k] - m.px[k]) + Math.abs(a.px[k + 1] - m.px[k + 1]) + Math.abs(a.px[k + 2] - m.px[k + 2]) < 40) continue;
+      const x = i % a.w, y = (i / a.w) | 0, key = ((y / G) | 0) * gw + ((x / G) | 0);
+      if (!cell.has(key)) cell.set(key, []);
+      cell.get(key).push([x, y]);
+    }
+    const seen = new Set(), out = [], cx = a.w / 2, cy = a.h / 2;
+    for (const start of cell.keys()) {
+      if (seen.has(start)) continue;
+      const todo = [start], pts = [];
+      seen.add(start);
+      while (todo.length) {
+        const k = todo.pop(), gx = k % gw, gy = (k / gw) | 0;
+        pts.push(...cell.get(k));
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const n = (gy + dy) * gw + gx + dx;
+          if (gx + dx >= 0 && gx + dx < gw && cell.has(n) && !seen.has(n)) { seen.add(n); todo.push(n); }
+        }
+      }
+      if (pts.length < 30) continue;
+      pts.sort((p, q) => Math.hypot(p[0] - cx, p[1] - cy) - Math.hypot(q[0] - cx, q[1] - cy));
+      out.push({tip: pts[0], n: pts.length});
+    }
+    return out;
+  };
   try {
     await page.goto(base + '/');
     await page.fill('#key', 'test');
@@ -290,17 +395,56 @@ const { chromium } = require('playwright');
     step = 'detail';
     await page.click('[data-key="view:detail"]');
     await page.waitForSelector('#detail:not([hidden])');
-    await page.waitForFunction(() => { const c = [...document.querySelectorAll('#closeups .cu')][2]; return c && /Suspicious \d/.test(c.querySelector('.cu-name').textContent); }, null, {timeout: 30000});
+    await page.waitForFunction(() => { const c = document.querySelector('#cuSpot'); return c && /Suspicious \d/.test(c.querySelector('.cu-name').textContent); }, null, {timeout: 30000});
+    await page.waitForTimeout(400);
     out.first = await pane();
+    const plain = await big();
     step = 'next';
-    await page.click('#closeups .cu:nth-child(3) .cu-step:nth-of-type(2)');
+    await page.locator('#cuSpot .cu-step').nth(1).click();
     out.next = await pane();
-    step = 'off';
-    await page.click('#closeups .cu:nth-child(3) .cu-toggle');
+    await page.locator('#cuSpot .cu-step').nth(0).click();
+    step = 'marks';
+    await page.click('#cuSpot .cu-toggle');
+    await page.waitForTimeout(300);
+    out.marks = await pane();
+    const shown = await big(), found = marks(shown, plain);
+    out.found = found.map(f => f.n);
+    const r = await page.evaluate(() => document.querySelector('#detailMain canvas').getBoundingClientRect().toJSON());
+    out.picked = [];
+    out.beforePick = await pane();
+    for (const f of found) {
+      await page.mouse.click(r.x + f.tip[0], r.y + f.tip[1]);
+      await page.waitForTimeout(150);
+      out.picked.push((await pane()).name);
+    }
+    out.afterPick = await pane();
+    step = 'step-from-clicked';
+    const two = found.findIndex((f, i) => out.picked[i].endsWith('#2'));
+    if (two >= 0) {
+      await page.mouse.click(r.x + found[two].tip[0], r.y + found[two].tip[1]);
+      await page.waitForTimeout(150);
+      await page.locator('#cuSpot .cu-step').nth(1).click();
+      out.after = (await pane()).name;
+    }
+    step = 'names';
+    await page.click('#cuSpot .cu-more');
+    await page.click('#menu button:has-text("병변 이름 보이기")');
+    out.names = (await pane()).name;
+    out.namesKept = await page.evaluate(() => localStorage.getItem('fv.spotNames'));
+    step = 'style';
+    await page.click('#cuSpot .cu-more');
+    await page.click('#menu button:has-text("모서리")');
+    out.style = await page.evaluate(() => localStorage.getItem('fv.spotStyle'));
+    step = 'hide';
+    await page.click('#cuSpot .cu-toggle');
+    await page.waitForTimeout(300);
+    out.hidden = await pane();
+    const again = await big();
+    out.hiddenDiff = marks(again, plain).length;
+    step = 'find off';
+    await page.click('#cuSpot .cu-more');
+    await page.click('#menu button:has-text("의심 부위 찾기")');
     out.off = await pane();
-    step = 'on';
-    await page.click('#closeups .cu:nth-child(3) .cu-toggle');
-    out.on = await pane();
   } catch (e) { out.errors.push(step + ': ' + String(e && e.stack || e)); }
   await b.close();
   console.log(JSON.stringify(out));
@@ -309,24 +453,36 @@ const { chromium } = require('playwright');
 
 
 def test_the_web_page_frames_and_enlarges_the_spots_as_the_viewer(web_served, web_browser, monkeypatch):
-    """Detail on the page: a third pane under 황반 · 시신경 유두 — "Suspicious 1/2 · 출혈", ◀ ▶ to the next place,
-    [표시] off (remembered by the browser) says so, on again shows them."""
+    """Detail on the page, as the viewer: a third pane under 황반 · 시신경 유두 stepping through one place a kind
+    ("Suspicious 1/2 · #1", no names until asked); the big photo unmarked until [표시] — then outlined arrows,
+    a click on one shows that place (a second haemorrhage: "#2"); ▾: the names, the marks' look, finding off."""
     def fake_find(rgb, circle, tmax, avoid=None, kinds=None):
         cx, cy, r = circle
         return [lesions.Spot("HE", cx - 0.5 * r, cy - 0.3 * r, 0.03 * r, 0.03 * r, 0.93),
-                lesions.Spot("EX", cx + 0.3 * r, cy + 0.35 * r, 0.05 * r, 0.03 * r, 0.88)]
+                lesions.Spot("HE", cx + 0.45 * r, cy - 0.4 * r, 0.03 * r, 0.03 * r, 0.90),
+                lesions.Spot("EX", cx + 0.2 * r, cy + 0.45 * r, 0.05 * r, 0.03 * r, 0.88)]
 
     monkeypatch.setattr(lesions, "MIN_PPD", 0.0)              # the demo photos are small copies
     monkeypatch.setattr(lesions, "find", fake_find)
     out = web_browser(SPOT_PAGE, web_served.base, timeout=300)
     assert not out["errors"], out
     first = out["first"]
-    assert first["name"].startswith("Suspicious 1/2 · 출혈") and first["msg"] == "", first
-    assert first["steps"] == [False, False] and first["on"] == "true" and first["under"] and first["wide"], first
-    assert out["next"]["name"].startswith("Suspicious 2/2 · 경성삼출물"), out["next"]
+    assert first["name"] == "Suspicious 1/2 · #1" and first["msg"] == "", first        # no lesion name by default
+    assert first["steps"] == [False, False] and first["on"] == "false" and first["under"] and first["wide"], first
+    assert first["kept"][1] is None, first                                              # marks off by default
+    assert out["next"]["name"] == "Suspicious 2/2 · #3", out["next"]                    # the second HE is skipped
+    assert out["marks"]["on"] == "true" and out["marks"]["kept"][1] == "1", out["marks"]
+    assert len(out["found"]) == 3, out                                                  # three marks drawn
+    assert out["beforePick"]["under"] and not out["beforePick"]["top"], out["beforePick"]
+    assert out["afterPick"]["top"] and not out["afterPick"]["under"], out["afterPick"]  # a number chosen: on top
+    assert sorted(out["picked"]) == ["Suspicious #2", "Suspicious 1/2 · #1", "Suspicious 2/2 · #3"], out
+    assert out["after"] == "Suspicious 2/2 · #3", out             # ▶ from the clicked HE: the next kind's
+    assert out["names"] == "Suspicious 2/2 · #3 · 경성삼출물" and out["namesKept"] == "1", out
+    assert out["style"] == "corners", out
+    assert out["hidden"]["on"] == "false" and out["hiddenDiff"] == 0, out               # off: the photo alone
+    assert out["hidden"]["under"], out["hidden"]                                        # and the pane back below
     off = out["off"]
-    assert off["on"] == "false" and off["kept"] == "0" and "꺼져" in off["msg"] and off["steps"] == [True, True], off
-    assert out["on"]["name"].startswith("Suspicious 1/2") or out["on"]["name"].startswith("Suspicious 2/2"), out["on"]
+    assert off["kept"][0] == "0" and "꺼져" in off["msg"] and off["steps"] == [True, True], off
 
 
 def test_a_small_copy_of_a_photo_is_not_searched(tmp_path, demo_dir, import_and_wait, monkeypatch):

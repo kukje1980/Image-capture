@@ -332,6 +332,41 @@ def describe(group) -> str:
     return " · ".join(seen)
 
 
+def top_kind(group) -> str:
+    """The kind of a group's most certain spot (its colour, its representative's kind)."""
+    return max(group, key=lambda s: s.score).kind
+
+
+def representatives(groups) -> list[int]:
+    """The groups the pane steps through: one a kind — the most certain group of each (``groups`` comes most certain
+    first). A photo with twenty haemorrhages shows one of them enlarged; the others are marked on the big photo
+    and shown when one is clicked."""
+    seen, out = set(), []
+    for i, g in enumerate(groups):
+        k = top_kind(g)
+        if k not in seen:
+            seen.add(k)
+            out.append(i)
+    return out
+
+
+def step(reps: list[int], groups, current: int, k: int) -> int:
+    """◀ ▶ from ``current``: the next (k = 1) or the previous (k = -1) representative. From a group that is not one
+    (clicked on the big photo), from its kind's representative."""
+    if not reps:
+        return current
+    if current in reps:
+        pos = reps.index(current)
+    else:
+        kind = top_kind(groups[current]) if 0 <= current < len(groups) else None
+        same = [j for j, r in enumerate(reps) if top_kind(groups[r]) == kind]
+        if same:
+            pos = same[0]
+        else:
+            return reps[0] if k > 0 else reps[-1]
+    return reps[(pos + k) % len(reps)]
+
+
 def view_rect(group, px_per_deg: float) -> tuple[tuple[float, float], float]:
     """((x, y) centre, width) of the enlarged view of a group, photo pixels."""
     x, y, w, h = bounds(group)
@@ -345,12 +380,16 @@ def hex_color(kind: str) -> str:
 
 
 def summary(spots: list[Spot], px_per_deg: float) -> list[dict]:
-    """The groups of a photo's spots as the web page draws them (as Detail's pane steps through them)."""
+    """The groups of a photo's spots as the web page draws them (as Detail's pane steps through them): ``rep`` the
+    ones the pane steps through (:func:`representatives`)."""
     out = []
-    for g in groups(spots, GROUP_DEG * px_per_deg, GROUP_MAX_DEG * px_per_deg):
+    gs = groups(spots, GROUP_DEG * px_per_deg, GROUP_MAX_DEG * px_per_deg)
+    reps = set(representatives(gs))
+    for i, g in enumerate(gs):
         top = max(g, key=lambda s: s.score)
         (cx, cy), w = view_rect(g, px_per_deg)
-        out.append({"kinds": describe(g), "kind": top.kind, "color": hex_color(top.kind),
+        out.append({"kinds": describe(g), "kind": top.kind, "name": KIND[top.kind].name, "rep": i in reps,
+                    "color": hex_color(top.kind),
                     "score": round(top.score, 3), "box": [round(v, 1) for v in bounds(g)],
                     "view": [round(cx, 1), round(cy, 1), round(w, 1)], "spots": [s.to_json() for s in g]})
     return out
