@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import discpair, edits, imaging, measure, photos, pins, pseudo_af, review
+from . import discpair, edits, imaging, lesions, measure, photos, pins, pseudo_af, review
 from .config import Settings, WatchFolder, config_dir
 from .models import MODALITY_LABELS, PatientAssign, source_label
 from .profiles import get_profile
@@ -136,6 +136,7 @@ class WebService:
         self._screen: OrderedDict = OrderedDict()       # image id -> (file key, pixels decoded smaller, its own size)
         self._out: OrderedDict = OrderedDict()          # (…) -> (jpeg, source size, levels)
         self._tried: set[int] = set()                   # photos whose macula was looked for already
+        self._spots: OrderedDict = OrderedDict()        # (image id, circle, field, disc) -> 의심 부위 (lesions.find)
         self._uploads: dict[str, dict] = {}
 
     # -- pixels ---------------------------------------------------------------------------------
@@ -328,7 +329,34 @@ class WebService:
                 self._screen.pop(i, None)
             for k in [k for k in self._out if k[0] in gone]:
                 del self._out[k]
+            for k in [k for k in self._spots if k[0] in gone]:
+                del self._spots[k]
         self._tried.difference_update(gone)
+
+    SPOTS_KEPT = 64
+
+    def spots(self, image_id: int) -> dict:
+        """의심 부위 (lesions.py) of a photo, as Detail's third pane shows them (main_window._spots_look): the groups,
+        the most certain first — each with its kinds, frame and the place its enlarged view shows (photo pixels)."""
+        row = self._row(image_id)
+        if lesions.problem():
+            return {"groups": [], "problem": "의심 부위 모델을 읽지 못했습니다"}
+        rgb = self.load(row)
+        if rgb is None:
+            return {"groups": [], "problem": "사진을 읽지 못했습니다"}
+        circle, tmax, avoid, ppd = lesions.args_for(row, rgb)
+        r = (lambda v: None if v is None else tuple(round(float(a), 1) for a in v))  # noqa: E731
+        key = (row["id"], r(circle), round(tmax, 2), r(avoid))
+        with self._lock:
+            got = self._spots.get(key)
+        if got is None:
+            with self._work:
+                got = lesions.find(rgb, circle, tmax, avoid=avoid)
+            with self._lock:
+                self._spots[key] = got
+                while len(self._spots) > self.SPOTS_KEPT:
+                    self._spots.popitem(last=False)
+        return {"groups": lesions.summary(got, ppd), "ppd": round(ppd, 3), "problem": ""}
 
     @staticmethod
     def _levels(rgb: np.ndarray) -> dict:

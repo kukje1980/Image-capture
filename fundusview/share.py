@@ -635,6 +635,8 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._send(200, data, "image/jpeg", {"Cache-Control": "private, no-cache", "ETag": tag,
                                                      "X-Source-Size": f"{size[0]},{size[1]}"})
+        elif m := re.fullmatch(r"/api/spots/(\d+)", path):
+            self._json(web.spots(int(m.group(1))))           # 의심 부위 (Detail's third pane)
         elif path == "/api/patients":
             start, end = q("start") or None, q("end") or None
             self._json_kept(("patients", start, end), lambda: web.patients(start, end))

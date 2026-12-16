@@ -109,7 +109,7 @@ function arrowHead(ctx, a, b, size) {
 
 // The marks, pins and measurements of a photo, drawn by ``toScreen`` (image → canvas pixels) at the
 // line width ``u`` — on the screen, and on a saved picture at the photo's own size.
-export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, cd = null, showMarks = false, rois = null, hidePins = false}) {
+export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, cd = null, showMarks = false, rois = null, hidePins = false, spots = null}) {
   ctx.lineWidth = 1.6 * u;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -132,6 +132,26 @@ export function drawMarks(ctx, toScreen, u, {info, annots = [], work = null, cd 
       ctx.strokeStyle = key === "macula" ? "rgb(80,220,255)" : "rgb(255,214,10)";
       ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.stroke();
     }
+    ctx.restore();
+  }
+  if (spots?.groups?.length) {   // 의심 부위 (0.13.85): a numbered frame a group, the one in the pane solid (main_window's SpotMarks)
+    ctx.save();
+    ctx.lineCap = "butt";
+    ctx.font = `bold ${Math.round(13 * u)}px system-ui, sans-serif`;
+    ctx.textBaseline = "bottom";
+    const pad = Math.max(0.25 * (spots.ppd || 10), 3);
+    spots.groups.forEach((g, i) => {
+      const [bx, by, bw, bh] = g.box, on = i === spots.at;
+      const pts = [[bx - pad, by - pad], [bx + bw + pad, by - pad], [bx + bw + pad, by + bh + pad], [bx - pad, by + bh + pad]].map(P);
+      ctx.lineWidth = (on ? 2.6 : 1.4) * u;
+      ctx.setLineDash(on ? [] : [5 * u, 3 * u]);
+      ctx.strokeStyle = g.color;
+      ctx.beginPath(); pts.forEach((q, k) => k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.stroke();
+      const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]), tx = Math.max(...xs) + 2 * u, ty = Math.min(...ys);
+      ctx.lineWidth = 3 * u; ctx.setLineDash([]); ctx.strokeStyle = "rgba(0,0,0,.8)";
+      ctx.strokeText(String(i + 1), tx, ty + 12 * u);
+      ctx.fillStyle = g.color; ctx.fillText(String(i + 1), tx, ty + 12 * u);
+    });
     ctx.restore();
   }
   const line = (a, b, color) => {
@@ -227,6 +247,7 @@ export class PhotoView {
     this.srcCtx = this.src.getContext("2d", {willReadFrequently: true});
     this.bmp = null; this.raw = null; this.loadedKey = ""; this.loadedMax = -1; this.autoWin = null;
     this.gen = 0; this.tool = "pan"; this.annots = []; this.work = null; this.showMarks = false; this.rois = null;
+    this.spots = null; this.onPick = null;      // 의심 부위: the frames drawn · a click on one (Detail)
     this.cd = null; this.profile = null;      // C/D 비: the cup drawn, waiting for its disc · 회색조: the row shown
     this.hoverLoupe = false; this.overlay = null;   // (광각 비교: drawn over the photo)
     this.followers = []; this.loupe = null; this.pointers = new Map();
@@ -679,6 +700,7 @@ export class PhotoView {
     } else if (this.tool.startsWith("mark-")) {
       this.opts.onMark?.(this, this.tool.slice(5), p);
     } else {
+      if (this.spots && this.onPick?.(p[0], p[1])) return;     // a 의심 부위 frame: that place in the pane
       this.opts.onClick?.(this, p);
     }
   }

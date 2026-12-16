@@ -78,6 +78,10 @@ let detailView = null, cuMacula = null, cuDisc = null;
 // 유두 3D (0.13.68 · 0.13.70, t_disc3d.js): Detail's 시신경 유두 pane turned as a surface — remembered; nothing of it
 // is worked out until it is on
 let disc3dOn = localStorage.getItem("fv.disc3d") === "1", disc3d = null, disc3dLoading = null, b3d = null;
+// 의심 부위 (0.13.85, /api/spots — main_window's third Detail pane): the places a learned model takes for a lesion,
+// framed on the big photo and enlarged in the third pane, one group at a time (◀ ▶ · a click on a frame)
+let cuSpot = null, spotsOn = localStorage.getItem("fv.spots") !== "0", spotIdx = 0, bSpots = null;
+const spotsOf = new Map();          // photo id -> {groups, problem} (or the promise of it)
 // 안저 입체 on the screen (0.13.74): on · the page it was turned on · its pane (made when first asked for)
 const F3D = {on: false, mode: null, pane: null};
 
@@ -1424,7 +1428,19 @@ async function renderDetail() {
     b3d = el("button", {class: "cu-3d", "aria-label": "Optic Disc 3D", title: "Optic Disc 3D", "aria-pressed": "false", onclick: () => setDisc3d(!disc3dOn)});
     b3d.innerHTML = icon("disc3d");
     cuDisc.head.append(b3d);
-    $("closeups").append(cuMacula.el, cuDisc.el);
+    cuSpot = new Closeup("Suspicious", "#ff5ab0", () => focusSpot(), () => focusSpot());
+    const step = (k, text, tip) => el("button", {class: "cu-3d cu-step", text, title: tip, "aria-label": tip, onclick: () => stepSpot(k)});
+    cuSpot.prev = step(-1, "◀", "앞의 의심 부위");
+    cuSpot.next = step(1, "▶", "다음 의심 부위");
+    bSpots = el("button", {class: "cu-3d cu-toggle", text: "표시", "aria-pressed": String(spotsOn), onclick: () => setSpots(!spotsOn),
+      title: "의심 부위 자동 표시 켜기 / 끄기 — 켜면 Detail의 사진마다 찾아 큰 사진에 번호 틀로 표시합니다"});
+    bSpots.classList.toggle("on", spotsOn);
+    cuSpot.head.append(cuSpot.prev, cuSpot.next, bSpots);
+    cuSpot.msg = el("div", {class: "cu-msg"});
+    cuSpot.body.append(cuSpot.msg);
+    setTip(cuSpot.canvas, "의심 부위 확대 — 학습한 모델이 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)");
+    $("closeups").append(cuMacula.el, cuDisc.el, cuSpot.el);
+    detailView.onPick = (x, y) => pickSpot(x, y);
     if (disc3dOn) setDisc3d(true, false);
     const re = el("button", {class: "reanalyse", "aria-label": "다시 분석", onclick: () => reanalyseShown(),
       title: "다시 분석 — 이 사진의 원 · 시신경 유두 · 황반을 다시 찾습니다 (직접 지정한 위치는 지워집니다)"});
@@ -1448,6 +1464,7 @@ async function renderDetail() {
   detailView.navL.classList.toggle("show", i > 0);
   detailView.navR.classList.toggle("show", i >= 0 && i < order.length - 1);
   const p = proc(id);
+  if (detailView.info?.id !== id) spotIdx = 0;
   if (detailView.info?.id !== id) detailView.setPhoto(info, p.st); else { detailView.st = p.st; detailView.setInfo(info); detailView.refresh(); }
   syncCloseups();
 }
@@ -1479,6 +1496,75 @@ function syncCloseups() {
     } else rois.disc = null;
   }
   if (JSON.stringify(v.rois) !== JSON.stringify(rois)) { v.rois = rois; requestAnimationFrame(() => v.paint()); }
+  syncSpots();
+}
+// -- 의심 부위 --------------------------------------------------------------------------------------------
+function loadSpots(id) {
+  if (!spotsOf.has(id)) {
+    spotsOf.set(id, api(`/api/spots/${id}`).then(r => { spotsOf.set(id, r); return r; })
+      .catch(e => { spotsOf.delete(id); return {groups: [], problem: e.message}; }));
+  }
+  return spotsOf.get(id);
+}
+function syncSpots() {
+  const v = detailView;
+  if (!cuSpot || !v) return;
+  const id = v.info?.id, got = id != null ? spotsOf.get(id) : null;
+  const show = (text) => {
+    cuSpot.set(null, null); cuSpot.msg.textContent = text; cuSpot.msg.hidden = !text;
+    cuSpot.head.querySelector(".cu-name").textContent = "Suspicious";
+    cuSpot.prev.disabled = cuSpot.next.disabled = true;
+    if (v.spots) { v.spots = null; requestAnimationFrame(() => v.paint()); }
+  };
+  if (id == null) return show("");
+  if (!spotsOn) return show("의심 부위 표시가 꺼져 있습니다 — [표시]를 누르면 찾습니다");
+  if (!got || got instanceof Promise) {
+    if (!got) loadSpots(id).then(() => { if (detailView?.info?.id === id) syncSpots(); });
+    return show("의심 부위를 찾는 중…");
+  }
+  if (!got.groups.length) return show(got.problem || "의심 부위를 찾지 못했습니다");
+  spotIdx = Math.min(spotIdx, got.groups.length - 1);
+  const g = got.groups[spotIdx], box = cuSpot.body, a = (box.clientHeight || 1) / (box.clientWidth || 1);
+  cuSpot.msg.hidden = true;
+  cuSpot.head.querySelector(".cu-name").textContent = `Suspicious ${spotIdx + 1}/${got.groups.length} · ${g.kinds}`;
+  cuSpot.prev.disabled = cuSpot.next.disabled = got.groups.length < 2;
+  const rect = {x: g.view[0], y: g.view[1], w: g.view[2], h: g.view[2] * a};
+  if (cuSpot.view !== v || JSON.stringify(cuSpot.rect) !== JSON.stringify(rect)) cuSpot.set(v, rect);
+  const marks = {groups: got.groups, at: spotIdx, ppd: got.ppd};
+  if (JSON.stringify(v.spots) !== JSON.stringify(marks)) { v.spots = marks; requestAnimationFrame(() => v.paint()); }
+}
+function stepSpot(k) {
+  const got = spotsOf.get(detailView?.info?.id);
+  if (!got || got instanceof Promise || got.groups.length < 2) return;
+  spotIdx = (spotIdx + k + got.groups.length) % got.groups.length;
+  syncSpots();
+}
+function setSpots(on) {
+  spotsOn = !!on;
+  localStorage.setItem("fv.spots", spotsOn ? "1" : "0");
+  bSpots?.classList.toggle("on", spotsOn); bSpots?.setAttribute("aria-pressed", String(spotsOn));
+  syncSpots();
+}
+function focusSpot() {
+  const v = detailView, got = spotsOf.get(v?.info?.id);
+  if (!got || got instanceof Promise || !got.groups.length) return;
+  const g = got.groups[spotIdx], w = g.view[2] * 2, a = v.el.clientHeight / Math.max(v.el.clientWidth, 1);
+  v.zoomRect(g.view[0] - w / 2, g.view[1] - w * a / 2, w, w * a);
+}
+// a click on a numbered frame of the big photo: that place in the pane (true: taken)
+function pickSpot(x, y) {
+  const v = detailView, got = spotsOf.get(v?.info?.id);
+  if (!spotsOn || !got || got instanceof Promise || !got.groups.length) return false;
+  let best = -1, area = Infinity;
+  const pad = Math.max(0.25 * (got.ppd || 10), 3);
+  got.groups.forEach((g, i) => {
+    const [bx, by, bw, bh] = g.box;
+    if (x >= bx - pad && x <= bx + bw + pad && y >= by - pad && y <= by + bh + pad && bw * bh < area) { best = i; area = bw * bh; }
+  });
+  if (best < 0 || best === spotIdx) return best >= 0;
+  spotIdx = best;
+  syncSpots();
+  return true;
 }
 // 유두 3D on / off ([유두 3D] · a double click on the disc pane · on the disc of the big photo · on the turned disc)
 async function loadDisc3d() {

@@ -208,6 +208,8 @@ class Settings:
     # … how near it is drawn (the wheel; disc3d_pane.ZOOM at first) and whether its C/D lines are drawn (0.13.70)
     detail_disc3d_zoom: float = 1.15
     detail_disc3d_lines: bool = True
+    # Detail's 의심 부위 pane (0.13.85, lesions.py): the places a learned model takes for a lesion, found and framed
+    detail_spots: bool = True
     # 카메라 각도 보정 (calibrate.py): the lens curve measured from the photos, {camera profile: radial_c}
     lens_curves: dict[str, float] = field(default_factory=dict)
     montage_fast: bool = False      # 몽타주 빠르게: the saved picture at most 2400 px instead of 4000
