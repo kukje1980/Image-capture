@@ -8315,6 +8315,10 @@ class MainWindow(QMainWindow):
         taken = self._cache.get(row["id"])           # the photo as taken (not its filter), where it is the same size
         src = taken if taken is not None and taken.shape[:2] == rgb.shape[:2] else rgb
         circle, tmax, avoid, self._spot_ppd = lesions.args_for(row, src)
+        coarse = lesions.too_coarse(self._spot_ppd)
+        if coarse:                                   # a small copy of a photo: nothing the model can read
+            self._spots_show(coarse)
+            return
         key = SpotFinder.key(row["id"], circle, tmax, avoid)
         self._spot_key = key
         got = self._spot_finder.known(key)

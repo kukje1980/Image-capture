@@ -356,6 +356,21 @@ def summary(spots: list[Spot], px_per_deg: float) -> list[dict]:
     return out
 
 
+MIN_PPD = 8.0           # a photo with fewer of its own pixels a degree than this is not searched (too_coarse)
+
+
+def too_coarse(px_per_deg: float) -> str:
+    """Why a photo of ``px_per_deg`` (its own pixels a degree, :func:`args_for`) is not searched — "" when it is.
+
+    The model learned from photos of about 85 px a degree, read at 20. A photo of 3 or 4 (a small copy of an
+    ultra-wide frame) would be blown up five times over: a microaneurysm is then a pixel's blur, nothing the model
+    has seen — and reading the big blurred canvas takes seconds for nothing."""
+    if px_per_deg >= MIN_PPD:
+        return ""
+    return (f"사진의 해상도가 낮아 의심 부위를 찾지 않습니다 "
+            f"(1°에 {px_per_deg:.0f} px — {MIN_PPD:.0f} px 이상 필요)")
+
+
 def args_for(row, rgb: np.ndarray) -> tuple:
     """``(circle, tmax_deg, avoid, px_per_deg)`` of a photo of the library for :func:`find` — its image circle
     (stored, else found), its field's half angle, its optic disc with a margin (left out) and its scale."""

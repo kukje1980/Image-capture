@@ -140,6 +140,7 @@ def test_detail_frames_the_spots_and_enlarges_them_under_the_macula_and_the_disc
                 lesions.Spot("MA", cx - 0.47 * r, cy - 0.3 * r, 0.01 * r, 0.01 * r, 0.71),
                 lesions.Spot("EX", cx + 0.3 * r, cy + 0.35 * r, 0.05 * r, 0.03 * r, 0.88)]
 
+    monkeypatch.setattr(lesions, "MIN_PPD", 0.0)              # the demo photos are small copies
     monkeypatch.setattr(lesions, "find", fake_find)
     app = QApplication.instance() or QApplication([])
     w, db = _window(tmp_path, demo_dir)
@@ -217,6 +218,7 @@ def test_detail_frames_the_spots_and_enlarges_them_under_the_macula_and_the_disc
 def test_detail_says_when_there_is_nothing_to_look_at(tmp_path, demo_dir, import_and_wait, monkeypatch):
     from PySide6.QtWidgets import QApplication
 
+    monkeypatch.setattr(lesions, "MIN_PPD", 0.0)              # the demo photos are small copies
     monkeypatch.setattr(lesions, "find", lambda *a, **k: [])
     app = QApplication.instance() or QApplication([])
     w, db = _window(tmp_path, demo_dir)
@@ -247,6 +249,7 @@ def test_the_web_page_reads_the_spots_of_a_photo(web_served, monkeypatch):
         cx, cy, r = circle
         return [lesions.Spot("SE", cx, cy - 0.4 * r, 0.06 * r, 0.05 * r, 0.8)]
 
+    monkeypatch.setattr(lesions, "MIN_PPD", 0.0)              # the demo photos are small copies
     monkeypatch.setattr(lesions, "find", fake_find)
     got = c.get(f"/api/spots/{row['id']}")
     assert got["problem"] == "" and len(got["groups"]) == 1
@@ -255,6 +258,10 @@ def test_the_web_page_reads_the_spots_of_a_photo(web_served, monkeypatch):
     assert calls[0][2] is not None                       # the disc left out, as the viewer does
     c.get(f"/api/spots/{row['id']}")
     assert len(calls) == 1                               # kept
+    # a photo too small to read: the page is told why, the model is not run
+    monkeypatch.setattr(lesions, "MIN_PPD", 1e6)
+    got = c.get(f"/api/spots/{row['id']}")
+    assert got["groups"] == [] and "해상도" in got["problem"] and len(calls) == 1
 
 
 SPOT_PAGE = r"""
@@ -309,6 +316,7 @@ def test_the_web_page_frames_and_enlarges_the_spots_as_the_viewer(web_served, we
         return [lesions.Spot("HE", cx - 0.5 * r, cy - 0.3 * r, 0.03 * r, 0.03 * r, 0.93),
                 lesions.Spot("EX", cx + 0.3 * r, cy + 0.35 * r, 0.05 * r, 0.03 * r, 0.88)]
 
+    monkeypatch.setattr(lesions, "MIN_PPD", 0.0)              # the demo photos are small copies
     monkeypatch.setattr(lesions, "find", fake_find)
     out = web_browser(SPOT_PAGE, web_served.base, timeout=300)
     assert not out["errors"], out
@@ -319,3 +327,29 @@ def test_the_web_page_frames_and_enlarges_the_spots_as_the_viewer(web_served, we
     off = out["off"]
     assert off["on"] == "false" and off["kept"] == "0" and "꺼져" in off["msg"] and off["steps"] == [True, True], off
     assert out["on"]["name"].startswith("Suspicious 1/2") or out["on"]["name"].startswith("Suspicious 2/2"), out["on"]
+
+
+def test_a_small_copy_of_a_photo_is_not_searched(tmp_path, demo_dir, import_and_wait, monkeypatch):
+    """The demo photos are small copies (an ultra-wide frame at 3 – 4 px a degree): blown up five times to the
+    model's 20 px a degree a microaneurysm is a blur — the pane says why, and the model is not run (it would take
+    seconds for nothing). A 45° photo of the same size is searched."""
+    from PySide6.QtWidgets import QApplication
+
+    assert lesions.too_coarse(lesions.MIN_PPD) == "" and "해상도" in lesions.too_coarse(3.9)
+    asked = []
+    monkeypatch.setattr(lesions, "find", lambda *a, **k: asked.append(a) or [])
+    app = QApplication.instance() or QApplication([])
+    w, db = _window(tmp_path, demo_dir)
+    try:
+        w.resize(1400, 900)
+        w.show()
+        import_and_wait(app, w, [demo_dir])
+        w._select_patient_ref(db.find_patient("20260115001")["id"])
+        w._go("all")
+        app.processEvents()
+        assert w._spot_ppd < lesions.MIN_PPD
+        assert "해상도" in w.ov_spot.empty_text and not w._spot_groups and not w._spot_marks.items
+        app.processEvents()
+        assert asked == []
+    finally:
+        w.close()

@@ -345,6 +345,9 @@ class WebService:
         if rgb is None:
             return {"groups": [], "problem": "사진을 읽지 못했습니다"}
         circle, tmax, avoid, ppd = lesions.args_for(row, rgb)
+        coarse = lesions.too_coarse(ppd)
+        if coarse:
+            return {"groups": [], "ppd": round(ppd, 3), "problem": coarse}
         r = (lambda v: None if v is None else tuple(round(float(a), 1) for a in v))  # noqa: E731
         key = (row["id"], r(circle), round(tmax, 2), r(avoid))
         with self._lock:
