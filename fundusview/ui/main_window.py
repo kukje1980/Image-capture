@@ -2753,6 +2753,7 @@ class MainWindow(QMainWindow):
             self._split_via = SIMPLE
             self._refill_multis()
             self._go("multi")
+            self._sync_views()               # (opened on Multi's page: the page stays — [Simple] lit, not [Multi])
             self.lbl_status.setText(self.SIMPLE_HINT)
             return
         if not self._grid_mode():            # 0.13.46: Simple with nothing picked — an empty page
@@ -2945,6 +2946,9 @@ class MainWindow(QMainWindow):
         elif key == "3d" and toggle:
             self._on_action("view3d")
         else:
+            if key == "all" and self.current is None and self._picks:
+                self._select_from_multi(self._picks[0])   # (Detail shows a photo selected — from 16장 보기 with
+                                                          #  photos picked and none looked at it was empty, 극한 테스트)
             self._go(key)
             if key == "all":
                 self.lbl_status.setText(f"Detail — {self.BLANK_DETAIL}" if self._nothing_shown()
@@ -4243,7 +4247,10 @@ class MainWindow(QMainWindow):
             self._select_from_multi(self._picks[min(before.index(image_id), n - 1)])
             self.lbl_status.setText(f"선택을 해제했습니다 — {n}장 고른 상태 · 크게: 그 자리의 사진 (다시 클릭하면 빠집니다)")
             return
-        if not self._toggle_pick(image_id, add_to_shown=True):
+        if cur is None and image_id in self._picks:
+            pass                                       # (Detail empty, the photo selected already: shown, still
+                                                       #  selected — before, the click let it go, 극한 테스트)
+        elif not self._toggle_pick(image_id, add_to_shown=True):
             return                                     # (as many as fit are picked already)
         self._select_from_multi(image_id)
         self.lbl_status.setText(f"Detail — {len(self._picks)}장 고른 상태 · 다시 클릭하면 빠집니다 · "
@@ -4707,7 +4714,9 @@ class MainWindow(QMainWindow):
             self._to_simple()
             return
         if tab in ("grid", "3d", "3d2"):          # (3D: with the photos that were in 3D before the click)
-            self._to_simple()
+            if self.current is None and not self._picks:
+                self._select_from_multi(image_id)  # (nothing selected: the photo double clicked is one to show —
+            self._to_simple()                     #  before, the double click did nothing, 극한 테스트)
         elif tab == "multi" and self._split_via == MULTI:
             self.show_simple()                # (Multi: Simple, as a double click on one of its cells)
         else:
@@ -7158,6 +7167,7 @@ class MainWindow(QMainWindow):
         elif len(ids) >= 2:
             which = self._ask_3d_which(len(ids))
             if which is None:
+                self._sync_views()                # (취소: the [3D] the click lit goes out again — 극한 테스트)
                 return
             if which == "all" and self._open_pair3d(ids[:MAX_3D]):
                 return
@@ -7806,10 +7816,23 @@ class MainWindow(QMainWindow):
                 self._detail_from = back
         if key != self._shown_view:
             self._pick_pre = None             # (a click before another view is no double click's first)
+        into_grid = (key == "grid") != (self._shown_view == "grid")
         self._shown_view = key
+        if into_grid:
+            # the numbers in the photo list depend on the page (``_numbered``: none on 16장 보기 for Simple's
+            # newest OD | OS) — marked again here: a patient opened or [Simple] pressed on 16장 보기 showed ① ②
+            # framed without their numbers (극한 테스트)
+            self._mark_picks()
         self._end_field3d()                   # (안저 입체 was on the photo of the page before)
-        self._end_peek()                      # (미리 보기 was over the view before — and the mouse resting on
-        QTimer.singleShot(0, self._grow_under_resting_mouse)    # the list, it grows on this one at once)
+        if self._dock_at is not None and key in self.PEEK_TABS:
+            # Simple ↔ Detail with the mouse on the list (a click on a photo of it): the grown row stays as it
+            # is. Before, it shrank at once and grew again — the photos jumped under the resting mouse, and the
+            # second click of a double click came down on the photo beside the one clicked (극한 테스트)
+            self._apply_dock()
+            self.dock.update()
+        else:
+            self._end_peek()                  # (미리 보기 was over the view before — and the mouse resting on
+            QTimer.singleShot(0, self._grow_under_resting_mouse)    # the list, it grows on this one at once)
         if key and key not in ("3d", "3d2"):
             self._last_view = key             # where the 3D icon goes back to
         if key != "3d2" and self.pair3d.image_ids:

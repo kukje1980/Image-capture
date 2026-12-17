@@ -1529,14 +1529,18 @@ export async function montage(ctx, opts = {}) {
     catch (e) { say(why(e), true); return null; }
     finally { w.busy(null); }
   };
-  if (ids.length >= 2) {
+  // both eyes among the photos picked (Simple's OD | OS — the usual case): chosen here at once, not first
+  // sent to the server to be told so (0.13.86: an error in the browser's console, and the window left with
+  // [몽타주 만들기] lit and nothing chosen)
+  const eyes = new Set(ids.map(id => ctx.photos.find(p => p.id === id)?.laterality).filter(Boolean));
+  const mixed = eyes.size > 1;
+  if (ids.length >= 2 && !mixed) {
     const data = await tryOpen(ids);
     if (w.closed) return;
     if (data) return openEditor(ctx, w, data);
   }
   // 고르기: the patient's photos, numbered in the order chosen
-  const eyes = new Set(ids.map(id => ctx.photos.find(p => p.id === id)?.laterality).filter(Boolean));
-  if (eyes.size > 1) ids = [];
+  if (mixed) ids = [];
   const go = button("몽타주 만들기", async () => {
     const data = await tryOpen(picker.chosen());
     if (data && !w.closed) openEditor(ctx, w, data);
@@ -1551,7 +1555,9 @@ export async function montage(ctx, opts = {}) {
   w.body.append(el("div", {class: "tw-hint", text: "몽타주에 넣을 같은 눈의 사진을 차례로 누르세요 (2장 이상, 번호 = 고른 차례) — 다시 누르면 뺍니다"}),
     picker.el, el("div", {class: "tw-row"}, go));
   picker.el.classList.add("mt-picker");
-  if (!w.status.textContent) sync(picker.chosen());
+  go.disabled = picker.chosen().length < 2;
+  if (mixed) say("고른 사진에 오른쪽 눈과 왼쪽 눈이 섞여 있습니다 — 몽타주에 넣을 같은 눈의 사진을 고르세요");
+  else if (!w.status.textContent) sync(picker.chosen());
 }
 
 // 몽타주 다시 편집: the montage opts.id (else the photo looked at) from its saved arrangement
