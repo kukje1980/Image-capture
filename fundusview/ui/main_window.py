@@ -9482,12 +9482,13 @@ class MainWindow(QMainWindow):
                              lambda: (self.set_book(book), self.pick_many(ids)))
         act.setToolTip(f"화면에 함께 띄웁니다 (한 번에 {MAX_PICKS}장까지) — 사진 목록에서 Ctrl+A")
         menu.addSeparator()
-        menu.addAction(line_icon("save"), f"내보내기 — {n}장…", lambda: self.export_photos(list(ids)))
-        menu.addAction(line_icon("import"), f"DICOM 전송 — {n}장 (PACS)…", lambda: self.dicom_send("ids", ids=list(ids)))
-        menu.addAction(line_icon("patient_move"), f"다른 환자로 옮기기 — {n}장…", lambda: self.move_photos(list(ids)))
-        menu.addAction(line_icon("star"), f"★ 즐겨찾기 — {n}장", lambda: self.toggle_star(list(ids), True))
+        menu.addAction(line_icon("save"), f"내보내기 ({n}장)…", lambda: self.export_photos(list(ids)))
+        menu.addAction(line_icon("import"), f"DICOM 전송 ({n}장)…", lambda: self.dicom_send("ids", ids=list(ids))).setToolTip(
+            "PACS로 보냅니다")
+        menu.addAction(line_icon("patient_move"), f"다른 환자로 옮기기 ({n}장)…", lambda: self.move_photos(list(ids)))
+        menu.addAction(line_icon("star"), f"즐겨찾기 ({n}장)", lambda: self.toggle_star(list(ids), True))
         menu.addSeparator()
-        menu.addAction(line_icon("annot_clear"), f"삭제 — {n}장…", lambda: self._remove_images(list(ids)))
+        menu.addAction(line_icon("annot_clear"), f"삭제 ({n}장)…", lambda: self._remove_images(list(ids)))
         for a in menu.actions()[2:]:
             a.setEnabled(n > 0)
         return menu

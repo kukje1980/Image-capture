@@ -440,7 +440,7 @@ const TOOL_MENUS = {
   },
   montage: [["몽타주 만들기…", "montage", "montage", {}, {title: "고른 사진을 한 장으로"}], ["몽타주 다시 편집 (보고 있는 몽타주)…", "montage", "edit"],
     null, ["몽타주를 3D 안구에서 보기", "eye3d", "view", {which: "current"}]],
-  glaucoma: [["녹내장 분석…", "glaucoma", "analysis"], ["스테레오 보기 (고른 두 사진)…", "stereo", "stereo"], null,
+  glaucoma: [["녹내장 분석…", "glaucoma", "analysis"], ["스테레오 보기…", "stereo", "stereo", {}, {title: "고른 두 사진"}], null,
     ["시간별 비교…", "compare", "timeline", {}, {title: "이 눈의 유두 사진 여러 장"}],
     ["변화 지도…", "compare", "changemap", {}, {title: "같은 눈의 예전 사진과 겹쳐 보기"}],
     ["OD · OS 비교 (양안)…", "compare", "fellow"]],
@@ -1716,11 +1716,11 @@ function bookMenu(book, at) {
   menu([`${name} — 사진 ${n}장`, null,
     [book !== "" ? "이 날짜 모두 고르기" : "모두 고르기", () => { S.book = book; pickMany(ids); },
       {...none, icon: "multi", title: `화면에 함께 띄웁니다 (한 번에 ${MAX_PICKS}장까지) — 사진 목록에서 Ctrl+A`}], null,
-    [`내보내기 — ${n}장…`, () => exportPhotos(ids), {...none, icon: "save"}],
-    [`DICOM 전송 — ${n}장 (PACS)…`, () => tool("admin", "dicom_send", {ids}), {...none, icon: "import"}],
-    [`다른 환자로 옮기기 — ${n}장…`, () => movePhotos(ids), {...none, icon: "patient_move"}],
-    [`★ 즐겨찾기 — ${n}장`, () => starPhotos(ids, true), {...none, icon: "star"}], null,
-    [`삭제 — ${n}장…`, () => removePhotos(ids), {...none, icon: "clear"}]], at);
+    [`내보내기 (${n}장)…`, () => exportPhotos(ids), {...none, icon: "save"}],
+    [`DICOM 전송 (${n}장)…`, () => tool("admin", "dicom_send", {ids}), {...none, icon: "import", title: "PACS로 보냅니다"}],
+    [`다른 환자로 옮기기 (${n}장)…`, () => movePhotos(ids), {...none, icon: "patient_move"}],
+    [`즐겨찾기 (${n}장)`, () => starPhotos(ids, true), {...none, icon: "star"}], null,
+    [`삭제 (${n}장)…`, () => removePhotos(ids), {...none, icon: "clear"}]], at);
 }
 // the photos of the list under the mouse: only their frame changes (app.css .th:hover — 0.13.81; before, they grew
 // like the Dock of a Mac, the one under the mouse loaded large from the server — slow, and the list moved under the mouse)
