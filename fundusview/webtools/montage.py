@@ -270,7 +270,11 @@ def _shot_in(d) -> dict:
     g = d.get("gain") if d.get("gain") is not None else [1.0, 1.0, 1.0]
     if not isinstance(r, list) or len(r) != 9 or not isinstance(g, list) or len(g) != 3:
         raise ValueError("shot: R / gain")
+    sh = d.get("shade") if d.get("shade") is not None else [0.0, 0.0, 0.0]
+    if not isinstance(sh, list) or len(sh) != 3:
+        raise ValueError("shot: shade")
     out = {"R": [_num(x, "R") for x in r], "gain": [_num(x, "gain") for x in g],
+           "shade": [min(max(_num(x, "shade"), -20.0), 20.0) for x in sh],
            "fov_deg": _num(d.get("fov_deg"), "fov_deg"), "fov_type": str(d.get("fov_type") or "external"),
            "projection": str(d.get("projection") or "perspective"),
            "fov_scale": _num(d.get("fov_scale", 1.0) or 1.0, "fov_scale"),
@@ -309,6 +313,7 @@ def _state(req, n: int) -> _State:
 def _apply(base: mt.Shot, d: dict) -> mt.Shot:
     """The working copy placed as the page has it."""
     s = _copy(base, R=np.asarray(d["R"], np.float64).reshape(3, 3), gain=np.asarray(d["gain"], np.float64),
+              shade=np.asarray(d["shade"], np.float64),
               fov_deg=d["fov_deg"], fov_type=d["fov_type"], projection=d["projection"], fov_scale=d["fov_scale"],
               radial_c=d["radial_c"])
     m = _mask(d.get("mask"))
@@ -346,7 +351,7 @@ def _copy(s: mt.Shot, **changes) -> mt.Shot:
 
 def _clone(shots: list[mt.Shot]) -> list[mt.Shot]:
     """montage_dialog._clone: copies the work may change (the pictures are shared, read-only)."""
-    return [_copy(s, R=s.R.copy(), gain=s.gain.copy()) for s in shots]
+    return [_copy(s, R=s.R.copy(), gain=s.gain.copy(), shade=s.shade.copy()) for s in shots]
 
 
 # -- MontageDialog without its widgets -------------------------------------------------------------
@@ -660,7 +665,7 @@ def auto(req):
             mt.match_gains([work[k] for k in rep.placed])
         for k, w in zip(idx, work):
             s = shots[k]
-            s.R, s.fov_scale, s.gain = w.R, w.fov_scale, w.gain
+            s.R, s.fov_scale, s.gain, s.shade = w.R, w.fov_scale, w.gain, w.shade
             s.projection, s.fov_deg, s.radial_c = w.projection, w.fov_deg, w.radial_c
             if w.alpha is not s.alpha:
                 s.alpha, s.cut, s._edge = w.alpha, w.cut, None
@@ -729,7 +734,7 @@ def preview(req):
         act = _clone(_active(shots, st))
         if not st.brightness:
             for s in act:
-                s.gain = np.ones(3)
+                s.gain, s.shade = np.ones(3), np.zeros(3)
         job.say("완성 미리보기를 그리는 중")
         geom = mt.map_for(act, max_size=PREVIEW_SIZE)
         rgb, alpha, geom = mt.render(act, geom)
@@ -768,7 +773,8 @@ def final(req):
             a = imaging.fundus_alpha(rgb, src.circle)     # MontageSource.alpha
             a = mt.full_alpha(s, a)                      # glare and flare stay out of the saved montage too
             full.append(dataclasses.replace(s, rgb=rgb, alpha=a, circle=tuple(src.circle), scale=1.0,
-                                            R=s.R.copy(), gain=s.gain.copy() if gains else np.ones(3)))
+                                            R=s.R.copy(), gain=s.gain.copy() if gains else np.ones(3),
+                                            shade=s.shade.copy() if gains else np.zeros(3)))
         fov, lat = round(montage_fov(shots, st), 1), laterality(entries, st)
         definition = mt.definition(shots, st.ref) | {
             "included": idx, "auto_fov": st.auto_fov, "brightness": gains, "fov_deg": fov, "centre": st.centre}

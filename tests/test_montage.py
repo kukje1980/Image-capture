@@ -1,4 +1,5 @@
 """몽타주: photos of one eye placed on the eyeball (자동 · 기준점 · 수동) and blended into one picture."""
+import dataclasses
 import math
 
 import numpy as np
@@ -368,6 +369,43 @@ def test_glare_and_a_flare_spot_stay_out_of_the_montage():
     assert full.shape == photos[0].shape[:2] and full[fy, fx] < 30 and full[h // 2, w // 2] > 200
 
 
+def test_a_thin_glare_along_the_rim_and_its_fringe_are_cut():
+    """Eyelid glare that is only a thin crescent at the rim (smaller than a disc, but long along the rim),
+    with the orange fringe inside it: both are cut, with a smooth, soft edge."""
+    photos = [p.copy() for p in _wide_series(110.0)]
+    h, w = photos[1].shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w]
+    rr = np.hypot(xx - w / 2, yy - h / 2)
+    low = yy > 0.62 * h
+    photos[1][low & (rr > 0.455 * w) & (rr < 0.5 * w)] = (252, 246, 190)          # the crescent
+    fringe = low & (rr > 0.42 * w) & (rr <= 0.455 * w)
+    photos[1][fringe] = (248, 125, 45)                                           # its orange fringe
+    shots = _wide_shots(photos, 110.0, "equidistant")
+    rep = mt.auto_align(shots, 0)
+    assert 1 in rep.placed and shots[1].cut is not None
+    k = shots[1].rgb.shape[1] / w
+    at = lambda x, y: int(shots[1].alpha[int(y * k), int(x * k)])
+    assert at(w / 2, h / 2 + 0.47 * w) < 30                                      # the crescent
+    assert at(w / 2, h / 2 + 0.44 * w) < 30                                      # its fringe
+    assert at(w / 2, h / 2) > 200 and at(w / 2, h / 2 - 0.44 * w) > 200          # the rest of the field stays
+    assert all(s.cut is None for j, s in enumerate(shots) if j != 1)
+    # the edge of the cut fades instead of stepping from 0 to 255 between neighbours
+    a = shots[1].alpha.astype(np.int16)
+    inner = (np.hypot(*(np.indices(a.shape)[::-1] - np.array([a.shape[1] / 2, a.shape[0] / 2])[:, None, None])) < 0.3 * a.shape[1])
+    assert np.abs(np.diff(a, axis=0))[inner[1:]].max() < 160
+
+
+def test_the_optic_disc_where_the_flare_is_in_the_other_photos_stays():
+    """A spot at the same place of the picture in every gaze is a flare — unless in one photo it is far
+    brighter than the flare is in the others: that is the optic disc, which happens to sit there."""
+    flare = np.zeros((60, 60), np.uint8)
+    flare[20:40, 20:40] = 1
+    disc_here = np.full((60, 60), 95.0, np.float32)
+    faint = [np.full((60, 60), 16.0, np.float32), np.full((60, 60), 12.0, np.float32)]
+    assert not mt._same_light(flare.copy(), disc_here, faint).any()
+    assert mt._same_light(flare.copy(), np.full((60, 60), 22.0, np.float32), faint).sum() == 400
+
+
 def test_clean_photos_are_not_cut():
     """Nothing is left out of clean photos — not the optic disc either, bright and near the rim in one."""
     shots = _wide_shots(_wide_series(110.0), 110.0, "equidistant")
@@ -456,3 +494,88 @@ def test_the_map_can_be_centred_between_the_photos(series):
         o = m + 0.05 * rng.normal(size=3)
         o /= np.linalg.norm(o)
         assert max(math.radians(float(mt.angle_deg(s.centre()[None], o[None])[0])) + s.tmax for s in shots) > far - 1e-5
+
+
+def _demo_vignette(photo: np.ndarray) -> np.ndarray:
+    """demo.synth_fundus's own darkening towards the edge (1.15 − 0.55 ρ³, at most 1) on the 4:3 crop."""
+    h, w = photo.shape[:2]
+    top = (w - h) // 2
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    rho = np.hypot(xx - w / 2, yy - (w / 2 - top)) / (w / 2 * 0.94)
+    return np.clip(1.15 - 0.55 * rho ** 3, 0, 1)
+
+
+def _rim_and_middle(rgb, alpha):
+    lum = cv2.GaussianBlur(rgb.astype(np.float32).mean(axis=2), (0, 0), 8)
+    full = (alpha == 255).astype(np.uint8)
+    inner = cv2.erode(full, np.ones((25, 25), np.uint8)) > 0
+    rim = (full > 0) & ~inner & (cv2.erode(full, np.ones((9, 9), np.uint8)) > 0)
+    return float(lum[rim].mean() / lum[inner].mean())
+
+
+def test_the_cameras_vignetting_is_found_and_taken_out(series):
+    """The demo camera darkens towards the edge of its field (as real ones do): where one photo sees a place
+    near its centre and another near its edge, the second is darker. 밝기 맞추기 finds that fall-off from the
+    overlaps and takes it out — the montage has no dark rim along its outline, no dark patches between the
+    photos' centres — and leaves photos without it alone."""
+    photos, truth = series
+    shots = shots_of(photos)
+    for s, r in zip(shots, truth):
+        s.R = r.copy()
+    mt.match_gains(shots)
+    assert all(np.allclose(s.shade, shots[0].shade) for s in shots)      # one camera, one curve
+    lift = shots[0].shading(np.array([0.3, 0.8, 0.95]))
+    want = [1.0 / min(1.0, 1.15 - 0.55 * r ** 3) for r in (0.3, 0.8, 0.95)]
+    assert lift == pytest.approx(want, rel=0.05)
+    geom = mt.map_for(shots, max_size=700)
+    rgb, alpha, _ = mt.render(shots, geom)
+    plain = [dataclasses.replace(s, shade=np.zeros(3)) for s in shots]
+    rgb0, alpha0, _ = mt.render(plain, geom)
+    # the same photos without the fall-off: the rim of the montage as bright against its middle as that
+    flat = [np.clip(p / np.maximum(_demo_vignette(p), 0.05)[..., None], 0, 255).astype(np.uint8)
+            * p.any(axis=2)[..., None] for p in photos]
+    clean = shots_of(flat)
+    for s, r in zip(clean, truth):
+        s.R = r.copy()
+    mt.match_gains(clean)
+    assert all(not np.any(s.shade) for s in clean)                     # nothing to take out: nothing lifted
+    rgb1, alpha1, _ = mt.render(clean, geom)
+    ideal = _rim_and_middle(rgb1, alpha1)
+    assert abs(_rim_and_middle(rgb, alpha) - ideal) < 0.03
+    assert _rim_and_middle(rgb0, alpha0) < ideal - 0.12                 # (left in, the rim is clearly darker)
+    # saved with the arrangement and read again
+    d = shots[0].to_json()
+    again = shots_of(photos[:1])[0]
+    again.apply_json(d)
+    assert np.allclose(again.shade, shots[0].shade)
+    again.apply_json({k: v for k, v in d.items() if k != "shade"})        # a montage saved before: none
+    assert not np.any(again.shade)
+
+
+def test_the_quick_drawing_is_the_two_band_blend(series):
+    """render works on every photo's own part of the map, looks up where a map pixel falls on a photo on
+    every 4th pixel only (interpolated between) and blurs the broad brightness on a smaller copy: the same
+    picture as the two-band blend worked out for every pixel of the whole map."""
+    photos, truth = series
+    shots = shots_of(photos)
+    for s, r in zip(shots, truth):
+        s.R = r.copy()
+    mt.match_gains(shots)
+    for size in (500, 1300):                                       # a small blur and a wide one (smaller copy)
+        geom = mt.map_for(shots, max_size=size)
+        quick, cover, _ = mt.render(shots, geom, band=size // 3 + 7)
+        sigma = max(2.0, geom.size / 220.0)
+        slow, slow_cover = mt._smooth_band(shots, mt._band_dirs(geom, slice(None)), sigma)
+        d = np.abs(quick.astype(int) - slow.astype(int))
+        assert d.mean() < 0.15 and np.percentile(d, 99.9) <= 3
+        # (along a photo's hard edges a hundredth of a pixel is a few levels of coverage)
+        assert (np.abs(cover.astype(int) - slow_cover.astype(int)) > 6).mean() < 1e-4
+    # where a map pixel falls on the photo: interpolated, a hundredth of a pixel off at most
+    s = shots[1]
+    x0, x1, y0, y1 = mt._window(s, geom)
+    u, v, q, _ = (mt._fine(a, x1 - x0, y1 - y0) for a in mt._coarse(s, geom, x0, x1, y0, y1))
+    xx, yy = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+    eu, ev, rho = s.pixels(geom.dirs(xx, yy) @ s.R)
+    inside = np.isfinite(rho) & (rho < 0.999)
+    assert np.abs(u - eu)[inside].max() < 0.01 and np.abs(v - ev)[inside].max() < 0.01
+    assert ((q <= 1.0) == np.isfinite(rho)).mean() > 0.9999

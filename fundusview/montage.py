@@ -21,7 +21,8 @@ ultra-wide-field shots where a flat 2D montage would bend.
 pole of the reference photo — distance from the centre is proportional to the
 angle on the retina, so the 3D view shows it with the ``equidistant``
 projection and the field of view ``2 · angle`` without further calibration.
-Brightness is matched between the photos (gains from their overlaps) and the
+Brightness is matched between the photos (the camera's vignetting and a gain per
+photo, from their overlaps: ``fit_shading``, ``match_gains``) and the
 photos are blended in two bands: the broad brightness with soft weights that
 fade towards each photo's edge (no seams), the fine detail from the photo that
 sees that place best — the one it lies most centrally in, away from its edge and
@@ -32,6 +33,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -44,10 +47,15 @@ except ImportError:          # pragma: no cover - listed in requirements.txt
     cv2 = None
 
 MIN_INLIERS = 12             # matched points that must agree before two photos are linked
+LINK_DISAGREE_DEG = 3.0      # a link whose points lie further apart than this once the photos are placed is wrong
 WORK_SIDE = 1600             # photos are aligned and drawn from copies at most this size
 EDGE_SPAN = 0.25             # distances from the edge of a photo are kept up to this (× circle radius)
 DETAIL_SHARPNESS = 60.0      # the fine detail of a place: from the photo that sees it most centrally; a photo
                              # 0.05 radius further out from its centre there weighs e⁻³ ≈ 1/20 as much
+LOOKUP_STEP = 4              # where a map pixel falls on a photo: worked out on every 4th pixel, interpolated between
+SHADE_LIMITS = (0.8, 2.5)    # the edge of a photo is brightened (vignetting) at most this much — never darkened much
+THREADS = max(1, min(4, os.cpu_count() or 1))   # photo pairs matched side by side
+RENDER_THREADS = max(1, min(2, os.cpu_count() or 1))   # bands drawn side by side (each needs its memory)
 
 
 # ---------------------------------------------------------------------------
@@ -146,6 +154,9 @@ class Shot:
     gain: np.ndarray = field(default_factory=lambda: np.ones(3))
     fov_scale: float = 1.0                # correction found by 자동 (1 = as given)
     cut: np.ndarray | None = field(default=None, repr=False, compare=False)   # uint8, 255 = glare / flare left out
+    # the camera's darkening towards the edge of its field (vignetting), taken out: the colour is multiplied
+    # by exp(s₀ρ² + s₁ρ⁴ + s₂ρ⁶) (ρ = 0 … 1 from the centre of the image circle to its edge); 0 = left as it is
+    shade: np.ndarray = field(default_factory=lambda: np.zeros(3))
     _edge: np.ndarray | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
@@ -195,6 +206,31 @@ class Shot:
         rr = np.where(np.isfinite(rho), rho, 0.0) * r        # outside the field: (cx, cy), rho = inf
         return cx + rr * np.cos(ph), cy - rr * np.sin(ph), rho
 
+    def _soft_pixels(self, d: np.ndarray):
+        """``pixels`` without the cut at the edge of the field, for interpolating between map pixels:
+        (u, v, the angle from the centre in fields (1 at the edge) and the centrality 1 − ρ (0 outside)).
+        Past the edge the radius keeps growing (up to 1.25 fields), so all four are smooth there too."""
+        th = np.arctan2(np.hypot(d[..., 0], d[..., 1]), -d[..., 2])
+        ph = np.arctan2(d[..., 1], d[..., 0])
+        tm = self.tmax
+        lim = min(1.25 * tm, math.pi - 1e-3)
+        if self.projection == "perspective":                # sin t / (cos t + d): finite while cos t > −d
+            lim = min(lim, math.acos(max(-1.0, min(1.0, 2e-3 - self.viewpoint))) - 1e-3)
+        elif self.projection == "orthographic":
+            lim = min(lim, math.pi / 2)
+        rho = _g(np.minimum(th, max(lim, tm)), self.projection, self.viewpoint, tm, self.radial_c) / self._gmax()
+        cx, cy, r = self.circle
+        rr = rho * r
+        return cx + rr * np.cos(ph), cy - rr * np.sin(ph), th / tm, np.clip(1.0 - rho, 0.0, 1.0)
+
+    def shading(self, rho) -> np.ndarray | None:
+        """What the colour at ``rho`` (0 … 1) is multiplied by to take the vignetting out (None: nothing)."""
+        if not np.any(self.shade):
+            return None
+        r2 = np.square(np.minimum(np.asarray(rho, np.float32), 1.0))
+        s0, s1, s2 = (float(x) for x in self.shade)
+        return np.clip(np.exp(r2 * (s0 + r2 * (s1 + r2 * s2))), *SHADE_LIMITS).astype(np.float32)
+
     def edge_image(self) -> np.ndarray:
         """Distance of every pixel from the edge of what the photo shows — the image circle, a frame
         that crops it (4:3 cameras), masked text or eyelashes — as uint8 (255 = ``EDGE_SPAN`` radii)."""
@@ -236,7 +272,7 @@ class Shot:
         return {"image_id": self.image_id, "R": [float(x) for x in self.R.reshape(-1)],
                 "fov_deg": self.fov_deg, "fov_type": self.fov_type, "projection": self.projection,
                 "fov_scale": self.fov_scale, "gain": [float(x) for x in self.gain],
-                "radial_c": float(self.radial_c)}
+                "radial_c": float(self.radial_c), "shade": [float(x) for x in self.shade]}
 
     def apply_json(self, d: dict) -> None:
         for k in ("fov_deg", "fov_type", "projection"):
@@ -249,6 +285,8 @@ class Shot:
             self.radial_c = float(d["radial_c"])
         if d.get("gain") and len(d["gain"]) == 3:
             self.gain = np.asarray(d["gain"], np.float64)
+        sh = d.get("shade")
+        self.shade = np.asarray(sh, np.float64) if sh and len(sh) == 3 else np.zeros(3)
 
 
 def roll_about(shot: Shot, degrees: float) -> None:
@@ -435,40 +473,68 @@ def features(shot: Shot, n: int = 3000) -> Features:
     return Features(shot.dirs(uv), np.concatenate(descs), uv)
 
 
+@dataclass
+class Knn:
+    """The two nearest descriptors of photo b for every point of photo a, and the nearest of a for every
+    point of b — worked out once per pair; ``Knn.pairs`` picks the matches at any ratio from it."""
+    query: np.ndarray       # points of a with two neighbours
+    first: np.ndarray       # their nearest point of b
+    d1: np.ndarray
+    d2: np.ndarray
+    back: np.ndarray        # for every point of b: its nearest point of a
+
+    def pairs(self, ratio: float) -> tuple[np.ndarray, np.ndarray]:
+        """Indices of mutual best matches passing Lowe's ratio test."""
+        keep = (self.d1 < ratio * self.d2) & (self.back[self.first] == self.query)
+        return self.query[keep], self.first[keep]
+
+
+def knn(fa: Features, fb: Features) -> Knn | None:
+    if len(fa.desc) < 2 or len(fb.desc) < 2:
+        return None
+    bf = cv2.BFMatcher(cv2.NORM_L2)
+    ab = [p for p in bf.knnMatch(fa.desc, fb.desc, k=2) if len(p) == 2]
+    back = np.full(len(fb.desc), -1, np.int64)
+    for m in bf.match(fb.desc, fa.desc):
+        back[m.queryIdx] = m.trainIdx
+    q = np.fromiter((p[0].queryIdx for p in ab), np.int64, len(ab))
+    t = np.fromiter((p[0].trainIdx for p in ab), np.int64, len(ab))
+    d1 = np.fromiter((p[0].distance for p in ab), np.float64, len(ab))
+    d2 = np.fromiter((p[1].distance for p in ab), np.float64, len(ab))
+    return Knn(q, t, d1, d2, back)
+
+
 def match(fa: Features, fb: Features, ratio: float = 0.8) -> tuple[np.ndarray, np.ndarray]:
     """Indices of mutual best matches passing Lowe's ratio test."""
-    if len(fa.desc) < 2 or len(fb.desc) < 2:
-        return np.zeros(0, int), np.zeros(0, int)
-    bf = cv2.BFMatcher(cv2.NORM_L2)
-    ab = bf.knnMatch(fa.desc, fb.desc, k=2)
-    ba = {m.queryIdx: m.trainIdx for m in bf.match(fb.desc, fa.desc)}
-    ia, ib = [], []
-    for pair in ab:
-        if len(pair) < 2:
-            continue
-        m, n2 = pair
-        if m.distance < ratio * n2.distance and ba.get(m.trainIdx) == m.queryIdx:
-            ia.append(m.queryIdx)
-            ib.append(m.trainIdx)
-    return np.asarray(ia, int), np.asarray(ib, int)
+    k = knn(fa, fb)
+    return k.pairs(ratio) if k is not None else (np.zeros(0, int), np.zeros(0, int))
 
 
 def ransac_rotation(src: np.ndarray, dst: np.ndarray, thresh_deg: float = 1.0, iters: int = 1500,
                     seed: int = 7) -> tuple[np.ndarray, np.ndarray]:
-    """Rotation mapping ``src`` onto ``dst`` despite wrong matches; returns (R, inlier mask)."""
+    """Rotation mapping ``src`` onto ``dst`` despite wrong matches; returns (R, inlier mask). The tries
+    (each the rotation carrying two matched points onto their partners) are scored many at once."""
     n = len(src)
     if n < 3:
         return np.eye(3), np.zeros(n, bool)
     rng = np.random.default_rng(seed)
     best = np.zeros(n, bool)
-    for _ in range(iters):
-        i, j = rng.choice(n, 2, replace=False)
-        if abs(float(src[i] @ src[j])) > 0.99995:          # too close to define a rotation
+    cos_t = math.cos(math.radians(thresh_deg))
+    batch = int(max(16, min(256, 3e6 // n)))
+    done = 0
+    while done < iters:
+        h = min(batch, iters - done)
+        done += h
+        i, j = rng.integers(0, n, h), rng.integers(0, n, h)
+        ok = (i != j) & (np.abs(np.einsum("ij,ij->i", src[i], src[j])) < 0.99995)  # too close: no rotation
+        if not ok.any():
             continue
-        r = kabsch(src[[i, j]], dst[[i, j]])
-        inl = angle_deg(src @ r.T, dst) < thresh_deg
-        if inl.sum() > best.sum():
-            best = inl
+        i, j = i[ok], j[ok]
+        rot = np.einsum("hki,hkj->hij", _frames(dst[i], dst[j]), _frames(src[i], src[j]))
+        inl = np.einsum("hij,nj,ni->hn", rot, src, dst, optimize=True) > cos_t
+        k = int(np.argmax(inl.sum(axis=1)))
+        if inl[k].sum() > best.sum():
+            best = inl[k]
             if best.sum() > 0.8 * n:
                 break
     if best.sum() < 3:
@@ -519,11 +585,15 @@ class AlignReport:
         return msg
 
 
-def _pair(shots, feats, i, j, refine_fov: bool) -> PairResult | None:
+def _pair(shots, feats, i, j, refine_fov: bool, near: Knn | None = None) -> PairResult | None:
     # the usual strict matching first; poor photos get a second, looser try whose wrong matches the
     # rotation consensus has to throw out — so it asks for more agreeing points
+    if near is None:
+        near = knn(feats[i], feats[j])
+    if near is None:
+        return None
     for ratio, need in ((0.8, MIN_INLIERS), (0.92, 2 * MIN_INLIERS)):
-        ia, ib = match(feats[i], feats[j], ratio)
+        ia, ib = near.pairs(ratio)
         if len(ia) < need:
             continue
         r, inl = ransac_rotation(feats[j].dirs[ib], feats[i].dirs[ia], iters=1500 if ratio == 0.8 else 4000)
@@ -688,8 +758,28 @@ def _full_mask(mask: np.ndarray, shot: Shot) -> np.ndarray:
     return (cv2.resize(mask * 255, (w, h), interpolation=cv2.INTER_LINEAR) > 127).astype(np.uint8)
 
 
-def _bright_blobs(shot: Shot) -> np.ndarray:
-    """Soft bright spots that stand out from their surroundings (flare, reflections)."""
+GLARE_ARC_DEG = 20.0  # a bright patch along this much of the rim (or larger than 2 % of the field) is glare
+GLARE_HALO = 1.3     # … and its orange fringe: red or green this many times the field's own, joined to it
+GLARE_FRINGE = 0.3   # … and within half this share of the radius of it (the fringe is narrow)
+FLARE_LIFT = 10.0    # a flare spot: green this much above its surroundings, at the same place in most gazes
+FLARE_SAME = 2.5    # … and about as bright in every photo (the optic disc, far brighter, is not a flare)
+SOFT_CUT = 0.012     # what is left out fades over this share of the radius (no hard, ragged edge)
+
+
+def _lit_edge(shot: Shot) -> np.ndarray:
+    """Distance (pixels) of every pixel from the edge of the lit field — the image circle, the frame that
+    crops it and what is masked (the black outside)."""
+    cx, cy, r = shot.circle
+    h, w = shot.alpha.shape
+    yy, xx = np.ogrid[0:h, 0:w]
+    lit = ((shot.alpha > 128) & ((xx - cx) ** 2 + (yy - cy) ** 2 <= r * r)).astype(np.uint8)
+    lit = cv2.copyMakeBorder(lit, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+    return cv2.distanceTransform(lit, cv2.DIST_L2, 5)[1:-1, 1:-1]
+
+
+def _lift(shot: Shot) -> tuple[np.ndarray, np.ndarray]:
+    """How much brighter (green) each pixel is than its surroundings, and where that may be asked (inside
+    the field, away from its rim)."""
     g = cv2.GaussianBlur(shot.rgb[..., 1], (0, 0), 2.0 * shot.circle[2] / 760.0).astype(np.float32)
     cx, cy, r = shot.circle
     # the surroundings of a pixel = the lit field around it (the black outside does not count), and
@@ -700,65 +790,146 @@ def _bright_blobs(shot: Shot) -> np.ndarray:
     inner = cv2.erode((lit > 0).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     yy, xx = np.ogrid[0:g.shape[0], 0:g.shape[1]]
     inner[(xx - cx) ** 2 + (yy - cy) ** 2 > (0.9 * r) ** 2] = 0
-    return (((g - back) > 22.0) & (inner > 0)).astype(np.uint8)
+    return g - back, inner
+
+
+def _bright_blobs(shot: Shot, lift: float = FLARE_LIFT) -> np.ndarray:
+    """Small bright spots that stand out from their surroundings (flare, reflections) — round, not
+    the long bright stripes of the choroid."""
+    up, inner = _lift(shot)
+    return ((up > lift) & (inner > 0)).astype(np.uint8)
+
+
+def _spots(mask: np.ndarray, r: float) -> np.ndarray:
+    """The round spots of ``mask`` (thin lines and specks left out)."""
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    out = np.zeros_like(mask)
+    least = max(4.0, 0.0003 * math.pi * r * r)
+    for k in range(1, n):
+        area = stats[k, cv2.CC_STAT_AREA]
+        span = max(stats[k, cv2.CC_STAT_WIDTH], stats[k, cv2.CC_STAT_HEIGHT])
+        if area >= least and area >= 0.3 * math.pi * (span / 2.0) ** 2:
+            out[lab == k] = 1
+    return out
 
 
 def _glare(shot: Shot) -> np.ndarray:
-    """Washed-out light at the edge of the field (eyelid, lashes): bright, wide and reaching the rim."""
+    """Washed-out light at the edge of the field (eyelid, lashes): bright, reaching the rim, and wide —
+    larger than a disc could be, or along a long stretch of the rim — with the orange fringe round it."""
     cx, cy, r = shot.circle
     sig = max(0.6, 3.0 * r / 760.0)
     v = cv2.GaussianBlur(shot.rgb.max(axis=2), (0, 0), sig)
     g = cv2.GaussianBlur(shot.rgb[..., 1], (0, 0), sig)
-    bright = ((v > 200) & (g > 120) & (shot.alpha > 128)).astype(np.uint8)
+    lit = shot.alpha > 128
+    bright = ((v > 200) & (g > 120) & lit).astype(np.uint8)
     n, lab, stats, _ = cv2.connectedComponentsWithStats(bright, 8)
-    yy, xx = np.ogrid[0:bright.shape[0], 0:bright.shape[1]]
-    rim = ((xx - cx) ** 2 + (yy - cy) ** 2) > (0.9 * r) ** 2
+    if n <= 1:
+        return np.zeros_like(bright)
+    rim = _lit_edge(shot) < 0.1 * r                       # near the circle or the frame that cuts it
+    yy, xx = np.mgrid[0:bright.shape[0], 0:bright.shape[1]]
+    ang = np.degrees(np.arctan2(yy - cy, xx - cx))
     out = np.zeros_like(bright)
     for k in range(1, n):
-        if stats[k, cv2.CC_STAT_AREA] < 0.02 * math.pi * r * r:
-            continue                                   # the optic disc is small, even at the edge of a photo
         m = lab == k
-        if (m & rim).any():
+        on_rim = m & rim
+        if not on_rim.any():
+            continue
+        a = np.sort(ang[on_rim])
+        gaps = np.diff(np.concatenate([a, a[:1] + 360.0]))
+        arc = 360.0 - float(gaps.max())                   # how much of the rim it runs along
+        # the optic disc is small, even at the edge of a photo, and short along the rim
+        if stats[k, cv2.CC_STAT_AREA] >= 0.02 * math.pi * r * r or arc >= GLARE_ARC_DEG:
             out[m] = 1
-    if out.any():
-        grow = max(3, int(0.1 * r) | 1)
-        out = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
-    return out
+    if not out.any():
+        return out
+    # the fringe: much redder or brighter than the field itself — and than the rest of the field as far
+    # out (a wide photo's periphery is often redder all round) — joined to the glare and near it
+    rho = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2) / r
+    inner = lit & (rho < 0.7)
+    if inner.sum() > 100:
+        red = cv2.GaussianBlur(shot.rgb[..., 0], (0, 0), sig)
+        far = lit & (cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(0.5 * r) | 1,) * 2)) == 0)
+        near = cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(GLARE_FRINGE * r) | 1,) * 2)) > 0
+        ring = np.minimum((rho * 20).astype(np.int32), 19)  # 20 rings; the last one to the very edge
+        top = []
+        for ch in (red, g):
+            level = np.full(20, float(np.median(ch[inner])))
+            for q in range(20):
+                here = far & (ring == q)
+                if here.sum() > 50:
+                    level[q] = max(level[q], float(np.median(ch[here])))
+            top.append(ch > GLARE_HALO * level[ring])
+        halo = ((top[0] | top[1]) & lit & near).astype(np.uint8) | out
+        n, lab = cv2.connectedComponents(halo, connectivity=8)
+        keep = np.unique(lab[out > 0])
+        out = np.isin(lab, keep[keep > 0]).astype(np.uint8)
+    grow = max(3, int(0.06 * r) | 1)
+    return cv2.dilate(out, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
+
+
+def _smooth_cut(bad: np.ndarray, r: float) -> np.ndarray:
+    """What is left out, its outline smoothed (a glare's ragged edge would show in the montage)."""
+    k = max(3, int(0.08 * r) | 1)
+    e = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    bad = cv2.morphologyEx(bad, cv2.MORPH_CLOSE, e)
+    return cv2.morphologyEx(bad, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+
+
+def _keep(cut: np.ndarray, r: float) -> np.ndarray:
+    """``cut`` (uint8, 255 = left out) as a factor for the alpha: 0 on it, rising to 1 over a soft band
+    outside it (``SOFT_CUT`` × the radius)."""
+    soft = cv2.GaussianBlur(cut.astype(np.float32) / 255.0, (0, 0), max(1.0, SOFT_CUT * r))
+    return np.clip(1.0 - 2.0 * soft, 0.0, 1.0) * (cut < 128)
+
+
+def _same_light(flare: np.ndarray, up: np.ndarray, others: list[np.ndarray]) -> np.ndarray:
+    """The spots of ``flare`` that are about as bright here as in the other photos: a flare of the lens
+    adds the same light in every gaze. Something much brighter in this photo — the optic disc that
+    happens to sit where the flare is in the others — is the retina, and stays."""
+    n, lab = cv2.connectedComponents(flare, connectivity=8)
+    for c in range(1, n):
+        m = lab == c
+        here = float(np.percentile(up[m], 90))
+        there = float(np.median([np.percentile(o[m], 90) for o in others]))
+        if here > FLARE_SAME * max(there, FLARE_LIFT):
+            flare[m] = 0
+    return flare
 
 
 def mask_artifacts(shots: list[Shot], placed: list[int]) -> int:
     """Leave out of the blend what the camera added: eyelid glare, and bright spots that sit at the
     same place of the picture in photos taken at different gazes (a flare of the lens — the retina
-    would have moved). Changes ``alpha`` of the working copies; returns how many photos were cut."""
+    would have moved; with that agreement even faint spots are taken). Changes ``alpha`` of the
+    working copies; returns how many photos were cut."""
     small = {k: _small(shots[k]) for k in placed}
-    blobs = {k: _bright_blobs(small[k]) for k in placed}
+    lifts = {k: _lift(small[k]) for k in placed}
+    blobs = {k: ((up > FLARE_LIFT) & (inner > 0)).astype(np.uint8) for k, (up, inner) in lifts.items()}
     cut = 0
     for k in placed:
         s = shots[k]
         bad = _glare(small[k])
         r = small[k].circle[2]
-        still = np.zeros_like(bad)
-        votes = 0
+        still = np.zeros(bad.shape, np.int32)
+        voters = []
         for j in placed:
             if j == k or blobs[j].shape != blobs[k].shape:
                 continue
             moved = float(angle_deg(s.centre()[None], shots[j].centre()[None])[0])
             if moved < 4.0:                             # the same gaze: the retina is at the same place too
                 continue
-            votes += 1
-            still = still + (blobs[k] & cv2.dilate(blobs[j], np.ones((3, 3), np.uint8)))
-        if votes:
-            flare = (still >= max(1, math.ceil(0.5 * votes))).astype(np.uint8)
+            voters.append(j)
+            still += blobs[k] & cv2.dilate(blobs[j], np.ones((3, 3), np.uint8))
+        if voters:
+            flare = _spots((still >= max(1, math.ceil(0.5 * len(voters)))).astype(np.uint8), r)
+            flare = _same_light(flare, lifts[k][0], [lifts[j][0] for j in voters])
             if flare.any():
                 grow = int(0.05 * r) | 1
                 bad = bad | cv2.dilate(flare, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (grow, grow)))
         if bad.any():
-            bad = _full_mask(bad, s)
-            r = s.circle[2]
-            a = s.alpha.copy()
-            a[bad > 0] = 0
-            s.alpha = cv2.GaussianBlur(a, (0, 0), max(1.0, 0.004 * r))
+            bad = _full_mask(_smooth_cut(bad, r), s)
             s.cut = np.maximum(s.cut, bad * 255) if s.cut is not None else (bad * 255).astype(np.uint8)
+            s.alpha = (s.alpha * _keep(bad * 255, s.circle[2])).astype(np.uint8)
             s._edge = None
             cut += 1
     return cut
@@ -772,25 +943,26 @@ def auto_align(shots: list[Shot], ref: int = 0, *, refine_fov: bool = True, prog
     fitted), so the montage's angles are the camera's — 176° photos stay 176°."""
     n = len(shots)
     say = progress or (lambda *_: None)
+    all_pairs = [(i, j) for i in range(n) for j in range(i + 1, n)]
     feats = []
-    for k, s in enumerate(shots):
-        say(f"혈관 특징점 찾는 중 ({k + 1}/{n})")
+    for k, s in enumerate(shots):                      # one at a time: OpenCV uses every core for each already,
+        say(f"혈관 특징점 찾는 중 ({k + 1}/{n})")         # and side by side they would need much more memory
         feats.append(features(s))
-    lens = ""
-    if calibrate and n >= 2:
-        say("렌즈 보정 확인 중")
-        loose = {(i, j): match(feats[i], feats[j], 0.85) for i in range(n) for j in range(i + 1, n)}
-        lens = calibrate_lens(shots, feats, loose, fit_fov=not keep_fov)
-        if lens:
-            for k, s in enumerate(shots):
-                feats[k].dirs = s.dirs(feats[k].uv)
-    pairs: dict[tuple[int, int], PairResult] = {}
-    for i in range(n):
-        for j in range(i + 1, n):
-            say(f"겹치는 곳 맞추는 중 ({i + 1}↔{j + 1})")
-            pr = _pair(shots, feats, i, j, refine_fov)
-            if pr is not None:
-                pairs[(i, j)] = pr
+    with ThreadPoolExecutor(THREADS) as pool:          # the pairs side by side (OpenCV lets go of Python)
+        say(f"겹치는 곳 찾는 중 ({len(all_pairs)}쌍)")
+        near = dict(zip(all_pairs, pool.map(lambda p: knn(feats[p[0]], feats[p[1]]), all_pairs)))
+        lens = ""
+        if calibrate and n >= 2:
+            say("렌즈 보정 확인 중")
+            none = (np.zeros(0, int), np.zeros(0, int))
+            loose = {p: (near[p].pairs(0.85) if near[p] is not None else none) for p in all_pairs}
+            lens = calibrate_lens(shots, feats, loose, fit_fov=not keep_fov)
+            if lens:
+                for k, s in enumerate(shots):
+                    feats[k].dirs = s.dirs(feats[k].uv)
+        say("겹치는 곳 맞추는 중")
+        found = pool.map(lambda p: _pair(shots, feats, p[0], p[1], refine_fov, near[p]), all_pairs)
+        pairs: dict[tuple[int, int], PairResult] = {p: pr for p, pr in zip(all_pairs, found) if pr is not None}
 
     # maximum spanning tree from the reference (most shared points first)
     placed, order = {ref}, []
@@ -809,6 +981,15 @@ def auto_align(shots: list[Shot], ref: int = 0, *, refine_fov: bool = True, prog
             shots[new].R = shots[pr.i].R @ pr.R_ji
         else:
             shots[new].R = shots[pr.j].R @ pr.R_ji.T
+    # a link that disagrees with the photos as the tree placed them (two places that look alike, a
+    # repeated vessel pattern) would pull the photos apart when all are refined together: it is left out
+    tree = {(pr.i, pr.j) for pr, _ in order}
+    for key in [k for k in pairs if k not in tree and k[0] in placed and k[1] in placed]:
+        pr = pairs[key]
+        a = feats[pr.i].dirs[pr.idx_i] @ shots[pr.i].R.T
+        b = feats[pr.j].dirs[pr.idx_j] @ shots[pr.j].R.T
+        if float(np.median(angle_deg(a, b))) > LINK_DISAGREE_DEG:
+            del pairs[key]
 
     # refine each photo against all its placed neighbours (and its field of view)
     def world_targets(k):
@@ -987,6 +1168,9 @@ def _sample_dirs(shot: Shot, dirs: np.ndarray):
     a = a.astype(np.float32) / 255.0 * inside
     e = cv2.remap(shot.edge_image(), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     edge = e.astype(np.float32) * (EDGE_SPAN / 255.0) * inside
+    lift = shot.shading(np.where(inside, rho, 1.0))
+    if lift is not None:                                  # the vignetting taken out (float32 then)
+        col = col.astype(np.float32) * lift[..., None]
     return col, a, edge
 
 
@@ -996,19 +1180,105 @@ def _sample(shot: Shot, geom: MapGeometry, rows: slice | None = None):
     return col.astype(np.float32), a, edge
 
 
-def _rows_of(shot: Shot, geom: MapGeometry) -> tuple[float, float]:
-    """The rows of the map the photo reaches (its outline bounds it: the map is continuous up to 170°)."""
-    _, y = geom.xy(shot.outline(120))
-    return float(np.min(y)) - 2.0, float(np.max(y)) + 2.0
-
-
-def match_gains(shots: list[Shot], size: int = 256, strength: float = 0.05) -> None:
-    """Per-photo colour gains that make overlapping parts equally bright (least squares, kept near 1)."""
+def match_gains(shots: list[Shot], size: int = 256, strength: float = 0.05, shading: bool = True) -> None:
+    """Per-photo colour gains that make overlapping parts equally bright (least squares, kept near 1) —
+    after the camera's darkening towards the edge of its field (``fit_shading``), when ``shading``."""
     n = len(shots)
     if n < 2:
         return
     geom = MapGeometry(size, coverage_angle(shots))
+    if shading:
+        fit_shading(shots, MapGeometry(SHADE_MAP, geom.angle))
     gains_from_samples(shots, [_sample(s, geom) for s in shots], size, strength)
+
+
+SHADE_MAP = 320           # the photos are compared on a map this size for the vignetting
+SHADE_GAIN = 0.85         # … which is taken out only if it leaves the overlaps at most this much of their disagreement
+SHADE_REG = 0.02          # … and is kept small where the overlaps cannot tell it (photos side by side, ρ alike)
+
+
+def _camera(s: Shot):
+    return (s.projection, s.fov_type, round(float(s.fov_deg), 1), round(float(s.viewpoint), 3))
+
+
+def fit_shading(shots: list[Shot], geom: MapGeometry) -> list[str]:
+    """The vignetting of the camera (darker towards the edge of the field), from the overlaps: where
+    two photos see the same place, one near its centre and the other near its edge, the second is
+    darker by the camera's fall-off. One curve per camera (log brightness = s₀ρ² + s₁ρ⁴ + s₂ρ⁶) and
+    a brightness per photo are fitted to all the overlaps at once (least squares, the outliers —
+    vessels a little off, a reflex — left out in a second pass); ``shot.shade`` takes it out. Kept at
+    0 when it does not clearly explain the differences. Returns the cameras it was found for."""
+    n = len(shots)
+    for s in shots:
+        s.shade = np.zeros(3)
+    if n < 2:
+        return []
+    dirs = _band_dirs(geom, slice(None))
+    logs, rhos, oks = [], [], []
+    for s in shots:
+        s = _small(s)                                     # averaged down first: the map is far coarser than the photo
+        u, v, rho = s.pixels(dirs @ s.R)
+        inside = np.isfinite(rho)
+        mx = np.where(inside, u, -10).astype(np.float32)
+        my = np.where(inside, v, -10).astype(np.float32)
+        col = cv2.remap(s.rgb, mx, my, cv2.INTER_LINEAR,
+                        borderMode=cv2.BORDER_CONSTANT, borderValue=0).astype(np.float32)
+        a = cv2.remap(s.alpha, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        e = cv2.remap(s.edge_image(), mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        lum = col.mean(axis=2)
+        ok = inside & (a > 240) & (e > 0.03 * 255 / EDGE_SPAN) & (lum > 12) & (col.max(axis=2) < 250)
+        logs.append(np.log(np.maximum(lum, 1.0)))
+        rhos.append(np.where(inside, rho, 0.0))
+        oks.append(ok)
+    cams = sorted({_camera(s) for s in shots})
+    cam_of = [cams.index(_camera(s)) for s in shots]
+    m = 3 * len(cams)                                     # unknowns: the curves, then a brightness per photo
+    rows, rhs = [], []
+    for i in range(n):
+        for j in range(i + 1, n):
+            both = np.flatnonzero((oks[i] & oks[j]).ravel())
+            if len(both) < 40:
+                continue
+            if len(both) > 3000:                          # enough of each overlap, the large ones not drowning the rest
+                both = both[np.linspace(0, len(both) - 1, 3000).astype(int)]
+            ri, rj = rhos[i].ravel()[both], rhos[j].ravel()[both]
+            a = np.zeros((len(both), m + n))
+            for p in range(3):
+                a[:, 3 * cam_of[i] + p] += ri ** (2 * p + 2)
+                a[:, 3 * cam_of[j] + p] -= rj ** (2 * p + 2)
+            a[:, m + i] += 1.0
+            a[:, m + j] -= 1.0
+            rows.append(a)
+            rhs.append(logs[j].ravel()[both] - logs[i].ravel()[both])  # lifted alike: log I + shade + log g
+    if not rows:
+        return []
+    a, b = np.concatenate(rows), np.concatenate(rhs)
+    k = len(b)
+    reg = np.zeros((m + 1, m + n))
+    reg[np.arange(m), np.arange(m)] = SHADE_REG * math.sqrt(k)
+    reg[m, m:] = math.sqrt(k)                             # the brightnesses: their mean is 0 (no curve-free drift)
+    keep = np.ones(k, bool)
+    for _ in range(2):
+        x = np.linalg.lstsq(np.vstack([a[keep], reg]), np.concatenate([b[keep], np.zeros(m + 1)]), rcond=None)[0]
+        res = a @ x - b
+        mad = float(np.median(np.abs(res - np.median(res)))) or 1e-3
+        keep = np.abs(res) < 3.0 * 1.4826 * mad
+    # the same without a curve: does the curve explain the overlaps clearly better?
+    flat = np.linalg.lstsq(np.vstack([a[keep][:, m:], reg[m:, m:]]), np.concatenate([b[keep], [0.0]]), rcond=None)[0]
+    with_curve = float(np.mean((a[keep] @ x - b[keep]) ** 2))
+    without = float(np.mean((a[keep][:, m:] @ flat - b[keep]) ** 2))
+    found = []
+    for c, cam in enumerate(cams):
+        curve = x[3 * c:3 * c + 3]
+        rr = np.linspace(0.0, 1.0, 21) ** 2
+        lift = np.exp(rr * (curve[0] + rr * (curve[1] + rr * curve[2])))
+        if with_curve > SHADE_GAIN * without or lift.min() < SHADE_LIMITS[0] or lift.max() < 1.03:
+            continue                                      # nothing clear, or a curve that would darken the edge
+        for s, cc in zip(shots, cam_of):
+            if cc == c:
+                s.shade = curve.copy()
+        found.append(f"{cam[2]:.0f}°")
+    return found
 
 
 def gains_from_samples(shots: list[Shot], samples: list, size: int = 256, strength: float = 0.05) -> None:
@@ -1048,36 +1318,142 @@ def render(shots: list[Shot], geom: MapGeometry | None = None, *, smooth: bool =
     """Draw the montage. Returns (rgb uint8, alpha uint8, geometry).
 
     ``smooth``: the finished montage (two-band blend of the gain-matched photos). Otherwise the
-    photos laid over each other evenly, ``highlight`` on top at ``opacity``. Drawn in bands of rows
-    (each with only the photos that reach it) so a large map needs little memory; ``progress(f)``
-    hears the fraction done."""
+    photos laid over each other evenly, ``highlight`` on top at ``opacity``. Drawn in bands of rows,
+    several side by side, each photo only over the part of the band it reaches — so a large map needs
+    little memory and time; ``progress(f)`` hears the fraction done."""
     geom = geom or map_for(shots)
     n = geom.size
     out = np.zeros((n, n, 3), np.uint8)
     cover = np.zeros((n, n), np.uint8)
     sigma = max(2.0, n / 220.0)                           # the broad brightness band (smooth blend)
     margin = int(math.ceil(4 * sigma)) if smooth else 0
-    spans = [_rows_of(s, geom) for s in shots]
+    wins = [_window(s, geom) for s in shots]
     starts = list(range(0, n, band))
-    for b, y0 in enumerate(starts):
-        if progress:
-            progress(b / len(starts))
+    for s in shots:                                       # worked out once, before the bands share them
+        s.edge_image()
+
+    def one(y0):
         y1 = min(n, y0 + band)
-        a0, a1 = max(0, y0 - margin), min(n, y1 + margin)
-        use = [k for k, (lo, hi) in enumerate(spans) if hi >= a0 and lo < a1]
-        if not use:
-            continue
-        dirs = _band_dirs(geom, slice(a0, a1))
         if smooth:
-            col, alpha = _smooth_band([shots[k] for k in use], dirs, sigma)
-        else:
-            hl = use.index(highlight) if highlight in use else None
-            col, alpha = _blend_overlay([shots[k] for k in use], dirs, hl, opacity)
-        out[y0:y1] = col[y0 - a0:y1 - a0]
-        cover[y0:y1] = alpha[y0 - a0:y1 - a0]
+            return y0, y1, _render_band(shots, wins, geom, y0, y1, margin, sigma)
+        a0, a1 = max(0, y0 - margin), min(n, y1 + margin)
+        use = [k for k, w in enumerate(wins) if w[3] > a0 and w[2] < a1]
+        if not use:
+            return y0, y1, None
+        hl = use.index(highlight) if highlight in use else None
+        col, alpha = _blend_overlay([shots[k] for k in use], _band_dirs(geom, slice(a0, a1)), hl, opacity)
+        return y0, y1, (col[y0 - a0:y1 - a0], alpha[y0 - a0:y1 - a0])
+
+    with ThreadPoolExecutor(RENDER_THREADS) as pool:      # numpy and OpenCV let go of Python: bands side by side
+        for b, (y0, y1, res) in enumerate(pool.map(one, starts)):
+            if progress:
+                progress(b / len(starts))
+            if res is not None:
+                out[y0:y1], cover[y0:y1] = res
     if progress:
         progress(1.0)
     return out, cover, geom
+
+
+def _window(shot: Shot, geom: MapGeometry) -> tuple[int, int, int, int]:
+    """The part of the map the photo reaches (x0, x1, y0, y1): its outline bounds it (the map is
+    continuous up to 170°), with a few pixels to spare."""
+    x, y = geom.xy(shot.outline(360))
+    n = geom.size
+    return (max(0, int(math.floor(float(np.min(x)))) - 3), min(n, int(math.ceil(float(np.max(x)))) + 4),
+            max(0, int(math.floor(float(np.min(y)))) - 3), min(n, int(math.ceil(float(np.max(y)))) + 4))
+
+
+def _coarse(shot: Shot, geom: MapGeometry, x0: int, x1: int, y0: int, y1: int, step: int = LOOKUP_STEP):
+    """``Shot._soft_pixels`` for map pixels [y0:y1, x0:x1] on every ``step``-th pixel — one more beyond
+    each side, so ``_fine`` interpolates up to the window's edge."""
+    nx, ny = -(-(x1 - x0) // step) + 2, -(-(y1 - y0) // step) + 2
+    off = (step - 1) / 2.0 + 0.5 - step                   # sample i: map pixel x0 + (i − 1)·step + (step − 1)/2
+    xs = x0 + off + np.arange(nx) * step
+    ys = y0 + off + np.arange(ny) * step
+    d = geom.dirs(*np.meshgrid(xs, ys)) @ shot.R
+    return [a.astype(np.float32) for a in shot._soft_pixels(d)]
+
+
+def _fine(a: np.ndarray, w: int, h: int, step: int = LOOKUP_STEP) -> np.ndarray:
+    """A ``_coarse`` array at every pixel of its window (bilinear: the mapping is smooth)."""
+    ny, nx = a.shape
+    return cv2.resize(a, (nx * step, ny * step), interpolation=cv2.INTER_LINEAR)[step:step + h, step:step + w]
+
+
+def _soft_blur(img: np.ndarray, sigma: float) -> np.ndarray:
+    """A Gaussian blur of ``sigma`` (nothing outside the picture), for a wide one worked out on a smaller
+    copy — the same linear smoothing for the colours and their weights, so their ratio stays an average."""
+    f = int(sigma // 3)
+    if f <= 1:
+        return cv2.GaussianBlur(img, (0, 0), sigma, borderType=cv2.BORDER_CONSTANT)
+    h, w = img.shape[:2]
+    hs, ws = -(-h // f), -(-w // f)
+    pad = cv2.copyMakeBorder(img, 0, hs * f - h, 0, ws * f - w, cv2.BORDER_CONSTANT, value=0)
+    small = cv2.resize(pad, (ws, hs), interpolation=cv2.INTER_AREA)
+    # the box of the reduction and the tent of the enlargement blur too: (f²/12 + f²/6) of the variance
+    s = math.sqrt(max(0.25, sigma * sigma / (f * f) - 0.25))
+    small = cv2.GaussianBlur(small, (0, 0), s, borderType=cv2.BORDER_CONSTANT)
+    return cv2.resize(small, (ws * f, hs * f), interpolation=cv2.INTER_LINEAR)[:h, :w]
+
+
+def _render_band(shots, wins, geom: MapGeometry, y0: int, y1: int, margin: int, sigma: float):
+    """``two_band`` for the map rows [y0:y1], every photo worked out only over its own window (and the
+    rows above and below that the broad band reaches). Returns (rgb uint8, coverage uint8) or None."""
+    n = geom.size
+    a0, a1 = max(0, y0 - margin), min(n, y1 + margin)
+    use = [k for k, w in enumerate(wins) if w[3] > y0 and w[2] < y1 and w[1] > w[0]]
+    if not use:
+        return None
+    h = y1 - y0
+    # how centrally the best photo sees each place (from the coarse lookups: cheap)
+    best = np.zeros((h, n), np.float32)
+    for k in use:
+        x0, x1 = wins[k][:2]
+        oy0, oy1 = max(y0, wins[k][2]), min(y1, wins[k][3])
+        c = _fine(_coarse(shots[k], geom, x0, x1, oy0, oy1)[3], x1 - x0, oy1 - oy0)
+        np.maximum(best[oy0 - y0:oy1 - y0, x0:x1], c, out=best[oy0 - y0:oy1 - y0, x0:x1])
+    low_acc, det_acc = np.zeros((h, n, 3), np.float32), np.zeros((h, n, 3), np.float32)
+    w_acc, dw_acc, cover = (np.zeros((h, n), np.float32) for _ in range(3))
+    for k in use:
+        s = shots[k]
+        x0, x1, wy0, wy1 = wins[k]
+        ra0, ra1 = max(a0, wy0), min(a1, wy1)              # the rows the photo is sampled on (for the blur)
+        oy0, oy1 = max(y0, wy0), min(y1, wy1)              # … and those drawn
+        ww, wh = x1 - x0, ra1 - ra0
+        u, v, q, c = (_fine(a, ww, wh) for a in _coarse(s, geom, x0, x1, ra0, ra1))
+        inside = q <= 1.0 + 1e-6
+        u = np.where(inside, u, -10.0)
+        v = np.where(inside, v, -10.0)
+        col = cv2.remap(s.rgb, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        a = cv2.remap(s.alpha, u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        a = a.astype(np.float32) * (inside / 255.0).astype(np.float32)
+        e = cv2.remap(s.edge_image(), u, v, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        e = e.astype(np.float32) * np.float32(EDGE_SPAN / 255.0)
+        tone = s.gain.astype(np.float32)
+        lift = s.shading(1.0 - c)                          # centrality 1 − ρ: ρ again
+        colf = col.astype(np.float32) * tone
+        if lift is not None:
+            colf *= lift[..., None]
+        num = _soft_blur(colf * a[..., None], sigma)
+        den = _soft_blur(a, sigma)
+        r = slice(oy0 - ra0, oy1 - ra0)                    # the drawn rows of the photo's window
+        colf, a, e, c, num, den = colf[r], a[r], e[r], c[r], num[r], den[r]
+        w = _weights(a, e)
+        low = num / np.maximum(den, 1e-4)[..., None]
+        high = (colf - low) * (a > 0.5)[..., None]
+        w2 = w * w
+        w4 = w2 * w2
+        wd = w4 * w4 * np.exp(DETAIL_SHARPNESS * (c - best[oy0 - y0:oy1 - y0, x0:x1]))
+        o = (slice(oy0 - y0, oy1 - y0), slice(x0, x1))
+        low_acc[o] += low * w[..., None]
+        w_acc[o] += w
+        det_acc[o] += high * wd[..., None]
+        dw_acc[o] += wd
+        np.maximum(cover[o], a, out=cover[o])
+    out = low_acc / np.maximum(w_acc, 1e-9)[..., None] + det_acc / np.maximum(dw_acc, 1e-12)[..., None]
+    out = np.clip(out, 0, 255) * (cover[..., None] > 0.02)
+    return out.astype(np.uint8), (cover * 255).astype(np.uint8)
 
 
 def _weights(alpha, edge, feather: float = 0.22):
@@ -1185,7 +1561,7 @@ class Overlay:
     @staticmethod
     def _key(s: Shot):
         return (s.R.tobytes(), s.fov_scale, s.fov_deg, s.fov_type, s.projection, s.viewpoint, s.radial_c,
-                s.gain.tobytes(), s.circle, id(s.rgb), id(s.alpha))
+                s.gain.tobytes(), np.asarray(s.shade).tobytes(), s.circle, id(s.rgb), id(s.alpha))
 
     def _layer(self, s: Shot):
         key = self._key(s)
@@ -1247,6 +1623,4 @@ def full_alpha(shot: Shot, alpha: np.ndarray) -> np.ndarray:
         return alpha
     h, w = alpha.shape[:2]
     cut = cv2.resize(shot.cut, (w, h), interpolation=cv2.INTER_LINEAR)
-    out = alpha.copy()
-    out[cut > 127] = 0
-    return cv2.GaussianBlur(out, (0, 0), max(1.0, 0.004 * shot.circle[2] * shot.scale))
+    return (alpha * _keep(cut, shot.circle[2] * shot.scale)).astype(np.uint8)
