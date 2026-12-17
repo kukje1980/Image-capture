@@ -15,7 +15,8 @@ then 시신경유두 · 황반: the place clicked becomes that photo's disc / ma
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout,
+                               QWidget)
 
 from . import theme
 from .edge_nav import EdgeNav
@@ -148,7 +149,10 @@ class MultiView(QWidget):
             cell.view.hover_loupe = self.hover_loupe
             cell.view.clicked.connect(lambda c=cell: self._select(c))
             cell.view.activated.connect(lambda c=cell: c.image_id is not None and self.opened.emit(c.image_id))
-            cell.nav.stepped.connect(lambda d, c=cell: c.image_id is not None and self.stepped.emit(c.image_id, d))
+            # (a cell out of the layout keeps its last photo: ← → there — the keyboard left in it — went on from
+            #  that photo, not on screen, 극한 테스트)
+            cell.nav.stepped.connect(lambda d, c=cell: c.image_id is not None and c.isVisible()
+                                     and self.stepped.emit(c.image_id, d))
             cell.view.menuOpening.connect(lambda m, c=cell: self._menu(c, m))
             cell.view.mark_menu = True
             cell.view.discPicked.connect(lambda x, y, c=cell: self._mark(c, "disc", x, y))
@@ -176,10 +180,23 @@ class MultiView(QWidget):
                 cell.view.set_rgb(None)
                 cell.select(False)
                 cell.nav.set_available(False, False)
+        self._keep_focus_in_sight(rows * cols)
         for r in range(4):
             self.grid.setRowStretch(r, 1 if r < rows else 0)
         for c in range(4):
             self.grid.setColumnStretch(c, 1 if c < cols else 0)
+
+    def _keep_focus_in_sight(self, shown: int) -> None:
+        """The keyboard was in a cell the layout has no room for now (fewer photos, or the page shown again
+        with Qt giving the focus back to the cell it had): it goes to the selected cell (else the first one,
+        else this view) — the arrow keys work on a photo on screen."""
+        fw = QApplication.focusWidget()
+        gone = next((c for c in self.cells[shown:] if fw is not None and (fw is c or c.isAncestorOf(fw))), None)
+        if gone is None:
+            return
+        live = [c for c in self.cells[:shown] if c.isVisible() and c.image_id is not None]
+        to = next((c for c in live if c.selected), live[0] if live else None)
+        (to.view if to is not None else self).setFocus(Qt.FocusReason.OtherFocusReason)
 
     def take_topbar(self) -> QWidget:
         """The 화면 분할 row, out of this view — the main window shows it in its own top row,

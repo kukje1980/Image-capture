@@ -60,7 +60,7 @@ const S = {
   // only when asked for (off by default: tablets in other rooms would jump to another patient)
   follow: localStorage.getItem("fv.follow") === "1", newest: null, defaultPicks: [],
   // 사진 관리 (0.13.49 · 0.13.51): Simple's newest OD | OS (pair) and those of them kept beside a photo clicked in
-  // the list (carried — not picked by hand: 삭제 · 내보내기 leave them), the photo a Shift+click counts from,
+  // the list (carried — numbered too: 삭제 · 내보내기 count them, 0.13.85), the photo a Shift+click counts from,
   // [★만], the photos of the last 삭제 (↩ 삭제 되돌리기), 광각 비교 (the photo it is on)
   pairExam: null, carried: [], anchor: null, starsOnly: false, lastTrash: [], undoTimer: null, wide: null, wideMode: null,
   // the server's 설정 → 일반 · 화면 · 툴바, as the viewer on it follows them: [Multi] · 16장 보기 at all, what a
@@ -329,7 +329,7 @@ function commandMenu(key, b) {
     menu([["화면 글자 표시 (사진 번호 · 눈)", () => { S.captions = !S.captions; render(); }, {on: S.captions}],
       ["황반 · 시신경 유두 표시", () => { S.showMarks = !S.showMarks; render(); }, {on: S.showMarks}],
       ["사진 목록 접기", () => { $("strip").classList.toggle("closed"); }, {on: $("strip").classList.contains("closed")}],
-      ["큰 사진에 마우스를 올리면 돋보기", () => { S.hoverLoupe = !S.hoverLoupe; localStorage.setItem("fv.hoverLoupe", S.hoverLoupe ? "1" : "0"); for (const v of allViews()) applyTool(v); }, {on: S.hoverLoupe}], null,
+      ["마우스 돋보기", () => { S.hoverLoupe = !S.hoverLoupe; localStorage.setItem("fv.hoverLoupe", S.hoverLoupe ? "1" : "0"); for (const v of allViews()) applyTool(v); }, {on: S.hoverLoupe, title: "큰 사진에 마우스를 올리면 돋보기"}], null,
       ["새 영상 자동 표시 — 새 사진이 들어오면 그 환자와 사진을 바로 엽니다", () => {
         S.follow = !S.follow; S.newest = null; localStorage.setItem("fv.follow", S.follow ? "1" : "0");
         toast(S.follow ? "새 사진이 들어오면 이 화면에 바로 엽니다" : "새 영상 자동 표시를 껐습니다");
@@ -438,24 +438,26 @@ const TOOL_MENUS = {
       ["중심각: 상하 + 좌우 (두 안구에 함께)", "eye3d", "pano", {axes: "hv"}, {on: ax === "hv"}],
       null, ["동영상으로 저장… — 상하 · 좌우 단면을 두 안구에", "eye3d", "pano", {video: true}]];
   },
-  montage: [["몽타주 만들기 (고른 사진)…", "montage", "montage"], ["몽타주 다시 편집 (보고 있는 몽타주)…", "montage", "edit"],
+  montage: [["몽타주 만들기…", "montage", "montage", {}, {title: "고른 사진을 한 장으로"}], ["몽타주 다시 편집 (보고 있는 몽타주)…", "montage", "edit"],
     null, ["몽타주를 3D 안구에서 보기", "eye3d", "view", {which: "current"}]],
   glaucoma: [["녹내장 분석…", "glaucoma", "analysis"], ["스테레오 보기 (고른 두 사진)…", "stereo", "stereo"], null,
-    ["시간별 비교 (이 눈의 유두 사진 여러 장)…", "compare", "timeline"], ["변화 지도 (같은 눈의 예전 사진과 겹쳐 보기)…", "compare", "changemap"],
+    ["시간별 비교…", "compare", "timeline", {}, {title: "이 눈의 유두 사진 여러 장"}],
+    ["변화 지도…", "compare", "changemap", {}, {title: "같은 눈의 예전 사진과 겹쳐 보기"}],
     ["OD · OS 비교 (양안)…", "compare", "fellow"]],
-  explain: [["진료실 설명 모드 (화면 전체) — F5", "explain", "mode"], null,
-    ["환자용 한 장 요약 (PDF · 인쇄)…", "explain", "handout"], ["환자가 보는 모습 (시야 시뮬레이션)…", "explain", "sight"], null,
+  explain: [["설명 모드", "explain", "mode", {}, {title: "진료실 설명 모드 (화면 전체 · F5)"}], null,
+    ["Report…", "explain", "handout", {}, {title: "환자용 한 장 요약 (PDF · 인쇄)"}],
+    ["시야 시뮬레이션…", "explain", "sight", {}, {title: "환자가 보는 모습"}], null,
     ["질환 설명 그림… (Ctrl+Shift+D)", "explain", "disease"], ["질환 샘플과 비교… (Ctrl+D)", "explain", "samples"], null,
     ["환자 화면 (다른 모니터 · 태블릿에 사진만)…", "explain", "patient_screen"], ["대기실 화면 (홍보 슬라이드)…", "explain", "waiting"], null,
     ["광각 비교 (초광각 사진 위에서)", () => toggleWide(), () => ({on: S.wide !== null})],
-    ["Detach 3D (망막박리 추정)", () => {}, () => ({sub: rd3dItems()})]],     // (박리 3D's two ways, 0.13.66)
+    ["Detach 3D", () => {}, () => ({sub: rd3dItems(), title: "망막박리 추정"})]],     // (박리 3D's two ways, 0.13.66)
   // 지운 사진 · 작업 기록 (the viewer's 파일 menu, 0.13.51)
   settings: [["설정…", "admin", "settings"], null, "사진 관리",
     ["지운 사진 (휴지통)…", "manage", "trash"], ["작업 기록…", "manage", "activity"], null, "DICOM (PACS)",
-    ["PACS로 전송…", "admin", "dicom_send"], ["보고 있는 사진을 DICOM 파일로 저장", "admin", "dicom_file"], ["워크리스트 (예약 환자)…", "admin", "worklist"], null,
-    ["가져오기 실패 목록…", "admin", "failed"], ["데이터베이스 관리 (백업 · 점검)…", "admin", "dbadmin"], ["카메라 각도 보정…", "admin", "calibration"],
+    ["PACS로 전송…", "admin", "dicom_send"], ["보고 있는 사진을 DICOM 파일로 저장", "admin", "dicom_file"], ["워크리스트…", "admin", "worklist", {}, {title: "예약 환자"}], null,
+    ["가져오기 실패 목록…", "admin", "failed"], ["데이터베이스 관리…", "admin", "dbadmin", {}, {title: "백업 · 점검"}], ["카메라 각도 보정…", "admin", "calibration"],
     ["다시 분석 (원 · 시신경 검출)", "admin", "reanalyse"], null, "질환 샘플",
-    ["보고 있는 사진을 질환 샘플로 등록…", "explain", "register_sample"], ["프로그램 기본 샘플 다시 넣기", "explain", "restore_samples"], null,
+    ["이 사진을 샘플로…", "explain", "register_sample", {}, {title: "보고 있는 사진을 질환 샘플로 등록"}], ["프로그램 기본 샘플 다시 넣기", "explain", "restore_samples"], null,
     ["진단 파일 만들기…", "admin", "diagnostics"], ["마우스 · 단축키 · 프로그램 정보", "admin", "about"]],
 };
 // 박리 3D (0.13.66, MainWindow.open_rd3d): the detached retina of the photo looked at, lifted (an estimate) —
@@ -1158,11 +1160,12 @@ function restorePair() {
 const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 // picked by hand — not Simple's newest OD | OS as [Simple] put them
 const ownPicks = () => S.picks.length > 0 && !sameList(S.picks, S.defaultPicks);
-// the photos picked by hand in the photo list (its numbers) — not Simple's newest OD | OS that stay beside them
+// the photos picked in the photo list (its numbers): those clicked, and (0.13.85) Simple's newest OD | OS kept beside
+// them once one was clicked — numbered, they count too; Simple's newest OD | OS alone, nothing clicked: none
 function handPicks() {
   const ids = S.picks.filter(id => thumbOf(id));
   if (S.mode === "grid" || S.multi) return ids;
-  return ids.filter(i => !S.defaultPicks.includes(i) && !S.carried.includes(i));
+  return ids.filter(i => !S.defaultPicks.includes(i));
 }
 // what a photo's 삭제 · 내보내기 · DICOM 전송 · 옮기기 act on (0.13.49): the photos picked in the photo list when
 // this is one of them, only those; else this photo alone
@@ -1604,7 +1607,7 @@ function renderStrip() {
   books.append(book("", "전체"));
   for (const x of S.exams) books.append(book(x.date, x.date || "날짜 없음"));
   books.append(el("button", {class: "stars" + (S.starsOnly ? " on" : ""), text: "★만", onclick: () => setStarsOnly(!S.starsOnly),
-    title: "즐겨찾기(★)로 표시한 사진만 보기 — 표시: 사진 오른쪽 클릭 → ★ 즐겨찾기"}));
+    title: "즐겨찾기(★)로 표시한 사진만 보기 — 표시: 사진 오른쪽 클릭 → 즐겨찾기"}));
   const shown = listed();
   const groups = [["OD", shown.filter(p => p.laterality === "OD")], ["OS", shown.filter(p => p.laterality === "OS")],
     ["기타", shown.filter(p => p.laterality !== "OD" && p.laterality !== "OS")]];
@@ -1703,7 +1706,7 @@ function joinPick(id) {
 function setStarsOnly(on) {
   S.starsOnly = !!on;
   render();
-  if (S.starsOnly && !listed().length) say("★ 표시한 사진이 없습니다 — 사진 오른쪽 클릭 → ★ 즐겨찾기로 표시하세요");
+  if (S.starsOnly && !listed().length) say("★ 표시한 사진이 없습니다 — 사진 오른쪽 클릭 → 즐겨찾기로 표시하세요");
   else say(S.starsOnly ? "★ 표시한 사진만 봅니다" : "모든 사진을 봅니다");
 }
 // 날짜 책갈피 → right click: every photo of that exam at once — 고르기 · 내보내기 · DICOM 전송 · 옮기기 · ★ · 삭제
@@ -1813,18 +1816,18 @@ async function reanalyseShown() {
 // 삭제 · 수정 · 내보내기 · DICOM 전송 · 다른 환자로 옮기기 · ★, then 전체 선택 해제 · Glaucoma · Montage · 3D · 환자 설명 ·
 // Report. 삭제 · 내보내기 · 전송 · 옮기기 · ★ act on the photos picked by hand when this is one of them.
 function photoMenuItems(iid) {
-  const targets = menuTargets(iid), n = targets.length >= 2 ? ` — 고른 사진 ${targets.length}장` : "";
+  const targets = menuTargets(iid), n = targets.length >= 2 ? ` (${targets.length}장)` : "";
   const gone = deleteTargets(iid);                   // (삭제: the photos selected only — 0.13.81)
   const starred = targets.every(i => thumbOf(i)?.starred), p = thumbOf(iid);
   const show = () => { if (S.current !== iid) { if (S.mode === "detail") joinPick(iid); S.current = iid; if (S.mode === "detail" || cells.has(iid)) render(); else { renderStatus(); renderStrip(); syncBars(); } } };
   const items = [
-    [gone.picked ? `삭제 — 고른 사진 ${gone.ids.length}장…` : "삭제…", () => removePhotos(gone.ids, gone.picked), {icon: "clear",
+    [gone.picked ? `삭제 (${gone.ids.length}장)…` : "삭제…", () => removePhotos(gone.ids, gone.picked), {icon: "clear",
       title: (gone.picked ? "고른 사진(사진 목록에서 번호가 붙은 사진)만 " : "") + "지운 사진(휴지통)으로 보냅니다 — 설정 ▾ → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete"}],
     ["수정…", () => { show(); editPhoto(); }, {icon: "edit", title: "사진 정보 수정 · 환자 지정"}],
     [`내보내기${n}…`, () => exportPhotos(targets), {icon: "save", title: "사진 파일로 저장 — 형식 · 파일 이름은 설정 → 일반 → 내보내기"}],
-    [targets.length >= 2 ? `DICOM 전송${n} (PACS)…` : "DICOM 전송 (PACS)…", () => tool("admin", "dicom_send", {ids: targets}), {icon: "import"}],
+    [`DICOM 전송${n}…`, () => tool("admin", "dicom_send", {ids: targets}), {icon: "import", title: "PACS로 보냅니다"}],
     [`다른 환자로 옮기기${n}…`, () => movePhotos(targets), {icon: "patient_move", title: "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다 (여러 장을 한 번에)"}],
-    [(starred ? "★ 즐겨찾기 해제" : "★ 즐겨찾기") + n, () => starPhotos(targets), {icon: "star", title: "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다"}],
+    [(starred ? "즐겨찾기 해제" : "즐겨찾기") + n, () => starPhotos(targets), {icon: "star", title: "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다"}],
     null,
     ["전체 선택 해제", () => clearPicks(), {icon: "undo", disabled: !ownPicks(), title: "고른 사진을 모두 해제합니다"}],
     ["Glaucoma…", () => tool("glaucoma", "analysis", {id: iid}), {icon: "glaucoma", title: "녹내장 분석 — 이 사진 한 장으로 (같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께)"}],
@@ -1834,7 +1837,7 @@ function photoMenuItems(iid) {
   if (p?.modality === "montage") items.push(["Montage 다시 편집…", () => tool("montage", "edit", {id: iid}), {icon: "montage"}]);
   items.push(["3D", () => tool("eye3d", "view", {id: iid}), {icon: "eye3d", title: "이 사진을 3D 안구로"}]);
   if (picked.length >= 2 && picked.includes(iid))
-    items.push([`3D — 화면의 사진 ${Math.min(picked.length, MAX_3D)}장`, () => tool("eye3d", "view", {which: "shown"}), {icon: "eye3d", title: "화면의 사진을 각각 3D 안구로 나란히"}]);
+    items.push([`3D (${Math.min(picked.length, MAX_3D)}장)`, () => tool("eye3d", "view", {which: "shown"}), {icon: "eye3d", title: "화면의 사진을 각각 3D 안구로 나란히"}]);
   items.push(["환자 설명", () => { show(); tool("explain", "mode"); }, {icon: "explain", title: "진료실 설명 모드 (화면 전체 · F5)"}],
     ["Report…", () => tool("explain", "handout", {id: iid}), {icon: "print", title: "환자용 한 장 요약 — 사진 + 표시한 곳 + 질환 설명 그림 + 의사 메모를 한 장으로 (PDF · 인쇄)"}]);
   return items;
@@ -2505,11 +2508,23 @@ document.addEventListener("keydown", e => {
   }
 });
 
-setInterval(async () => {
+// "Has anything changed?" every 4 s — one at a time, and given up after 8 s: a server that stopped answering
+// (its computer froze, the 와이파이 dropped without a word) showed "서버 연결" for good, and an ask was added
+// every 4 s until the browser's 6 connections to the server were all waiting and nothing else went (0.13.86)
+const REV_WAIT = 8000;
+let revAsking = false;
+setInterval(() => {
+  if (revAsking) return;
+  revAsking = true;
+  askRev().finally(() => { revAsking = false; });
+}, 4000);
+async function askRev() {
   if ($("app").hidden || document.hidden || document.querySelector("dialog[open]")) return;
   let now, follow = null;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), REV_WAIT);
   try {
-    const r = await fetch(S.follow ? `/api/rev?after=${S.newest ?? -1}` : "/api/rev", {credentials: "same-origin"});
+    const r = await fetch(S.follow ? `/api/rev?after=${S.newest ?? -1}` : "/api/rev",
+                          {credentials: "same-origin", signal: stop.signal});
     if (r.status === 401) return showLogin();
     if (!r.ok) return;
     const j = await r.json();
@@ -2521,6 +2536,7 @@ setInterval(async () => {
     }
     setConn(true);
   } catch (e) { setConn(false); return; }
+  finally { clearTimeout(timer); }
   if (S.rev === null) { S.rev = now; return; }
   if (now === S.rev && !follow) return;
   S.rev = now;
@@ -2533,7 +2549,7 @@ setInterval(async () => {
       await openPatient(S.ref, {keep: true});
     }
   } catch (e) { /* the next round */ }
-}, 4000);
+}
 
 // 새 영상 자동 표시: the new photo's patient opened (the patient list makes way); Simple's newest OD | OS
 // follow it when they were not changed by hand, otherwise — or when it is not among them — Detail shows it.

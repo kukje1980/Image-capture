@@ -247,12 +247,12 @@ def test_star_marks_and_filters_the_photo_list(window):
     app.processEvents()
     listed = w._listed_ids()
     one = listed[0]
-    assert next(a for a in w._build_photo_menu(one).actions() if "즐겨찾기" in a.text()).text() == "★ 즐겨찾기"
+    assert next(a for a in w._build_photo_menu(one).actions() if "즐겨찾기" in a.text()).text() == "즐겨찾기"
     w.toggle_star([one])
     assert db.get_image(one)["starred"] == 1
     item = next(w.thumbs.item(i) for i in range(w.thumbs.count()) if w.thumbs.item(i).data(0x0100) == one)
     assert item.data(STAR_ROLE) is True
-    assert next(a for a in w._build_photo_menu(one).actions() if "즐겨찾기" in a.text()).text() == "★ 즐겨찾기 해제"
+    assert next(a for a in w._build_photo_menu(one).actions() if "즐겨찾기" in a.text()).text() == "즐겨찾기 해제"
     # [★만]: only the starred photos are listed
     w.btn_stars.setChecked(True)
     assert w._stars_only and w.act_stars_only.isChecked()

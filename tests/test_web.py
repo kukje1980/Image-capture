@@ -589,6 +589,6 @@ def test_detail_shows_only_the_photos_selected_in_a_browser(served, tmp_path):
     assert one["detail"] and one["picks"] == [ids[0]] and one["cur"] == [ids[0]] and one["empty"] is None
     assert got["next"]["picks"] == [ids[1]] and got["next"]["cur"] == [ids[1]]
     assert got["hover"]["same"] and got["hover"]["grown"] == 0 and got["hover"]["frame"] not in ("", "none")
-    assert got["del"].startswith("삭제 — 고른 사진 1장")
+    assert got["del"].startswith("삭제 (1장)")
     simple = got["simple"]
     assert simple["picks"] == [a, c] and simple["simple"] == 2 and simple["empty"] is None
