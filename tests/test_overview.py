@@ -96,7 +96,7 @@ def test_overview_is_the_photo_with_its_macula_and_disc(tmp_path, demo_dir, impo
 
         # -- 모두 보기: the big photo, 황반 and 시신경 유두 enlarged; no 다중 · 3D panes --
         assert _inside(w.view2d, w.page_all) and w.view2d.has_image()
-        assert list(w.ov_heads) == ["macula", "zoom", "spot"] and not hasattr(w, "ov_multi")   # + 의심 부위 (0.13.85)
+        assert list(w.ov_heads) == ["macula", "zoom", "spot"] and not hasattr(w, "ov_multi")   # + 의심 부위 (0.13.87)
         assert not w._ov_gl and _inside(w.split3d, w.page3d)
         row = w.current
         fovea, disc = QPointF(row["fovea_x"], row["fovea_y"]), QPointF(row["disc_x"], row["disc_y"])
@@ -180,10 +180,10 @@ def test_overview_is_the_photo_with_its_macula_and_disc(tmp_path, demo_dir, impo
             assert w._tab() == "all"
         # 보기 menu: Ctrl+1 · 2 · 3 · 5 for the views, Ctrl+0 the patient list
         acts = {a.text(): a.shortcut().toString() for a in w.findChildren(type(w.acts["fit"]))
-                if a.text() in ("Simple", "Multi (고른 사진만 ↔ 16장)", "Detail", "모두 보기", "다중 보기", "3D", "2D 보기", "비교",
+                if a.text() in ("Simple", "Multi", "Detail", "모두 보기", "다중 보기", "3D", "2D 보기", "비교",
                                 "검토", "3D 안구", "환자 목록", "16장 보기")
                 and not a.shortcut().isEmpty()}
-        assert acts == {"Simple": "Ctrl+1", "Multi (고른 사진만 ↔ 16장)": "Ctrl+2", "3D": "Ctrl+3", "Detail": "Ctrl+5",
+        assert acts == {"Simple": "Ctrl+1", "Multi": "Ctrl+2", "3D": "Ctrl+3", "Detail": "Ctrl+5",
                         "환자 목록": "Ctrl+0"}
         assert w.acts["view3d"].text() == "3D"
     finally:

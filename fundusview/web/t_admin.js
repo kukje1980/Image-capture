@@ -208,7 +208,7 @@ export async function settings(ctx, opts = {}) {
   const dicomTab = box => {
     const info = el("div", {class: "adm-pre"});
     const say = (t, tone = "") => { info.textContent = t; info.className = "adm-pre " + toneCls(tone); };
-    const dicomInfo = "전송: 설정 ▾ → PACS로 전송 · 사진 오른쪽 클릭 → DICOM 전송.  워크리스트: 설정 ▾ → 워크리스트 (예약 환자).\nPACS · 워크리스트 서버 쪽에도 서버 컴퓨터의 AE Title · IP 주소가 등록되어 있어야 합니다 (전송과 조회는 서버 컴퓨터가 합니다).";
+    const dicomInfo = "전송: 설정 ▾ → PACS로 전송 · 사진 오른쪽 클릭 → DICOM 전송.  워크리스트: 설정 ▾ → 워크리스트.\nPACS · 워크리스트 서버 쪽에도 서버 컴퓨터의 AE Title · IP 주소가 등록되어 있어야 합니다 (전송과 조회는 서버 컴퓨터가 합니다).";
     say(dicomInfo);
     const node = (prefix, what, tip) => {
       const port = input(v[prefix + "_port"], {type: "number", cls: "adm-num", onInput: x => { v[prefix + "_port"] = x; }});

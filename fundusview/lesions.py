@@ -1,4 +1,4 @@
-"""의심 부위 자동 표시 (0.13.85): where on a fundus photo a lesion is likely — learned per lesion kind from photos
+"""의심 부위 자동 표시 (0.13.87): where on a fundus photo a lesion is likely — learned per lesion kind from photos
 whose lesions were outlined by hand, not read off a colour rule.
 
 Detail shows the photo large with its macula and optic disc enlarged. This adds the places worth a second look:

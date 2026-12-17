@@ -1,4 +1,4 @@
-"""의심 부위 자동 표시 (0.13.85, lesions.py · ui/spots.py): the learned lesion model, Detail's third pane under 황반 ·
+"""의심 부위 자동 표시 (0.13.87, lesions.py · ui/spots.py): the learned lesion model, Detail's third pane under 황반 ·
 시신경 유두 and the frames on the big photo, the web page's /api/spots.
 
 The photo of these tests (``tests/data/lesions_idrid59.jpg``) is IDRiD_59 of the Indian Diabetic Retinopathy Image

@@ -62,18 +62,18 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
         # Simple's newest OD | OS are not "picked": nothing to clear
         texts, menu = labels(a)
         # (0.13.55) Glaucoma… first, and no Montage line: an OD | OS cannot make one picture
-        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
+        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송…", "다른 환자로 옮기기…", "즐겨찾기",
                          "전체 선택 해제",
-                         "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…"]      # (0.13.43: 3D)
+                         "Glaucoma…", "3D", "3D (2장)", "환자 설명", "Report…"]      # (0.13.43: 3D)
         assert all(not x.icon().isNull() for x in menu.actions() if not x.isSeparator())   # … and small pictures
         assert not next(x for x in menu.actions() if x.text() == "전체 선택 해제").isEnabled()
         # two pinned by hand: 내보내기 · DICOM 전송 take both, 전체 선택 해제 lets both go
         w._picks, w._default_picks = [b, a], []
         w._mark_picks()
         texts, menu = labels(a)
-        assert texts[0] == "삭제 — 고른 사진 2장…"
-        assert texts[2:7] == ["내보내기 — 고른 사진 2장…", "DICOM 전송 — 고른 사진 2장 (PACS)…",
-                              "다른 환자로 옮기기 — 고른 사진 2장…", "★ 즐겨찾기 — 고른 사진 2장", "전체 선택 해제"]
+        assert texts[0] == "삭제 (2장)…"
+        assert texts[2:7] == ["내보내기 (2장)…", "DICOM 전송 (2장)…",
+                              "다른 환자로 옮기기 (2장)…", "즐겨찾기 (2장)", "전체 선택 해제"]
         assert {r["id"] for r in w._dicom_rows("ids", ids=w._menu_targets(a))} == {a, b}
         # (0.13.49) one picked in the list beside one of Simple's newest OD | OS: only the one picked
         w._picks, w._default_picks = [a, b], [a]
@@ -81,9 +81,16 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
         assert [r["id"] for r in w._dicom_rows("picked")] == [b]
         # (0.13.81) 삭제: the photo selected only — one too, whichever photo the menu is on
         assert w._delete_targets(b) == ([b], True) and w._delete_targets(a) == ([b], True)
-        assert labels(b)[0][0] == labels(a)[0][0] == "삭제 — 고른 사진 1장…"
+        assert labels(b)[0][0] == labels(a)[0][0] == "삭제 (1장)…"
         w._picks, w._default_picks = [a, b], [a, b]
         assert w._delete_targets(a) == ([a], False) and labels(a)[0][0] == "삭제…"   # (none selected: this one)
+        # (0.13.85) Simple's newest kept beside a photo clicked (carried): numbered, so counted with it — the menu
+        # said 4장 with 5 numbered (Montage · 3D said 5)
+        w._picks, w._default_picks, w._carried = [a, b], [], [a]
+        assert w._menu_targets(b) == [a, b] and w._delete_targets(a) == ([a, b], True)
+        assert labels(b)[0][0] == "삭제 (2장)…" and "내보내기 (2장)…" in labels(a)[0]
+        assert {r["id"] for r in w._dicom_rows("picked")} == {a, b}
+        w._carried = []
         w._picks, w._default_picks = [b, a], []
         next(x for x in menu.actions() if x.text() == "전체 선택 해제").trigger()
         assert not w._own_picks()

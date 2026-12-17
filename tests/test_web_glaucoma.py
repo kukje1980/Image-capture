@@ -1054,7 +1054,7 @@ const { chromium } = require('playwright');
     out.again = await eye();
     step = 'explain';
     out.explain = await menuOf('[data-key="explain"] .caret');
-    await page.hover('#menu button.sub:has-text("Detach 3D (망막박리 추정)")');
+    await page.hover('#menu button.sub:has-text("Detach 3D")');
     await page.waitForTimeout(200);
     out.sub = await page.$$eval('.menu:not(#menu):not([hidden]) button', t => t.map(x => [x.textContent.trim(), x.classList.contains('on')]));
     await page.click('.menu:not(#menu):not([hidden]) button:has-text("안저 입체")');
@@ -1100,7 +1100,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(web_served, web_bro
         assert out["eye"]["msg"] == "Detach 3D — 안구 모양: 높이 · 범위는 3D 막대의 [Retinal Detachment (추정)] 에서 (추정 · 참고용) · 일반 3D: 막대 왼쪽의 [3D]"
         assert out["again"]["rd"] is True                                       # (the button: the way chosen last)
     assert out["way"] == "eye" and [m[:2] for m in out["menu2"]] == [[whole, False], [eye, True]]
-    sub = [m for m in out["explain"] if m[0] == "Detach 3D (망막박리 추정)"]
+    sub = [m for m in out["explain"] if m[0] == "Detach 3D"]
     assert sub and sub[0][2] and [m[0] for m in out["explain"]].index(sub[0][0]) == \
         [m[0] for m in out["explain"]].index("광각 비교 (초광각 사진 위에서)") + 1
     assert out["sub"] == [[whole, False], [eye, True]]

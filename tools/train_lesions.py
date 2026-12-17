@@ -2,7 +2,7 @@
 
     python tools/train_lesions.py SET [SET ...] [--cv] [--ppd 20] [--epochs 12] [--hidden 64] [--work DIR] [--write]
 
-What 0.13.85 ships was fitted with (IDRiD's segmentation part, and its "no retinopathy" photos)::
+What 0.13.87 ships was fitted with (IDRiD's segmentation part, and its "no retinopathy" photos)::
 
     python tools/train_lesions.py "idrid=data/IDRiD/A. Segmentation:idridseg" \\
         "idrid0=data/IDRiD_data:negatives" "synth=80:synth" --write

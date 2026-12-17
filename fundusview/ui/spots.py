@@ -1,4 +1,4 @@
-"""Detail의 의심 부위 (0.13.85, ``fundusview/lesions.py``): the places a learned model takes for a lesion, framed on
+"""Detail의 의심 부위 (0.13.87, ``fundusview/lesions.py``): the places a learned model takes for a lesion, framed on
 the big photo and enlarged in a pane under 황반 · 시신경 유두.
 
 * :class:`SpotFinder` reads a photo off the window (a worker thread: 0.1 s for a 45° photo, a few seconds for a

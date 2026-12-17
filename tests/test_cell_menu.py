@@ -42,9 +42,9 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         texts = list(acts)
         # 0.13.43: the lines of the photo list's menu, each with its small picture — then the large photo's own
         # 0.13.55: Glaucoma… first; no Montage line for an OD | OS on screen (it could only say they are mixed)
-        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
+        assert texts == ["삭제…", "수정…", "내보내기…", "DICOM 전송…", "다른 환자로 옮기기…", "즐겨찾기",
                          "전체 선택 해제",
-                         "Glaucoma…", "3D", "3D — 화면의 사진 2장", "환자 설명", "Report…", "Optic Disc", "Macula", "돋보기"]
+                         "Glaucoma…", "3D", "3D (2장)", "환자 설명", "Report…", "Optic Disc", "Macula", "돋보기"]
         assert all(not a.icon().isNull() for a in acts.values())
         assert texts[:12] == [a.text() for a in w._build_photo_menu(other.image_id).actions() if a.text()]
         assert not w.acts["montage"].isEnabled() and "섞여" in w.acts["montage"].toolTip()
@@ -64,7 +64,7 @@ def test_right_click_on_a_cell_offers_3d_montage_glaucoma(tmp_path, demo_dir, im
         acts["Glaucoma…"].trigger()
         assert opened == [("glaucoma", {"first_id": other.image_id})]
 
-        acts["3D — 화면의 사진 2장"].trigger()                                   # both on 3D eyes
+        acts["3D (2장)"].trigger()                                   # both on 3D eyes
         app.processEvents()
         assert w._tab() == "3d2" and w.pair3d.image_ids == w._picks
         w._on_action("view3d")                                                 # [3D] again: back

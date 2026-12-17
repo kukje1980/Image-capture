@@ -208,7 +208,7 @@ class Settings:
     # … how near it is drawn (the wheel; disc3d_pane.ZOOM at first) and whether its C/D lines are drawn (0.13.70)
     detail_disc3d_zoom: float = 1.15
     detail_disc3d_lines: bool = True
-    # Detail's 의심 부위 pane (0.13.85, lesions.py): the places a learned model takes for a lesion, found and framed
+    # Detail's 의심 부위 pane (0.13.87, lesions.py): the places a learned model takes for a lesion, found and framed
     detail_spots: bool = True
     # … and marked on the big photo only when [표시] is on (the photo stays readable), in one of ui/spots.STYLES
     detail_spot_marks: bool = False

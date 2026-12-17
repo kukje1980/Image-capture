@@ -389,7 +389,7 @@ def test_the_page_manages_photos_as_the_viewer(served, tmp_path):
     else:
         assert text == "광각 비교 — 초광각으로 찍은 사진에서만 볼 수 있습니다 (이 사진은 일반 화각)"
     assert not got["wideOff"]
-    assert got["menu"][:7] == ["삭제…", "수정…", "내보내기…", "DICOM 전송 (PACS)…", "다른 환자로 옮기기…", "★ 즐겨찾기",
+    assert got["menu"][:7] == ["삭제…", "수정…", "내보내기…", "DICOM 전송…", "다른 환자로 옮기기…", "즐겨찾기",
                                "전체 선택 해제"]
     n = got["thumbs"]
     assert got["picked"].startswith(f"{n}장 골랐습니다")
