@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainterPath, QPen, QTransform
+from PySide6.QtGui import QBrush, QColor, QFont, QPainterPath, QPainterPathStroker, QPen, QTransform
 from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsRectItem, QGraphicsScene, QGraphicsSimpleTextItem
 
 from .. import lesions
@@ -120,6 +120,7 @@ class SpotMarks:
         self.items: list = []
         self.rects: list[QRectF] = []
         self.arrows: list[tuple[QPointF, float, float]] = []      # a group: (tip on its frame, outward ux, uy)
+        self.outlines: dict[int, QPainterPath] = {}               # a detached retina's group: its range's outline
         self.style = "arrow"
 
     def clear(self) -> None:
@@ -128,7 +129,7 @@ class SpotMarks:
                 self.scene.removeItem(it)
             except RuntimeError:
                 pass
-        self.items, self.rects, self.arrows = [], [], []
+        self.items, self.rects, self.arrows, self.outlines = [], [], [], {}
 
     def _add(self, item, visible: bool, z: float) -> None:
         item.setZValue(z)
@@ -179,6 +180,10 @@ class SpotMarks:
             ux, uy = _unit(r.center().x() - centre[0], r.center().y() - centre[1])
             edge = _edge(r, ux, uy)
             self.arrows.append((edge, ux, uy))
+            line = next((s.outline for s in g if s.kind == lesions.RD.key and s.outline), None)
+            if line:                      # a detached retina: its range's outline, whatever the look (see _outline)
+                self._outline(i, line, col, on, label, tip, visible)
+                continue
             if self.style == "arrow":
                 self._arrow(edge, ux, uy, col, on, label, tip, visible)
                 continue
@@ -205,6 +210,30 @@ class SpotMarks:
             num.setPos(QPointF(r.right(), r.top()))  # by the frame's corner, off the place itself
             num.setToolTip(tip)
             self._add(num, visible, 32)
+
+    def _outline(self, i: int, line, col: QColor, on: bool, label: str, tip: str, visible: bool) -> None:
+        """A detached retina: the outline of its range, thin and dashed (a frame or an arrow round a range as wide as
+        the photo says nothing), its number at the top of it."""
+        path = QPainterPath(QPointF(*line[0]))
+        for x, y in line[1:]:
+            path.lineTo(QPointF(x, y))
+        path.closeSubpath()
+        self.outlines[i] = path
+        item = QGraphicsPathItem(path)
+        c = QColor(col)
+        c.setAlpha(235 if on else 170)
+        pen = QPen(c, 1.8 if on else 1.2, Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        item.setPen(pen)
+        item.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        item.setToolTip(tip)
+        self._add(item, visible, 30)
+        top = min(line, key=lambda p: (p[1], p[0]))
+        num = self._number(label, col, on)
+        num.setFlag(QGraphicsRectItem.GraphicsItemFlag.ItemIgnoresTransformations, True)
+        num.setPos(QPointF(*top))
+        num.setToolTip(tip)
+        self._add(num, visible, 32)
 
     @staticmethod
     def _corners(r: QRectF) -> QPainterPath:
@@ -273,13 +302,24 @@ class SpotMarks:
         group whose arrow is under (x, y). ``px``: scene units a screen pixel (1 / zoom)."""
         best, area = None, math.inf
         for i, r in enumerate(self.rects):
+            if i in self.outlines:
+                continue                  # a detached retina is taken on its outline (below), not all over its range
             rr = r.adjusted(-reach, -reach, reach, reach)
             if rr.contains(QPointF(x, y)) and r.width() * r.height() < area:
                 best, area = i, r.width() * r.height()
-        if best is not None or self.style != "arrow":
+        if best is not None:
+            return best
+        for i, path in self.outlines.items():
+            stroker = QPainterPathStroker()
+            stroker.setWidth(2.0 * max(reach, 6.0 * px))
+            if stroker.createStroke(path).contains(QPointF(x, y)):
+                return i
+        if self.style != "arrow":
             return best
         near, best_d = None, (8.0 * px)
         for i, (edge, ux, uy) in enumerate(self.arrows):
+            if i in self.outlines:
+                continue                  # (no arrow drawn)
             ax, ay = edge.x() + ux * ARROW_GAP * px, edge.y() + uy * ARROW_GAP * px
             L = ARROW_PX * 1.15 * px
             t = max(0.0, min(L, (x - ax) * ux + (y - ay) * uy))

@@ -1445,7 +1445,7 @@ async function renderDetail() {
     cuSpot.head.append(cuSpot.prev, cuSpot.next, bSpots, more);
     cuSpot.msg = el("div", {class: "cu-msg"});
     cuSpot.body.append(cuSpot.msg);
-    setTip(cuSpot.canvas, "의심 부위 확대 — 학습한 모델이 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)");
+    setTip(cuSpot.canvas, "의심 부위 확대 — 학습한 모델이 망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)");
     $("closeups").append(cuMacula.el, cuDisc.el, cuSpot.el);
     detailView.onPick = (x, y) => pickSpot(x, y);
     if (disc3dOn) setDisc3d(true, false);

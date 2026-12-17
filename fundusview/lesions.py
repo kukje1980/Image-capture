@@ -16,6 +16,9 @@ Reading a photo (:func:`find`): the square round the image circle at ``PPD`` (a 
 as rdnet), the cells over a kind's threshold joined into spots, the optic disc left out (it is bright and
 yellow: not an exudate) — a spot's frame, kind and certainty in photo pixels.
 
+A detached retina (``rdnet``, the learned detachment finder of 3D · 박리 3D) is one more kind, ``RD``: its range as
+one place, shown first and whole (its enlarged view is the range, not 10°).
+
 Run by OpenCV's ``cv2.dnn``: no other library. An aid to looking, not a diagnosis — it misses lesions and,
 more rarely, marks a place that is normal (a reflex, a vessel crossing, the disc's rim).
 """
@@ -45,7 +48,9 @@ KINDS = (
     Kind("EX", "경성삼출물", "Hard exudate", (255, 230, 40)),
     Kind("SE", "면화반", "Cotton-wool spot", (120, 230, 255)),
 )
-KIND = {k.key: k for k in KINDS}
+# a detached retina: not this model's — rdnet's (the 3D tab's 자동으로 찾기), its range one place to look
+RD = Kind("RD", "망막박리", "Retinal detachment", (190, 120, 255))
+KIND = {k.key: k for k in (*KINDS, RD)}
 
 PPD = 20.0                  # pixels a degree the head reads at: a 45° photo = 896 px (one cell = 0.8°)
 SIDE = 448                  # the model's tile (as rdnet)
@@ -207,6 +212,7 @@ class Spot:
     h: float
     score: float
     cells: int = 1
+    outline: tuple | None = None    # a detached retina's range: its outline, photo pixels ((x, y), …)
 
     @property
     def centre(self) -> tuple[float, float]:
@@ -217,13 +223,18 @@ class Spot:
         return KIND[self.kind].name if self.kind in KIND else self.kind
 
     def to_json(self) -> dict:
-        return {"kind": self.kind, "x": round(self.x, 1), "y": round(self.y, 1), "w": round(self.w, 1),
-                "h": round(self.h, 1), "score": round(self.score, 3), "cells": self.cells}
+        out = {"kind": self.kind, "x": round(self.x, 1), "y": round(self.y, 1), "w": round(self.w, 1),
+               "h": round(self.h, 1), "score": round(self.score, 3), "cells": self.cells}
+        if self.outline:
+            out["outline"] = [[round(x, 1), round(y, 1)] for x, y in self.outline]
+        return out
 
     @classmethod
     def from_json(cls, d: dict) -> "Spot":
+        line = d.get("outline")
         return cls(str(d["kind"]), float(d["x"]), float(d["y"]), float(d["w"]), float(d["h"]),
-                   float(d.get("score", 0.0)), int(d.get("cells", 1)))
+                   float(d.get("score", 0.0)), int(d.get("cells", 1)),
+                   tuple((float(x), float(y)) for x, y in line) if line else None)
 
 
 def _sig(v: float) -> float:
@@ -260,8 +271,46 @@ def find(rgb: np.ndarray, circle, tmax_deg: float, avoid=None, kinds=None) -> li
             py0 = (y0c - 0.5) * CELL / k + y0
             out.append(Spot(key, px0, py0, (x1c - x0c + 1.0) * CELL / k, (y1c - y0c + 1.0) * CELL / k,
                             _sig(best), (y1c - y0c) * (x1c - x0c)))
-    out.sort(key=lambda s: -s.score)
+    if kinds is None or RD.key in kinds:
+        out += detachment(rgb, circle, tmax_deg, avoid)
+    out.sort(key=rank)
     return out[:MAX_SPOTS]
+
+
+def rank(s: Spot) -> tuple:
+    """The order places are shown in: a detached retina first (it does not wait), then the most certain."""
+    return (s.kind != RD.key, -s.score)
+
+
+def detachment(rgb: np.ndarray, circle, tmax_deg: float, avoid=None) -> list[Spot]:
+    """The detached retina of a photo as places (a spot a patch of its range) — what 박리 3D's 자동으로 찾기 finds
+    (``rdnet.find``: first whether the photo shows a detachment at all, then where) — or none."""
+    from . import rdnet
+    try:
+        found = rdnet.find(rgb, circle, tmax_deg, avoid=avoid)
+    except Exception:  # noqa: BLE001 — no detachment is marked
+        return []
+    if found is None:
+        return []
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(found.cells.astype(np.uint8), connectivity=8)
+    unit = rdnet.CELL / found.k                                  # a cell of rdnet's picture, photo pixels
+    out = []
+    for i in range(1, count):
+        x, y, w, h, area = (int(v) for v in stats[i])
+        # its outline (marked so: a frame round a range as wide as the photo says nothing), cell corners → photo
+        # (smoothed: the cells drawn 4 times finer and blurred, so that it follows the range, not the cells' steps)
+        part = cv2.GaussianBlur(np.pad((labels == i).astype(np.float32), 2), (0, 0), 0.8)
+        fine = cv2.resize(part, None, fx=4, fy=4, interpolation=cv2.INTER_LINEAR)
+        cs, _ = cv2.findContours((fine > 0.5).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        line = None
+        if cs:
+            c = cv2.approxPolyDP(max(cs, key=cv2.contourArea), 1.5, True).reshape(-1, 2).astype(np.float64)
+            # fine pixel u ↔ cell (u + 0.5) / 4 - 0.5 of the padded cells; the cell's centre in the picture
+            line = tuple((float(((px + 0.5) / 4.0 - 2.0) * unit + found.x0),
+                          float(((py + 0.5) / 4.0 - 2.0) * unit + found.y0)) for px, py in c)
+        out.append(Spot(RD.key, x * unit + found.x0, y * unit + found.y0, w * unit, h * unit,
+                        _sig(found.score), area, line))
+    return out
 
 
 def groups(spots: list[Spot], gap: float, most: float | None = None) -> list[list[Spot]]:
@@ -272,7 +321,7 @@ def groups(spots: list[Spot], gap: float, most: float | None = None) -> list[lis
     ``gap`` of the next chain across half a diabetic fundus into one frame, and its "enlarged" view is the photo.
     A group starts from the most certain spot left and takes in the spots near it while it stays within ``most``;
     a spot bigger than that on its own is a group of its own."""
-    order = sorted(range(len(spots)), key=lambda i: -spots[i].score)
+    order = sorted(range(len(spots)), key=lambda i: rank(spots[i]))
     taken = [False] * len(spots)
 
     def near(a, b):
@@ -370,6 +419,8 @@ def step(reps: list[int], groups, current: int, k: int) -> int:
 def view_rect(group, px_per_deg: float) -> tuple[tuple[float, float], float]:
     """((x, y) centre, width) of the enlarged view of a group, photo pixels."""
     x, y, w, h = bounds(group)
+    if any(s.kind == RD.key for s in group):          # a detached retina: the whole range, a little round it
+        return (x + w / 2.0, y + h / 2.0), max(max(w, h) * 1.15, VIEW_MIN_DEG * px_per_deg)
     side = max(min(max(w, h) * VIEW_PAD, VIEW_MAX_DEG * px_per_deg), VIEW_MIN_DEG * px_per_deg)
     return (x + w / 2.0, y + h / 2.0), side
 

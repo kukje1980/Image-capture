@@ -8221,7 +8221,7 @@ class MainWindow(QMainWindow):
             roi.setVisible(not r.isEmpty())
 
     # -- 의심 부위 (0.13.85, lesions.py · spots.py): Detail's third pane — the places a learned model takes for a
-    # lesion (미세동맥류 · 출혈 · 경성삼출물 · 면화반), framed on the big photo and enlarged here one at a time ----
+    # lesion (망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반), framed on the big photo and enlarged here one at a time ----
     SPOT_TITLE = "Suspicious"
     SPOT_NO_MODEL = "의심 부위 모델을 읽지 못했습니다"
 
@@ -8230,7 +8230,7 @@ class MainWindow(QMainWindow):
         self.ov_spot.set_navigator(False)
         self.ov_spot.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.ov_spot.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.ov_spot.setToolTip("의심 부위 확대 — 학습한 모델이 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)\n"
+        self.ov_spot.setToolTip("의심 부위 확대 — 학습한 모델이 망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)\n"
                                 "◀ ▶ 또는 큰 사진의 번호 틀 누르기: 다른 곳 · 휠: 배율 · 드래그: 이동 · 더블클릭: 큰 사진을 그곳으로")
         self.ov_spot.zoomChanged.connect(lambda _: self._ov_sync_roi())
         self.ov_spot.activated.connect(lambda: self._ov_focus("spot"))

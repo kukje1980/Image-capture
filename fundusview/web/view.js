@@ -113,6 +113,8 @@ function arrowHead(ctx, a, b, size) {
 // drawn stronger. Arrows and numbers keep their screen size whatever the zoom.
 export const SPOT_STYLES = [["arrow", "화살표 (테두리만)"], ["corners", "모서리"], ["box", "네모 (얇게)"], ["number", "번호만"]];
 export const ARROW_PX = 26, ARROW_GAP = 3, NUMBER_PX = 10;
+// a detached retina's group: the outline of its range (photo pixels), marked instead of a frame or an arrow
+const outlineOf = g => (g.spots || []).find(s => s.kind === "RD" && s.outline)?.outline || null;
 // where each group's mark is on the screen: its frame (screen box), where the arrow meets it and the way out
 export function spotPlaces(spots, toScreen) {
   const pad = Math.max(0.25 * (spots.ppd || 10), 3);
@@ -128,20 +130,34 @@ export function spotPlaces(spots, toScreen) {
     if (n > 1e-6) { ux /= n; uy /= n; } else { ux = uy = -Math.SQRT1_2; }     // (from the upper left)
     const hw = (r[2] - r[0]) / 2, hh = (r[3] - r[1]) / 2;
     const t = Math.min(Math.abs(ux) > 1e-9 ? hw / Math.abs(ux) : Infinity, Math.abs(uy) > 1e-9 ? hh / Math.abs(uy) : Infinity);
-    return {pts, r, edge: [mx + ux * t, my + uy * t], ux, uy};
+    const line = outlineOf(g);
+    return {pts, r, edge: [mx + ux * t, my + uy * t], ux, uy, line: line ? line.map(p => toScreen(p[0], p[1])) : null};
   });
 }
+const distToSegment = (x, y, a, b) => {
+  const dx = b[0] - a[0], dy = b[1] - a[1], n = dx * dx + dy * dy;
+  const t = n ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / n)) : 0;
+  return Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
+};
 // the group whose mark is at screen point (sx, sy) — the smallest frame holding it, or (arrows) the arrow under it
 export function spotAt(spots, toScreen, sx, sy, reach = 6) {
   const places = spotPlaces(spots, toScreen);
   let best = -1, area = Infinity;
-  places.forEach(({r}, i) => {
+  places.forEach(({r, line}, i) => {
+    if (line) return;                 // a detached retina is taken on its outline (below), not all over its range
     const a = (r[2] - r[0]) * (r[3] - r[1]);
     if (sx >= r[0] - reach && sx <= r[2] + reach && sy >= r[1] - reach && sy <= r[3] + reach && a < area) { best = i; area = a; }
   });
-  if (best >= 0 || (spots.style || "arrow") !== "arrow") return best;
+  if (best >= 0) return best;
+  let line = -1, ld = Math.max(reach, 6);
+  places.forEach((p, i) => {
+    if (!p.line) return;
+    p.line.forEach((a, k) => { const d = distToSegment(sx, sy, a, p.line[(k + 1) % p.line.length]); if (d <= ld) { line = i; ld = d; } });
+  });
+  if (line >= 0 || (spots.style || "arrow") !== "arrow") return line;
   let near = -1, bd = 8;
-  places.forEach(({edge, ux, uy}, i) => {
+  places.forEach(({edge, ux, uy, line: rd}, i) => {
+    if (rd) return;
     const ax = edge[0] + ux * ARROW_GAP, ay = edge[1] + uy * ARROW_GAP, L = ARROW_PX * 1.15;
     const t = Math.max(0, Math.min(L, (sx - ax) * ux + (sy - ay) * uy));
     const d = Math.hypot(sx - (ax + ux * t), sy - (ay + uy * t));
@@ -173,6 +189,15 @@ function drawSpots(ctx, toScreen, u, spots) {
     const g = spots.groups[i], p = places[i], on = i === spots.at, color = g.color || "#ffffff";
     const label = spots.names && g.name ? `${i + 1} ${g.name}` : String(i + 1);
     const [x0, y0, x1, y1] = p.r;
+    if (p.line) {                     // a detached retina: its range's outline, thin and dashed, its number at the top
+      ctx.lineWidth = (on ? 1.8 : 1.2) * u; ctx.setLineDash([6 * u, 4 * u]); ctx.lineJoin = "round";
+      ctx.strokeStyle = rgba(color, on ? 0.92 : 0.67);
+      ctx.beginPath(); p.line.forEach((q, k) => k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.stroke();
+      ctx.setLineDash([]);
+      const top = p.line.reduce((a, q) => q[1] < a[1] ? q : a);
+      tag(label, top[0], top[1], color, on, 1, 1);
+      continue;
+    }
     if (style === "arrow") {
       const len = ARROW_PX * (on ? 1.15 : 1) * u, head = 10 * u, half = 5.5 * u, shaft = 1.6 * u;
       const {edge: [ex, ey], ux, uy} = p, vx = -uy, vy = ux;          // tip ARROW_GAP off the frame, pointing in

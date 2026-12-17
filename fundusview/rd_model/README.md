@@ -37,7 +37,7 @@
 # 병변 판별 모델 (lesions.onnx · lesions.json) — 0.13.85
 
 Detail의 **Suspicious** 칸(의심 부위 자동 표시)이 쓰는 모델입니다 — 사진의 0.8° 칸마다 **미세동맥류 · 출혈 · 경성삼출물 ·
-면화반**처럼 보이는 정도를 답합니다. `fundusview/lesions.py`가 OpenCV(`cv2.dnn`)로 실행합니다. 만든 방법과 측정 수치:
+면화반**처럼 보이는 정도를 답합니다(같은 칸의 **망막박리**는 위의 `detach.onnx`가 찾습니다). `fundusview/lesions.py`가 OpenCV(`cv2.dnn`)로 실행합니다. 만든 방법과 측정 수치:
 `docs/lesion_learn.md`, 다시 만들기: `tools/train_lesions.py`. `lesions.json`은 축척(1°에 20 px)과 병변별 기준(로짓 2.0)입니다.
 
 ## 들어 있는 것과 출처
@@ -51,6 +51,8 @@ Detail의 **Suspicious** 칸(의심 부위 자동 표시)이 쓰는 모델입니
     [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). 병변을 손으로 그린 분할 사진 81장(IDRiD_59 제외 80장)과
     "당뇨망막병증 없음" 등급 사진 168장.
   * **프로그램이 그린 안저 80장** — `fundusview/demo.py`의 정상 안저를 "병변 아님"으로.
+  * 위 사진들에 **아티팩트**(먼지 · 빛 반사 · 가장자리 번쩍임 · 속눈썹 그림자)를 그려 넣은 것 — "병변 아님"으로
+    (`tools/lesion_artifacts.py`).
   사진 자체는 이 폴더에 들어 있지 않습니다(모델에는 학습된 숫자만 들어 있습니다). 비상업 라이선스의 병변 사진 묶음(DDR · FGADR)은
   쓰지 않았습니다.
 

@@ -104,6 +104,54 @@ def test_the_pane_steps_through_one_place_a_kind():
     assert out[0]["name"] == "출혈"
 
 
+SAMPLES = Path(lesions.__file__).with_name("sample_photos")
+
+
+def test_a_detached_retina_is_one_place_shown_first_and_whole():
+    """망막박리 (rdnet, the 3D tab's detachment finder) is one more kind: a photo of a detached retina (RFMiD 2.0, from
+    the sample library) gets its range as a place, before any lesion, its enlarged view the whole range; a normal
+    photo none."""
+    def look(name):
+        rgb = np.asarray(Image.open(SAMPLES / name).convert("RGB"))
+        circle = rdnet.field_of(rgb)
+        return rgb, circle, lesions.find(rgb, circle, 25.0)
+
+    rgb, circle, spots = look("rd_rfmid_folds.jpg")
+    rd = [s for s in spots if s.kind == "RD"]
+    assert rd and spots[0].kind == "RD"                                     # shown first
+    assert sum(s.w * s.h for s in rd) > 0.3 * np.pi * circle[2] ** 2         # a large part of the field
+    ppd = circle[2] / 25.0
+    gs = lesions.groups(spots, lesions.GROUP_DEG * ppd, lesions.GROUP_MAX_DEG * ppd)
+    assert gs[0] == [rd[0]]                                                  # a place of its own
+    (cx, cy), side = lesions.view_rect(gs[0], ppd)
+    assert side >= max(rd[0].w, rd[0].h) > lesions.VIEW_MAX_DEG * ppd       # the whole range, not 10°
+    out = lesions.summary(spots, ppd)
+    assert out[0]["name"] == "망막박리" and out[0]["kind"] == "RD" and out[0]["rep"] and out[0]["color"] == "#be78ff"
+    for name in ("normal_od.jpg", "dr_proliferative.jpg", "amd_soft_drusen.jpg"):
+        assert not [s for s in look(name)[2] if s.kind == "RD"], name
+    assert lesions.find(rgb, circle, 25.0, kinds=("EX",)) == [s for s in spots if s.kind == "EX"][:lesions.MAX_SPOTS]
+    # marked by its outline (a frame round a range as wide as the photo says nothing) — sent to the web page too
+    line = rd[0].outline
+    assert line and len(line) >= 4 and out[0]["spots"][0]["outline"]
+    xs, ys = [p[0] for p in line], [p[1] for p in line]
+    assert rd[0].x - 30 <= min(xs) and max(xs) <= rd[0].x + rd[0].w + 30 and rd[0].y - 30 <= min(ys)
+    assert lesions.Spot.from_json(rd[0].to_json()).outline == tuple((round(x, 1), round(y, 1)) for x, y in line)
+    from PySide6.QtWidgets import QApplication, QGraphicsPathItem, QGraphicsScene
+    from fundusview.ui.spots import SpotMarks
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    scene = QGraphicsScene(0, 0, rgb.shape[1], rgb.shape[0])
+    marks = SpotMarks(scene)
+    for style in ("arrow", "box", "corners", "number"):
+        marks.show(gs, 0, True, ppd, style=style)
+        paths = [it for it in marks.items if isinstance(it, QGraphicsPathItem)]
+        assert 0 in marks.outlines and paths[0].path().elementCount() >= len(line), style   # the outline, any look
+        assert marks.hit(*line[0], reach=4.0) == 0                     # on the line: taken
+        inner = [g for g in gs[1:] if g[0].kind != "RD"]
+        if inner:                                                       # a lesion in the range: that one
+            cx_, cy_ = inner[0][0].centre
+            assert marks.hit(cx_, cy_, reach=4.0) == gs.index(inner[0])
+
+
 def test_cells_over_the_threshold_are_joined_into_spots():
     P = np.full((10, 10), -5.0, np.float32)
     P[2:4, 2:5] = 3.0
