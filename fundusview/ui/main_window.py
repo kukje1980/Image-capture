@@ -544,10 +544,12 @@ class MainWindow(QMainWindow):
         a.setToolTip(short_tip(label, tip))
         a.setCheckable(checkable)
         a.triggered.connect(lambda checked=False, k=key: self._on_action(k, checked if a.isCheckable() else None))
+        self._acts_of.setdefault(key, []).append(a)   # (the button and its menu lines: _sync_page_commands)
         return a
 
     def _make_actions(self) -> None:
         self._icon_acts: list[tuple[QAction, str]] = []
+        self._acts_of: dict[str, list[QAction]] = {}     # every action of a key: the toolbar's, the ▾ menus'
         self.settings.icon_style = icon_looks.set_style(self.settings.icon_style)   # 보기 → 아이콘 모양
         self.acts: dict[str, QAction] = {}
         for key, label, tip, ic, vk in COMMANDS:
@@ -2203,7 +2205,8 @@ class MainWindow(QMainWindow):
             "왼쪽 드래그: 사진 이동 (길이·각도 같은 도구를 쓰는 중에는 가운데 버튼 드래그)<br>"
             "+/−: 확대·축소 · 0: 화면 맞춤 · 1: 100%<br>"
             "확대하면 오른쪽 위 미니맵에 전체 사진과 보이는 곳이 나옵니다 — 눌러서 이동<br>"
-            "화면 맞춤 ▾: 100 · 200 · 400 · 800%<br>"
+            "화면 맞춤 ▾: 100 · 200 · 400 · 800% · 회전 ▾ — 보고 있는 화면에서 (Simple · Multi: 고른 칸, Detail: 큰 사진, "
+            "3D: 화면 맞춤 = 처음 보기) · 길이 · 각도 같은 측정은 Detail의 큰 사진(원본 크기)에서<br>"
             "더블클릭: Simple의 큰 사진과 아래 사진 목록의 사진은 Detail에서 크게, "
             "그 밖의 화면(Detail의 큰 사진 · Multi · 16장 보기 · 3D)에서는 Simple로 · "
             "돋보기: 사진 전체가 보일 때 왼쪽 버튼을 누르고 있는 동안<br>"
@@ -5068,6 +5071,10 @@ class MainWindow(QMainWindow):
             saved = self._per_photo.get(row["id"], {})
             self._load_state(saved.get("state", {}), saved.get("history"))
         self.view2d.set_rgb(self._display_rgb(row))
+        if self._tab() == "multi":            # (its cell turned with 회전 ▾: Detail's big photo turns as it is
+            cell = self._cell_view(row["id"])   # — what 복사 · 저장 · 인쇄 take, 0.13.88)
+            if cell is not None:
+                self.view2d.set_orientation(cell.orientation())
         self._sync_samples()
         self._sync_palette()
         row = self.current = self._ensure_fovea(row)
@@ -5668,6 +5675,9 @@ class MainWindow(QMainWindow):
             self._push_history()
         self._set_adjust_state({})
         self.view2d.reset_orientation()
+        cell = self._cell_view(self.current["id"]) if self.current is not None and self._tab() == "multi" else None
+        if cell is not None:                  # (its cell, turned with 회전 ▾ on Simple · Multi: 0.13.88)
+            cell.reset_orientation()
         self.view2d.clear_annotations()
         self._on_measured("")
         self.lbl_status.setText(keys("원본으로 되돌렸습니다 (처리 되살리기: Ctrl+Z)") if had else "원본으로 되돌렸습니다")
@@ -5750,24 +5760,33 @@ class MainWindow(QMainWindow):
         self.btn_processed.setVisible(bool(steps) and self.current is not None)
 
     # -- toolbar commands (toolbars.py: COMMANDS / PROCESSING / MENUS) -----------------------
-    TWO_D = ("fit", "actual", "zoom2", "zoom4", "zoom8", "rot_cw", "rot_ccw", "flip_h", "flip_v",
-             "annot_undo", "annot_clear")
+    # 0.13.88: the 2D view commands work on the page on screen — the photo looked at, in its cell of Simple ·
+    # Multi or as Detail's big photo. Before, each of them went to Detail first: 화면 맞춤 (or 200 %, 회전 …)
+    # pressed on Simple showed Detail.
+    ZOOMS = {"fit": None, "actual": 1.0, "zoom2": 2.0, "zoom4": 4.0, "zoom8": 8.0}   # 화면 맞춤 ▾
+    TURNS = ("rot_cw", "rot_ccw", "flip_h", "flip_v")                              # 회전 ▾ (상하 · 좌우반전)
+    # the measuring tools measure on Detail's big photo — the photo at its own size, with lengths in mm (a cell
+    # of Simple · Multi shows it reduced): from another page they go there, and the status line says so
+    MEASURE_ON_DETAIL = " (Detail의 큰 사진에서 잽니다 — 원본 크기 · mm · [Detail] 다시: 보던 화면으로)"
 
     def _on_action(self, key: str, checked: bool | None = None) -> None:
         """``checked`` is the new state when a checkable button was clicked, None
         when called from a menu entry or code."""
         v = self.view2d
-        if key.startswith("tool:") or key in self.TWO_D:
-            if self._tab() not in ("2d", "all"):   # 2D tools: go to a view with the big 2D photo first
-                self._go("2d")
         if key.startswith("tool:"):
             tool = key[5:]
             if checked is not None and tool == v.tool:   # the lit button again: back to 확대 (wheel · drag),
                 tool = "zoom"                            # which has no button (0.13.9) nor menu line (0.13.35)
                 self.acts["tool:zoom"].setChecked(True)
+            # a measuring tool: Detail's big photo first; 확대 (a lit tool put out) is the mouse as it is on
+            # every page — it stays where it is (0.13.88: putting a tool out on Simple showed Detail)
+            went = tool != "zoom" and self._tab() != "all"
+            if went:
+                self._go("all")
             v.set_tool(tool)
-            self.lbl_status.setText(f"{TOOLS[tool]} — {TOOL_HINTS[tool]}")
-            v.setFocus()
+            self.lbl_status.setText(f"{TOOLS[tool]} — {TOOL_HINTS[tool]}" + (self.MEASURE_ON_DETAIL if went else ""))
+            if self._tab() == "all":
+                v.setFocus()
         elif key.startswith("chan:"):
             ch = key[5:]
             if checked is False and ch == self._channel:  # clicked the lit filter again
@@ -5800,23 +5819,25 @@ class MainWindow(QMainWindow):
             self._original()
         elif key == "histogram":
             self._histogram()
-        elif key == "fit":
-            v.fit(animate=True)
-        elif key in ("actual", "zoom2", "zoom4", "zoom8"):
-            v.zoom_to({"actual": 1.0, "zoom2": 2.0, "zoom4": 4.0, "zoom8": 8.0}[key], animate=True)
-        elif key in ("rot_cw", "rot_ccw"):
-            v.rotate90(key == "rot_cw")
-        elif key in ("flip_h", "flip_v"):
-            v.flip(key == "flip_h")
+        elif key in self.ZOOMS:
+            self._zoom_command(key)
+        elif key in self.TURNS:
+            self._turn_command(key)
         elif key in ("prev", "next"):
             self._step_shown(-1 if key == "prev" else 1)
         elif key in ("pin_undo", "pin_clear", "pin_note"):
             self._pin_command(key)
-        elif key == "annot_undo":
-            v.undo_annotation()
-        elif key == "annot_clear":
-            v.clear_annotations()
-            self._on_measured("")
+        elif key in ("annot_undo", "annot_clear"):
+            # the measurements are on Detail's big photo: taken away there, whichever page is on screen
+            # (0.13.88 — before, Simple · Multi · 16장 보기 · 3D went to Detail for it)
+            had = v.annotation_count
+            v.undo_annotation() if key == "annot_undo" else v.clear_annotations()
+            if key == "annot_clear":
+                self._on_measured("")
+            if self._tab() != "all":
+                self.lbl_status.setText("지울 측정이 없습니다" if not had else
+                                        "Detail의 큰 사진에서 마지막 측정을 지웠습니다" if key == "annot_undo" else
+                                        "Detail의 큰 사진에서 측정 · 글자를 모두 지웠습니다")
         elif key == "copy":
             self._copy_view()
         elif key == "save_file":
@@ -5902,6 +5923,78 @@ class MainWindow(QMainWindow):
                 self.close()
         self._sync_palette()
         self.acts["list"].setChecked(self.patient_list.isVisible())
+
+    def _photo_view(self) -> ImageView | None:
+        """The 2D view the photo looked at is on, on the page on screen: Detail's big photo, or the photo's cell
+        on Simple · Multi — None on 16장 보기 · 3D (no photo there to zoom or turn) and with no photo looked at."""
+        host = self._field3d_host(self.current) if self.current is not None else None
+        view = host[0] if host is not None else None
+        return view if view is not None and view.has_image() else None
+
+    def _zoom_command(self, key: str) -> None:
+        """화면 맞춤 ▾ — 화면에 맞춤 · 100 · 200 · 400 · 800 % — on the page on screen, as the 0 and 1 keys there
+        (0.13.88): the photo looked at — on Simple · Multi its cell (framed in blue), on Detail the big photo; on
+        3D 화면에 맞춤 is the eye's 처음 보기. 16장 보기 has nothing to fit (the button is off there)."""
+        tab = self._tab()
+        if tab in ("3d", "3d2"):
+            if key == "fit":
+                self.eye3d.home() if tab == "3d" else self.pair3d.reset_views()
+            else:                                  # (off there: a call from elsewhere)
+                self.lbl_status.setText("배율(100 ~ 800%)은 사진에서 — 3D 안구는 휠 · + − 로 확대합니다")
+            return
+        view = self._photo_view()
+        if view is None:
+            self.lbl_status.setText("화면 맞춤 — 크게 보고 있는 사진이 없습니다" if tab == "grid" else
+                                    "화면 맞춤 — 보고 있는 사진이 없습니다")
+            return
+        factor = self.ZOOMS[key]
+        if factor is None:
+            view.fit(animate=True)
+            return
+        # 100 % = one pixel of the photo to one of the screen, as on Detail's big photo (the photo at its own
+        # size): a cell shows it reduced, so it is zoomed by as much more
+        if view is not self.view2d:
+            whole = self.view2d.pixmap().width() if self.view2d.has_image() else 0
+            if not whole and self.current is not None:
+                try:
+                    whole = int(self.current["width"] or 0)
+                except (KeyError, IndexError, TypeError, ValueError):
+                    whole = 0
+            shown = view.pixmap().width()
+            if whole > 0 and shown > 0:
+                factor *= whole / shown
+        view.zoom_to(factor, animate=True)
+
+    def _turn_command(self, key: str) -> None:
+        """회전 ▾ (오른쪽 · 왼쪽 90° · 상하 · 좌우반전) on the photo looked at, on the page on screen (0.13.88 — before,
+        Simple · Multi went to Detail first): its cell on Simple · Multi turns, and Detail's big photo with it (the
+        same photo — what 복사 · 저장 · 인쇄 take, and what Detail then shows). Off on 16장 보기 · 3D."""
+        view = self._photo_view()
+        if view is None:
+            self.lbl_status.setText("회전 — 사진이 크게 보이는 화면(Simple · Multi · Detail)에서 돌립니다")
+            return
+        if key in ("rot_cw", "rot_ccw"):
+            view.rotate90(key == "rot_cw")
+        else:
+            view.flip(key == "flip_h")
+        if view is not self.view2d:
+            self.view2d.set_orientation(view.orientation())   # (one turn for the photo: the cell's)
+
+    def _sync_page_commands(self) -> None:
+        """The 2D view commands are on where they have something to work on (0.13.88): 화면 맞춤 · 100 ~ 800 % and
+        회전 ▾ on Simple · Multi · Detail; on 3D 화면 맞춤 only (처음 보기); on 16장 보기 none of them — they are out
+        (grey), not a way to another page."""
+        if not hasattr(self, "_acts_of"):
+            return
+        tab = self._tab()
+        flat = tab in ("multi", "all")
+        for key in self.ZOOMS:
+            on = flat or (key == "fit" and tab in ("3d", "3d2"))
+            for a in self._acts_of.get(key, ()):
+                a.setEnabled(on)
+        for key in self.TURNS:
+            for a in self._acts_of.get(key, ()):
+                a.setEnabled(flat)
 
     def _show_slider(self, key: str) -> None:
         """VK-2 GAMMA / CONTST / BRIGHT: a slider pops up next to the button."""
@@ -6223,6 +6316,7 @@ class MainWindow(QMainWindow):
             mv.populate(items, self.current["id"] if self.current else None)
             if target is None:
                 self._sync_navs()
+                self._turn_cell_as_detail()
             return
         if target is None and self._blank_simple():   # 0.13.46: nothing chosen — nothing shown
             mv.set_mode_text("Simple")
@@ -6249,6 +6343,20 @@ class MainWindow(QMainWindow):
         mv.populate(items, cur)
         if target is None:
             self._sync_navs()
+            self._turn_cell_as_detail()
+
+    def _cell_view(self, image_id: int | None) -> ImageView | None:
+        """The view of the cell of Simple · Multi that shows ``image_id`` (one in the layout); None: no cell does."""
+        cell = next((c for c in self.multi.cells if image_id is not None and c.image_id == image_id
+                     and not c.isHidden()), None)
+        return cell.view if cell is not None and cell.view.has_image() else None
+
+    def _turn_cell_as_detail(self) -> None:
+        """The photo looked at is turned in its cell as on Detail's big photo (회전 ▾ there, then back to Simple ·
+        Multi — 0.13.88): one turn for the photo on both."""
+        view = self._cell_view(self.current["id"] if self.current is not None else None)
+        if view is not None:
+            view.set_orientation(self.view2d.orientation())
 
     def _select_from_multi(self, image_id: int) -> None:
         self._multi_lock = True
@@ -7788,6 +7896,7 @@ class MainWindow(QMainWindow):
         self.multi_bar.setVisible(key == "multi")
         self._sync_picks_ui()
         self._sync_navs()
+        self._sync_page_commands()
 
     def _leave_3d(self) -> None:
         """From the 3D page (or 여러 장 3D) back to the photos it was opened from (Simple as it was · Multi ·
