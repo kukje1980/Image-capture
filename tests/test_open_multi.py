@@ -75,6 +75,29 @@ def _click(app, w, image_id, double=False):
     app.processEvents()
 
 
+def _detail(app, w, image_id):
+    """Detail of that photo as it is opened now (0.13.88): a double click on its big photo on Simple — a
+    photo not on the page is clicked in the list first (it joins the page). (A double click on the list
+    is its first click only.)"""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    if w._tab() != "multi" or all(c.image_id != image_id for c in w.multi.cells if c.isVisible()):
+        _click(app, w, image_id)
+    cell = next(c for c in w.multi.cells if c.isVisible() and c.image_id == image_id)
+    QTest.mouseDClick(cell.view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+    app.processEvents()
+
+
+def _back(app, w):
+    """A double click on Detail's big photo: back to Simple."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    QTest.mouseDClick(w.view2d.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(60, 60))
+    app.processEvents()
+
+
 def _all(w):
     """The 전체 bookmark: the photos of every exam in the list (the pair above stays the newest)."""
     w.set_book("*")
@@ -302,9 +325,9 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     assert w.current["id"] == od2 and w._channel == "redfree"
     w._on_action("chan:redfree", False)
 
-    # a double click: that photo large (Detail) — selected with the pinned ones (0.13.81: numbered ③; before,
-    # it was large with nothing selected) …
-    _click(app, w, od3, double=True)
+    # the photo clicked in, its big photo double clicked: that photo large (Detail) — selected with the pinned
+    # ones (0.13.81: numbered ③; before, it was large with nothing selected) …
+    _detail(app, w, od3)
     assert w._tab() == "all" and w.current["id"] == od3 and w.picks() == [rf3, od2, od3] and _lit(w) == ["view:all"]
     assert _item(w, od3).data(PICK_ROLE) == 3
     # … a click on the large one itself lets it go (0.13.81 — before, nothing): the one selected in its place large
@@ -321,7 +344,7 @@ def test_simple_follows_the_clicks_and_starts_again_from_the_newest_od_and_os(wi
     # the newest OD | OS (① ②): the photo large joins them (③), and a click on another photo shows them all on
     # Simple (0.13.81 — before, the two were let go without a click on them)
     _press(w, "view:simple")
-    _click(app, w, rf3, double=True)
+    _detail(app, w, rf3)
     assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [od3, os3, rf3]
     _click(app, w, od3)
     assert w._tab() == "multi" and w.picks() == [od3, os3, rf3] and _cells(w) == ([od3, os3, rf3], od3)
@@ -528,12 +551,13 @@ def test_nothing_selected_is_nothing_shown_on_every_page(win):
     w._open_photo(os2)
     app.processEvents()
     assert w._tab() == "all" and w.current["id"] == os2 and w.picks() == [os2]
-    # from Simple's empty page a double click: Detail with that photo selected (before: large, nothing selected)
+    # from Simple's empty page a click puts the photo up, its big photo double clicked: Detail with that photo
+    # selected (before: large, nothing selected)
     _click(app, w, os2)
     empty_detail()
     _press(w, "view:all")
     assert w._tab() == "multi" and w.multi.empty.isVisible()
-    _click(app, w, rf3, double=True)
+    _detail(app, w, rf3)
     assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [rf3]
     assert _item(w, rf3).data(PICK_ROLE) == 1
 
@@ -592,18 +616,17 @@ def test_simple_with_nothing_picked_and_multi_is_16_photos(win):
     _click(app, w, os2)
     assert w.picks() == [od3, od2] and w.multi.count == 2
 
-    # a double click: that photo large (Detail) — the picks stay as they were
-    _click(app, w, od2, double=True)
+    # a double click on a big photo: that photo large (Detail) — the picks stay as they were
+    _detail(app, w, od2)
     assert w._tab() == "all" and w.current["id"] == od2 and w.picks() == [od3, od2]
-    _click(app, w, od2, double=True)                       # on Detail a double click on the photo shown goes back …
+    _back(app, w)                                          # on Detail a double click on the photo shown goes back …
     assert w._tab() == "multi" and w.picks() == [od3, od2] and _cells(w)[0] == [od3, od2]
-    _click(app, w, rf3, double=True)                       # … and from there one not picked opens large, too —
+    _detail(app, w, rf3)                                   # … and from there one not picked, clicked in, opens large too —
     assert w._tab() == "all" and w.current["id"] == rf3 and w.picks() == [od3, od2, rf3]   # selected (0.13.81)
-    # on Detail a double click on another photo: that one large — its first click went to Simple with it
-    # (as a click does), the double click takes that back (the photo large is selected all the same)
+    # on Detail a click on another photo: Simple with it (as a click does); its big photo double clicked: large
     _click(app, w, od3)
     assert w._tab() == "multi" and w.picks() == [od3, od2, rf3]
-    _click(app, w, od3, double=True)
+    _detail(app, w, od3)
     assert w._tab() == "all" and w.current["id"] == od3 and w.picks() == [od3, od2, rf3]
 
     # [Multi] (from Detail, photos picked): those photos only, Multi lit; [Multi] again: 16장 보기 — every
@@ -654,7 +677,7 @@ def test_a_double_click_opens_detail_and_another_goes_back(win):
 
     app, w, db, refs, ids = win
     _open(app, w, refs["kim"])
-    od3, os3, od2 = ids["od3"], ids["os3"], ids["od2"]
+    od3, os3, od2, os2 = ids["od3"], ids["os3"], ids["od2"], ids["os2"]
 
     def dclick(view):
         QTest.mouseDClick(view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(60, 60))
@@ -671,7 +694,12 @@ def test_a_double_click_opens_detail_and_another_goes_back(win):
     dclick(w.view2d)
     assert w._tab() == "multi" and _lit(w) == ["view:simple"] and w.picks() == [od3, os3, od2]
     assert _cells(w) == ([od3, os3, od2], os3)
-    _click(app, w, os3, double=True)
+    # a double click on a photo of the list (0.13.88): its first click only — Detail does not open (QTest's
+    # double click sends the double-click event alone: nothing happens); Detail is a double click on a big
+    # photo of the page
+    _click(app, w, os2, double=True)
+    assert w._tab() == "multi" and w.picks() == [od3, os3, od2] and _lit(w) == ["view:simple"]
+    _detail(app, w, os3)
     assert w._tab() == "all" and w.current["id"] == os3 and _lit(w) == ["view:all"]
     assert not w.view2d.loupe_on
     dclick(w.view2d)
@@ -679,7 +707,7 @@ def test_a_double_click_opens_detail_and_another_goes_back(win):
     assert _cells(w) == ([od3, os3, od2], os3) and not w.view2d.loupe_on
     # from the photo list the same; ◀ ▶ on Detail in between do not change where it goes back to (they pass the
     # selection on, 0.13.81: the photo stepped to takes od2's place, ③)
-    _click(app, w, od2, double=True)
+    _detail(app, w, od2)
     assert w._tab() == "all" and w.current["id"] == od2
     w._step(1)
     assert w.current["id"] != od2 and w.picks() == [od3, os3, w.current["id"]]
@@ -809,8 +837,8 @@ def test_arrows_at_the_sides_of_a_photo_and_the_arrow_keys(win):
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         app.processEvents()
 
-    # -- Detail: through the photo list ----------------------------------------------------------------
-    _click(app, w, od3, double=True)
+    # -- Detail: the big photo double clicked (◀ ▶ there go through the photo list) ---------------------
+    _detail(app, w, od3)
     app.processEvents()
     nav = w.nav2d
     before, after = nav.buttons[-1], nav.buttons[1]

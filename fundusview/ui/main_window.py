@@ -968,8 +968,8 @@ class MainWindow(QMainWindow):
         self.thumb_paint.show_kind = bool(self.settings.thumb_kind)
         self.thumbs.setItemDelegate(self.thumb_paint)
         self.thumbs.setToolTip(keys("마우스를 올리면 Dock처럼 사진들이 커집니다 (미리 보기) · Simple — 클릭: 고정(번호), 다시 클릭하면 빼기\n"
-                                    "Simple에서 더블클릭: 크게 보기 (Detail) · Detail — 다른 사진을 클릭: Simple에서 함께 보기 (여러 장 고르기), "
-                                    "더블클릭: 그 사진을 크게 · 3D — 클릭: 그 사진도 3D로 (다시 클릭하면 빼기), 더블클릭: Simple로\n"
+                                    "크게 보기 (Detail): 위 큰 사진을 더블클릭 · Detail — 다른 사진을 클릭: Simple에서 함께 보기 (여러 장 고르기) · "
+                                    "3D — 클릭: 그 사진도 3D로 (다시 클릭하면 빼기)\n"
                                     "휠: 이전 / 다음 날짜 책갈피 (Shift+휠: 옆으로 넘기기) · ← →: 이전 / 다음 사진\n"
                                     "Shift+클릭: 사이의 사진 모두 고르기 · Ctrl+A: 이 날짜 모두 고르기 · Delete: 고른 사진 삭제 (휴지통)\n"
                                     "같은 눈의 사진 두 장을 클릭해 고른 뒤 [Glaucoma]: 스테레오 보기 · 경과 비교 · "
@@ -2204,7 +2204,7 @@ class MainWindow(QMainWindow):
             "+/−: 확대·축소 · 0: 화면 맞춤 · 1: 100%<br>"
             "확대하면 오른쪽 위 미니맵에 전체 사진과 보이는 곳이 나옵니다 — 눌러서 이동<br>"
             "화면 맞춤 ▾: 100 · 200 · 400 · 800%<br>"
-            "더블클릭: Simple의 큰 사진과 아래 사진 목록의 사진은 Detail에서 크게, "
+            "더블클릭: Simple의 큰 사진은 Detail에서 크게 (아래 사진 목록의 더블클릭은 클릭 한 번과 같음), "
             "그 밖의 화면(Detail의 큰 사진 · Multi · 16장 보기 · 3D)에서는 Simple로 · "
             "돋보기: 사진 전체가 보일 때 왼쪽 버튼을 누르고 있는 동안<br>"
             "오른쪽 클릭: 메뉴 (시신경유두 · 황반 위치 지정, 돋보기 배율 · 크기)<br><br>"
@@ -2266,7 +2266,7 @@ class MainWindow(QMainWindow):
             "<b>Simple</b>: 누를 때마다 최신 OD | OS 두 장 — OD 왼쪽 · OS 오른쪽. 사진 목록을 클릭하면 더하고(번호) "
             "다시 클릭하면 뺍니다 (모두 빼면 모든 사진, 화면 분할로 장수 고르기)<br>"
             "Simple · Multi의 칸 좌우 끝 ◀ ▶ (칸을 누른 뒤 ← →): 그 칸에 같은 눈의 이전 / 다음 사진<br>"
-            "<b>Detail</b> (Simple의 큰 사진이나 아래 사진 목록의 사진을 더블클릭): 큰 사진 + 오른쪽에 황반과 시신경 유두 확대 (큰 사진 위 점선 틀이 그 자리). "
+            "<b>Detail</b> (Simple의 큰 사진을 더블클릭): 큰 사진 + 오른쪽에 황반과 시신경 유두 확대 (큰 사진 위 점선 틀이 그 자리). "
             "사진 좌우 끝의 ◀ ▶ 또는 ← → 키: 이전 / 다음 사진 · 사진 목록의 다른 사진을 클릭하면 Simple에서 두 장을 함께 "
             "(더 클릭하면 여러 장 고르기)<br>"
             "칸 제목을 누르거나 칸을 더블클릭하면 큰 사진을 그 쪽으로 확대 · 큰 사진 전체로: 0 · "
@@ -2835,11 +2835,11 @@ class MainWindow(QMainWindow):
             self._multi_lock = False
 
     SIMPLE_HINT = ("Simple — 최신 OD | OS · 아래 사진에 마우스를 올리면 미리 보기, 클릭하면 고정(번호) · 다시 클릭: 빼기 · "
-                   "휠: 날짜 책갈피 · 큰 사진이나 아래 사진을 더블클릭: 크게 보기 (Detail)")
+                   "휠: 날짜 책갈피 · 큰 사진을 더블클릭: 크게 보기 (Detail)")
     MULTI_HINT = ("16장 보기 — 사진을 클릭해 고르고(번호) 왼쪽 툴바의 [Multi]를 누르면 고른 사진만 봅니다 "
                   "(다시 [Multi]: 16장으로) · 더블클릭: Simple로 · 휠: 다음 / 이전 16장")
     PICK_FIRST_HINT = "Multi — 먼저 16장 보기에서 사진을 클릭해 고르세요(번호). 그다음 [Multi]를 누르면 고른 사진만 나옵니다"
-    DETAIL_HINT = ("Detail — 아래의 다른 사진을 클릭: Simple에서 함께 보기(여러 장 고르기) · 더블클릭: 그 사진을 크게 · "
+    DETAIL_HINT = ("Detail — 아래의 다른 사진을 클릭: Simple에서 함께 보기(여러 장 고르기) · "
                    "큰 사진을 더블클릭: Simple로 · [Detail] 다시: 보던 화면으로 · 사진 좌우의 ◀ ▶ 또는 ← → 키: 이전 / 다음 사진")
 
     def _newest_pair(self, exam: str | None = None) -> list[int]:
@@ -4224,7 +4224,7 @@ class MainWindow(QMainWindow):
             self.lbl_status.setText(self.SIMPLE_HINT if n else self.MULTI_ALL_HINT)
         else:
             self.lbl_status.setText(f"{name} {n}장 고정 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · "
-                                    "아래 사진을 더블클릭: 크게 보기 (Detail)")
+                                    "큰 사진을 더블클릭: 크게 보기 (Detail)")
 
     def _click_detail(self, image_id: int) -> None:
         """Detail, a plain click on the photo list (0.13.81 — the photo large is one of the photos selected).
@@ -4340,7 +4340,7 @@ class MainWindow(QMainWindow):
             self._select_from_multi(image_id)
         self._pick_pre = pre                  # (another view came up: kept for the double click all the same)
         self.lbl_status.setText(f"Simple {len(picks)}장 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · "
-                                "아래 사진을 더블클릭: 크게 보기 (Detail)")
+                                "큰 사진을 더블클릭: 크게 보기 (Detail)")
 
     MULTI_ALL_HINT = "모든 사진 · 사진 목록에서 사진을 클릭하면 고른 사진만 모아 봅니다 (다시 클릭하면 빠집니다)"
 
@@ -4660,7 +4660,9 @@ class MainWindow(QMainWindow):
                 self.pick_range(item.data(Qt.ItemDataRole.UserRole))
             return True
         # plain click = the photo above (Simple: in its eye's place · Multi: it joins / leaves, numbered ·
-        # Detail · 3D: shown there), double click = that photo large (Detail)
+        # Detail · 3D: shown there). A double click is that one click, nothing more (0.13.88: Detail is
+        # a double click on the big photo of Simple · Multi only — on the list, the second click of a
+        # double click took a photo just picked out again, or opened Detail unasked)
         if (e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
                          QEvent.Type.MouseButtonDblClick)
                 and obj is self.thumbs.viewport()
@@ -4674,8 +4676,6 @@ class MainWindow(QMainWindow):
                 self.thumbs.setFocus(Qt.FocusReason.MouseFocusReason)   # (Delete · Ctrl+A are the list's now)
                 self._pick_anchor = iid
                 self._press_photo(iid)
-            elif e.type() == QEvent.Type.MouseButtonDblClick:
-                self._open_photo(iid)
             return True
         return super().eventFilter(obj, e)
 
@@ -4691,9 +4691,11 @@ class MainWindow(QMainWindow):
             self._click_pick(image_id)        # (미리 보기 stays: the row is grown while the mouse is on it)
 
     def _open_photo(self, image_id: int) -> None:
-        """A double click on a photo of the strip or of 16장 보기: on Simple the photo large (Detail) —
-        on Detail another photo large there (its first click went to Simple: taken back), the photo
-        shown itself Simple; anywhere else (3D, 16장 보기, Multi) Simple, as a double click on the view."""
+        """A double click on a photo of 16장 보기 (0.13.88: no longer of the strip — there a double click is
+        its first click only; Detail is a double click on the big photo of Simple · Multi): on Simple the
+        photo large (Detail) — on Detail another photo large there (its first click went to Simple: taken
+        back), the photo shown itself Simple; anywhere else (3D, 16장 보기, Multi) Simple, as a double click
+        on the view."""
         tab = self._tab()
         pre = self._pick_pre
         # (only the click of this double click: a click on the same photo a while ago stays done)
@@ -5968,9 +5970,12 @@ class MainWindow(QMainWindow):
             return
         i = self.thumbs.currentRow() + d
         if 0 <= i < n:
-            if self._tab() in ("all", "3d"):
+            if self._tab() in ("all", "3d", "3d2"):
                 self._pass_pick(self.thumbs.item(i).data(Qt.ItemDataRole.UserRole))
             self.thumbs.setCurrentRow(i)
+            if self._tab() == "3d2":           # 여러 장 3D (0.13.88): the photo stepped to takes the place of the one
+                self._refill_multis()          # left, in the eyes too (before, only the list's selection moved —
+                                               # Detail then showed a photo that was not selected)
 
     def _pass_pick(self, new: int) -> None:
         """Detail · 3D, ◀ ▶ (← / →, 이전 / 다음): the photo shown is selected — the one stepped to takes its place

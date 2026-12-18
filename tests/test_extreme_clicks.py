@@ -44,7 +44,9 @@ def _hover(app, w, pos):
     app.processEvents()
 
 
-def test_a_double_click_on_a_grown_photo_opens_that_photo_large(win):
+def test_a_double_click_on_a_grown_photo_is_a_click_on_that_photo(win):
+    """0.13.88: a double click on the photo list is its first click only (Detail is a double click on a big
+    photo of Simple · Multi) — and the click goes to the photo grown under the mouse, not the one beside it."""
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
@@ -73,7 +75,8 @@ def test_a_double_click_on_a_grown_photo_opens_that_photo_large(win):
     QTest.mouseDClick(w.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
                       _win_pos(w, vp, spot))
     app.processEvents()
-    assert w._tab() == "all" and w.current["id"] == aimed            # (was: the photo beside it)
+    # on Detail a click on another photo: Simple with it, selected (was: Detail of the photo beside it)
+    assert w._tab() == "multi" and w.current["id"] == aimed and aimed in w.picks()
     assert t.dock_row() == 0 and _under(w, spot) == aimed             # the row stayed grown under the mouse
 
 
@@ -262,10 +265,8 @@ def test_random_mouse_work_keeps_the_screen_and_the_selection_together(win, monk
         before = (w._tab(), list(w._picks), w.current["id"] if w.current is not None else None, w._split_via)
         (QTest.mouseDClick if double else QTest.mouseClick)(win_, left, none, _win_pos(w, t.viewport(), at))
         app.processEvents()
-        if double and before[0] == "multi" and before[3] == "simple":
-            assert w._tab() == "all" and w.current["id"] == iid, f"double click {iid} on Simple"
-        if double and before[0] == "all" and before[2] not in (None, iid):
-            assert w._tab() == "all" and w.current["id"] == iid, f"double click {iid} on Detail"
+        if double and before[0] == "multi":                   # (0.13.88: a double click on the list is a click —
+            assert w._tab() == "multi", f"double click {iid} on Simple"   # never Detail)
         return f"{'double ' if double else ''}click {iid} on {before[0]}"
 
     def grid_photo(double):
@@ -316,7 +317,13 @@ def test_random_mouse_work_keeps_the_screen_and_the_selection_together(win, monk
     steps = [(lambda: photo(False), 30), (lambda: photo(True), 12), (lambda: cell(False), 8),
              (lambda: cell(True), 4), (button, 14), (other, 12)]
     acts, weights = zip(*steps)
+    trail = []                                 # (the last steps before a failure, printed with it)
     for n in range(120):
         what = f"step {n}: " + rng.choices(acts, weights)[0]()
         app.processEvents()
-        _check(w, what)
+        trail.append(f"{what} -> {w._tab()}, current {w.current['id'] if w.current else None}, picks {w._picks}")
+        try:
+            _check(w, what)
+        except AssertionError:
+            print("\n".join(trail[-12:]))
+            raise

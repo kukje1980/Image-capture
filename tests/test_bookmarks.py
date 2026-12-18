@@ -13,7 +13,7 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from test_open_multi import _cells, _click, _item, _open, _pinned, _press, win  # noqa: E402,F401  (the same library)
+from test_open_multi import _cells, _click, _detail, _item, _open, _pinned, _press, win  # noqa: E402,F401  (the same library)
 
 
 def _books(w):
@@ -129,7 +129,7 @@ def test_the_photo_list_is_sorted_by_date_bookmarks(win):
     assert w.book_bar.isVisible() and w.thumbs.isVisible()
     # Detail: ◀ ▶ go through the photos of the bookmark; the bookmark changed there keeps the photo
     w.set_book("2026-03-02")
-    _click(app, w, od3, double=True)
+    _detail(app, w, od3)                                   # (0.13.88: Detail by a double click on the big photo)
     assert w._tab() == "all" and w.current["id"] == od3 and w.thumbs.currentRow() == 1
     w._step(1)
     assert w.current["id"] == os3
@@ -278,7 +278,7 @@ def test_the_photos_under_the_mouse_grow_like_the_dock_and_a_click_pins(win):
     # Simple with the two (0.13.81: the selection as it was — that date's OD | OS, in their order)
     _hover(app, w, None)
     w.set_book("2025-12-01")
-    _click(app, w, os2, double=True)
+    _detail(app, w, os2)
     assert w._tab() == "all" and w.current["id"] == os2
     _hover(app, w, None)
     at = _hover(app, w, od2)
