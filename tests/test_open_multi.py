@@ -87,6 +87,7 @@ def _detail(app, w, image_id):
     cell = next(c for c in w.multi.cells if c.isVisible() and c.image_id == image_id)
     QTest.mouseDClick(cell.view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
     app.processEvents()
+    _let_go(app, w)
 
 
 def _back(app, w):
@@ -95,6 +96,18 @@ def _back(app, w):
     from PySide6.QtTest import QTest
 
     QTest.mouseDClick(w.view2d.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(60, 60))
+    app.processEvents()
+    _let_go(app, w)
+
+
+def _let_go(app, w):
+    """QTest's double click on a widget is the one event, with no release after it: QTest then holds the
+    button down for every mouse move sent through the window later (``QTest.mouseMove(w.windowHandle(), …)``
+    — the photo list never grows under such a "drag"). The button let go, for the tests that follow."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    QTest.mouseRelease(w.view2d.viewport(), Qt.MouseButton.LeftButton)
     app.processEvents()
 
 

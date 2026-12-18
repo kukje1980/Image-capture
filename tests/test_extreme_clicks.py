@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from test_open_multi import _all, _item, _open, _press, win  # noqa: E402,F401  (the fixture)
+from test_open_multi import _all, _item, _let_go, _open, _press, win  # noqa: E402,F401  (the fixture)
 
 
 def _win_pos(w, widget, pos):
@@ -57,6 +57,7 @@ def test_a_double_click_on_a_grown_photo_is_a_click_on_that_photo(win):
     app.processEvents()
     w.open_large(ids["od3"])
     assert w._tab() == "all" and w.current["id"] == ids["od3"]
+    _let_go(app, w)                 # (a double click QTest sent to a widget in an earlier test: button held)
     t, vp = w.thumbs, w.thumbs.viewport()
     y = t.gridSize().height() // 2                         # (the OD row)
     # a place where the grown row has another photo under the mouse than the row as it is laid out (near the

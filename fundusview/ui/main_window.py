@@ -9200,14 +9200,42 @@ class MainWindow(QMainWindow):
             self._forget_photo(image_id)
         if self.compare is not None and self.compare["id"] in gone:
             self.compare = None
-        self._picks = [i for i in self._picks if i not in gone]
-        self._default_picks = [i for i in self._default_picks if i not in gone]
-        self._carried = [i for i in self._carried if i not in gone]
         self._log_activity("사진 삭제", first, len(ids))
         self.refresh_patients()
-        self._fill_thumbs()
+        self._photos_left(gone)
         self._offer_undo_trash(before)
         self.lbl_status.setText(f"{len(ids)}장을 지웠습니다 — 오른쪽 아래 [↩ 삭제 되돌리기] 또는 파일 → 지운 사진 (휴지통)에서 복원")
+
+    def _photos_left(self, gone: set) -> None:
+        """Photos that are gone from the patient (삭제 · 다른 환자로 옮기기): what is on screen stays what is
+        selected, on every page (0.13.88 — before, the list's first photo came up as the current one, not
+        selected: Simple showed ② alone with another photo lit in the list, Detail a photo that was not
+        selected). Simple's newest OD | OS (not changed by hand): the next newest takes the place of the one
+        gone. Photos picked by hand: the one gone leaves them — the photo looked at, if it was that one, is the
+        one selected in its place (as a click that lets it go). None left: nothing selected, nothing shown."""
+        old = list(self._picks)
+        default = bool(old) and old == self._default_picks and not self._grid_mode()
+        cur = self.current["id"] if self.current is not None else None
+        self._picks = [i for i in old if i not in gone]
+        self._default_picks = [i for i in self._default_picks if i not in gone]
+        self._carried = [i for i in self._carried if i not in gone]
+        if default and any(i in gone for i in old):
+            self._picks = self._newest_pair(self._default_exam)
+            self._default_picks, self._carried = list(self._picks), []
+        if cur in gone:
+            k = old.index(cur) if cur in old else 0
+            cur = self._picks[min(k, len(self._picks) - 1)] if self._picks else None
+        elif cur is not None and cur not in self._picks and self._picks:
+            cur = self._picks[0]                     # (a photo looked at without being selected: never, 0.13.81)
+        if cur is None and self._tab() != "grid":
+            self._show_nothing()                     # (the last photo selected gone: nothing shown, as let go)
+            self._fill_thumbs()
+            return
+        self._fill_thumbs(select_id=cur, keep=cur is None)
+        if cur is not None and (self.current is None or self.current["id"] != cur):
+            self._select_from_multi(cur)
+        self._mark_picks()
+        self._refill_multis()
 
     # -- 사진 관리 (0.13.51): 휴지통 · 되돌리기 · 옮기기 · 합치기 · ★ · 여러 장 고르기 · 작업 기록 -----------
     @staticmethod
@@ -9257,6 +9285,15 @@ class MainWindow(QMainWindow):
         self.refresh_patients()
         if self._patient_ref is not None:
             self._fill_dates()
+            if self._picks and self._picks == self._default_picks and not self._grid_mode():
+                pair = self._newest_pair(self._default_exam)   # (0.13.88: Simple's newest OD | OS — a photo
+                if pair != self._picks:                        #  of the pair back from the trash is up again)
+                    self._picks, self._default_picks, self._carried = pair, list(pair), []
+                    self._fill_thumbs(select_id=pair[0] if self.current is None or self.current["id"] not in pair
+                                      else self.current["id"])
+                    self._mark_picks()
+                    self._refill_multis()
+                    return
             self._fill_thumbs(keep=True)
 
     def open_trash(self, run: bool = True):
@@ -9314,14 +9351,13 @@ class MainWindow(QMainWindow):
         self._log_activity("사진 옮기기", rows[0] if here != UNASSIGNED else None if ref == UNASSIGNED else
                            self.db.get_patient(ref), n, f"{self._who(here)} → {self._who(ref)}")
         gone = {r["id"] for r in rows}
-        self._picks = [i for i in self._picks if i not in gone]
-        self._default_picks = [i for i in self._default_picks if i not in gone]
-        self._carried = [i for i in self._carried if i not in gone]
+        for image_id in gone:
+            self._forget_photo(image_id)             # (0.13.88: as 삭제 — its pictures are not this patient's)
         if self.compare is not None and self.compare["id"] in gone:
             self.compare = None
         self.refresh_patients()
         self._fill_dates()
-        self._fill_thumbs()
+        self._photos_left(gone)                      # (0.13.88: what is on screen stays what is selected)
         self.lbl_status.setText(f"사진 {n}장을 {self._who(ref)} 환자로 옮겼습니다")
         return n
 
