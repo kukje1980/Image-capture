@@ -167,8 +167,8 @@ def test_delete_key_ctrl_a_shift_click_and_the_bookmark_menu(window, monkeypatch
     menu = w._build_book_menu(book)
     texts = [a.text() for a in menu.actions() if not a.isSeparator()]
     n = len(w._listed_ids(book))
-    assert texts == [f"{book} — 사진 {n}장", "이 날짜 모두 고르기", f"내보내기 — {n}장…", f"DICOM 전송 — {n}장 (PACS)…",
-                     f"다른 환자로 옮기기 — {n}장…", f"★ 즐겨찾기 — {n}장", f"삭제 — {n}장…"]
+    assert texts == [f"{book} — 사진 {n}장", "이 날짜 모두 고르기", f"내보내기 ({n}장)…", f"DICOM 전송 ({n}장)…",
+                     f"다른 환자로 옮기기 ({n}장)…", f"즐겨찾기 ({n}장)", f"삭제 ({n}장)…"]
     w.clear_picks()
     menu.actions()[2].trigger()
     assert w._hand_picked_ids() == w._listed_ids(book)[:MAX_PICKS]

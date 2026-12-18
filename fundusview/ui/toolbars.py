@@ -180,8 +180,8 @@ MENUS = {
     "tool:pin": (("tool:pin", "병변 핀 꽂기"), ("pin_note", "마지막 핀에 메모…"), ("pin_undo", "마지막 핀 지우기"),
                  ("pin_clear", "이 사진의 핀 모두 지우기")),
     "annot_undo": (("annot_undo", "마지막 측정 지우기 (Delete)"), ("annot_clear", "측정·글자 모두 지우기")),
-    "glaucoma": (("glaucoma", "녹내장 분석"), ("discpair", "스테레오 보기 (고른 두 사진)"),
-                 ("timeline", "시간별 비교 (이 눈의 유두 사진 여러 장)")),
+    "glaucoma": (("glaucoma", "녹내장 분석"), ("discpair", "스테레오 보기"),
+                 ("timeline", "시간별 비교")),      # (0.13.87: short — as the 분석 menu)
     # (0.13.75: 후극부 · 위 / 아래 / 코 / 귀쪽 주변부 went — the zoom steps only)
     "fit": (("fit", "화면에 맞춤"), ("actual", "100% (실제 크기)"), ("zoom2", "200%"), ("zoom4", "400%"),
             ("zoom8", "800%")),

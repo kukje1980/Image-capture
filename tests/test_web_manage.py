@@ -398,7 +398,7 @@ def test_the_page_manages_photos_as_the_viewer(served, tmp_path):
     assert got["dialogs"] == [asked]
     assert got["deleted"].startswith(f"{n}장을 지웠습니다") and got["left"] == 0
     assert got["undone"] == f"{n}장을 되돌렸습니다" and db.count_trash() == 0
-    assert got["book"][0] == "모두 고르기" and got["book"][-1] == f"삭제 — {n}장…"
+    assert got["book"][0] == "모두 고르기" and got["book"][-1] == f"삭제 ({n}장)…"
     assert got["log"][:2] == ["사진 복원", "사진 삭제"]
 
 

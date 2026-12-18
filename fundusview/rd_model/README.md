@@ -34,7 +34,7 @@
 
 ---
 
-# 병변 판별 모델 (lesions.onnx · lesions.json) — 0.13.87
+# 병변 판별 모델 (lesions.onnx · lesions.json) — 0.13.88
 
 Detail의 **Suspicious** 칸(의심 부위 자동 표시)이 쓰는 모델입니다 — 사진의 0.8° 칸마다 **미세동맥류 · 출혈 · 경성삼출물 ·
 면화반**처럼 보이는 정도를 답합니다(같은 칸의 **망막박리**는 위의 `detach.onnx`가 찾습니다). `fundusview/lesions.py`가 OpenCV(`cv2.dnn`)로 실행합니다. 만든 방법과 측정 수치:
