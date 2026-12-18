@@ -581,6 +581,43 @@ def test_3d_draws_smaller_only_while_moving_on_a_slow_computer(app, monkeypatch)
     assert math.isclose(e._render_ms, 0.6 * 30.0 + 0.4 * 40.0)
 
 
+def test_3d_auto_rotate_keeps_the_eye_sharp_on_a_slow_computer(app, live, monkeypatch):
+    """0.13.88: 자동 회전 is no motion for the small frames — turning by itself the eye is drawn at full size, and
+    after a zoom or a click it is sharpened again though 자동 회전 is on. Before, ``_sharpen`` waited for the spin
+    to end, which with 자동 회전 on it never does (it stays on the ticker while it waits for idle hands): on a PC
+    where a frame takes more than 22 ms the eye stayed at half size after the wheel or a click, blurred as if
+    blown up."""
+    import time
+
+    e = _eye(app, monkeypatch)
+    e.set_auto_rotate(12.0)
+    e._render_ms = 60.0                                                  # a slow frame
+    live(0.1)
+    e._touched = time.perf_counter() - 10.0                              # left alone: it turns by itself
+    live(0.5)
+    assert e._spin.running() and e._spin.turning
+    e._paint_end = time.perf_counter()                                   # frame after frame …
+    assert e._pick_scale() == 1.0                                        # … yet at full size: it is slow enough
+    e._drag = object()                                                   # a finger on it: a drag is drawn small
+    live(0.05)
+    assert not e._spin.turning and e._pick_scale() == 0.5
+    e._drag = None
+    e._scale = 0.5                                                       # the last frame was small
+    e._touched = time.perf_counter()                                     # just let go: the spin waits
+    live(0.05)
+    assert e._spin.running() and not e._spin.turning
+    e._sharpen()
+    assert e._force_full and not e._sharp.isActive()                     # sharpened now, not put off
+    e._force_full = False
+    e._zoom_glide.add(3.0)                                               # the wheel: still gliding — put off
+    e._sharpen()
+    assert not e._force_full and e._sharp.isActive()
+    e._sharp.stop()
+    e._zoom_glide.stop()
+    e.set_auto_rotate(0.0)
+    assert not e._spin.turning
+
+
 def test_smooth_wheel_scrolls_a_list_in_a_glide(app, live):
     from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QAbstractItemView, QListWidget

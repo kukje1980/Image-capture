@@ -1138,6 +1138,7 @@ class _Spin(motion._Anim):
     def __init__(self, eye: "EyeView"):
         self.eye = eye
         self._yaw = None
+        self.turning = False               # turning the eye right now (not waiting, not held off by a touch)
 
     def step(self, dt: float) -> bool:
         e = self.eye
@@ -1149,13 +1150,19 @@ class _Spin(motion._Anim):
         if busy or self._yaw is None or abs(e.yaw - self._yaw) > 1e-9:
             e._touched = now                   # someone else turned it: wait again
             self._yaw = e.yaw
+            self.turning = False
             return e.auto_rotate != 0.0
         k = min(1.0, max(0.0, (now - e._touched - e.SPIN_WAIT) / 1.5))   # eases in after a pause
+        self.turning = k > 0.0
         if k > 0.0:
             e.yaw = (e.yaw + e.auto_rotate * k * k * (3.0 - 2.0 * k) * dt) % 360.0
             self._yaw = e.yaw
             e.update()
         return e.auto_rotate != 0.0
+
+    def stop(self) -> None:
+        self.turning = False
+        super().stop()
 
 
 def detach_n(playing: bool) -> int:
@@ -2958,8 +2965,11 @@ class EyeView(QOpenGLWidget):
             self._grabbing = False
 
     def _sharpen(self) -> None:
-        """The motion is over: draw once more at full size."""
-        if self.moving() or (self.auto_rotate and self._spin.running()):
+        """The motion is over: draw once more at full size. 0.13.88: 자동 회전 is no motion here — before, this
+        waited for the spin to end, and with 자동 회전 on it never ends (``_Spin`` stays on the ticker while it
+        waits), so after a zoom or a click the eye stayed at half size, blurred as if blown up, wherever a frame
+        took more than 22 ms (a PC without a graphics card · a big window)."""
+        if self.moving():
             self._sharp.start(160)
             return
         if self._scale < 0.999:
@@ -2967,11 +2977,12 @@ class EyeView(QOpenGLWidget):
             self.update()
 
     def _pick_scale(self) -> float:
-        """1, or less while the eye moves and a full frame takes too long."""
+        """1, or less while the eye moves and a full frame takes too long (0.13.88: 자동 회전 turning the eye by
+        itself is slow enough to draw at full size — the small frames are for a drag, a flick, a zoom)."""
         full, self._force_full = self._force_full, False
         if full or not self.adaptive or self._render_ms <= 22.0:
             return 1.0
-        if not (self.moving() or time.perf_counter() - self._paint_end < 0.06):
+        if not (self.moving() or (time.perf_counter() - self._paint_end < 0.06 and not self._spin.turning)):
             return 1.0
         want = math.sqrt(15.0 / self._render_ms)
         return next((s for s in (0.8, 0.65, 0.5) if s <= want), 0.5)
