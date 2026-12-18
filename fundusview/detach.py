@@ -5,11 +5,15 @@ The detached part is a mask on the analysis grid of the photo (every ``step``-th
 from the photo (:func:`suggest`: a model fitted on photos of detached retinas says whether the photo
 shows a detachment and where — ``rdnet.py``, 0.13.71; before, the pale, grey part of the fundus, which a
 normal photo has too: the bright middle round the disc) or painted by hand
-(:func:`brush`). The height over it (:func:`estimate`) follows what a detachment looks like:
+(:func:`brush`). The height over it (:func:`estimate`) follows what a detachment looks like (0.13.88: the
+shape of the detachment in the photo, no longer a smooth dome over the range):
 
-* it rises away from its edge — the retina is held at the edge and at the ora serrata;
-* it stands higher where the photo is paler and less red (more fluid under it);
-* it ripples where the photo shows folds.
+* it bulges as a membrane held at its edge with fluid under it (:func:`membrane`) — steep where it leaves
+  the attached retina, highest where it is widest, smooth everywhere (no crease down its middle, as a
+  distance from the edge had) — and is held at the ora serrata;
+* it stands higher where the photo is paler and less red (more fluid under it: the white of a bullous one);
+* its folds are those of the photo: the bright reflexes on the crests of a corrugated detachment (a white
+  top-hat — the dark vessels on it are not taken for valleys) and its broader undulation.
 
 The 3D eye lifts its relief sheet by it (``relief.sheet_meshes``), open at the tears, the bare bed
 under it. The mask and the tears stay with the photo (``images.meta_json["rd"]``). The web page
@@ -28,16 +32,21 @@ from . import imaging, rdnet, relief
 
 MAX_LIFT = 0.42         # 높이 100: the highest place in eye radii (≈ 5 mm)
 EYE_RADIUS_MM = 12.0
-L_DEG = 13.0            # how far from the edge the height takes to rise (degrees at the eye's centre)
+BULGE = 0.65            # the membrane's height to this power: fuller than a pressed membrane's (a large
+                        # detachment is not all crown and a narrow arm of it not flat)
+OWN = 0.6               # a separate part's bulge: this much by its own highest place, the rest by the highest of all
 PALE = 0.45             # how much of the height the photo's paleness decides
-FOLD = 0.10             # the folds' ripple
+FOLD = 0.35             # the folds of the photo, of the height where they are
+FOLD_DEG = 1.0          # … a crest's half-width (the white top-hat's radius)
+BEYOND = 0.15           # the detachment goes on beyond the picture's edge this far (of the image circle's radius)
 TEAR_DEG = 3.2          # a tear's radius
 BRUSH = 0.075           # the brush's radius, of the image circle's
 MIN_AREA = 0.012        # a patch smaller than this share of the image circle is no detachment
 Z = 3.2                 # how pale (robust z, paleness and loss of red summed) counted as detached (to 0.13.70)
 KEPT_V = 2              # a range kept with a photo from 0.13.71 on says so ("v") …
 SAME = 0.995            # … one without it that overlaps the photo's pale part this much (IoU) is 0.13.68's own guess
-SOFT = 0.62             # the lifted retina's normals, turned this far back to the sphere's (lit gently)
+SOFT = 0.40             # the lifted retina's normals, turned this far back to the sphere's (lit gently — but
+                        # its folds still shaded: 0.62 to 0.13.87, when it had none to show)
 CLOCK_MIN = 0.12        # of an hour's sector detached: that hour counts
 MAX_TEARS = 6
 
@@ -55,6 +64,8 @@ class Grid:
     disc: tuple | None = None       # (x, y) on the grid
     fovea: tuple | None = None
     src: tuple | None = None        # (rgb, circle, tmax_deg): the photo itself, for 자동으로 찾기 (rdnet.find)
+    memo: dict = field(default_factory=dict, repr=False, compare=False)   # what is the photo's alone (paleness,
+                                                                          # its folds): worked out once a grid
 
     @property
     def shape(self):
@@ -89,6 +100,12 @@ def _disc_zone(g: Grid) -> np.ndarray:
 
 def paleness(g: Grid) -> np.ndarray:
     """How pale and how little red each place is against the rest of the fundus (robust z, summed; ≥ 0)."""
+    if "pale" not in g.memo:
+        g.memo["pale"] = _paleness(g)
+    return g.memo["pale"]
+
+
+def _paleness(g: Grid) -> np.ndarray:
     sg = max(1.5, 1.2 * g.ppd)
     L, Rf = imaging.gaussian_blur(g.lum, sg), imaging.gaussian_blur(g.red, sg)
     disc = _disc_zone(g)
@@ -234,34 +251,97 @@ class Estimate:
     info: Info
 
 
+MEMBRANE_SIDE = 160     # the membrane is worked out on a grid this wide (it is smooth: the folds come after)
+
+
+def membrane(free: np.ndarray, iters: int = 90) -> np.ndarray:
+    """How a membrane held where ``free`` is False bulges under even pressure: Δu = −1 where ``free``,
+    u = 0 elsewhere (the array's own edge: free — the membrane goes on). Smooth, steepest at its hold, highest
+    where the free part is widest. Worked out coarse to fine (Jacobi iterations on each level, started from
+    the level below), on a grid at most ``MEMBRANE_SIDE`` wide; in units of the grid's pixels squared."""
+    import cv2
+    h, w = free.shape
+    top = max(1.0, max(h, w) / float(MEMBRANE_SIDE))
+    levels = [top]
+    while max(h, w) / levels[-1] > 24:
+        levels.append(levels[-1] * 2.0)
+    k = np.float32([[0.0, 0.25, 0.0], [0.25, 0.0, 0.25], [0.0, 0.25, 0.0]])
+    u = None
+    f = free.astype(np.float32)
+    for s in reversed(levels):
+        hh, ww = max(3, int(round(h / s))), max(3, int(round(w / s)))
+        hold = cv2.resize(f, (ww, hh), interpolation=cv2.INTER_AREA) < 0.5
+        load = np.float32(0.25 * (h / hh) * (w / ww))           # (a pixel of this level, in the grid's pixels²)
+        u = np.zeros((hh, ww), np.float32) if u is None else cv2.resize(u, (ww, hh), interpolation=cv2.INTER_LINEAR)
+        u[hold] = 0.0
+        for _ in range(iters):
+            u = cv2.filter2D(u, -1, k, borderType=cv2.BORDER_REPLICATE) + load
+            u[hold] = 0.0
+    return cv2.resize(u, (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def _bulge(det: np.ndarray, g: Grid) -> np.ndarray:
+    """The detachment's shape without its folds, 0 … 1: the membrane over each part of it, held by the attached
+    retina in the picture (beyond the picture's edge the detachment goes on a little), a fuller shape of it
+    (``BULGE``), each part by its own highest place and the highest of all (``OWN``)."""
+    import cv2
+    inside = g.inside()
+    near = cv2.distanceTransform((~det).astype(np.uint8), cv2.DIST_L2, 3) <= BEYOND * g.R
+    free = (det | (~inside & near)) & g.inside(1.0 + BEYOND)      # (a detachment with no attached retina in
+                                                                   # the picture: held beyond its edge)
+    u = np.maximum(membrane(free), 0.0) * det
+    top = float(u.max())
+    if top <= 0.0:
+        return np.zeros(det.shape, np.float32)
+    n, labels = cv2.connectedComponents(det.astype(np.uint8), connectivity=8)
+    out = np.zeros(det.shape, np.float32)
+    for i in range(1, n):
+        part = labels == i
+        own = max(float(u[part].max()), 1e-6)
+        out[part] = u[part] / (own ** OWN * top ** (1.0 - OWN))
+    return np.power(np.clip(out, 0.0, 1.0), BULGE).astype(np.float32)
+
+
+def folds(g: Grid, det: np.ndarray) -> np.ndarray:
+    """The detachment's folds as the photo shows them, about −0.5 … 1 over it (its mean 0): the bright reflexes
+    on the crests (a white top-hat of the brightness: what stands out brighter than its surround within
+    ``FOLD_DEG`` — a dark vessel on the detached retina is no valley) and the broader undulation (the
+    brightness against its surround, a few degrees wide)."""
+    import cv2
+    if "folds" not in g.memo:
+        lum = g.lum.astype(np.float32)
+        r = int(np.clip(round(FOLD_DEG * g.ppd), 2, 9))
+        crest = cv2.morphologyEx(lum, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1,) * 2))
+        crest = imaging.gaussian_blur(crest, max(0.7, 0.35 * g.ppd))
+        wave = imaging.gaussian_blur(lum, max(0.8, 0.8 * g.ppd)) - imaging.gaussian_blur(lum, max(2.5, 3.5 * g.ppd))
+        g.memo["folds"] = (crest, wave)
+    crest, wave = g.memo["folds"]
+    c1 = max(float(np.percentile(crest[det], 97)), 1.0)
+    w1 = max(float(np.percentile(np.abs(wave[det]), 95)), 1.0)
+    F = 0.6 * np.clip(crest / c1, 0.0, 1.0) + 0.4 * np.clip(wave / w1, -1.0, 1.0)
+    return (F - float(F[det].mean())).astype(np.float32)
+
+
 def estimate(mask: np.ndarray, g: Grid, tears=(), camera=None) -> Estimate | None:
     """The height over the detached part and the order it comes off in (from the first tear — or from
     where it is farthest out — outwards). ``tears``: photo pixels; ``camera``: the photo's
     ``placement.Camera``, for the tears' distance from the fovea. None without a detached part."""
-    import cv2
     h, w = mask.shape
     inside = g.inside()
     det = inside & (mask > 0.5)
     if not det.any():
         return None
-    # the distance from the attached retina (beyond the picture the detachment goes on)
-    src = np.where(inside & ~det, 0, 1).astype(np.uint8)
-    dist = cv2.distanceTransform(src, cv2.DIST_L2, 3) if (src == 0).any() else np.full((h, w), 1e6, np.float32)
-    pale = paleness(g)
-    band = imaging.gaussian_blur(g.lum, max(0.8, 0.6 * g.ppd)) - imaging.gaussian_blur(g.lum, max(2.5, 3.0 * g.ppd))
-    m = det & (dist > 0)
-    if not m.any():
-        return None
+    m = det
+    if "pale_wide" not in g.memo:                # (paleness over a few degrees: the fluid under it, not a fleck)
+        g.memo["pale_wide"] = imaging.gaussian_blur(paleness(g), max(1.0, 2.0 * g.ppd))
+    pale = g.memo["pale_wide"]
     p0 = float(np.percentile(pale[m], 15))
     p1 = max(float(np.percentile(pale[m], 95)), p0 + 1e-3)
-    f1 = max(float(np.percentile(np.abs(band[m]), 95)), 1.5)
     yy, xx = np.mgrid[0:h, 0:w]
-    dome = 1.0 - np.exp(-np.minimum(dist / g.ppd, 90.0) / L_DEG)
     pale_k = 1.0 - PALE + PALE * np.clip((pale - p0) / (p1 - p0), 0.0, 1.0)
-    ripple = FOLD * np.clip(band / f1, -1.0, 1.0)
     t = np.clip((np.hypot(xx - g.cx, yy - g.cy) / max(g.R, 1.0) - 0.90) / 0.10, 0.0, 1.0)     # held at the ora
-    D = np.where(m, np.clip(dome * (pale_k + ripple), 0.0, 1.0) * (1.0 - t * t * (3.0 - 2.0 * t)), 0.0)
-    D = imaging.gaussian_blur(D.astype(np.float32), max(0.8, 0.5 * g.ppd)).astype(np.float32)
+    D = np.where(m, _bulge(det, g) * pale_k * (1.0 + FOLD * folds(g, det)), 0.0) * (1.0 - t * t * (3.0 - 2.0 * t))
+    D = np.clip(imaging.gaussian_blur(D.astype(np.float32), max(0.6, 0.25 * g.ppd)), 0.0, 1.0).astype(np.float32)
     if tears:
         ox, oy = tears[0][0] / g.step, tears[0][1] / g.step
     else:

@@ -201,6 +201,26 @@ RD_NONE = "이 사진은 망막박리로 보이지 않습니다 — 박리가 �
 RD_NONE_OLD = ("이 사진은 망막박리로 보이지 않습니다 — 전 버전이 자동으로 잡아 둔 범위는 지웠습니다 "
                "(박리가 맞다면 [창백한 곳 잡기] · 범위 그리기)")
 RD_NO_MODEL = "박리 판별 모델을 읽지 못해 자동으로 찾을 수 없습니다 — [창백한 곳 잡기]나 범위 그리기로 잡아 주세요"
+RD_FINDING = "박리 범위를 찾는 중… (사진을 돌려 보며 기다려도 됩니다)"
+RD_LOOKED_KEPT = 8        # the photos the finder answered for last: kept (there and back again costs nothing)
+
+
+class _RdRelay(QObject):
+    """자동으로 찾기 (0.13.88): the finder runs in a thread of its own — a wide photo takes it a second or two, and
+    the screen stood still that long (the web page's server looks in a thread: it never did) — and its answer
+    comes back to the screen's thread by this queued signal."""
+    found = Signal(object, object)            # the look it answers (key, state), the future
+
+
+_RD_POOL = None
+
+
+def _rd_pool():
+    global _RD_POOL
+    if _RD_POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _RD_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fundus-rd-finder")
+    return _RD_POOL
 
 
 def border_in_full_screen(window: QWidget, platform: str = "") -> bool:
@@ -1651,6 +1671,10 @@ class MainWindow(QMainWindow):
         self.b_pin3d.toggled.connect(self._set_pin_mode3d)
         # -- 망막박리 (추정, detach.py): the detached retina lifted by an estimated height --------------
         self._rd_now: dict | None = None          # the photo on screen: its grid, camera, mask, tears, estimate
+        self._rd_finding = None                   # (key, state): the finder looking for that photo, in its thread
+        self._rd_looked: OrderedDict = OrderedDict()   # key → what the finder answered (a mask or None)
+        self._rd_relay = _RdRelay(self)
+        self._rd_relay.found.connect(self._rd_found)
         self.b_rd3d = QPushButton()
         self._bar_icon(self.b_rd3d, "detach", "Retinal Detachment (추정)",
                        "사진에서 박리된 범위를 잡고 그곳의 망막을 추정한 높이만큼 들어 올려 보여 줍니다 — 사진 한 장에는 "
@@ -5290,7 +5314,9 @@ class MainWindow(QMainWindow):
         old = detach.stale(meta, g)
         mask, tears = (None, []) if old else detach.from_meta(meta, g.shape)
         self._rd_now = {"id": row["id"], "grid": g, "camera": cam, "est": None, "tears": list(tears), "stale": old,
-                        "mask": mask if mask is not None else np.zeros(g.shape, np.float32)}
+                        "mask": mask if mask is not None else np.zeros(g.shape, np.float32),
+                        "key": (row["id"], row["file_path"], g.shape, round(g.ppd, 4), g.disc, g.fovea,
+                                round(g.cx, 2), round(g.cy, 2), round(g.R, 2))}
         self._rd_estimate()
 
     def _rd_estimate(self) -> None:
@@ -5322,12 +5348,17 @@ class MainWindow(QMainWindow):
         on, st = self.c_rd3d.isChecked(), self._rd_now
         for w in (self.b_rd_auto, self.b_rd_pale, self.b_rd_clear, self.s_rd_height, *self.rd_tools.values()):
             w.setEnabled(on and st is not None)
+        looking = self._rd_looking()
+        if looking:
+            self.b_rd_auto.setEnabled(False)
         est = st["est"] if st is not None else None
         self.b_rd_play.setEnabled(on and est is not None)
         if not on:
             self.lbl_rd.setText("")
         elif st is None:
             self.lbl_rd.setText("사진이 없습니다")
+        elif looking and est is None:
+            self.lbl_rd.setText(RD_FINDING)
         elif est is None:
             self.lbl_rd.setText("박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기")
         else:
@@ -5381,15 +5412,66 @@ class MainWindow(QMainWindow):
         self._sync_rd()
         self.eye3d.update()
 
+    def _rd_looking(self) -> bool:
+        """The finder is looking for the photo on screen (in its thread)."""
+        f, st = self._rd_finding, self._rd_now
+        return f is not None and st is not None and f[1] is st
+
     def _rd_auto(self) -> None:
+        """자동으로 찾기: the learned finder (``detach.suggest``) in its thread — the screen goes on (the eye turns,
+        the photos change) while it looks; what it answered for a photo is kept for this visit, so going back to it
+        costs nothing."""
         st = self._rd_now
         if st is None:
             return
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)     # (a wide photo: a second or two)
+        key = st["key"]
+        if key in self._rd_looked:
+            self._rd_looked.move_to_end(key)
+            self._rd_took(st, self._rd_looked[key])
+            return
+        if self._rd_looking():
+            return                                # (already looking for it)
+        self._rd_finding = token = (key, st)
+        relay = self._rd_relay
+
+        def done(fut, token=token):
+            try:
+                relay.found.emit(token, fut)
+            except RuntimeError:                  # (the window is gone)
+                pass
+        _rd_pool().submit(detach.suggest, st["grid"]).add_done_callback(done)
+        self._where.say(RD_FINDING, hold=2.0)
+        self._sync_rd()
+
+    def _rd_found(self, token, fut) -> None:
+        """The finder's answer (the screen's thread): kept for the photo, and shown when it is still on screen."""
+        if self._rd_finding is token:
+            self._rd_finding = None
         try:
-            mask = detach.suggest(st["grid"])
-        finally:
-            QApplication.restoreOverrideCursor()
+            mask = fut.result()
+        except Exception as e:  # noqa: BLE001 — whatever it was, nothing is found (and it is in the log)
+            errlog.logger().exception("망막박리 자동으로 찾기: %s", e)
+            mask = None
+        if mask is not None or not detach.finder_problem():
+            self._rd_looked[token[0]] = mask
+            while len(self._rd_looked) > RD_LOOKED_KEPT:
+                self._rd_looked.popitem(last=False)
+        st = self._rd_now
+        if st is not token[1] or not self.c_rd3d.isChecked():
+            self._sync_rd()
+            return                                # (another photo by now, or Detach 3D left)
+        self._rd_took(st, mask)
+
+    def rd_settle(self, timeout: float = 30.0) -> None:
+        """Wait until the finder has answered (tests; a print of the 3D view)."""
+        end = time.time() + timeout
+        while self._rd_finding is not None and time.time() < end:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        QApplication.processEvents()
+
+    def _rd_took(self, st: dict, mask) -> None:
+        """What 자동으로 찾기 answered, on the photo on screen."""
         if mask is None:
             if detach.finder_problem():
                 self._where.say(RD_NO_MODEL, hold=3.5)
@@ -5400,7 +5482,7 @@ class MainWindow(QMainWindow):
                 self._where.say(RD_NONE, hold=3.5)
             self._sync_rd()
             return
-        st["mask"], st["tears"], st["stale"] = mask, [], False
+        st["mask"], st["tears"], st["stale"] = mask.copy(), [], False
         self._rd_store()
         self._where.say("박리로 보이는 곳을 범위로 잡았습니다 (추정) — 범위 그리기 · 지우개로 고칩니다", hold=3.0)
 

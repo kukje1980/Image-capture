@@ -32,7 +32,7 @@ export const IN_DEPTH = [-0.4, 0.95];   // 내부 깊이 (0.13.53): the eye poin
 const WALK_STEP = 0.04;             // one wheel notch along the way (25 from the whole eye to the retina)
 const LOUPE = {mag: 3.0, size: 260};   // 돋보기 inside the eye (image_view.LOUPE: 배율 · 크기)
 // 망막박리 (추정) (0.13.60, detach.py · relief.sheet_meshes): the detached retina lifted off its bed
-export const RD = {MAX_LIFT: 0.42, TEAR_DEG: 3.2, SOFT: 0.62, PLAY_S: 4.5, N: 256, N_PLAYING: 144};
+export const RD = {MAX_LIFT: 0.42, TEAR_DEG: 3.2, SOFT: 0.40, PLAY_S: 4.5, N: 256, N_PLAYING: 144};
 // 슬릿 스캔 (slit_scan.SlitScanShow): down and up on 세로 단면 seen from the side, right and left (0.13.46) on
 // 가로 단면 seen from above — the eye cut along the photo's horizontal meridian with its 좌우 field of view;
 // 상하좌우: all four, one after another
