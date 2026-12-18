@@ -67,28 +67,33 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
                          "Glaucoma…", "3D", "3D (2장)", "환자 설명", "Report…"]      # (0.13.43: 3D)
         assert all(not x.icon().isNull() for x in menu.actions() if not x.isSeparator())   # … and small pictures
         assert not next(x for x in menu.actions() if x.text() == "전체 선택 해제").isEnabled()
-        # two pinned by hand: 내보내기 · DICOM 전송 take both, 전체 선택 해제 lets both go
+        # 0.13.88: the lines carry no count any more — which photos is asked (어느 사진에?: 이 사진만 · 고른 사진 ·
+        # 전체); the question's options follow the picks. Two pinned by hand: 전체 선택 해제 lets both go
         w._picks, w._default_picks = [b, a], []
         w._mark_picks()
         texts, menu = labels(a)
-        assert texts[0] == "삭제 (2장)…"
-        assert texts[2:7] == ["내보내기 (2장)…", "DICOM 전송 (2장)…",
-                              "다른 환자로 옮기기 (2장)…", "즐겨찾기 (2장)", "전체 선택 해제"]
+        assert texts[:7] == ["삭제…", "수정…", "내보내기…", "DICOM 전송…", "다른 환자로 옮기기…", "즐겨찾기", "전체 선택 해제"]
+        assert "이 사진만 · 고른 사진 · 전체" in menu.actions()[0].toolTip()
+        n_all = len(w._listed_ids("*"))
+        keys = lambda iid: [(k, ids) for k, ids, _b, _l in w._scope_options(iid)]              # noqa: E731
+        # both picked — and both are every photo of the list: 이 사진만 · 전체 (고른 사진 would be the same photos)
+        assert keys(a) == [("this", [a]), ("all", w._listed_ids("*"))] if n_all == 2 else keys(a)[1][0] == "picked"
         assert {r["id"] for r in w._dicom_rows("ids", ids=w._menu_targets(a))} == {a, b}
         # (0.13.49) one picked in the list beside one of Simple's newest OD | OS: only the one picked
         w._picks, w._default_picks = [a, b], [a]
         assert w._menu_targets(b) == [b] and w._menu_targets(a) == [a]
         assert [r["id"] for r in w._dicom_rows("picked")] == [b]
-        # (0.13.81) 삭제: the photo selected only — one too, whichever photo the menu is on
+        # (0.13.81 → 0.13.88) 삭제 on a photo not selected: the one selected is an option of the question
         assert w._delete_targets(b) == ([b], True) and w._delete_targets(a) == ([b], True)
-        assert labels(b)[0][0] == labels(a)[0][0] == "삭제 (1장)…"
+        assert keys(a)[:2] == [("this", [a]), ("picked", [b])] and keys(a)[-1][0] == "all"
+        assert keys(b) == [("this", [b]), ("all", w._listed_ids("*"))]            # (picked = this one: not twice)
+        assert [o[2] for o in w._scope_options(a)] == ["이 사진만", "고른 사진 1장", f"전체 {n_all}장"]
         w._picks, w._default_picks = [a, b], [a, b]
         assert w._delete_targets(a) == ([a], False) and labels(a)[0][0] == "삭제…"   # (none selected: this one)
-        # (0.13.85) Simple's newest kept beside a photo clicked (carried): numbered, so counted with it — the menu
-        # said 4장 with 5 numbered (Montage · 3D said 5)
+        assert keys(a) == [("this", [a]), ("all", w._listed_ids("*"))]
+        # (0.13.85) Simple's newest kept beside a photo clicked (carried): numbered, so counted with it
         w._picks, w._default_picks, w._carried = [a, b], [], [a]
         assert w._menu_targets(b) == [a, b] and w._delete_targets(a) == ([a, b], True)
-        assert labels(b)[0][0] == "삭제 (2장)…" and "내보내기 (2장)…" in labels(a)[0]
         assert {r["id"] for r in w._dicom_rows("picked")} == {a, b}
         w._carried = []
         w._picks, w._default_picks = [b, a], []
@@ -163,7 +168,8 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
 
 
 def test_delete_takes_only_the_photos_picked_in_the_list(tmp_path, demo_dir, import_and_wait, monkeypatch):
-    """0.13.49: 삭제 — the photos picked in the photo list (one question for all), not the others shown."""
+    """0.13.49: 삭제 — the photos picked in the photo list (one question for all), not the others shown. 0.13.88:
+    the question asks which (이 사진만 · 고른 사진 · 전체) — 고른 사진 chosen here — and is the only question."""
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     from fundusview.config import Settings
@@ -186,11 +192,26 @@ def test_delete_takes_only_the_photos_picked_in_the_list(tmp_path, demo_dir, imp
         monkeypatch.setattr(QMessageBox, "question",
                             staticmethod(lambda *x, **k: asked.append(x[2]) or QMessageBox.StandardButton.Yes))
         w._picks, w._default_picks = [a, b], [a]                  # b picked in the list, a Simple's own
-        # (0.13.81) the menu opened on a — not selected —: still b only, the one selected; the question says which
-        row = db.get_image(b)
+        # (0.13.81) the menu opened on a — not selected —: b only, the one selected, chosen in the question (0.13.88)
+        scope = []
+
+        def choose(iid, title, text, **kw):
+            scope.append((iid, title, text, kw))
+            key, ids, _button, label = next(o for o in w._scope_options(iid) if o[0] == "picked")
+            return list(ids), label, True
+        monkeypatch.setattr(w, "_ask_scope", choose)
         next(x for x in w._build_photo_menu(a).actions() if x.text().startswith("삭제")).trigger()
         assert db.get_image(b) is None and db.get_image(a) is not None
-        assert f"고른 사진 1장({row['exam_date']} {row['laterality']})을" in asked[-1]
+        assert scope[-1][:3] == (a, "사진 삭제", "어느 사진을 지울까요?") and scope[-1][3]["danger"]
+        assert asked == []                                        # (the question of 어느 사진에? was the question)
         assert b not in w._picks and "1장을 지웠습니다" in w.lbl_status.text()
+        # one photo left in the list: no choice — the question of 삭제 as before, naming the photo
+        monkeypatch.undo()
+        monkeypatch.setattr(QMessageBox, "question",
+                            staticmethod(lambda *x, **k: asked.append(x[2]) or QMessageBox.StandardButton.Yes))
+        assert w._scope_options(a) == [("this", [a], "이 사진만", "이 사진")] and w._ask_scope(a, "x", "y") == ([a], "이 사진", False)
+        row = db.get_image(a)
+        next(x for x in w._build_photo_menu(a).actions() if x.text().startswith("삭제")).trigger()
+        assert db.get_image(a) is None and f"이 사진({row['exam_date']} {row['laterality']})을" in asked[-1]
     finally:
         w.close()

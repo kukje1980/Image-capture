@@ -72,12 +72,16 @@ def _combo(items, current) -> QComboBox:
 
 
 class ImageDialog(QDialog):
-    """Assign an image to a patient and correct its exam fields."""
+    """Assign an image to a patient and correct its exam fields. ``others`` (0.13.88, 어느 사진에?): how many
+    other photos the edit is for as well — they get the fields changed here, and only those (``apply``)."""
 
-    def __init__(self, db: Database, image, parent=None):
+    FIELDS = ("patient_id", "name", "birth_date", "sex", "exam_date", "exam_time", "laterality", "modality", "note")
+
+    def __init__(self, db: Database, image, parent=None, *, others: int = 0):
         super().__init__(parent)
         self.db = db
         self.image = image
+        self.others = int(others)
         self.setWindowTitle("사진 정보 수정 · 환자 지정")
         self.setMinimumWidth(520)
         meta = json.loads(image["meta_json"] or "{}")
@@ -132,6 +136,13 @@ class ImageDialog(QDialog):
         orig.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         orig.setStyleSheet(f"color:{theme.TEXT3}; font-size:11px")
         lay.addWidget(orig)
+        if self.others:
+            self.lbl_scope = QLabel(f"{self.others + 1}장에 적용 — 여기서 바꾼 항목만 다른 {self.others}장에도 씁니다 "
+                                    "(바꾸지 않은 항목은 사진마다 그대로)")
+            self.lbl_scope.setWordWrap(True)
+            self.lbl_scope.setStyleSheet(f"color:{theme.TEXT2}")
+            lay.addWidget(self.lbl_scope)
+        self._initial = self.values()
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.button(QDialogButtonBox.StandardButton.Ok).setObjectName("primary")     # the blue button
         bb.button(QDialogButtonBox.StandardButton.Ok).setText("확인")
@@ -156,13 +167,25 @@ class ImageDialog(QDialog):
                 return
         self.accept()
 
-    def apply(self) -> int | None:
-        """Write the dialog's values; returns the image's patient ref (edits.edit_image)."""
-        return edits.edit_image(
-            self.db, self.image["id"], patient_id=self.pid.currentText(), name=self.name.text(),
-            birth_date=self.birth.text(), sex=self.sex.currentData() or None, exam_date=self.exam_date.text(),
-            exam_time=self.exam_time.text(), laterality=self.eye.currentData() or None,
-            modality=self.modality.currentData() or None, note=self.note.text())
+    def values(self) -> dict:
+        """What the window says now (edits.edit_image's keywords)."""
+        return {"patient_id": self.pid.currentText(), "name": self.name.text(), "birth_date": self.birth.text(),
+                "sex": self.sex.currentData() or None, "exam_date": self.exam_date.text(),
+                "exam_time": self.exam_time.text(), "laterality": self.eye.currentData() or None,
+                "modality": self.modality.currentData() or None, "note": self.note.text()}
+
+    def changed(self) -> list[str]:
+        """The fields changed since the window opened — what the other photos get (``apply``)."""
+        now = self.values()
+        return [k for k in self.FIELDS if now[k] != self._initial[k]]
+
+    def apply(self, others=()) -> int | None:
+        """Write the dialog's values; returns the image's patient ref (edits.edit_image). ``others``: the other
+        photos' ids — each gets the fields changed here, the rest as it has them (edits.edit_images)."""
+        others = [i for i in others if i != self.image["id"]]
+        if others:
+            return edits.edit_images(self.db, self.image["id"], others, self.changed(), **self.values())
+        return edits.edit_image(self.db, self.image["id"], **self.values())
 
 
 class PatientDialog(QDialog):

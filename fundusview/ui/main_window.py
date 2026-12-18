@@ -4777,33 +4777,32 @@ class MainWindow(QMainWindow):
         multi = self._multi_picks()
         pinned = multi if self._own_picks() else []
         cur = self.current["id"] if self.current else None
-        # 0.13.49: 삭제 · 내보내기 · DICOM 전송 — the photos picked in the photo list (numbered there) when
-        # this is one of them, only those (not Simple's newest OD | OS beside them); else this one alone
-        targets = self._menu_targets(iid)
-        n = f" ({len(targets)}장)" if len(targets) >= 2 else ""          # (0.13.85: short — 삭제 (5장)…)
-        # (0.13.81) 삭제: the photos selected only — one too, whichever photo this menu is on
-        gone, picked = self._delete_targets(iid)
-        menu.addAction(line_icon("annot_clear"), f"삭제 ({len(gone)}장)…" if picked else "삭제…",
-                       lambda: self._remove_images(gone, picked=picked)).setToolTip(
-            ("고른 사진(사진 목록에서 번호가 붙은 사진)만 " if picked else "") +
-            "지운 사진(휴지통)으로 보냅니다 — 파일 → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete")
-        menu.addAction(line_icon("edit"), "수정…", lambda: (self._show_image(iid), self._edit_image())).setToolTip(
-            "사진 정보 수정 · 환자 지정")
-        menu.addAction(line_icon("save"), f"내보내기{n}…", lambda: self.export_photos(list(targets))).setToolTip(
-            "사진 파일로 저장 — 형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기")
-        if len(targets) >= 2:
-            menu.addAction(line_icon("import"), f"DICOM 전송{n}…",
-                           lambda: self.dicom_send("ids", ids=list(targets))).setToolTip("PACS로 보냅니다")
-        else:
-            menu.addAction(line_icon("import"), "DICOM 전송…", lambda: self.dicom_send("one", iid)).setToolTip(
-                "PACS로 보냅니다")
-        menu.addAction(line_icon("patient_move"), f"다른 환자로 옮기기{n}…", lambda: self.move_photos(list(targets))).setToolTip(
-            "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다 (여러 장을 한 번에)")
-        rows = [r for r in (self.db.get_image(i) for i in targets) if r is not None]
-        starred = bool(rows) and all(self._starred(r) for r in rows)
-        menu.addAction(line_icon("star"), ("즐겨찾기 해제" if starred else "즐겨찾기") + n,
-                       lambda: self.toggle_star(list(targets))).setToolTip(
-            "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다")
+        # 0.13.88: 삭제 · 수정 · 내보내기 · DICOM 전송 · 옮기기 · ★ ask which photos they are for — 이 사진만 · 고른 사진
+        # N장 · 전체 N장 (``_ask_scope``) — where the list gives a choice; the lines carry no count any more
+        # (0.13.49 – 0.13.85: the photos picked by hand when this was one of them, the count in the line)
+        which = " (이 사진만 · 고른 사진 · 전체 중에서 고릅니다)" if len(self._scope_options(iid)) >= 2 else ""
+        row = self.db.get_image(iid)
+        starred = row is not None and self._starred(row)
+        menu.addAction(line_icon("annot_clear"), "삭제…", lambda: self._remove_asked(iid)).setToolTip(
+            "지운 사진(휴지통)으로 보냅니다 — 파일 → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete: 고른 사진"
+            + which)
+        menu.addAction(line_icon("edit"), "수정…", lambda: (self._show_image(iid), self._edit_image_asked(iid))).setToolTip(
+            "사진 정보 수정 · 환자 지정" + which)
+        menu.addAction(line_icon("save"), "내보내기…", lambda: self._with_scope(
+            iid, "내보내기", "어느 사진을 내보낼까요?", lambda ids: self.export_photos(ids),
+            info="형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기")).setToolTip(
+            "사진 파일로 저장 — 형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기" + which)
+        menu.addAction(line_icon("import"), "DICOM 전송…", lambda: self._with_scope(
+            iid, "DICOM 전송", "어느 사진을 PACS로 보낼까요?", lambda ids: self.dicom_send("ids", ids=ids))).setToolTip(
+            "PACS로 보냅니다" + which)
+        menu.addAction(line_icon("patient_move"), "다른 환자로 옮기기…", lambda: self._with_scope(
+            iid, "다른 환자로 옮기기", "어느 사진을 다른 환자에게 옮길까요?", lambda ids: self.move_photos(ids))).setToolTip(
+            "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다" + which)
+        menu.addAction(line_icon("star"), "즐겨찾기 해제" if starred else "즐겨찾기", lambda: self._with_scope(
+            iid, "즐겨찾기 해제" if starred else "즐겨찾기",
+            "어느 사진의 즐겨찾기(★)를 해제할까요?" if starred else "어느 사진을 즐겨찾기(★)로 표시할까요?",
+            lambda ids, on=not starred: self.toggle_star(ids, on))).setToolTip(
+            "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다" + which)
         menu.addSeparator()
         clear = menu.addAction(line_icon("undo"), "전체 선택 해제",
                                lambda: self._clear_grid_picks() if self._tab() == "grid" else self.clear_picks())
@@ -5345,8 +5344,39 @@ class MainWindow(QMainWindow):
             self._set_3d_detail("detailed", save=False)
         if not on and self.eye3d.detail != self.settings.view3d_detail:
             self._set_3d_detail(self.settings.view3d_detail, save=False)    # (the look 3D had before)
+        # 0.13.88: Detach 3D starts on its first screen every time and leaves nothing of its last — the eye from
+        # the front, outside, closed; no tool under the mouse, no card open, ▶ Detach 진행 at its end — either way
+        if bool(on) != self.c_rd3d.isChecked():
+            self._first_view3d()
         self.c_rd3d.setChecked(bool(on))              # → _on_rd
         self._sync_kind3d()
+
+    def _first_view3d(self) -> None:
+        """The 3D page's first screen (0.13.88, 3D ↔ Detach 3D): the eye from the front, outside, closed as the
+        page opens — whatever was turned, zoomed into or entered before; 슬릿 스캔 · 박리 진행 stopped, the range
+        tool and the detachment card put away."""
+        eye = self.eye3d
+        if self._show.playing:
+            self._show.stop()
+        self._end_intro3d()
+        self._tween._finish()
+        eye.rd_stop()
+        self._set_rd_tool(None)
+        if getattr(self, "pop_rd3d", None) is not None and self.pop_rd3d.isVisible():
+            self.pop_rd3d.hide()
+        if eye.journey_on() or eye.mode != "outside":
+            eye.journey_scrub(0.0)
+            eye.journey_end()
+            if eye.mode != "outside":
+                eye.set_mode("outside")
+        self.r_out.setChecked(True)               # (the eye is outside already: no way out to play)
+        self.seg_mode._anim.stop()
+        self.seg_mode._thumb = self.seg_mode._target()     # (the 외부 · 내부 thumb at 외부 at once)
+        self.seg_mode.update()
+        self._cut_values["front"] = 25
+        self._sync_view_combo("front")
+        eye.half, eye.cut = 0.0, 0.25
+        eye.reset_view()
 
     def _sync_kind3d(self) -> None:
         """3D | Detach 3D shows the mode the page is in; the detachment card only in Detach 3D."""
@@ -5887,7 +5917,7 @@ class MainWindow(QMainWindow):
         elif key == "tools":
             self.tb_proc.setVisible(self.tb_proc.isHidden() if checked is None else checked)
         elif key == "edit":
-            self._edit_image()
+            self._edit_image_asked()
         elif key in ("import", "import_files"):
             self._import_files()
         elif key == "import_dir":
@@ -7116,18 +7146,87 @@ class MainWindow(QMainWindow):
         return [i for i in self._picked_ids() if i not in self._default_picks]
 
     def _menu_targets(self, image_id: int) -> list[int]:
-        """What a photo's 내보내기 · DICOM 전송 · 옮기기 · ★ act on (0.13.49): the photos picked in the photo
-        list when this is one of them, else this photo alone. (삭제: ``_delete_targets``.)"""
+        """What a photo's 내보내기 · DICOM 전송 · 옮기기 · ★ acted on up to 0.13.87: the photos picked in the photo
+        list when this is one of them, else this photo alone. (0.13.88: asked — ``_ask_scope``.)"""
         hand = self._hand_picked_ids()
         return hand if image_id in hand else [image_id]
 
     def _delete_targets(self, image_id: int) -> tuple[list[int], bool]:
-        """What a photo's 삭제 acts on (0.13.81): the photos selected in the photo list (numbered by hand) —
-        only those, however many, one too — whichever photo the menu was opened on: a photo not selected is
-        never deleted with them (before, the photo under the mouse went alone when it was not one of them).
-        Nothing selected by hand: the photo the menu was opened on. The flag: the photos selected."""
+        """What a photo's 삭제 acted on up to 0.13.87 (0.13.81): the photos selected in the photo list (numbered
+        by hand) — only those, however many, one too — whichever photo the menu was opened on; nothing selected
+        by hand: the photo the menu was opened on. The flag: the photos selected. (0.13.88: asked — ``_ask_scope``;
+        Delete on the photo list still takes the photos selected.)"""
         hand = self._hand_picked_ids()
         return (hand, True) if hand else ([image_id], False)
+
+    # -- 어느 사진에? (0.13.88) -------------------------------------------------------------------------
+    def _scope_options(self, image_id: int) -> list[tuple[str, list[int], str, str]]:
+        """What a photo's 삭제 · 수정 · 내보내기 · DICOM 전송 · 옮기기 · 즐겨찾기 may be for — ``(key, ids, button, label)``:
+        "this" (the photo the menu is on), "picked" (고른 사진: the photos numbered by hand in the photo list,
+        when there are any beside this one), "all" (전체: every photo of the patient in the list, when there are
+        two or more). One entry: no choice — that photo, unasked. (The web page's scopeOptions is the same.)"""
+        all_ids = [i for i in self._listed_ids(ALL_DATES) if self.db.get_image(i) is not None]
+        hand = self._hand_picked_ids()
+        options = [("this", [image_id], "이 사진만", "이 사진")]
+        if hand and hand != [image_id] and set(hand) != set(all_ids):
+            options.append(("picked", list(hand), f"고른 사진 {len(hand)}장", f"고른 사진 {len(hand)}장"))
+        if len(all_ids) >= 2:
+            options.append(("all", list(all_ids), f"전체 {len(all_ids)}장", f"전체 {len(all_ids)}장"))
+        return options
+
+    def _ask_scope(self, image_id: int, title: str, text: str, *, danger: bool = False,
+                   info: str = "") -> tuple[list[int], str, bool] | None:
+        """Which photos — asked in a window with a button for each of ``_scope_options`` (이 사진만 · 고른 사진
+        N장 · 전체 N장) and 취소. Returns ``(ids, label, asked)`` — ``asked``: the question was put (for 삭제
+        it is the question: not asked again) — or None (취소 · Esc). One option: that photo, unasked."""
+        options = self._scope_options(image_id)
+        if len(options) == 1:
+            return [image_id], "이 사진", False
+        box = QMessageBox(self._dialog_parent())
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Icon.Warning if danger else QMessageBox.Icon.Question)
+        box.setText(text)
+        if info:
+            box.setInformativeText(info)
+        buttons = {}
+        for key, ids, label, said in options:
+            b = box.addButton(label, QMessageBox.ButtonRole.AcceptRole)
+            buttons[b] = (ids, said)
+        box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        for b in box.buttons():                  # (the Mac's message box clipped the longer labels)
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(b.text()) + 44)
+        box.setDefaultButton(next(iter(buttons)))
+        box.exec()
+        got = buttons.get(box.clickedButton())
+        return (list(got[0]), got[1], True) if got else None
+
+    def _with_scope(self, image_id: int, title: str, text: str, fn, *, info: str = "") -> None:
+        """``fn(ids)`` for the photos chosen in the question (``_ask_scope``), or nothing (취소)."""
+        got = self._ask_scope(image_id, title, text, info=info)
+        if got is not None:
+            fn(got[0])
+
+    def _remove_asked(self, image_id: int) -> None:
+        """삭제… on a photo's menu: which photos (the question is the one asked — 이 사진만 · 고른 사진 · 전체 — the
+        trash named in it); one photo in the list: that one, asked as before."""
+        got = self._ask_scope(image_id, "사진 삭제", "어느 사진을 지울까요?", danger=True,
+                              info="지운 사진은 파일 → 지운 사진 (휴지통)에서 복원할 수 있습니다 (원본 파일은 지우지 않습니다).")
+        if got is not None:
+            ids, label, asked = got
+            self._remove_images(ids, label=label, confirmed=asked)
+
+    def _edit_image_asked(self, image_id: int | None = None) -> None:
+        """수정… · 사진 정보 수정 · 환자 지정: which photos, then the window for the one on screen — the others get
+        the fields changed there, and only those (edits.edit_images)."""
+        if image_id is None:
+            image_id = self.current["id"] if self.current is not None else None
+        if image_id is None:
+            return
+        got = self._ask_scope(image_id, "사진 정보 수정", "어느 사진의 정보를 고칠까요?",
+                              info="여러 장이면 창에서 바꾼 항목만 다른 사진에도 씁니다 — 바꾸지 않은 항목(눈 · 검사일 …)은 "
+                                   "사진마다 그대로입니다.")
+        if got is not None:
+            self._edit_image(got[0])
 
     def _picked_ids(self) -> list[int]:
         """The photos picked (Simple's · Multi's numbers) that are still there."""
@@ -9096,17 +9195,26 @@ class MainWindow(QMainWindow):
         return new_id
 
     # -- edit / misc -------------------------------------------------------------------
-    def _edit_image(self) -> None:
+    def _edit_image(self, ids: list[int] | None = None) -> None:
+        """사진 정보 수정 · 환자 지정 for the photo on screen; ``ids`` (0.13.88, 어느 사진에?): the other photos among
+        them get the fields changed in the window, and only those (their own eye · exam date stay)."""
         if self.current is None:
             return
-        dlg = ImageDialog(self.db, self.current, self)
+        iid = self.current["id"]
+        others = [i for i in dict.fromkeys(ids or ()) if i != iid and self.db.get_image(i) is not None]
+        dlg = ImageDialog(self.db, self.current, self, others=len(others))
         if dlg.exec():
-            ref = dlg.apply()
-            iid = self.current["id"]
+            ref = dlg.apply(others)
+            for i in others:
+                self._forget_photo(i)
             self.refresh_patients()
             self._select_patient_ref(ref if ref is not None else UNASSIGNED)
             self._fill_dates()
             self._fill_thumbs(select_id=iid)
+            if others:
+                changed = dlg.changed()
+                self.lbl_status.setText(f"사진 {len(others) + 1}장의 정보를 고쳤습니다"
+                                        + ("" if changed else " — 바뀐 항목이 없습니다"))
 
     def _open_folder(self) -> None:
         if self.current is None:
@@ -9168,25 +9276,29 @@ class MainWindow(QMainWindow):
     def _remove_image(self, image_id: int) -> None:
         self._remove_images([image_id])
 
-    def _remove_images(self, image_ids: list[int], picked: bool | None = None) -> None:
+    def _remove_images(self, image_ids: list[int], picked: bool | None = None, *, label: str | None = None,
+                       confirmed: bool = False) -> None:
         """삭제: these photos into 지운 사진 (휴지통, 0.13.51 — the files stay; 파일 → 지운 사진 puts them
-        back) — the photos selected in the photo list, or (nothing selected) the one the menu was opened on.
-        ``picked``: the photos selected (the question says so, and which photo when it is one — 0.13.81)."""
+        back) — the photos selected in the photo list (Delete), or those chosen in the question of 삭제… on a
+        photo's menu (``_remove_asked``, 0.13.88). ``picked``: the photos selected (the question says so, and
+        which photo when it is one — 0.13.81); ``label``: how that question named them ("전체 12장");
+        ``confirmed``: asked already there — not again."""
         ids = [i for i in dict.fromkeys(image_ids) if self.db.get_image(i) is not None]
         if not ids:
             return
         if picked is None:
             picked = len(ids) >= 2
-        what = f"고른 사진 {len(ids)}장을" if picked else "이 사진을"
+        what = f"{label}을" if label else f"고른 사진 {len(ids)}장을" if picked else "이 사진을"
         if len(ids) == 1:
             r = self.db.get_image(ids[0])
             which = " ".join(x for x in (r["exam_date"] or "", r["laterality"] or "") if x)
             if which:
                 what = what[:-1] + f"({which})을"
-        ok = QMessageBox.question(self, "사진 삭제",
-                                  f"{what} 지울까요?\n휴지통에서 복원할 수 있습니다.")
-        if ok != QMessageBox.StandardButton.Yes:
-            return
+        if not confirmed:
+            ok = QMessageBox.question(self, "사진 삭제",
+                                      f"{what} 지울까요?\n휴지통에서 복원할 수 있습니다.")
+            if ok != QMessageBox.StandardButton.Yes:
+                return
         first = self.db.get_image(ids[0])
         before = {t["id"] for t in self.db.list_trash()}
         self.db.trash_images(ids, "삭제")

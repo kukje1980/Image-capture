@@ -73,6 +73,37 @@ def edit_image(db, image_id: int, *, patient_id: str = "", name: str | None = No
     return ref
 
 
+PATIENT_FIELDS = ("patient_id", "name", "birth_date", "sex")
+EXAM_FIELDS = ("exam_date", "exam_time", "laterality", "modality", "note")
+
+
+def edit_images(db, image_id: int, others, changed, **values) -> int | None:
+    """정보 수정 on several photos at once (0.13.88 — 고른 사진 · 전체): the photo the window was opened on
+    (``image_id``) gets every value of the window, as :func:`edit_image`; each of the ``others`` gets only
+    the fields ``changed`` in the window — the rest stays as that photo has it (its own eye, its own exam
+    date). A patient typed in (환자 ID) takes every photo; a name · birth date · sex changed on a photo's
+    patient changes that patient. Returns the first photo's patient ref."""
+    ref = edit_image(db, image_id, **values)
+    changed = {k for k in (changed or ()) if k in PATIENT_FIELDS + EXAM_FIELDS}
+    for iid in dict.fromkeys(int(i) for i in others):
+        if iid == image_id:
+            continue
+        row = db.get_image(iid)
+        if row is None:
+            continue
+        own = db.get_patient(row["patient_ref"]) if row["patient_ref"] else None
+        kw = {}
+        if "patient_id" in changed:
+            kw.update({k: values.get(k) for k in PATIENT_FIELDS})
+        else:
+            kw["patient_id"] = own["patient_id"] if own is not None else ""
+            kw.update({k: values.get(k) for k in ("name", "birth_date", "sex") if k in changed})
+        for k in EXAM_FIELDS:
+            kw[k] = values.get(k) if k in changed else row[k]
+        edit_image(db, iid, **kw)
+    return ref
+
+
 def new_patient(db, *, patient_id: str, name: str | None = None, birth_date: str | None = None,
                 sex: str | None = None, note: str | None = None) -> tuple[int, bool]:
     """환자 → 환자 입력: register the patient typed in by hand — returns ``(ref, created)``.
