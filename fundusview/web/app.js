@@ -5,7 +5,7 @@
 // worked out by the program's own code (webapi.py).
 import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS, setTip, shortTip } from "./util.js";
 import { PhotoView, Closeup, newState, copyState, sameState, turn, orientation, drawMarks, tableOf, toneIsIdentity,
-  isProcessed, LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel } from "./view.js";
+  SPOT_STYLES, spotAt, isProcessed, LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel } from "./view.js";
 import { openTool, windowOpen, tabOf, toolGet, toolPost, toolUrl } from "./tools.js";
 
 // =====================================================================================================
@@ -78,6 +78,14 @@ let detailView = null, cuMacula = null, cuDisc = null;
 // 유두 3D (0.13.68 · 0.13.70, t_disc3d.js): Detail's 시신경 유두 pane turned as a surface — remembered; nothing of it
 // is worked out until it is on
 let disc3dOn = localStorage.getItem("fv.disc3d") === "1", disc3d = null, disc3dLoading = null, b3d = null;
+// 의심 부위 (0.13.88, /api/spots — main_window's third Detail pane): the places a learned model takes for a lesion,
+// enlarged in the third pane one kind at a time (◀ ▶: the most certain group of each kind) and — only when [표시]
+// is pressed — marked on the big photo (a click on a mark: that place in the pane). Remembered: finding on (fv.spots),
+// the marks shown (fv.spotMarks, off), their look (fv.spotStyle) and the kinds' names (fv.spotNames, off).
+let cuSpot = null, spotsOn = localStorage.getItem("fv.spots") !== "0", spotIdx = 0, bSpots = null;
+let spotMarks = localStorage.getItem("fv.spotMarks") === "1", spotNames = localStorage.getItem("fv.spotNames") === "1";
+let spotStyle = SPOT_STYLES.some(s => s[0] === localStorage.getItem("fv.spotStyle")) ? localStorage.getItem("fv.spotStyle") : "arrow";
+const spotsOf = new Map();          // photo id -> {groups, problem} (or the promise of it)
 // 안저 입체 on the screen (0.13.74): on · the page it was turned on · its pane (made when first asked for)
 const F3D = {on: false, mode: null, pane: null};
 
@@ -1427,7 +1435,22 @@ async function renderDetail() {
     b3d = el("button", {class: "cu-3d", "aria-label": "Optic Disc 3D", title: "Optic Disc 3D", "aria-pressed": "false", onclick: () => setDisc3d(!disc3dOn)});
     b3d.innerHTML = icon("disc3d");
     cuDisc.head.append(b3d);
-    $("closeups").append(cuMacula.el, cuDisc.el);
+    cuSpot = new Closeup("Suspicious", "#ff5ab0", () => focusSpot(), () => focusSpot());
+    cuSpot.el.id = "cuSpot";
+    const step = (k, text, tip) => el("button", {class: "cu-3d cu-step", text, title: tip, "aria-label": tip, onclick: () => stepSpot(k)});
+    cuSpot.prev = step(-1, "◀", "앞의 의심 부위");
+    cuSpot.next = step(1, "▶", "다음 의심 부위");
+    bSpots = el("button", {class: "cu-3d cu-toggle", text: "표시", "aria-pressed": String(spotMarks), onclick: () => setSpotMarks(!spotMarks),
+      title: "큰 사진에 의심 부위 표시 켜기 / 끄기 (평소에는 사진만) — 표시를 누르면 그곳을 오른쪽에 확대합니다"});
+    bSpots.classList.toggle("on", spotMarks);
+    const more = el("button", {class: "cu-3d cu-more", text: "▾", title: "표시 모양 · 병변 이름 · 의심 부위 찾기", "aria-label": "의심 부위 표시 설정",
+      onclick: () => menu(spotMenu(), more)});
+    cuSpot.head.append(cuSpot.prev, cuSpot.next, bSpots, more);
+    cuSpot.msg = el("div", {class: "cu-msg"});
+    cuSpot.body.append(cuSpot.msg);
+    setTip(cuSpot.canvas, "의심 부위 확대 — 학습한 모델이 망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)");
+    $("closeups").append(cuMacula.el, cuDisc.el, cuSpot.el);
+    detailView.onPick = (x, y) => pickSpot(x, y);
     if (disc3dOn) setDisc3d(true, false);
     const re = el("button", {class: "reanalyse", "aria-label": "다시 분석", onclick: () => reanalyseShown(),
       title: "다시 분석 — 이 사진의 원 · 시신경 유두 · 황반을 다시 찾습니다 (직접 지정한 위치는 지워집니다)"});
@@ -1451,6 +1474,7 @@ async function renderDetail() {
   detailView.navL.classList.toggle("show", i > 0);
   detailView.navR.classList.toggle("show", i >= 0 && i < order.length - 1);
   const p = proc(id);
+  if (detailView.info?.id !== id) spotIdx = 0;
   if (detailView.info?.id !== id) detailView.setPhoto(info, p.st); else { detailView.st = p.st; detailView.setInfo(info); detailView.refresh(); }
   syncCloseups();
 }
@@ -1482,6 +1506,106 @@ function syncCloseups() {
     } else rois.disc = null;
   }
   if (JSON.stringify(v.rois) !== JSON.stringify(rois)) { v.rois = rois; requestAnimationFrame(() => v.paint()); }
+  syncSpots();
+}
+// -- 의심 부위 --------------------------------------------------------------------------------------------
+function loadSpots(id) {
+  if (!spotsOf.has(id)) {
+    spotsOf.set(id, api(`/api/spots/${id}`).then(r => { spotsOf.set(id, r); return r; })
+      .catch(e => { spotsOf.delete(id); return {groups: [], problem: e.message}; }));
+  }
+  return spotsOf.get(id);
+}
+// the groups the pane steps through: one a kind, the most certain of each (lesions.representatives)
+const spotReps = got => got.groups.map((g, i) => g.rep === false ? -1 : i).filter(i => i >= 0);
+function syncSpots() {
+  const v = detailView;
+  if (!cuSpot || !v) return;
+  const id = v.info?.id, got = id != null ? spotsOf.get(id) : null;
+  const show = (text) => {
+    cuSpot.set(null, null); cuSpot.msg.textContent = text; cuSpot.msg.hidden = !text;
+    cuSpot.head.querySelector(".cu-name").textContent = "Suspicious";
+    cuSpot.prev.disabled = cuSpot.next.disabled = true;
+    if (v.spots) { v.spots = null; requestAnimationFrame(() => v.paint()); }
+  };
+  if (id == null) return show("");
+  if (!spotsOn) return show("의심 부위 찾기가 꺼져 있습니다 — [표시 ▾] 메뉴의 '의심 부위 찾기'로 켭니다");
+  if (!got || got instanceof Promise) {
+    if (!got) loadSpots(id).then(() => { if (detailView?.info?.id === id) syncSpots(); });
+    return show("의심 부위를 찾는 중…");
+  }
+  if (!got.groups.length) return show(got.problem || "의심 부위를 찾지 못했습니다");
+  spotIdx = Math.min(spotIdx, got.groups.length - 1);
+  const reps = spotReps(got), g = got.groups[spotIdx], box = cuSpot.body, a = (box.clientHeight || 1) / (box.clientWidth || 1);
+  cuSpot.msg.hidden = true;
+  // a kind's representative: "2/3" of them; a place clicked on the big photo: its number
+  const where = reps.includes(spotIdx) ? `${reps.indexOf(spotIdx) + 1}/${reps.length} · #${spotIdx + 1}` : `#${spotIdx + 1}`;
+  cuSpot.head.querySelector(".cu-name").textContent = `Suspicious ${where}` + (spotNames ? ` · ${g.kinds}` : "");
+  cuSpot.prev.disabled = cuSpot.next.disabled = !(reps.length > 1 || !reps.includes(spotIdx));
+  const rect = {x: g.view[0], y: g.view[1], w: g.view[2], h: g.view[2] * a};
+  if (cuSpot.view !== v || JSON.stringify(cuSpot.rect) !== JSON.stringify(rect)) cuSpot.set(v, rect);
+  const marks = spotMarks ? {groups: got.groups, at: spotIdx, ppd: got.ppd, style: spotStyle, names: spotNames,
+    centre: v.info.circle ? [v.info.circle[0], v.info.circle[1]] : [v.W / 2, v.H / 2]} : null;
+  if (JSON.stringify(v.spots) !== JSON.stringify(marks)) { v.spots = marks; requestAnimationFrame(() => v.paint()); }
+}
+// ◀ ▶: the next / previous kind's representative — from a place clicked on the big photo, from its kind's (lesions.step)
+function stepSpot(k) {
+  const got = spotsOf.get(detailView?.info?.id);
+  if (!got || got instanceof Promise || !got.groups.length) return;
+  const reps = spotReps(got);
+  if (!reps.length) return;
+  let pos = reps.indexOf(spotIdx);
+  if (pos < 0) {
+    const kind = got.groups[spotIdx]?.kind;
+    pos = reps.findIndex(r => got.groups[r].kind === kind);
+    if (pos < 0) { spotIdx = k > 0 ? reps[0] : reps[reps.length - 1]; syncSpots(); return; }
+  }
+  spotIdx = reps[(pos + k + reps.length) % reps.length];
+  syncSpots();
+}
+function setSpots(on) {
+  spotsOn = !!on;
+  localStorage.setItem("fv.spots", spotsOn ? "1" : "0");
+  syncSpots();
+}
+function setSpotMarks(on) {
+  spotMarks = !!on;
+  localStorage.setItem("fv.spotMarks", spotMarks ? "1" : "0");
+  bSpots?.classList.toggle("on", spotMarks); bSpots?.setAttribute("aria-pressed", String(spotMarks));
+  if (!spotMarks) spotOnTop(false);   // the marks gone: back under 황반 · 시신경 유두
+  if (spotMarks && !spotsOn) setSpots(true); else syncSpots();
+}
+function spotMenu() {
+  return ["큰 사진의 표시 모양",
+    ...SPOT_STYLES.map(([key, label]) => [label, () => { spotStyle = key; localStorage.setItem("fv.spotStyle", key); setSpotMarks(true); },
+      {on: spotMarks && spotStyle === key}]),
+    null,
+    ["병변 이름 보이기", () => { spotNames = !spotNames; localStorage.setItem("fv.spotNames", spotNames ? "1" : "0"); syncSpots(); },
+      {on: spotNames, title: "번호 옆과 확대 창 제목에 모델이 본 병변 이름 (진단 아님)"}],
+    ["의심 부위 찾기", () => setSpots(!spotsOn), {on: spotsOn, title: "끄면 사진에서 의심 부위를 찾지 않습니다"}]];
+}
+function focusSpot() {
+  const v = detailView, got = spotsOf.get(v?.info?.id);
+  if (!got || got instanceof Promise || !got.groups.length) return;
+  const g = got.groups[spotIdx], w = g.view[2] * 2, a = v.el.clientHeight / Math.max(v.el.clientWidth, 1);
+  v.zoomRect(g.view[0] - w / 2, g.view[1] - w * a / 2, w, w * a);
+}
+// a click on a mark of the big photo (only while they show): that place in the pane (true: taken)
+function pickSpot(x, y) {
+  const v = detailView, got = spotsOf.get(v?.info?.id);
+  if (!spotMarks || !spotsOn || !v.spots || !got || got instanceof Promise || !got.groups.length) return false;
+  const [sx, sy] = v.toScreen(x, y);
+  const best = spotAt(v.spots, (a, b) => v.toScreen(a, b), sx, sy);
+  if (best < 0) return false;
+  spotOnTop(true);                    // the place chosen: enlarged at the top of the column
+  if (best !== spotIdx) { spotIdx = best; syncSpots(); }
+  return true;
+}
+// the 의심 부위 pane at the top of the column (a number chosen) or under 황반 · 시신경 유두 (as it starts)
+function spotOnTop(top) {
+  const box = $("closeups");
+  if (!cuSpot || (box.firstElementChild === cuSpot.el) === top) return;
+  if (top) box.prepend(cuSpot.el); else box.append(cuSpot.el);
 }
 // 유두 3D on / off ([유두 3D] · a double click on the disc pane · on the disc of the big photo · on the turned disc)
 async function loadDisc3d() {

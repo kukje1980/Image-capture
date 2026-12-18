@@ -31,3 +31,33 @@
 진단 도구가 아니라 **환자 설명용 그림의 범위를 제안**하는 것입니다. 보통 화각(약 45°) 사진으로 학습했고, 초광각 사진의
 실제 박리로는 확인하지 못했습니다. 박리를 놓칠 수 있고(그때는 범위를 직접 그립니다), 박리가 아닌 곳을 잡을 수 있습니다 —
 특히 학습 사진에 없던 카메라 · 소견의 사진에서(`docs/detach_learn.md`의 "한 묶음을 통째로 빼고").
+
+---
+
+# 병변 판별 모델 (lesions.onnx · lesions.json) — 0.13.88
+
+Detail의 **Suspicious** 칸(의심 부위 자동 표시)이 쓰는 모델입니다 — 사진의 0.8° 칸마다 **미세동맥류 · 출혈 · 경성삼출물 ·
+면화반**처럼 보이는 정도를 답합니다(같은 칸의 **망막박리**는 위의 `detach.onnx`가 찾습니다). `fundusview/lesions.py`가 OpenCV(`cv2.dnn`)로 실행합니다. 만든 방법과 측정 수치:
+`docs/lesion_learn.md`, 다시 만들기: `tools/train_lesions.py`. `lesions.json`은 축척(1°에 20 px)과 병변별 기준(로짓 2.0)입니다.
+
+## 들어 있는 것과 출처
+
+* **앞부분 (특징 추출)** — 위 `detach.onnx`와 같은 MobileNetV2의 앞 층(ImageNet 가중치, 고치지 않음,
+  [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), 전문은 `LICENSE-Apache-2.0.txt`).
+* **이웃 평균** — 둘레 3 × 3 칸의 특징 평균(화상 원 안의 칸만). 학습한 숫자가 없는 계산입니다.
+* **뒷부분 (판별)** — 1152 → 64 → 4의 2층 신경망(가중치 약 7만 4천 개). 이 프로그램을 위해 새로 학습했습니다. 학습에 쓴 사진:
+  * **IDRiD** — Prasanna Porwal, Samiksha Pachade, Ravi Kamble, Manesh Kokare, Girish Deshmukh, Vivek Sahasrabuddhe,
+    Fabrice Meriaudeau, *Indian Diabetic Retinopathy Image Dataset (IDRiD)*, IEEE Dataport, 2018 (doi:10.21227/H25W98,
+    [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). 병변을 손으로 그린 분할 사진 81장(IDRiD_59 제외 80장)과
+    "당뇨망막병증 없음" 등급 사진 168장.
+  * **프로그램이 그린 안저 80장** — `fundusview/demo.py`의 정상 안저를 "병변 아님"으로.
+  * 위 사진들에 **아티팩트**(먼지 · 빛 반사 · 가장자리 번쩍임 · 속눈썹 그림자)를 그려 넣은 것 — "병변 아님"으로
+    (`tools/lesion_artifacts.py`).
+  사진 자체는 이 폴더에 들어 있지 않습니다(모델에는 학습된 숫자만 들어 있습니다). 비상업 라이선스의 병변 사진 묶음(DDR · FGADR)은
+  쓰지 않았습니다.
+
+## 한계
+
+진단 도구가 아니라 **다시 볼 곳을 짚어 주는 것**입니다. 한 카메라(화각 50°)의 사진으로 배웠고, 네 병변 밖의 소견은 찾지 않으며,
+병변을 놓치거나(작은 점 하나하나는 상당수) 정상인 곳을 짚을 수 있습니다 — 교차검증에서 정상 사진의 31 %에 틀이 하나 이상
+생겼습니다(`docs/lesion_learn.md`).
