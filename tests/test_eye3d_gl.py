@@ -625,7 +625,21 @@ def test_moving_on_a_slow_computer_draws_small_then_sharp(eye):
         v._last_img = v.grabFramebuffer()       # 화면 저장 while moving: sharp
         assert v._scale == 1.0
         assert np.abs(_frame(eye) - sharp).mean() < 1.0
+        from fundusview.ui import motion
+
+        was = motion.enabled()
+        motion.set_enabled(True)                # (the spin is on the ticker only with motion on)
+        v.set_auto_rotate(10.0)                 # 0.13.88: 자동 회전 on, let go — sharp again all the same (before,
+        v._render_ms = 90.0                     # the eye waited for the spin to end, which it never does)
+        v.update()
+        _settle(app, 0.1)
+        assert v._scale == 0.5 and v._spin.running()
+        v._drag = None
+        _settle(app, 0.5)
+        assert v._scale == 1.0 and v._spin.running()
     finally:
+        v.set_auto_rotate(0.0)
+        motion.set_enabled(was)
         v._drag, v._render_ms = None, 0.0
 
 
