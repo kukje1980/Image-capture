@@ -1870,11 +1870,100 @@ const rdAnim = new Tween((k) => { E.rdGrow = k; redraw(); }, 4.5, (t) => t, () =
 // ---------------------------------------------------------------------------------------------
 // 망막박리 (추정): where the retina in the photo is detached (suggested from the photo, or painted by
 // hand) and how high it stands there — estimated, for explaining: a photo shows no height. The height
-// follows what a detachment looks like: it rises away from its edge (the retina is held at the edge
-// and at the ora), stands higher where the photo is paler and greyer (more fluid under it), and
-// ripples where the photo shows folds. The relief sheet is lifted by it; the bed under it is bare.
+// follows what a detachment looks like (detach.estimate, 0.13.88): it bulges as a membrane held at its
+// edge with fluid under it (smooth, steep where it leaves the attached retina, highest where it is widest)
+// and is held at the ora, stands higher where the photo is paler and greyer (more fluid under it), and
+// carries the photo's own folds (the bright crests: a white top-hat; the broader undulation). The relief
+// sheet is lifted by it; the bed under it is bare.
 // ---------------------------------------------------------------------------------------------
-const RD = { MAX: 0.42, L_DEG: 13, PALE: 0.45, FOLD: 0.10, TEAR_DEG: 3.2, BRUSH: 0.075, MIN_AREA: 0.012, Z: 3.2, N_ANIM: 144, SOFT: 0.62 };
+const RD = { MAX: 0.42, BULGE: 0.65, OWN: 0.6, PALE: 0.45, FOLD: 0.35, FOLD_DEG: 1.0, BEYOND: 0.15, MEMBRANE_SIDE: 160,
+  TEAR_DEG: 3.2, BRUSH: 0.075, MIN_AREA: 0.012, Z: 3.2, N_ANIM: 144, SOFT: 0.40 };
+function chamfer(seed, w, h) {   // the distance (pixels, 8-neighbour chamfer) from where seed is true
+  const A = 1, B = Math.SQRT2, d = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) d[i] = seed[i] ? 0 : 1e6;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; let v = d[i];
+    if (x > 0) v = Math.min(v, d[i - 1] + A);
+    if (y > 0) { v = Math.min(v, d[i - w] + A); if (x > 0) v = Math.min(v, d[i - w - 1] + B); if (x < w - 1) v = Math.min(v, d[i - w + 1] + B); }
+    d[i] = v;
+  }
+  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+    const i = y * w + x; let v = d[i];
+    if (x < w - 1) v = Math.min(v, d[i + 1] + A);
+    if (y < h - 1) { v = Math.min(v, d[i + w] + A); if (x < w - 1) v = Math.min(v, d[i + w + 1] + B); if (x > 0) v = Math.min(v, d[i + w - 1] + B); }
+    d[i] = v;
+  }
+  return d;
+}
+function resample(a, w, h, W, H) {   // bilinear (a shrinks by the mean of the cells it covers when much smaller)
+  const out = new Float32Array(W * H), sx = w / W, sy = h / H;
+  if (sx > 1.5 || sy > 1.5) {
+    for (let Y = 0; Y < H; Y++) for (let X = 0; X < W; X++) {
+      const x0 = Math.floor(X * sx), x1 = Math.max(x0 + 1, Math.floor((X + 1) * sx)), y0 = Math.floor(Y * sy), y1 = Math.max(y0 + 1, Math.floor((Y + 1) * sy));
+      let t = 0, n = 0;
+      for (let y = y0; y < Math.min(y1, h); y++) for (let x = x0; x < Math.min(x1, w); x++) { t += a[y * w + x]; n++; }
+      out[Y * W + X] = n ? t / n : 0;
+    }
+    return out;
+  }
+  for (let Y = 0; Y < H; Y++) for (let X = 0; X < W; X++) {
+    const x = clamp((X + 0.5) * sx - 0.5, 0, w - 1), y = clamp((Y + 0.5) * sy - 0.5, 0, h - 1);
+    const xi = Math.min(Math.floor(x), w - 2 < 0 ? 0 : w - 2), yi = Math.min(Math.floor(y), h - 2 < 0 ? 0 : h - 2), fx = x - xi, fy = y - yi;
+    const at = (i, j) => a[Math.min(j, h - 1) * w + Math.min(i, w - 1)];
+    out[Y * W + X] = lerp(lerp(at(xi, yi), at(xi + 1, yi), fx), lerp(at(xi, yi + 1), at(xi + 1, yi + 1), fx), fy);
+  }
+  return out;
+}
+// detach.membrane: how a membrane held where free is 0 bulges under even pressure (Δu = −1 where free, u = 0
+// elsewhere; the picture's own edge free) — worked out coarse to fine, Jacobi iterations on each level
+function rdMembrane(free, w, h, iters = 90) {
+  const top = Math.max(1, Math.max(w, h) / RD.MEMBRANE_SIDE), levels = [top];
+  while (Math.max(w, h) / levels[levels.length - 1] > 24) levels.push(levels[levels.length - 1] * 2);
+  let u = null, uw = 0, uh = 0;
+  for (let li = levels.length - 1; li >= 0; li--) {
+    const s = levels[li], W = Math.max(3, Math.round(w / s)), H = Math.max(3, Math.round(h / s));
+    const hold = resample(free, w, h, W, H), load = 0.25 * (h / H) * (w / W);
+    u = u ? resample(u, uw, uh, W, H) : new Float32Array(W * H); uw = W; uh = H;
+    let v = new Float32Array(W * H);
+    for (let it = 0; it < iters; it++) {
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (hold[i] < 0.5) { v[i] = 0; continue; }
+        v[i] = 0.25 * (u[y * W + Math.max(x - 1, 0)] + u[y * W + Math.min(x + 1, W - 1)] + u[Math.max(y - 1, 0) * W + x] + u[Math.min(y + 1, H - 1) * W + x]) + load;
+      }
+      [u, v] = [v, u];
+    }
+  }
+  return resample(u, uw, uh, w, h);
+}
+function rdBulge(det, w, h, cx, cy, R) {   // detach._bulge: the membrane over each part, without the folds, 0…1
+  const near = chamfer(det, w, h), free = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, r = Math.hypot(x - cx, y - cy);
+    free[i] = (det[i] || (r > R && near[i] <= RD.BEYOND * R)) && r <= (1 + RD.BEYOND) * R ? 1 : 0;
+  }
+  const u = rdMembrane(free, w, h), out = new Float32Array(w * h);
+  let top = 0;
+  for (let i = 0; i < w * h; i++) { u[i] = det[i] ? Math.max(0, u[i]) : 0; if (u[i] > top) top = u[i]; }
+  if (top <= 0) return out;
+  const label = new Int32Array(w * h), stack = [];
+  for (let s0 = 0; s0 < w * h; s0++) {
+    if (!det[s0] || label[s0]) continue;
+    const part = [s0]; label[s0] = 1; stack.push(s0); let own = 1e-6;
+    while (stack.length) {
+      const i = stack.pop(), x = i % w, y = (i / w) | 0;
+      if (u[i] > own) own = u[i];
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy, j = yy * w + xx;
+        if (xx < 0 || yy < 0 || xx >= w || yy >= h || !det[j] || label[j]) continue;
+        label[j] = 1; part.push(j); stack.push(j);
+      }
+    }
+    const k = Math.pow(own, RD.OWN) * Math.pow(top, 1 - RD.OWN);
+    for (const i of part) out[i] = Math.pow(clamp(u[i] / k, 0, 1), RD.BULGE);
+  }
+  return out;
+}
 function rdOf(P) {
   if (!P.rd) {
     const s = downsample(P.px, RELIEF.SIDE), n = s.w * s.h, red = new Float32Array(n), d = P.px.data;
@@ -1991,41 +2080,42 @@ function rdEstimate(P, tmaxDeg) {
   const { rd, cx, cy, R, ppd } = rdGeom(P, tmaxDeg), { w, h } = rd, n = w * h, M = rd.mask;
   rd.ver++; rd.D = null; rd.G = null; rd.info = null;
   let area = 0, circ = 0;
-  const dist = new Float32Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x, inC = (x - cx) ** 2 + (y - cy) ** 2 <= R * R;
     if (inC) circ++;
     if (inC && M[i] > 0.5) area++;
-    dist[i] = inC && M[i] <= 0.5 ? 0 : 1e6;   // from the attached retina; beyond the picture it goes on
   }
   if (!area) return;
-  const A = 1, B = Math.SQRT2;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {   // a chamfer distance, there and back
-    const i = y * w + x; let v = dist[i];
-    if (x > 0) v = Math.min(v, dist[i - 1] + A);
-    if (y > 0) { v = Math.min(v, dist[i - w] + A); if (x > 0) v = Math.min(v, dist[i - w - 1] + B); if (x < w - 1) v = Math.min(v, dist[i - w + 1] + B); }
-    dist[i] = v;
+  const det = new Uint8Array(n), inM = [];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (M[i] > 0.5 && (x - cx) ** 2 + (y - cy) ** 2 <= R * R) { det[i] = 1; inM.push(i); }
   }
-  for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
-    const i = y * w + x; let v = dist[i];
-    if (x < w - 1) v = Math.min(v, dist[i + 1] + A);
-    if (y < h - 1) { v = Math.min(v, dist[i + w] + A); if (x < w - 1) v = Math.min(v, dist[i + w + 1] + B); if (x > 0) v = Math.min(v, dist[i + w - 1] + B); }
-    dist[i] = v;
+  const pale = rdPale(P, tmaxDeg);
+  if (!rd.memo || rd.memo.key !== Math.round(tmaxDeg * 10)) {   // what is the photo's alone: worked out once
+    const r = clamp(Math.round(RD.FOLD_DEG * ppd), 2, 9), lum = rd.lum;
+    const open = rankFilter(rankFilter(lum, w, h, r, false), w, h, r, true), crest = new Float32Array(n);
+    for (let i = 0; i < n; i++) crest[i] = lum[i] - open[i];
+    const near = blur(lum, w, h, Math.max(0.8, 0.8 * ppd)), far = blur(lum, w, h, Math.max(2.5, 3.5 * ppd)), wave = new Float32Array(n);
+    for (let i = 0; i < n; i++) wave[i] = near[i] - far[i];
+    rd.memo = { key: Math.round(tmaxDeg * 10), crest: blur(crest, w, h, Math.max(0.7, 0.35 * ppd)), wave, pale: blur(pale, w, h, Math.max(1.0, 2.0 * ppd)) };
   }
-  const pale = rdPale(P, tmaxDeg), inM = [], pv = [], fv = [];
-  const fold = blur(rd.lum, w, h, Math.max(0.8, 0.6 * ppd)), wide = blur(rd.lum, w, h, Math.max(2.5, 3.0 * ppd));
-  for (let i = 0; i < n; i++) if (M[i] > 0.5 && dist[i] > 0) { inM.push(i); pv.push(pale[i]); fv.push(Math.abs(fold[i] - wide[i])); }
-  const p0 = percentile(pv, 15), p1 = Math.max(percentile(pv, 95), p0 + 1e-3), f1 = Math.max(percentile(fv, 95), 1.5);
+  const { crest, wave } = rd.memo, paleW = rd.memo.pale;
+  const pv = inM.map((i) => paleW[i]), p0 = percentile(pv, 15), p1 = Math.max(percentile(pv, 95), p0 + 1e-3);
+  const c1 = Math.max(percentile(inM.map((i) => crest[i]), 97), 1), w1 = Math.max(percentile(inM.map((i) => Math.abs(wave[i])), 95), 1);
+  const F = new Float32Array(n); let fm = 0;
+  for (const i of inM) { F[i] = 0.6 * clamp(crest[i] / c1, 0, 1) + 0.4 * clamp(wave[i] / w1, -1, 1); fm += F[i]; }
+  fm /= inM.length;
+  const bulge = rdBulge(det, w, h, cx, cy, R);
   let D = new Float32Array(n);
   for (const i of inM) {
-    const x = i % w, y = (i / w) | 0, dd = Math.min(dist[i] / ppd, 90);
-    const dome = 1 - Math.exp(-dd / RD.L_DEG);
-    const paleK = 1 - RD.PALE + RD.PALE * clamp((pale[i] - p0) / (p1 - p0), 0, 1);
-    const ripple = RD.FOLD * clamp((fold[i] - wide[i]) / f1, -1, 1);
+    const x = i % w, y = (i / w) | 0;
+    const paleK = 1 - RD.PALE + RD.PALE * clamp((paleW[i] - p0) / (p1 - p0), 0, 1);
     const tt = clamp((Math.hypot(x - cx, y - cy) / Math.max(R, 1) - 0.90) / 0.10, 0, 1);   // held at the ora
-    D[i] = clamp(dome * (paleK + ripple), 0, 1) * (1 - tt * tt * (3 - 2 * tt));
+    D[i] = bulge[i] * paleK * (1 + RD.FOLD * (F[i] - fm)) * (1 - tt * tt * (3 - 2 * tt));
   }
-  D = blur(D, w, h, Math.max(0.8, 0.5 * ppd));
+  D = blur(D, w, h, Math.max(0.6, 0.25 * ppd));
+  for (let i = 0; i < n; i++) D[i] = clamp(D[i], 0, 1);
   // 박리 진행: it starts at the tear, or where it is farthest out
   let ox, oy;
   if (rd.tears.length) { ox = rd.tears[0][0] / rd.step; oy = rd.tears[0][1] / rd.step; } else {

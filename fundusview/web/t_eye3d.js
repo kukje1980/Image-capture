@@ -152,6 +152,7 @@ const RD_TIP = {
   height: "박리가 얼마나 높이 들떠 보일지 (추정한 모양을 이만큼 키웁니다 — 100 = 가장 높은 곳 약 5 mm)",
   play: "열공(없으면 가장자리)에서부터 망막이 들떠 퍼지는 모습을 보여 줍니다",
 };
+const RD_FINDING = "박리 범위를 찾는 중… (사진을 돌려 보며 기다려도 됩니다)";   // main_window.RD_FINDING
 const RD_SAY = {paint: "망막 위를 끌어 박리된 곳을 칠하세요", erase: "망막 위를 끌어 박리가 아닌 곳을 지우세요",
   tear: "열공(찢어진 곳)을 누르세요 — 다시 누르면 지워집니다"};
 const RD_LIVE_MS = 120;               // painted: shown estimated a few times a second (main_window._rd_stroke)
@@ -758,8 +759,10 @@ class EyeWindow {
     if (!this.rdChk) return;
     const on = !!this.s.rd3d, st = this.rdNow, est = st?.est;
     for (const b of [this.bRdAuto, this.bRdPale, this.bRdClear, this.rdHeight.input, ...Object.values(this.rdTools)]) b.disabled = !(on && st);
+    if (this.rdFinding) this.bRdAuto.disabled = true;
     this.bRdPlay.disabled = !(on && est);
-    this.lblRd.textContent = !on ? "" : !st ? "사진이 없습니다" : !est ? "박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기"
+    this.lblRd.textContent = !on ? "" : !st ? "사진이 없습니다" : !est && this.rdFinding ? RD_FINDING
+      : !est ? "박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기"
       : rdText(est.info, (+this.s.rd_height3d || 55) / 100, st.eyeMm);
     this.lblRd.hidden = !on;
   }
@@ -785,14 +788,20 @@ class EyeWindow {
     this.eye?.set({rdOn: on});
     if (!on) { this.setRdTool(null); this.eye?.rdStop(); }
     await this.updateRd();
-    if (on && this.rdNow && !this.rdNow.est) await this.rdAuto();   // nothing kept with this photo yet: looked for
+    // nothing kept with this photo yet: looked for — not waited on (0.13.88: the eye turns meanwhile, and what is said
+    // on opening is said now, not after the finder — or it came over whatever was said since)
+    if (on && this.rdNow && !this.rdNow.est) this.rdAuto();
     if (on && this.eye && this.eye.E.detail !== "detailed") this.where("Detach 3D는 자세히 보기에서 보입니다", 2.5);
   }
-  async rdAuto() {   // 자동으로 찾기
-    if (!this.rdNow) return;
+  async rdAuto() {   // 자동으로 찾기 (0.13.88: no veil — the eye turns while the server looks, as in the viewer)
+    if (!this.rdNow || this.rdFinding) return;
+    const key = this.rdKey;
     let r;
-    try { r = await this.tw.work("박리 범위를 찾는 중…", () => this.rdEdit("auto")); } catch (e) { this.tw.error(e); return; }
-    if (!r) return;
+    this.rdFinding = true; this.syncRd();
+    this.where(RD_FINDING, 2.0);
+    try { r = await this.rdEdit("auto"); } catch (e) { this.tw.error(e); return; }
+    finally { this.rdFinding = false; if (!this.tw.closed) this.syncRd(); }
+    if (!r || this.tw.closed || key !== this.rdKey) return;   // (another photo by now, or Detach 3D left)
     if (!r.found) {
       this.where(r.no_model ? "박리 판별 모델을 읽지 못해 자동으로 찾을 수 없습니다 — [창백한 곳 잡기]나 범위 그리기로 잡아 주세요"
         : r.dropped ? "이 사진은 망막박리로 보이지 않습니다 — 전 버전이 자동으로 잡아 둔 범위는 지웠습니다 (박리가 맞다면 [창백한 곳 잡기] · 범위 그리기)"

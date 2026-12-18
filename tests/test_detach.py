@@ -383,12 +383,13 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
             said = []
             m.setattr(w._where, "say", lambda text, hold=0.0: said.append(text))
             w.c_rd3d.setChecked(True)
-            app.processEvents()
+            assert w._rd_looking() and MW.RD_FINDING in said         # 0.13.88: the finder looks in its thread
+            w.rd_settle()
             assert w._rd_now["est"] is None and eye._rd is None and MW.RD_NONE_OLD in said, said
             assert "rd" not in json.loads(db.get_image(row["id"])["meta_json"] or "{}")
             assert w.b_rd_pale.isEnabled() and "0.13.70" in w.b_rd_pale.toolTip()
-            w.b_rd_auto.click()
-            assert said[-1] == MW.RD_NONE and w._rd_now["est"] is None        # (nothing left to take away)
+            w.b_rd_auto.click()                                             # (answered already: at once)
+            assert not w._rd_looking() and said[-1] == MW.RD_NONE and w._rd_now["est"] is None
             w.b_rd_pale.click()
             assert w._rd_now["est"] is not None and np.array_equal(w._rd_now["mask"], blob) and "창백한 곳" in said[-1]
             kept = json.loads(db.get_image(row["id"])["meta_json"])["rd"]
@@ -405,14 +406,14 @@ def test_the_3d_tab_paints_keeps_and_shows_a_detachment(tmp_path, monkeypatch):
         # 0.13.82: 3D | Detach 3D — two modes of the 3D page; the detachment card is Detach 3D's only
         assert w.b_kind_plain.isChecked() and not w.b_kind_rd.isChecked() and w.b_rd3d.isHidden()
         w.b_kind_rd.click()
-        app.processEvents()
+        w.rd_settle()
         assert w.c_rd3d.isChecked() and w.b_kind_rd.isChecked() and not w.b_rd3d.isHidden()
         assert eye.detail == "detailed"
         w.b_kind_plain.click()
         app.processEvents()
         assert not w.c_rd3d.isChecked() and not eye.rd_on and w.b_rd3d.isHidden() and w.b_kind_plain.isChecked()
         w.c_rd3d.setChecked(True)                       # (the card's switch: the mode follows)
-        app.processEvents()
+        w.rd_settle()
         assert w.b_kind_rd.isChecked() and not w.b_rd3d.isHidden()
         assert s.rd3d and eye.rd_on and w.rd_tools["paint"].isEnabled()
         assert w._rd_now is not None and w._rd_now["est"] is None            # a normal photo: nothing found
