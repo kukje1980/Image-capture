@@ -220,7 +220,7 @@ class MultiView(QWidget):
         self._tip()
 
     def _tip(self) -> None:
-        tip = "화면 분할 — 휠: 확대·축소 · 드래그: 이동 · 클릭: 선택 · 더블클릭: 화면 맞춤 (크게 보기 Detail: 아래 사진을 더블클릭)"
+        tip = "화면 분할 — 휠: 확대·축소 · 드래그: 이동 · 클릭: 선택 · 더블클릭: 크게 보기 (Detail)"
         self.combo.setToolTip(f"{self.mode_text}\n{tip}" if self.mode_text else tip)
 
     def set_hover_loupe(self, on: bool) -> None:

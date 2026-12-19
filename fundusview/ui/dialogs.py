@@ -398,7 +398,7 @@ class SettingsDialog(QDialog):
                                   "여러 장을 고정하면 그 수만큼 화면이 나뉘고, 다시 클릭하면 빠집니다.\n"
                                   "16장 보기 (VK-2 방식): 사진 16장을 한 화면에 — 클릭해 고르고(번호) 왼쪽 툴바의\n"
                                   "[Multi]를 누르면 고른 사진만 보고, 다시 [Multi]를 누르면 16장으로 돌아옵니다.\n"
-                                  "아래 사진 목록의 사진을 더블클릭하면 그 사진을 크게 봅니다(Detail).")
+                                  "위 큰 사진을 더블클릭하면 그 사진을 크게 봅니다(Detail).")
         f2.addRow("환자를 열면", self.open_view)
         self.open_view.setEnabled(bool(settings.multi_view))     # (16장 보기: 화면 · 툴바 탭에서 켠 뒤에)
         self.open_book = _combo(OPEN_BOOKS, "all" if settings.open_book == "all" else "latest")
