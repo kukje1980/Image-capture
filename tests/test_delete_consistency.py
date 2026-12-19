@@ -21,13 +21,26 @@ def _yes(monkeypatch):
     return asked
 
 
-def _menu_delete(w, iid):
-    """The 삭제… line of the photo's menu (the strip's or a cell's), triggered."""
+def _menu_delete(w, iid, pick="this"):
+    """The 삭제… line of the photo's menu (the strip's or a cell's), triggered — 어느 사진에? (0.13.89) answered
+    with ``pick`` ("this" · "picked" · "all"). Returns the line's text and the photos chosen."""
     menu = w._build_photo_menu(iid)
     act = next(a for a in menu.actions() if a.text().startswith("삭제"))
     text = act.text()
-    act.trigger()
-    return text
+    chosen = []
+
+    def choose(image_id, title, said, **kw):
+        assert image_id == iid and title == "사진 삭제" and kw.get("danger")
+        _key, ids, _button, label = next(o for o in w._scope_options(image_id) if o[0] == pick)
+        chosen.extend(ids)
+        return list(ids), label, True
+
+    w._ask_scope = choose
+    try:
+        act.trigger()
+    finally:
+        del w._ask_scope
+    return text, chosen
 
 
 def _listed(w):
@@ -45,7 +58,7 @@ def test_deleting_the_shown_photo_keeps_the_screen_and_the_selection_together(wi
     assert w._tab() == "multi" and w.picks() == [od3, os3] and _cells(w) == ([od3, os3], od3)
 
     # Simple, the newest OD | OS: ① deleted from its menu — the next newest OD takes its place, selected
-    assert _menu_delete(w, od3) == "삭제…" and "이 사진" in asked[-1]
+    assert _menu_delete(w, od3) == ("삭제…", [od3]) and asked == []    # (어느 사진에? was the question)
     app.processEvents()
     assert db.get_image(od3) is None and db.count_trash() == 1 and od3 not in _listed(w)
     _check(w, "① deleted on Simple")
@@ -67,10 +80,11 @@ def test_deleting_the_shown_photo_keeps_the_screen_and_the_selection_together(wi
     app.processEvents()
     assert w.picks() == [od3, os3]
 
-    # photos picked by hand: the menu deletes the ones picked (0.13.81) — all of them: nothing shown, on every page
+    # photos picked by hand: 고른 사진 3장 chosen in the question (0.13.89) — all of them: nothing shown, on every page
     _click(app, w, od2)
     assert w.picks() == [od3, os3, od2] and w._own_picks()
-    assert _menu_delete(w, od2) == "삭제 (3장)…" and "3장" in asked[-1]
+    text, chosen = _menu_delete(w, od2, "picked")
+    assert text == "삭제…" and sorted(chosen) == sorted([od3, os3, od2]) and asked == []
     app.processEvents()
     _check(w, "all picked deleted on Simple")
     assert w.picks() == [] and w.current is None and w.multi.empty.isVisible() and w.thumbs.currentRow() < 0
