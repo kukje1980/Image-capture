@@ -7,7 +7,7 @@ through that eye's photos. Multi: the cells show the photos picked in the photo 
 click, in pick order) and the layout follows the number picked — or, with nothing picked,
 consecutive photos of the current patient starting at the shown one (down-scaled for speed).
 Click a cell to select it: the info panel, the other views and the image-processing toolbar
-follow, and the processing applies to that photo only (화면 맞춤 · 배율 · 회전 too, 0.13.88). Double-click
+follow, and the processing applies to that photo only (화면 맞춤 · 배율 · 회전 too, 0.13.90). Double-click
 opens it large (Detail) on Simple, and goes to Simple on Multi.
 Each cell can be zoomed (wheel) and panned (drag) on its own. A right click selects the cell and
 opens its menu, with the main window's entries (3D · Montage · Glaucoma …) first (``menuRequested``),
@@ -221,9 +221,10 @@ class MultiView(QWidget):
         self._tip()
 
     def _tip(self) -> None:
-        # (0.13.88: a double click on a cell is no 화면 맞춤 — Simple: that photo large (Detail), Multi: Simple)
+        # (0.13.90: a double click on a cell is no 화면 맞춤 — Simple: that photo large (Detail), Multi: Simple;
+        #  the cell is fitted with 0 or [화면 맞춤])
         tip = ("화면 분할 — 휠: 확대·축소 · 드래그: 이동 · 클릭: 선택 · 0 또는 [화면 맞춤]: 고른 칸 맞춤 · "
-               "더블클릭: Simple — 크게 보기 (Detail), Multi — Simple로")
+               "더블클릭: 크게 보기 (Detail) — Multi에서는 Simple로")
         self.combo.setToolTip(f"{self.mode_text}\n{tip}" if self.mode_text else tip)
 
     def set_hover_loupe(self, on: bool) -> None:

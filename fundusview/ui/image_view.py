@@ -54,7 +54,7 @@ TOOLS = {
 TOOL_HINTS = {
     "pin": "클릭한 곳에 핀 — 시계 방향과 유두에서의 거리가 붙습니다 · 핀을 다시 클릭하면 지워집니다 "
            "(Ctrl+Z: 되돌리기) · 핀을 오른쪽 클릭: 메모 · 지우기",
-    # (0.13.88: not 더블클릭: 돋보기 — a double click goes to another view on every page; the loupe is the left
+    # (0.13.90: not 더블클릭: 돋보기 — a double click goes to another view on every page; the loupe is the left
     #  button held down while the whole photo is shown)
     "zoom": "휠: 확대·축소 (커서 위치 중심) · 드래그: 이동 · 왼쪽 버튼을 누르고 있으면 돋보기 · 0: 화면 맞춤",
     "length": "드래그해서 길이 측정 (px · 망막 각도 · mm)",
@@ -657,7 +657,7 @@ class ImageView(QGraphicsView):
 
     def set_orientation(self, turn) -> None:
         """Turn the photo as ``turn`` (an ``orientation()`` — of another view showing the same photo:
-        Simple's cell and Detail's big photo turn together, 0.13.88)."""
+        Simple's cell and Detail's big photo turn together, 0.13.90)."""
         rot, fh, fv = int(turn[0]) % 360, bool(turn[1]), bool(turn[2])
         if (rot, fh, fv) == (self._rot, self._fh, self._fv):
             return

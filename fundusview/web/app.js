@@ -174,7 +174,7 @@ const CMDS = [
   ["glaucoma", "Glaucoma", "녹내장 분석 — 보고 있는 사진의 디스크 C/D · 3D · 그린 필터 · 경과 비교(깜빡임)\n▾ 스테레오 보기 · 시간별 비교 · 변화 지도 · OD · OS 비교", "glaucoma", true],
   ["explain", "설명", "진료실 설명 모드 (F5) — ▾ 환자용 한 장 요약 · 시야 시뮬레이션 · 질환 설명 그림 · 질환 샘플 · 환자 화면", "explain", true],
   null,
-  ["edit", "정보 수정", "사진 정보 수정 · 환자 지정 — 이 사진의 환자 · 검사 정보", "edit"],
+  ["edit", "정보 수정", "사진 정보 수정 · 환자 지정 — 이 사진의 환자 · 검사 정보 (이 사진만 · 고른 사진 · 전체 중에서 고릅니다)", "edit"],
   ["import", "가져오기", "사진 파일 가져오기 (환자 정보 확인 창) — 화면에 끌어다 놓아도 됩니다 · ▾ 감시 폴더 지금 검사", "import", true],
   ["save", "저장", "편집 영상 저장 — ▾ 파일 · 환자 기록 · 클립보드", "save", true],
   ["print", "인쇄", "화면의 사진과 환자 정보를 인쇄", "print"],
@@ -399,7 +399,7 @@ async function command(key, b) {
     case "settings": return tool("admin", "settings");
     case "fit": return v?.fit();
     case "tools": S.procbar = !S.procbar; localStorage.setItem("fv.procbar", S.procbar ? "1" : "0"); syncBars(); return;
-    case "edit": return editPhoto();
+    case "edit": return editPhotoAsked();
     case "import": return openImport();
     case "save": return saveRecord();
     case "print": return printView();
@@ -1167,18 +1167,8 @@ function handPicks() {
   if (S.mode === "grid" || S.multi) return ids;
   return ids.filter(i => !S.defaultPicks.includes(i));
 }
-// what a photo's 삭제 · 내보내기 · DICOM 전송 · 옮기기 act on (0.13.49): the photos picked in the photo list when
-// this is one of them, only those; else this photo alone
-function menuTargets(id) {
-  const hand = handPicks();
-  return hand.includes(id) ? hand : [id];
-}
-// what a photo's 삭제 acts on (0.13.81): the photos selected in the photo list (numbered by hand) — only those, however
-// many, one too — whichever photo the menu was opened on; nothing selected by hand: that photo alone
-function deleteTargets(id) {
-  const hand = handPicks();
-  return hand.length ? {ids: hand, picked: true} : {ids: [id], picked: false};
-}
+// (0.13.49 · 0.13.81: a photo's 삭제 · 내보내기 · DICOM 전송 · 옮기기 took the photos picked by hand — 0.13.89: asked,
+// askScope — 이 사진만 · 고른 사진 · 전체)
 // everything kept of photos that are gone (deleted, put in the trash): their processing, their marks, their cells
 function forgetPhotos(list) {
   const gone = new Set(list);
@@ -1814,20 +1804,20 @@ async function reanalyseShown() {
 }
 // the photo's menu (0.13.41 · 0.13.49 · 0.13.51) — the same in the photo list, 16장 보기 and on a large photo:
 // 삭제 · 수정 · 내보내기 · DICOM 전송 · 다른 환자로 옮기기 · ★, then 전체 선택 해제 · Glaucoma · Montage · 3D · 환자 설명 ·
-// Report. 삭제 · 내보내기 · 전송 · 옮기기 · ★ act on the photos picked by hand when this is one of them.
+// Report. 0.13.89: 삭제 · 수정 · 내보내기 · 전송 · 옮기기 · ★ ask which photos — 이 사진만 · 고른 사진 N장 · 전체 N장
+// (askScope) — where the list gives a choice; the lines no longer carry a count.
 function photoMenuItems(iid) {
-  const targets = menuTargets(iid), n = targets.length >= 2 ? ` (${targets.length}장)` : "";
-  const gone = deleteTargets(iid);                   // (삭제: the photos selected only — 0.13.81)
-  const starred = targets.every(i => thumbOf(i)?.starred), p = thumbOf(iid);
+  const starred = !!thumbOf(iid)?.starred, p = thumbOf(iid);
+  const which = scopeOptions(iid).length >= 2 ? " (이 사진만 · 고른 사진 · 전체 중에서 고릅니다)" : "";
   const show = () => { if (S.current !== iid) { if (S.mode === "detail") joinPick(iid); S.current = iid; if (S.mode === "detail" || cells.has(iid)) render(); else { renderStatus(); renderStrip(); syncBars(); } } };
   const items = [
-    [gone.picked ? `삭제 (${gone.ids.length}장)…` : "삭제…", () => removePhotos(gone.ids, gone.picked), {icon: "clear",
-      title: (gone.picked ? "고른 사진(사진 목록에서 번호가 붙은 사진)만 " : "") + "지운 사진(휴지통)으로 보냅니다 — 설정 ▾ → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete"}],
-    ["수정…", () => { show(); editPhoto(); }, {icon: "edit", title: "사진 정보 수정 · 환자 지정"}],
-    [`내보내기${n}…`, () => exportPhotos(targets), {icon: "save", title: "사진 파일로 저장 — 형식 · 파일 이름은 설정 → 일반 → 내보내기"}],
-    [`DICOM 전송${n}…`, () => tool("admin", "dicom_send", {ids: targets}), {icon: "import", title: "PACS로 보냅니다"}],
-    [`다른 환자로 옮기기${n}…`, () => movePhotos(targets), {icon: "patient_move", title: "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다 (여러 장을 한 번에)"}],
-    [(starred ? "즐겨찾기 해제" : "즐겨찾기") + n, () => starPhotos(targets), {icon: "star", title: "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다"}],
+    ["삭제…", () => removeAsked(iid), {icon: "clear",
+      title: "지운 사진(휴지통)으로 보냅니다 — 설정 ▾ → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete: 고른 사진" + which}],
+    ["수정…", () => { show(); editPhotoAsked(iid); }, {icon: "edit", title: "사진 정보 수정 · 환자 지정" + which}],
+    ["내보내기…", () => exportAsked(iid), {icon: "save", title: "사진 파일로 저장 — 형식 · 파일 이름은 설정 → 일반 → 내보내기" + which}],
+    ["DICOM 전송…", () => sendAsked(iid), {icon: "import", title: "PACS로 보냅니다" + which}],
+    ["다른 환자로 옮기기…", () => moveAsked(iid), {icon: "patient_move", title: "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다" + which}],
+    [starred ? "즐겨찾기 해제" : "즐겨찾기", () => starAsked(iid, !starred), {icon: "star", title: "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다" + which}],
     null,
     ["전체 선택 해제", () => clearPicks(), {icon: "undo", disabled: !ownPicks(), title: "고른 사진을 모두 해제합니다"}],
     ["Glaucoma…", () => tool("glaucoma", "analysis", {id: iid}), {icon: "glaucoma", title: "녹내장 분석 — 이 사진 한 장으로 (같은 눈의 사진을 한 장 더 골라 두었으면 스테레오 · 경과 비교도 함께)"}],
@@ -1874,9 +1864,13 @@ function ask(title, value = "", text = "") {
   return new Promise(res => { d.onclose = () => res(d.returnValue === "ok" ? input.value.trim() : null); });
 }
 
-async function editPhoto() {
+// 정보 수정 — the photo on screen; ``ids`` (0.13.89, 어느 사진에?): the other photos among them get the fields changed
+// here, and only those (their own eye · exam date stay) — edits.edit_images on the server
+const EDIT_FIELDS = ["patient_id", "name", "birth_date", "sex", "exam_date", "exam_time", "laterality", "modality", "note"];
+async function editPhoto(ids = null) {
   const id = S.current;
   if (!id) return;
+  const others = [...new Set(ids || [])].filter(i => i !== id && thumbOf(i));
   let info;
   try { info = await ensureInfo(id, true); } catch (e) { return fail(e); }
   const d = $("dlgImage"), f = d.querySelector("form"), p = info.patient, g = info.guess || {};
@@ -1886,8 +1880,12 @@ async function editPhoto() {
   set("patient_id", p ? p.patient_id : g.patient_id); set("name", p ? p.name : g.name); set("birth_date", p ? p.birth_date : g.birth_date);
   set("sex", (p ? p.sex : g.sex) || ""); set("exam_date", info.exam_date); set("exam_time", info.exam_time);
   set("laterality", info.laterality || ""); set("modality", info.modality || ""); set("note", info.note);
+  const initial = Object.fromEntries(EDIT_FIELDS.map(k => [k, f.elements[k].value]));
   for (const s of d.querySelectorAll("[data-src]")) s.textContent = info.sources[s.dataset.src] ? "· " + info.sources[s.dataset.src] : "";
   d.querySelector("[data-file]").textContent = "원본: " + (info.file_name || "");
+  const scope = d.querySelector("[data-scope]");
+  scope.hidden = !others.length;
+  scope.textContent = others.length ? `${others.length + 1}장에 적용 — 여기서 바꾼 항목만 다른 ${others.length}장에도 씁니다 (바꾸지 않은 항목은 사진마다 그대로)` : "";
   d.querySelector("[data-err]").textContent = "";
   f.elements.patient_id.oninput = () => {
     const q = S.patients.find(x => x.patient_id === f.elements.patient_id.value.trim());
@@ -1899,14 +1897,17 @@ async function editPhoto() {
   f.onsubmit = async e => {
     if (e.submitter?.value !== "ok") return;
     e.preventDefault();
-    const body = Object.fromEntries(["patient_id", "name", "birth_date", "sex", "exam_date", "exam_time", "laterality", "modality", "note"].map(k => [k, f.elements[k].value]));
+    const body = Object.fromEntries(EDIT_FIELDS.map(k => [k, f.elements[k].value]));
+    const changed = EDIT_FIELDS.filter(k => body[k] !== initial[k]);
     try {
-      const r = await post(`/api/photo/${id}/edit`, body);
+      const r = await post(`/api/photo/${id}/edit`, others.length ? {...body, also: others, changed} : body);
       d.close();
       S.infos.set(id, r.photo);
+      for (const o of others) S.infos.delete(o);              // (theirs: read again when shown)
       await loadPatients();
       const ref = r.patient_ref ?? "none";
-      if (ref !== S.ref) toast(ref === "none" ? "사진이 미분류로 옮겨졌습니다" : "사진을 그 환자의 기록으로 옮겼습니다");
+      if (others.length) toast(`사진 ${others.length + 1}장의 정보를 고쳤습니다` + (changed.length ? "" : " — 바뀐 항목이 없습니다"));
+      else if (ref !== S.ref) toast(ref === "none" ? "사진이 미분류로 옮겨졌습니다" : "사진을 그 환자의 기록으로 옮겼습니다");
       await openPatient(ref, {keep: ref === S.ref});
       if (ref !== S.ref || !S.photos.some(x => x.id === id)) return;
       if (S.mode === "detail") joinPick(id);
@@ -1975,17 +1976,68 @@ async function afterLibraryChange() {
   else render();
 }
 
+// 어느 사진에? (0.13.89): what a photo's 삭제 · 수정 · 내보내기 · DICOM 전송 · 옮기기 · 즐겨찾기 is for, asked — 이 사진만 ·
+// 고른 사진 N장 (numbered in the photo list) · 전체 N장 (every photo of the patient in the list) — where there is a
+// choice; the one photo of the list, or nothing picked beside it: that photo, unasked (main_window._scope_options).
+// → [value, ids, button, label]: value "this" · "picked" · "all"; label as the status line names them
+function scopeOptions(iid) {
+  const all = S.photos.map(p => p.id), hand = handPicks();
+  const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+  const options = [["this", [iid], "이 사진만", "이 사진"]];
+  if (hand.length && !same(hand, [iid]) && !same(hand, all)) options.push(["picked", hand, `고른 사진 ${hand.length}장`, `고른 사진 ${hand.length}장`]);
+  if (all.length >= 2) options.push(["all", all, `전체 ${all.length}장`, `전체 ${all.length}장`]);
+  return options;
+}
+// → {ids, label, asked} (asked: the question was put — for 삭제 it is the question), or null (취소 · Esc)
+async function askScope(iid, title, text, {danger = false, info = ""} = {}) {
+  const options = scopeOptions(iid);
+  if (options.length === 1) return {ids: [iid], label: "이 사진", asked: false};
+  const value = await choose(title, text, info, [...options.map(([v, , b]) => [v, b, danger ? "danger" : "primary"]), ["", "취소"]]);
+  const o = options.find(x => x[0] === value);
+  return o ? {ids: o[1], label: o[3], asked: true} : null;
+}
+// the photo's 수정… · the toolbar's 정보 수정: which photos, then the window (the photo on screen first)
+async function editPhotoAsked(iid = S.current) {
+  if (!iid) return;
+  const sc = await askScope(iid, "사진 정보 수정", "어느 사진의 정보를 고칠까요?",
+    {info: "여러 장이면 창에서 바꾼 항목만 다른 사진에도 씁니다 — 바꾸지 않은 항목(눈 · 검사일 …)은 사진마다 그대로입니다."});
+  if (sc) await editPhoto(sc.ids);
+}
+async function removeAsked(iid) {
+  const sc = await askScope(iid, "사진 삭제", "어느 사진을 지울까요?", {danger: true,
+    info: "지운 사진은 설정 ▾ → 지운 사진 (휴지통)에서 복원할 수 있습니다 (원본 파일과 라이브러리 사본은 지우지 않습니다)"});
+  if (sc) await removePhotos(sc.ids, {label: sc.label, confirmed: sc.asked});
+}
+async function exportAsked(iid) {
+  const sc = await askScope(iid, "내보내기", "어느 사진을 내보낼까요?", {info: "형식 · 파일 이름은 설정 → 일반 → 내보내기"});
+  if (sc) await exportPhotos(sc.ids);
+}
+async function sendAsked(iid) {
+  const sc = await askScope(iid, "DICOM 전송", "어느 사진을 PACS로 보낼까요?");
+  if (sc) tool("admin", "dicom_send", {ids: sc.ids});
+}
+async function moveAsked(iid) {
+  const sc = await askScope(iid, "다른 환자로 옮기기", "어느 사진을 다른 환자에게 옮길까요?");
+  if (sc) await movePhotos(sc.ids);
+}
+async function starAsked(iid, on) {
+  const sc = await askScope(iid, on ? "즐겨찾기" : "즐겨찾기 해제", on ? "어느 사진을 즐겨찾기(★)로 표시할까요?" : "어느 사진의 즐겨찾기(★)를 해제할까요?");
+  if (sc) await starPhotos(sc.ids, on);
+}
+
 // 삭제: the photos into 지운 사진 (휴지통) — the files stay; 설정 ▾ → 지운 사진 puts them back
-async function removePhotos(list, picked = null) {
+// ``picked``: the photos selected (the question says so) · ``label`` (0.13.89: 어느 사진에? — "전체 12장") · ``confirmed``:
+// asked already (that question), so not again
+async function removePhotos(list, {picked = null, label = null, confirmed = false} = {}) {
   const ids = [...new Set(list)].filter(id => thumbOf(id));
   if (!ids.length) return;
   if (picked === null) picked = ids.length >= 2;
-  let what = picked ? `고른 사진 ${ids.length}장을` : "이 사진을";
+  let what = label ? `${label}을` : picked ? `고른 사진 ${ids.length}장을` : "이 사진을";
   if (ids.length === 1) {                            // (which one: its date and eye)
     const p = thumbOf(ids[0]), which = [p.exam_date, p.laterality].filter(Boolean).join(" ");
     if (which) what = `${what.slice(0, -1)}(${which})을`;
   }
-  if (!confirm(`${what} 지울까요?\n지운 사진은 설정 ▾ → 지운 사진 (휴지통)에서 복원할 수 있습니다.\n(원본 파일과 라이브러리 사본은 지우지 않습니다)`)) return;
+  if (!confirmed && !confirm(`${what} 지울까요?\n지운 사진은 설정 ▾ → 지운 사진 (휴지통)에서 복원할 수 있습니다.\n(원본 파일과 라이브러리 사본은 지우지 않습니다)`)) return;
   let r;
   try { r = await toolPost("manage", "delete", {ids}); } catch (e) { return fail(e); }
   forgetPhotos(r.ids);
@@ -1997,7 +2049,7 @@ async function removePhotos(list, picked = null) {
 function deleteKey() {
   const ids = handPicks();
   if (!ids.length) { say("Delete — 지울 사진을 사진 목록에서 먼저 고르세요 (측정 · 핀 지우기는 큰 사진을 누른 뒤 Delete)"); return; }
-  removePhotos(ids, true);
+  removePhotos(ids, {picked: true});
 }
 // [↩ 삭제 되돌리기]: for a while after a 삭제 (15 s), on the status bar
 function offerUndo(trash) {

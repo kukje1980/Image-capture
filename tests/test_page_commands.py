@@ -1,4 +1,4 @@
-"""The 2D view commands work on the page on screen (0.13.88). Before, [화면 맞춤] — and 100 ~ 800 %, 회전 ▾, a lit
+"""The 2D view commands work on the page on screen (0.13.90). Before, [화면 맞춤] — and 100 ~ 800 %, 회전 ▾, a lit
 measuring tool put out, 측정 지우기 — went to Detail first from Simple · Multi · 16장 보기 · 3D: pressed on Simple,
 화면 맞춤 showed Detail.
 

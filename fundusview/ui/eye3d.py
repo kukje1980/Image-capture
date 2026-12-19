@@ -3853,7 +3853,7 @@ class EyeView(QOpenGLWidget):
             self.reset_view(animate=True)
 
     def home(self) -> None:
-        """처음 보기, as the 0 key — and the command toolbar's 화면 맞춤 on the 3D page (0.13.88: before, that
+        """처음 보기, as the 0 key — and the command toolbar's 화면 맞춤 on the 3D page (0.13.90: before, that
         button left the 3D eye for Detail's photo)."""
         self._key_touch()
         self.reset_view(animate=True)

@@ -970,8 +970,8 @@ class MainWindow(QMainWindow):
         self.thumb_paint.show_kind = bool(self.settings.thumb_kind)
         self.thumbs.setItemDelegate(self.thumb_paint)
         self.thumbs.setToolTip(keys("마우스를 올리면 Dock처럼 사진들이 커집니다 (미리 보기) · Simple — 클릭: 고정(번호), 다시 클릭하면 빼기\n"
-                                    "Simple에서 더블클릭: 크게 보기 (Detail) · Detail — 다른 사진을 클릭: Simple에서 함께 보기 (여러 장 고르기), "
-                                    "더블클릭: 그 사진을 크게 · 3D — 클릭: 그 사진도 3D로 (다시 클릭하면 빼기), 더블클릭: Simple로\n"
+                                    "크게 보기 (Detail): 위 큰 사진을 더블클릭 · Detail — 다른 사진을 클릭: Simple에서 함께 보기 (여러 장 고르기) · "
+                                    "3D — 클릭: 그 사진도 3D로 (다시 클릭하면 빼기)\n"
                                     "휠: 이전 / 다음 날짜 책갈피 (Shift+휠: 옆으로 넘기기) · ← →: 이전 / 다음 사진\n"
                                     "Shift+클릭: 사이의 사진 모두 고르기 · Ctrl+A: 이 날짜 모두 고르기 · Delete: 고른 사진 삭제 (휴지통)\n"
                                     "같은 눈의 사진 두 장을 클릭해 고른 뒤 [Glaucoma]: 스테레오 보기 · 경과 비교 · "
@@ -2207,7 +2207,7 @@ class MainWindow(QMainWindow):
             "확대하면 오른쪽 위 미니맵에 전체 사진과 보이는 곳이 나옵니다 — 눌러서 이동<br>"
             "화면 맞춤 ▾: 100 · 200 · 400 · 800% · 회전 ▾ — 보고 있는 화면에서 (Simple · Multi: 고른 칸, Detail: 큰 사진, "
             "3D: 화면 맞춤 = 처음 보기) · 길이 · 각도 같은 측정은 Detail의 큰 사진(원본 크기)에서<br>"
-            "더블클릭: Simple의 큰 사진과 아래 사진 목록의 사진은 Detail에서 크게, "
+            "더블클릭: Simple의 큰 사진은 Detail에서 크게 (아래 사진 목록의 더블클릭은 클릭 한 번과 같음), "
             "그 밖의 화면(Detail의 큰 사진 · Multi · 16장 보기 · 3D)에서는 Simple로 · "
             "돋보기: 사진 전체가 보일 때 왼쪽 버튼을 누르고 있는 동안<br>"
             "오른쪽 클릭: 메뉴 (시신경유두 · 황반 위치 지정, 돋보기 배율 · 크기)<br><br>"
@@ -2269,7 +2269,7 @@ class MainWindow(QMainWindow):
             "<b>Simple</b>: 누를 때마다 최신 OD | OS 두 장 — OD 왼쪽 · OS 오른쪽. 사진 목록을 클릭하면 더하고(번호) "
             "다시 클릭하면 뺍니다 (모두 빼면 모든 사진, 화면 분할로 장수 고르기)<br>"
             "Simple · Multi의 칸 좌우 끝 ◀ ▶ (칸을 누른 뒤 ← →): 그 칸에 같은 눈의 이전 / 다음 사진<br>"
-            "<b>Detail</b> (Simple의 큰 사진이나 아래 사진 목록의 사진을 더블클릭): 큰 사진 + 오른쪽에 황반과 시신경 유두 확대 (큰 사진 위 점선 틀이 그 자리). "
+            "<b>Detail</b> (Simple의 큰 사진을 더블클릭): 큰 사진 + 오른쪽에 황반과 시신경 유두 확대 (큰 사진 위 점선 틀이 그 자리). "
             "사진 좌우 끝의 ◀ ▶ 또는 ← → 키: 이전 / 다음 사진 · 사진 목록의 다른 사진을 클릭하면 Simple에서 두 장을 함께 "
             "(더 클릭하면 여러 장 고르기)<br>"
             "칸 제목을 누르거나 칸을 더블클릭하면 큰 사진을 그 쪽으로 확대 · 큰 사진 전체로: 0 · "
@@ -2838,11 +2838,11 @@ class MainWindow(QMainWindow):
             self._multi_lock = False
 
     SIMPLE_HINT = ("Simple — 최신 OD | OS · 아래 사진에 마우스를 올리면 미리 보기, 클릭하면 고정(번호) · 다시 클릭: 빼기 · "
-                   "휠: 날짜 책갈피 · 큰 사진이나 아래 사진을 더블클릭: 크게 보기 (Detail)")
+                   "휠: 날짜 책갈피 · 큰 사진을 더블클릭: 크게 보기 (Detail)")
     MULTI_HINT = ("16장 보기 — 사진을 클릭해 고르고(번호) 왼쪽 툴바의 [Multi]를 누르면 고른 사진만 봅니다 "
                   "(다시 [Multi]: 16장으로) · 더블클릭: Simple로 · 휠: 다음 / 이전 16장")
     PICK_FIRST_HINT = "Multi — 먼저 16장 보기에서 사진을 클릭해 고르세요(번호). 그다음 [Multi]를 누르면 고른 사진만 나옵니다"
-    DETAIL_HINT = ("Detail — 아래의 다른 사진을 클릭: Simple에서 함께 보기(여러 장 고르기) · 더블클릭: 그 사진을 크게 · "
+    DETAIL_HINT = ("Detail — 아래의 다른 사진을 클릭: Simple에서 함께 보기(여러 장 고르기) · "
                    "큰 사진을 더블클릭: Simple로 · [Detail] 다시: 보던 화면으로 · 사진 좌우의 ◀ ▶ 또는 ← → 키: 이전 / 다음 사진")
 
     def _newest_pair(self, exam: str | None = None) -> list[int]:
@@ -4227,7 +4227,7 @@ class MainWindow(QMainWindow):
             self.lbl_status.setText(self.SIMPLE_HINT if n else self.MULTI_ALL_HINT)
         else:
             self.lbl_status.setText(f"{name} {n}장 고정 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · "
-                                    "아래 사진을 더블클릭: 크게 보기 (Detail)")
+                                    "큰 사진을 더블클릭: 크게 보기 (Detail)")
 
     def _click_detail(self, image_id: int) -> None:
         """Detail, a plain click on the photo list (0.13.81 — the photo large is one of the photos selected).
@@ -4343,7 +4343,7 @@ class MainWindow(QMainWindow):
             self._select_from_multi(image_id)
         self._pick_pre = pre                  # (another view came up: kept for the double click all the same)
         self.lbl_status.setText(f"Simple {len(picks)}장 — 사진을 클릭하면 더하고, 다시 클릭하면 뺍니다 · "
-                                "아래 사진을 더블클릭: 크게 보기 (Detail)")
+                                "큰 사진을 더블클릭: 크게 보기 (Detail)")
 
     MULTI_ALL_HINT = "모든 사진 · 사진 목록에서 사진을 클릭하면 고른 사진만 모아 봅니다 (다시 클릭하면 빠집니다)"
 
@@ -4663,7 +4663,9 @@ class MainWindow(QMainWindow):
                 self.pick_range(item.data(Qt.ItemDataRole.UserRole))
             return True
         # plain click = the photo above (Simple: in its eye's place · Multi: it joins / leaves, numbered ·
-        # Detail · 3D: shown there), double click = that photo large (Detail)
+        # Detail · 3D: shown there). A double click is that one click, nothing more (0.13.88: Detail is
+        # a double click on the big photo of Simple · Multi only — on the list, the second click of a
+        # double click took a photo just picked out again, or opened Detail unasked)
         if (e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
                          QEvent.Type.MouseButtonDblClick)
                 and obj is self.thumbs.viewport()
@@ -4677,8 +4679,6 @@ class MainWindow(QMainWindow):
                 self.thumbs.setFocus(Qt.FocusReason.MouseFocusReason)   # (Delete · Ctrl+A are the list's now)
                 self._pick_anchor = iid
                 self._press_photo(iid)
-            elif e.type() == QEvent.Type.MouseButtonDblClick:
-                self._open_photo(iid)
             return True
         return super().eventFilter(obj, e)
 
@@ -4694,9 +4694,11 @@ class MainWindow(QMainWindow):
             self._click_pick(image_id)        # (미리 보기 stays: the row is grown while the mouse is on it)
 
     def _open_photo(self, image_id: int) -> None:
-        """A double click on a photo of the strip or of 16장 보기: on Simple the photo large (Detail) —
-        on Detail another photo large there (its first click went to Simple: taken back), the photo
-        shown itself Simple; anywhere else (3D, 16장 보기, Multi) Simple, as a double click on the view."""
+        """A double click on a photo of 16장 보기 (0.13.88: no longer of the strip — there a double click is
+        its first click only; Detail is a double click on the big photo of Simple · Multi): on Simple the
+        photo large (Detail) — on Detail another photo large there (its first click went to Simple: taken
+        back), the photo shown itself Simple; anywhere else (3D, 16장 보기, Multi) Simple, as a double click
+        on the view."""
         tab = self._tab()
         pre = self._pick_pre
         # (only the click of this double click: a click on the same photo a while ago stays done)
@@ -4780,33 +4782,32 @@ class MainWindow(QMainWindow):
         multi = self._multi_picks()
         pinned = multi if self._own_picks() else []
         cur = self.current["id"] if self.current else None
-        # 0.13.49: 삭제 · 내보내기 · DICOM 전송 — the photos picked in the photo list (numbered there) when
-        # this is one of them, only those (not Simple's newest OD | OS beside them); else this one alone
-        targets = self._menu_targets(iid)
-        n = f" ({len(targets)}장)" if len(targets) >= 2 else ""          # (0.13.85: short — 삭제 (5장)…)
-        # (0.13.81) 삭제: the photos selected only — one too, whichever photo this menu is on
-        gone, picked = self._delete_targets(iid)
-        menu.addAction(line_icon("annot_clear"), f"삭제 ({len(gone)}장)…" if picked else "삭제…",
-                       lambda: self._remove_images(gone, picked=picked)).setToolTip(
-            ("고른 사진(사진 목록에서 번호가 붙은 사진)만 " if picked else "") +
-            "지운 사진(휴지통)으로 보냅니다 — 파일 → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete")
-        menu.addAction(line_icon("edit"), "수정…", lambda: (self._show_image(iid), self._edit_image())).setToolTip(
-            "사진 정보 수정 · 환자 지정")
-        menu.addAction(line_icon("save"), f"내보내기{n}…", lambda: self.export_photos(list(targets))).setToolTip(
-            "사진 파일로 저장 — 형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기")
-        if len(targets) >= 2:
-            menu.addAction(line_icon("import"), f"DICOM 전송{n}…",
-                           lambda: self.dicom_send("ids", ids=list(targets))).setToolTip("PACS로 보냅니다")
-        else:
-            menu.addAction(line_icon("import"), "DICOM 전송…", lambda: self.dicom_send("one", iid)).setToolTip(
-                "PACS로 보냅니다")
-        menu.addAction(line_icon("patient_move"), f"다른 환자로 옮기기{n}…", lambda: self.move_photos(list(targets))).setToolTip(
-            "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다 (여러 장을 한 번에)")
-        rows = [r for r in (self.db.get_image(i) for i in targets) if r is not None]
-        starred = bool(rows) and all(self._starred(r) for r in rows)
-        menu.addAction(line_icon("star"), ("즐겨찾기 해제" if starred else "즐겨찾기") + n,
-                       lambda: self.toggle_star(list(targets))).setToolTip(
-            "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다")
+        # 0.13.89: 삭제 · 수정 · 내보내기 · DICOM 전송 · 옮기기 · ★ ask which photos they are for — 이 사진만 · 고른 사진
+        # N장 · 전체 N장 (``_ask_scope``) — where the list gives a choice; the lines carry no count any more
+        # (0.13.49 – 0.13.85: the photos picked by hand when this was one of them, the count in the line)
+        which = " (이 사진만 · 고른 사진 · 전체 중에서 고릅니다)" if len(self._scope_options(iid)) >= 2 else ""
+        row = self.db.get_image(iid)
+        starred = row is not None and self._starred(row)
+        menu.addAction(line_icon("annot_clear"), "삭제…", lambda: self._remove_asked(iid)).setToolTip(
+            "지운 사진(휴지통)으로 보냅니다 — 파일 → 지운 사진에서 복원 (원본 파일은 지우지 않습니다) · 사진 목록에서 Delete: 고른 사진"
+            + which)
+        menu.addAction(line_icon("edit"), "수정…", lambda: (self._show_image(iid), self._edit_image_asked(iid))).setToolTip(
+            "사진 정보 수정 · 환자 지정" + which)
+        menu.addAction(line_icon("save"), "내보내기…", lambda: self._with_scope(
+            iid, "내보내기", "어느 사진을 내보낼까요?", lambda ids: self.export_photos(ids),
+            info="형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기")).setToolTip(
+            "사진 파일로 저장 — 형식 · 파일 이름 · 폴더는 설정 → 일반 → 내보내기" + which)
+        menu.addAction(line_icon("import"), "DICOM 전송…", lambda: self._with_scope(
+            iid, "DICOM 전송", "어느 사진을 PACS로 보낼까요?", lambda ids: self.dicom_send("ids", ids=ids))).setToolTip(
+            "PACS로 보냅니다" + which)
+        menu.addAction(line_icon("patient_move"), "다른 환자로 옮기기…", lambda: self._with_scope(
+            iid, "다른 환자로 옮기기", "어느 사진을 다른 환자에게 옮길까요?", lambda ids: self.move_photos(ids))).setToolTip(
+            "환자를 잘못 넣고 찍은 사진을 맞는 환자에게 옮깁니다" + which)
+        menu.addAction(line_icon("star"), "즐겨찾기 해제" if starred else "즐겨찾기", lambda: self._with_scope(
+            iid, "즐겨찾기 해제" if starred else "즐겨찾기",
+            "어느 사진의 즐겨찾기(★)를 해제할까요?" if starred else "어느 사진을 즐겨찾기(★)로 표시할까요?",
+            lambda ids, on=not starred: self.toggle_star(ids, on))).setToolTip(
+            "대표 사진으로 표시합니다 — 사진 목록 오른쪽 위 [★만]으로 표시한 사진만 봅니다" + which)
         menu.addSeparator()
         clear = menu.addAction(line_icon("undo"), "전체 선택 해제",
                                lambda: self._clear_grid_picks() if self._tab() == "grid" else self.clear_picks())
@@ -5072,7 +5073,7 @@ class MainWindow(QMainWindow):
             self._load_state(saved.get("state", {}), saved.get("history"))
         self.view2d.set_rgb(self._display_rgb(row))
         if self._tab() == "multi":            # (its cell turned with 회전 ▾: Detail's big photo turns as it is
-            cell = self._cell_view(row["id"])   # — what 복사 · 저장 · 인쇄 take, 0.13.88)
+            cell = self._cell_view(row["id"])   # — what 복사 · 저장 · 인쇄 take, 0.13.90)
             if cell is not None:
                 self.view2d.set_orientation(cell.orientation())
         self._sync_samples()
@@ -5352,8 +5353,39 @@ class MainWindow(QMainWindow):
             self._set_3d_detail("detailed", save=False)
         if not on and self.eye3d.detail != self.settings.view3d_detail:
             self._set_3d_detail(self.settings.view3d_detail, save=False)    # (the look 3D had before)
+        # 0.13.89: Detach 3D starts on its first screen every time and leaves nothing of its last — the eye from
+        # the front, outside, closed; no tool under the mouse, no card open, ▶ Detach 진행 at its end — either way
+        if bool(on) != self.c_rd3d.isChecked():
+            self._first_view3d()
         self.c_rd3d.setChecked(bool(on))              # → _on_rd
         self._sync_kind3d()
+
+    def _first_view3d(self) -> None:
+        """The 3D page's first screen (0.13.89, 3D ↔ Detach 3D): the eye from the front, outside, closed as the
+        page opens — whatever was turned, zoomed into or entered before; 슬릿 스캔 · 박리 진행 stopped, the range
+        tool and the detachment card put away."""
+        eye = self.eye3d
+        if self._show.playing:
+            self._show.stop()
+        self._end_intro3d()
+        self._tween._finish()
+        eye.rd_stop()
+        self._set_rd_tool(None)
+        if getattr(self, "pop_rd3d", None) is not None and self.pop_rd3d.isVisible():
+            self.pop_rd3d.hide()
+        if eye.journey_on() or eye.mode != "outside":
+            eye.journey_scrub(0.0)
+            eye.journey_end()
+            if eye.mode != "outside":
+                eye.set_mode("outside")
+        self.r_out.setChecked(True)               # (the eye is outside already: no way out to play)
+        self.seg_mode._anim.stop()
+        self.seg_mode._thumb = self.seg_mode._target()     # (the 외부 · 내부 thumb at 외부 at once)
+        self.seg_mode.update()
+        self._cut_values["front"] = 25
+        self._sync_view_combo("front")
+        eye.half, eye.cut = 0.0, 0.25
+        eye.reset_view()
 
     def _sync_kind3d(self) -> None:
         """3D | Detach 3D shows the mode the page is in; the detachment card only in Detach 3D."""
@@ -5676,7 +5708,7 @@ class MainWindow(QMainWindow):
         self._set_adjust_state({})
         self.view2d.reset_orientation()
         cell = self._cell_view(self.current["id"]) if self.current is not None and self._tab() == "multi" else None
-        if cell is not None:                  # (its cell, turned with 회전 ▾ on Simple · Multi: 0.13.88)
+        if cell is not None:                  # (its cell, turned with 회전 ▾ on Simple · Multi: 0.13.90)
             cell.reset_orientation()
         self.view2d.clear_annotations()
         self._on_measured("")
@@ -5760,7 +5792,7 @@ class MainWindow(QMainWindow):
         self.btn_processed.setVisible(bool(steps) and self.current is not None)
 
     # -- toolbar commands (toolbars.py: COMMANDS / PROCESSING / MENUS) -----------------------
-    # 0.13.88: the 2D view commands work on the page on screen — the photo looked at, in its cell of Simple ·
+    # 0.13.90: the 2D view commands work on the page on screen — the photo looked at, in its cell of Simple ·
     # Multi or as Detail's big photo. Before, each of them went to Detail first: 화면 맞춤 (or 200 %, 회전 …)
     # pressed on Simple showed Detail.
     ZOOMS = {"fit": None, "actual": 1.0, "zoom2": 2.0, "zoom4": 4.0, "zoom8": 8.0}   # 화면 맞춤 ▾
@@ -5779,7 +5811,7 @@ class MainWindow(QMainWindow):
                 tool = "zoom"                            # which has no button (0.13.9) nor menu line (0.13.35)
                 self.acts["tool:zoom"].setChecked(True)
             # a measuring tool: Detail's big photo first; 확대 (a lit tool put out) is the mouse as it is on
-            # every page — it stays where it is (0.13.88: putting a tool out on Simple showed Detail)
+            # every page — it stays where it is (0.13.90: putting a tool out on Simple showed Detail)
             went = tool != "zoom" and self._tab() != "all"
             if went:
                 self._go("all")
@@ -5829,7 +5861,7 @@ class MainWindow(QMainWindow):
             self._pin_command(key)
         elif key in ("annot_undo", "annot_clear"):
             # the measurements are on Detail's big photo: taken away there, whichever page is on screen
-            # (0.13.88 — before, Simple · Multi · 16장 보기 · 3D went to Detail for it)
+            # (0.13.90 — before, Simple · Multi · 16장 보기 · 3D went to Detail for it)
             had = v.annotation_count
             v.undo_annotation() if key == "annot_undo" else v.clear_annotations()
             if key == "annot_clear":
@@ -5908,7 +5940,7 @@ class MainWindow(QMainWindow):
         elif key == "tools":
             self.tb_proc.setVisible(self.tb_proc.isHidden() if checked is None else checked)
         elif key == "edit":
-            self._edit_image()
+            self._edit_image_asked()
         elif key in ("import", "import_files"):
             self._import_files()
         elif key == "import_dir":
@@ -5933,7 +5965,7 @@ class MainWindow(QMainWindow):
 
     def _zoom_command(self, key: str) -> None:
         """화면 맞춤 ▾ — 화면에 맞춤 · 100 · 200 · 400 · 800 % — on the page on screen, as the 0 and 1 keys there
-        (0.13.88): the photo looked at — on Simple · Multi its cell (framed in blue), on Detail the big photo; on
+        (0.13.90): the photo looked at — on Simple · Multi its cell (framed in blue), on Detail the big photo; on
         3D 화면에 맞춤 is the eye's 처음 보기. 16장 보기 has nothing to fit (the button is off there)."""
         tab = self._tab()
         if tab in ("3d", "3d2"):
@@ -5966,7 +5998,7 @@ class MainWindow(QMainWindow):
         view.zoom_to(factor, animate=True)
 
     def _turn_command(self, key: str) -> None:
-        """회전 ▾ (오른쪽 · 왼쪽 90° · 상하 · 좌우반전) on the photo looked at, on the page on screen (0.13.88 — before,
+        """회전 ▾ (오른쪽 · 왼쪽 90° · 상하 · 좌우반전) on the photo looked at, on the page on screen (0.13.90 — before,
         Simple · Multi went to Detail first): its cell on Simple · Multi turns, and Detail's big photo with it (the
         same photo — what 복사 · 저장 · 인쇄 take, and what Detail then shows). Off on 16장 보기 · 3D."""
         view = self._photo_view()
@@ -5981,7 +6013,7 @@ class MainWindow(QMainWindow):
             self.view2d.set_orientation(view.orientation())   # (one turn for the photo: the cell's)
 
     def _sync_page_commands(self) -> None:
-        """The 2D view commands are on where they have something to work on (0.13.88): 화면 맞춤 · 100 ~ 800 % and
+        """The 2D view commands are on where they have something to work on (0.13.90): 화면 맞춤 · 100 ~ 800 % and
         회전 ▾ on Simple · Multi · Detail; on 3D 화면 맞춤 only (처음 보기); on 16장 보기 none of them — they are out
         (grey), not a way to another page."""
         if not hasattr(self, "_acts_of"):
@@ -6061,9 +6093,12 @@ class MainWindow(QMainWindow):
             return
         i = self.thumbs.currentRow() + d
         if 0 <= i < n:
-            if self._tab() in ("all", "3d"):
+            if self._tab() in ("all", "3d", "3d2"):
                 self._pass_pick(self.thumbs.item(i).data(Qt.ItemDataRole.UserRole))
             self.thumbs.setCurrentRow(i)
+            if self._tab() == "3d2":           # 여러 장 3D (0.13.88): the photo stepped to takes the place of the one
+                self._refill_multis()          # left, in the eyes too (before, only the list's selection moved —
+                                               # Detail then showed a photo that was not selected)
 
     def _pass_pick(self, new: int) -> None:
         """Detail · 3D, ◀ ▶ (← / →, 이전 / 다음): the photo shown is selected — the one stepped to takes its place
@@ -6353,7 +6388,7 @@ class MainWindow(QMainWindow):
 
     def _turn_cell_as_detail(self) -> None:
         """The photo looked at is turned in its cell as on Detail's big photo (회전 ▾ there, then back to Simple ·
-        Multi — 0.13.88): one turn for the photo on both."""
+        Multi — 0.13.90): one turn for the photo on both."""
         view = self._cell_view(self.current["id"] if self.current is not None else None)
         if view is not None:
             view.set_orientation(self.view2d.orientation())
@@ -7224,18 +7259,87 @@ class MainWindow(QMainWindow):
         return [i for i in self._picked_ids() if i not in self._default_picks]
 
     def _menu_targets(self, image_id: int) -> list[int]:
-        """What a photo's 내보내기 · DICOM 전송 · 옮기기 · ★ act on (0.13.49): the photos picked in the photo
-        list when this is one of them, else this photo alone. (삭제: ``_delete_targets``.)"""
+        """What a photo's 내보내기 · DICOM 전송 · 옮기기 · ★ acted on up to 0.13.87: the photos picked in the photo
+        list when this is one of them, else this photo alone. (0.13.89: asked — ``_ask_scope``.)"""
         hand = self._hand_picked_ids()
         return hand if image_id in hand else [image_id]
 
     def _delete_targets(self, image_id: int) -> tuple[list[int], bool]:
-        """What a photo's 삭제 acts on (0.13.81): the photos selected in the photo list (numbered by hand) —
-        only those, however many, one too — whichever photo the menu was opened on: a photo not selected is
-        never deleted with them (before, the photo under the mouse went alone when it was not one of them).
-        Nothing selected by hand: the photo the menu was opened on. The flag: the photos selected."""
+        """What a photo's 삭제 acted on up to 0.13.87 (0.13.81): the photos selected in the photo list (numbered
+        by hand) — only those, however many, one too — whichever photo the menu was opened on; nothing selected
+        by hand: the photo the menu was opened on. The flag: the photos selected. (0.13.89: asked — ``_ask_scope``;
+        Delete on the photo list still takes the photos selected.)"""
         hand = self._hand_picked_ids()
         return (hand, True) if hand else ([image_id], False)
+
+    # -- 어느 사진에? (0.13.89) -------------------------------------------------------------------------
+    def _scope_options(self, image_id: int) -> list[tuple[str, list[int], str, str]]:
+        """What a photo's 삭제 · 수정 · 내보내기 · DICOM 전송 · 옮기기 · 즐겨찾기 may be for — ``(key, ids, button, label)``:
+        "this" (the photo the menu is on), "picked" (고른 사진: the photos numbered by hand in the photo list,
+        when there are any beside this one), "all" (전체: every photo of the patient in the list, when there are
+        two or more). One entry: no choice — that photo, unasked. (The web page's scopeOptions is the same.)"""
+        all_ids = [i for i in self._listed_ids(ALL_DATES) if self.db.get_image(i) is not None]
+        hand = self._hand_picked_ids()
+        options = [("this", [image_id], "이 사진만", "이 사진")]
+        if hand and hand != [image_id] and set(hand) != set(all_ids):
+            options.append(("picked", list(hand), f"고른 사진 {len(hand)}장", f"고른 사진 {len(hand)}장"))
+        if len(all_ids) >= 2:
+            options.append(("all", list(all_ids), f"전체 {len(all_ids)}장", f"전체 {len(all_ids)}장"))
+        return options
+
+    def _ask_scope(self, image_id: int, title: str, text: str, *, danger: bool = False,
+                   info: str = "") -> tuple[list[int], str, bool] | None:
+        """Which photos — asked in a window with a button for each of ``_scope_options`` (이 사진만 · 고른 사진
+        N장 · 전체 N장) and 취소. Returns ``(ids, label, asked)`` — ``asked``: the question was put (for 삭제
+        it is the question: not asked again) — or None (취소 · Esc). One option: that photo, unasked."""
+        options = self._scope_options(image_id)
+        if len(options) == 1:
+            return [image_id], "이 사진", False
+        box = QMessageBox(self._dialog_parent())
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Icon.Warning if danger else QMessageBox.Icon.Question)
+        box.setText(text)
+        if info:
+            box.setInformativeText(info)
+        buttons = {}
+        for key, ids, label, said in options:
+            b = box.addButton(label, QMessageBox.ButtonRole.AcceptRole)
+            buttons[b] = (ids, said)
+        box.addButton("취소", QMessageBox.ButtonRole.RejectRole)
+        for b in box.buttons():                  # (the Mac's message box clipped the longer labels)
+            b.setMinimumWidth(b.fontMetrics().horizontalAdvance(b.text()) + 44)
+        box.setDefaultButton(next(iter(buttons)))
+        box.exec()
+        got = buttons.get(box.clickedButton())
+        return (list(got[0]), got[1], True) if got else None
+
+    def _with_scope(self, image_id: int, title: str, text: str, fn, *, info: str = "") -> None:
+        """``fn(ids)`` for the photos chosen in the question (``_ask_scope``), or nothing (취소)."""
+        got = self._ask_scope(image_id, title, text, info=info)
+        if got is not None:
+            fn(got[0])
+
+    def _remove_asked(self, image_id: int) -> None:
+        """삭제… on a photo's menu: which photos (the question is the one asked — 이 사진만 · 고른 사진 · 전체 — the
+        trash named in it); one photo in the list: that one, asked as before."""
+        got = self._ask_scope(image_id, "사진 삭제", "어느 사진을 지울까요?", danger=True,
+                              info="지운 사진은 파일 → 지운 사진 (휴지통)에서 복원할 수 있습니다 (원본 파일은 지우지 않습니다).")
+        if got is not None:
+            ids, label, asked = got
+            self._remove_images(ids, label=label, confirmed=asked)
+
+    def _edit_image_asked(self, image_id: int | None = None) -> None:
+        """수정… · 사진 정보 수정 · 환자 지정: which photos, then the window for the one on screen — the others get
+        the fields changed there, and only those (edits.edit_images)."""
+        if image_id is None:
+            image_id = self.current["id"] if self.current is not None else None
+        if image_id is None:
+            return
+        got = self._ask_scope(image_id, "사진 정보 수정", "어느 사진의 정보를 고칠까요?",
+                              info="여러 장이면 창에서 바꾼 항목만 다른 사진에도 씁니다 — 바꾸지 않은 항목(눈 · 검사일 …)은 "
+                                   "사진마다 그대로입니다.")
+        if got is not None:
+            self._edit_image(got[0])
 
     def _picked_ids(self) -> list[int]:
         """The photos picked (Simple's · Multi's numbers) that are still there."""
@@ -9205,17 +9309,26 @@ class MainWindow(QMainWindow):
         return new_id
 
     # -- edit / misc -------------------------------------------------------------------
-    def _edit_image(self) -> None:
+    def _edit_image(self, ids: list[int] | None = None) -> None:
+        """사진 정보 수정 · 환자 지정 for the photo on screen; ``ids`` (0.13.89, 어느 사진에?): the other photos among
+        them get the fields changed in the window, and only those (their own eye · exam date stay)."""
         if self.current is None:
             return
-        dlg = ImageDialog(self.db, self.current, self)
+        iid = self.current["id"]
+        others = [i for i in dict.fromkeys(ids or ()) if i != iid and self.db.get_image(i) is not None]
+        dlg = ImageDialog(self.db, self.current, self, others=len(others))
         if dlg.exec():
-            ref = dlg.apply()
-            iid = self.current["id"]
+            ref = dlg.apply(others)
+            for i in others:
+                self._forget_photo(i)
             self.refresh_patients()
             self._select_patient_ref(ref if ref is not None else UNASSIGNED)
             self._fill_dates()
             self._fill_thumbs(select_id=iid)
+            if others:
+                changed = dlg.changed()
+                self.lbl_status.setText(f"사진 {len(others) + 1}장의 정보를 고쳤습니다"
+                                        + ("" if changed else " — 바뀐 항목이 없습니다"))
 
     def _open_folder(self) -> None:
         if self.current is None:
@@ -9277,25 +9390,29 @@ class MainWindow(QMainWindow):
     def _remove_image(self, image_id: int) -> None:
         self._remove_images([image_id])
 
-    def _remove_images(self, image_ids: list[int], picked: bool | None = None) -> None:
+    def _remove_images(self, image_ids: list[int], picked: bool | None = None, *, label: str | None = None,
+                       confirmed: bool = False) -> None:
         """삭제: these photos into 지운 사진 (휴지통, 0.13.51 — the files stay; 파일 → 지운 사진 puts them
-        back) — the photos selected in the photo list, or (nothing selected) the one the menu was opened on.
-        ``picked``: the photos selected (the question says so, and which photo when it is one — 0.13.81)."""
+        back) — the photos selected in the photo list (Delete), or those chosen in the question of 삭제… on a
+        photo's menu (``_remove_asked``, 0.13.89). ``picked``: the photos selected (the question says so, and
+        which photo when it is one — 0.13.81); ``label``: how that question named them ("전체 12장");
+        ``confirmed``: asked already there — not again."""
         ids = [i for i in dict.fromkeys(image_ids) if self.db.get_image(i) is not None]
         if not ids:
             return
         if picked is None:
             picked = len(ids) >= 2
-        what = f"고른 사진 {len(ids)}장을" if picked else "이 사진을"
+        what = f"{label}을" if label else f"고른 사진 {len(ids)}장을" if picked else "이 사진을"
         if len(ids) == 1:
             r = self.db.get_image(ids[0])
             which = " ".join(x for x in (r["exam_date"] or "", r["laterality"] or "") if x)
             if which:
                 what = what[:-1] + f"({which})을"
-        ok = QMessageBox.question(self, "사진 삭제",
-                                  f"{what} 지울까요?\n휴지통에서 복원할 수 있습니다.")
-        if ok != QMessageBox.StandardButton.Yes:
-            return
+        if not confirmed:
+            ok = QMessageBox.question(self, "사진 삭제",
+                                      f"{what} 지울까요?\n휴지통에서 복원할 수 있습니다.")
+            if ok != QMessageBox.StandardButton.Yes:
+                return
         first = self.db.get_image(ids[0])
         before = {t["id"] for t in self.db.list_trash()}
         self.db.trash_images(ids, "삭제")
@@ -9304,14 +9421,42 @@ class MainWindow(QMainWindow):
             self._forget_photo(image_id)
         if self.compare is not None and self.compare["id"] in gone:
             self.compare = None
-        self._picks = [i for i in self._picks if i not in gone]
-        self._default_picks = [i for i in self._default_picks if i not in gone]
-        self._carried = [i for i in self._carried if i not in gone]
         self._log_activity("사진 삭제", first, len(ids))
         self.refresh_patients()
-        self._fill_thumbs()
+        self._photos_left(gone)
         self._offer_undo_trash(before)
         self.lbl_status.setText(f"{len(ids)}장을 지웠습니다 — 오른쪽 아래 [↩ 삭제 되돌리기] 또는 파일 → 지운 사진 (휴지통)에서 복원")
+
+    def _photos_left(self, gone: set) -> None:
+        """Photos that are gone from the patient (삭제 · 다른 환자로 옮기기): what is on screen stays what is
+        selected, on every page (0.13.88 — before, the list's first photo came up as the current one, not
+        selected: Simple showed ② alone with another photo lit in the list, Detail a photo that was not
+        selected). Simple's newest OD | OS (not changed by hand): the next newest takes the place of the one
+        gone. Photos picked by hand: the one gone leaves them — the photo looked at, if it was that one, is the
+        one selected in its place (as a click that lets it go). None left: nothing selected, nothing shown."""
+        old = list(self._picks)
+        default = bool(old) and old == self._default_picks and not self._grid_mode()
+        cur = self.current["id"] if self.current is not None else None
+        self._picks = [i for i in old if i not in gone]
+        self._default_picks = [i for i in self._default_picks if i not in gone]
+        self._carried = [i for i in self._carried if i not in gone]
+        if default and any(i in gone for i in old):
+            self._picks = self._newest_pair(self._default_exam)
+            self._default_picks, self._carried = list(self._picks), []
+        if cur in gone:
+            k = old.index(cur) if cur in old else 0
+            cur = self._picks[min(k, len(self._picks) - 1)] if self._picks else None
+        elif cur is not None and cur not in self._picks and self._picks:
+            cur = self._picks[0]                     # (a photo looked at without being selected: never, 0.13.81)
+        if cur is None and self._tab() != "grid":
+            self._show_nothing()                     # (the last photo selected gone: nothing shown, as let go)
+            self._fill_thumbs()
+            return
+        self._fill_thumbs(select_id=cur, keep=cur is None)
+        if cur is not None and (self.current is None or self.current["id"] != cur):
+            self._select_from_multi(cur)
+        self._mark_picks()
+        self._refill_multis()
 
     # -- 사진 관리 (0.13.51): 휴지통 · 되돌리기 · 옮기기 · 합치기 · ★ · 여러 장 고르기 · 작업 기록 -----------
     @staticmethod
@@ -9361,6 +9506,15 @@ class MainWindow(QMainWindow):
         self.refresh_patients()
         if self._patient_ref is not None:
             self._fill_dates()
+            if self._picks and self._picks == self._default_picks and not self._grid_mode():
+                pair = self._newest_pair(self._default_exam)   # (0.13.88: Simple's newest OD | OS — a photo
+                if pair != self._picks:                        #  of the pair back from the trash is up again)
+                    self._picks, self._default_picks, self._carried = pair, list(pair), []
+                    self._fill_thumbs(select_id=pair[0] if self.current is None or self.current["id"] not in pair
+                                      else self.current["id"])
+                    self._mark_picks()
+                    self._refill_multis()
+                    return
             self._fill_thumbs(keep=True)
 
     def open_trash(self, run: bool = True):
@@ -9418,14 +9572,13 @@ class MainWindow(QMainWindow):
         self._log_activity("사진 옮기기", rows[0] if here != UNASSIGNED else None if ref == UNASSIGNED else
                            self.db.get_patient(ref), n, f"{self._who(here)} → {self._who(ref)}")
         gone = {r["id"] for r in rows}
-        self._picks = [i for i in self._picks if i not in gone]
-        self._default_picks = [i for i in self._default_picks if i not in gone]
-        self._carried = [i for i in self._carried if i not in gone]
+        for image_id in gone:
+            self._forget_photo(image_id)             # (0.13.88: as 삭제 — its pictures are not this patient's)
         if self.compare is not None and self.compare["id"] in gone:
             self.compare = None
         self.refresh_patients()
         self._fill_dates()
-        self._fill_thumbs()
+        self._photos_left(gone)                      # (0.13.88: what is on screen stays what is selected)
         self.lbl_status.setText(f"사진 {n}장을 {self._who(ref)} 환자로 옮겼습니다")
         return n
 
