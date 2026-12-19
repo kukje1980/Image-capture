@@ -542,8 +542,15 @@ const { chromium } = require('playwright');
     out.hover = {same: JSON.stringify(before) === JSON.stringify(await size(out.ids[0])),
                  grown: await page.$$eval('.dock, .dock-th', d => d.length),
                  frame: await page.$eval(th(out.ids[0]) + ' .ph', e => getComputedStyle(e).boxShadow)};
-    await page.click(th(out.ids[0]), {button: 'right'});       // a photo not selected: 삭제 is still the one selected
+    await page.click(th(out.ids[0]), {button: 'right'});       // a photo not selected: 삭제 asks which (0.13.89)
     out.del = await page.$eval('#menu', m => m.innerText.split('\n')[0]);
+    await page.click('#menu >> text=삭제…');
+    await page.waitForSelector('#dlgChoice[open]');
+    out.scope = await page.$$eval('#dlgChoice [data-buttons] button', b => b.map(x => x.innerText));
+    await page.keyboard.press('Escape');                       // (nothing deleted)
+    await page.waitForTimeout(200);
+    out.kept = await page.$$eval('#rows .th', t => t.length);
+    await page.click(th(out.ids[0]), {button: 'right'});
     await page.click('#menu >> text=전체 선택 해제');
     await page.waitForTimeout(450);
     out.cleared = await look();
@@ -565,7 +572,7 @@ def test_detail_shows_only_the_photos_selected_in_a_browser(served, tmp_path):
     of it (the photo in its place comes up), the last one — nothing selected, Detail empty saying what to do; a
     click there puts the photo up, selected; ▶ passes its number on; 전체 선택 해제 and [Detail] leave Detail
     empty and [Simple] puts the newest OD | OS up again. The mouse on the photo list changes a photo's frame only
-    (nothing grows), and 삭제 acts on the photo selected whichever photo its menu is on."""
+    (nothing grows), and 삭제 asks which photos (0.13.89) — the one selected among them whichever photo its menu is on."""
     node = _browser()
     if node is None:
         pytest.skip("node with playwright not installed")
@@ -589,6 +596,8 @@ def test_detail_shows_only_the_photos_selected_in_a_browser(served, tmp_path):
     assert one["detail"] and one["picks"] == [ids[0]] and one["cur"] == [ids[0]] and one["empty"] is None
     assert got["next"]["picks"] == [ids[1]] and got["next"]["cur"] == [ids[1]]
     assert got["hover"]["same"] and got["hover"]["grown"] == 0 and got["hover"]["frame"] not in ("", "none")
-    assert got["del"].startswith("삭제 (1장)")
+    # (0.13.89) 삭제 asks which photos: this one, the one selected (the menu was on another), all of the list
+    assert got["del"] == "삭제…"
+    assert got["scope"] == ["이 사진만", "고른 사진 1장", f"전체 {len(ids)}장", "취소"] and got["kept"] == len(ids)
     simple = got["simple"]
     assert simple["picks"] == [a, c] and simple["simple"] == 2 and simple["empty"] is None

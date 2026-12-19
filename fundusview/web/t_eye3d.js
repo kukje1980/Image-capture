@@ -769,7 +769,22 @@ class EyeWindow {
     else if (this.eye && this.eye.E.detail !== (this.s.view3d_detail || "detailed")) {
       this.eye.setDetail(this.s.view3d_detail || "detailed"); this.segDetail.set(this.s.view3d_detail || "detailed"); this.updateRelief();
     }
+    // 0.13.89: Detach 3D starts on its first screen every time and leaves nothing of its last (main_window._first_view3d)
+    if (on !== !!this.s.rd3d) this.firstView();
     await this.setRd(on);
+  }
+  firstView() {   // the window's first screen (3D ↔ Detach 3D): the eye from the front, outside, closed; nothing playing, no card
+    const eye = this.eye;
+    if (!eye) return;
+    if (eye.scanPlaying()) eye.stopScan();
+    eye.rdStop();
+    this.setRdTool(null);
+    this.hidePop();
+    if (eye.E.mode !== "outside" || eye.journey().on) eye.enter("outside", false);
+    this.segMode.set("outside");
+    if (eye.E.view === "front") eye.onCut(25);       // (closed, as the window opens — INSIDE_DEPTH0's front cut)
+    eye.resetView(false);
+    this.syncDepth();
   }
   syncKind() {   // 3D | Detach 3D shows the mode; the detachment card only in Detach 3D
     const on = !!this.s.rd3d;
