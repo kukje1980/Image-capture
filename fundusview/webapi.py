@@ -514,7 +514,7 @@ class WebService:
         allowed = ("patient_id", "name", "birth_date", "sex", "exam_date", "exam_time", "laterality",
                    "modality", "note")
         fields = {k: values.get(k) for k in allowed if k in values}
-        # 0.13.88: ``also`` — the other photos the edit is for (고른 사진 · 전체), which get only the fields ``changed``
+        # 0.13.89: ``also`` — the other photos the edit is for (고른 사진 · 전체), which get only the fields ``changed``
         also = [int(i) for i in (values.get("also") or []) if str(i).lstrip("-").isdigit()]
         also = [i for i in dict.fromkeys(also) if i != int(image_id) and self.db.get_image(i) is not None]
         if also:

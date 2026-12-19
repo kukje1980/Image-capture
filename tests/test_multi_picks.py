@@ -323,9 +323,17 @@ def test_pick_photos_and_edit_each_in_multi(app, tmp_path, demo_dir, import_and_
         _click(w, w.thumbs.item(1))
         assert w.picks() == [ids[0], ids[1]] and w.multi.count == 2
 
-        # double click = that photo large (Detail, whose big photo is the 2D view) — the photo on Detail is
-        # always a picked one: it joins the picks (0.13.81; before, it was large but not picked)
+        # a double click on a photo of the list is its first click only (0.13.88; QTest's double click sends the
+        # double-click event alone, which does nothing). Detail is a double click on the photo's big photo on the
+        # page — the photo on Detail is always a picked one (0.13.81; before, it was large but not picked)
         _click(w, w.thumbs.item(2), double=True)
+        app.processEvents()
+        assert w._tab() == "multi" and w.picks() == [ids[0], ids[1]]
+        _click(w, w.thumbs.item(2))
+        assert w._tab() == "multi" and w.picks() == [ids[0], ids[1], ids[2]]
+        cell = next(c for c in w.multi.cells if c.isVisible() and c.image_id == ids[2])
+        QTest.mouseDClick(cell.view.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+        app.processEvents()
         assert w.current["id"] == ids[2] and w._tab() == "all"
         assert w.picks() == [ids[0], ids[1], ids[2]] and w.thumbs.item(2).data(PICK_ROLE) == 3
         # clicked again on Detail: it leaves the picks, the photo picked in its place (here the last) comes up large

@@ -67,7 +67,7 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
                          "Glaucoma…", "3D", "3D (2장)", "환자 설명", "Report…"]      # (0.13.43: 3D)
         assert all(not x.icon().isNull() for x in menu.actions() if not x.isSeparator())   # … and small pictures
         assert not next(x for x in menu.actions() if x.text() == "전체 선택 해제").isEnabled()
-        # 0.13.88: the lines carry no count any more — which photos is asked (어느 사진에?: 이 사진만 · 고른 사진 ·
+        # 0.13.89: the lines carry no count any more — which photos is asked (어느 사진에?: 이 사진만 · 고른 사진 ·
         # 전체); the question's options follow the picks. Two pinned by hand: 전체 선택 해제 lets both go
         w._picks, w._default_picks = [b, a], []
         w._mark_picks()
@@ -83,7 +83,7 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
         w._picks, w._default_picks = [a, b], [a]
         assert w._menu_targets(b) == [b] and w._menu_targets(a) == [a]
         assert [r["id"] for r in w._dicom_rows("picked")] == [b]
-        # (0.13.81 → 0.13.88) 삭제 on a photo not selected: the one selected is an option of the question
+        # (0.13.81 → 0.13.89) 삭제 on a photo not selected: the one selected is an option of the question
         assert w._delete_targets(b) == ([b], True) and w._delete_targets(a) == ([b], True)
         assert keys(a)[:2] == [("this", [a]), ("picked", [b])] and keys(a)[-1][0] == "all"
         assert keys(b) == [("this", [b]), ("all", w._listed_ids("*"))]            # (picked = this one: not twice)
@@ -168,7 +168,7 @@ def test_photo_menu_export_and_reanalyse(tmp_path, demo_dir, import_and_wait, mo
 
 
 def test_delete_takes_only_the_photos_picked_in_the_list(tmp_path, demo_dir, import_and_wait, monkeypatch):
-    """0.13.49: 삭제 — the photos picked in the photo list (one question for all), not the others shown. 0.13.88:
+    """0.13.49: 삭제 — the photos picked in the photo list (one question for all), not the others shown. 0.13.89:
     the question asks which (이 사진만 · 고른 사진 · 전체) — 고른 사진 chosen here — and is the only question."""
     from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -192,7 +192,7 @@ def test_delete_takes_only_the_photos_picked_in_the_list(tmp_path, demo_dir, imp
         monkeypatch.setattr(QMessageBox, "question",
                             staticmethod(lambda *x, **k: asked.append(x[2]) or QMessageBox.StandardButton.Yes))
         w._picks, w._default_picks = [a, b], [a]                  # b picked in the list, a Simple's own
-        # (0.13.81) the menu opened on a — not selected —: b only, the one selected, chosen in the question (0.13.88)
+        # (0.13.81) the menu opened on a — not selected —: b only, the one selected, chosen in the question (0.13.89)
         scope = []
 
         def choose(iid, title, text, **kw):

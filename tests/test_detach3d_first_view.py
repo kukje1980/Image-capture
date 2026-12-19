@@ -1,4 +1,4 @@
-"""0.13.88 — Detach 3D starts on its first screen every time: the eye from the front, outside, closed; nothing of the
+"""0.13.89 — Detach 3D starts on its first screen every time: the eye from the front, outside, closed; nothing of the
 screen it was left on (turned, zoomed into, entered, a tool under the mouse, the card open) comes back — and [3D]
 again (Detach 3D off) puts the plain eye on its first screen too."""
 import os

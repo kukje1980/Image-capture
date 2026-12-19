@@ -1,4 +1,4 @@
-"""0.13.88 — 어느 사진에?: a photo's 삭제 · 수정 · 내보내기 · DICOM 전송 · 다른 환자로 옮기기 · 즐겨찾기 ask which photos
+"""0.13.89 — 어느 사진에?: a photo's 삭제 · 수정 · 내보내기 · DICOM 전송 · 다른 환자로 옮기기 · 즐겨찾기 ask which photos
 they are for (이 사진만 · 고른 사진 N장 · 전체 N장), and 사진 정보 수정 writes several photos at once: the others get the
 fields changed in the window, and only those (edits.edit_images — the viewer and the web page alike)."""
 import os

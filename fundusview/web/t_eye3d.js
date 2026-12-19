@@ -769,7 +769,7 @@ class EyeWindow {
     else if (this.eye && this.eye.E.detail !== (this.s.view3d_detail || "detailed")) {
       this.eye.setDetail(this.s.view3d_detail || "detailed"); this.segDetail.set(this.s.view3d_detail || "detailed"); this.updateRelief();
     }
-    // 0.13.88: Detach 3D starts on its first screen every time and leaves nothing of its last (main_window._first_view3d)
+    // 0.13.89: Detach 3D starts on its first screen every time and leaves nothing of its last (main_window._first_view3d)
     if (on !== !!this.s.rd3d) this.firstView();
     await this.setRd(on);
   }

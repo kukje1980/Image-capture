@@ -1167,7 +1167,7 @@ function handPicks() {
   if (S.mode === "grid" || S.multi) return ids;
   return ids.filter(i => !S.defaultPicks.includes(i));
 }
-// (0.13.49 · 0.13.81: a photo's 삭제 · 내보내기 · DICOM 전송 · 옮기기 took the photos picked by hand — 0.13.88: asked,
+// (0.13.49 · 0.13.81: a photo's 삭제 · 내보내기 · DICOM 전송 · 옮기기 took the photos picked by hand — 0.13.89: asked,
 // askScope — 이 사진만 · 고른 사진 · 전체)
 // everything kept of photos that are gone (deleted, put in the trash): their processing, their marks, their cells
 function forgetPhotos(list) {
@@ -1804,7 +1804,7 @@ async function reanalyseShown() {
 }
 // the photo's menu (0.13.41 · 0.13.49 · 0.13.51) — the same in the photo list, 16장 보기 and on a large photo:
 // 삭제 · 수정 · 내보내기 · DICOM 전송 · 다른 환자로 옮기기 · ★, then 전체 선택 해제 · Glaucoma · Montage · 3D · 환자 설명 ·
-// Report. 0.13.88: 삭제 · 수정 · 내보내기 · 전송 · 옮기기 · ★ ask which photos — 이 사진만 · 고른 사진 N장 · 전체 N장
+// Report. 0.13.89: 삭제 · 수정 · 내보내기 · 전송 · 옮기기 · ★ ask which photos — 이 사진만 · 고른 사진 N장 · 전체 N장
 // (askScope) — where the list gives a choice; the lines no longer carry a count.
 function photoMenuItems(iid) {
   const starred = !!thumbOf(iid)?.starred, p = thumbOf(iid);
@@ -1864,7 +1864,7 @@ function ask(title, value = "", text = "") {
   return new Promise(res => { d.onclose = () => res(d.returnValue === "ok" ? input.value.trim() : null); });
 }
 
-// 정보 수정 — the photo on screen; ``ids`` (0.13.88, 어느 사진에?): the other photos among them get the fields changed
+// 정보 수정 — the photo on screen; ``ids`` (0.13.89, 어느 사진에?): the other photos among them get the fields changed
 // here, and only those (their own eye · exam date stay) — edits.edit_images on the server
 const EDIT_FIELDS = ["patient_id", "name", "birth_date", "sex", "exam_date", "exam_time", "laterality", "modality", "note"];
 async function editPhoto(ids = null) {
@@ -1976,7 +1976,7 @@ async function afterLibraryChange() {
   else render();
 }
 
-// 어느 사진에? (0.13.88): what a photo's 삭제 · 수정 · 내보내기 · DICOM 전송 · 옮기기 · 즐겨찾기 is for, asked — 이 사진만 ·
+// 어느 사진에? (0.13.89): what a photo's 삭제 · 수정 · 내보내기 · DICOM 전송 · 옮기기 · 즐겨찾기 is for, asked — 이 사진만 ·
 // 고른 사진 N장 (numbered in the photo list) · 전체 N장 (every photo of the patient in the list) — where there is a
 // choice; the one photo of the list, or nothing picked beside it: that photo, unasked (main_window._scope_options).
 // → [value, ids, button, label]: value "this" · "picked" · "all"; label as the status line names them
@@ -2026,7 +2026,7 @@ async function starAsked(iid, on) {
 }
 
 // 삭제: the photos into 지운 사진 (휴지통) — the files stay; 설정 ▾ → 지운 사진 puts them back
-// ``picked``: the photos selected (the question says so) · ``label`` (0.13.88: 어느 사진에? — "전체 12장") · ``confirmed``:
+// ``picked``: the photos selected (the question says so) · ``label`` (0.13.89: 어느 사진에? — "전체 12장") · ``confirmed``:
 // asked already (that question), so not again
 async function removePhotos(list, {picked = null, label = null, confirmed = false} = {}) {
   const ids = [...new Set(list)].filter(id => thumbOf(id));

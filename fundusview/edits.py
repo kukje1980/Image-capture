@@ -78,7 +78,7 @@ EXAM_FIELDS = ("exam_date", "exam_time", "laterality", "modality", "note")
 
 
 def edit_images(db, image_id: int, others, changed, **values) -> int | None:
-    """정보 수정 on several photos at once (0.13.88 — 고른 사진 · 전체): the photo the window was opened on
+    """정보 수정 on several photos at once (0.13.89 — 고른 사진 · 전체): the photo the window was opened on
     (``image_id``) gets every value of the window, as :func:`edit_image`; each of the ``others`` gets only
     the fields ``changed`` in the window — the rest stays as that photo has it (its own eye, its own exam
     date). A patient typed in (환자 ID) takes every photo; a name · birth date · sex changed on a photo's
