@@ -3852,15 +3852,25 @@ class EyeView(QOpenGLWidget):
         else:
             self.reset_view(animate=True)
 
+    def home(self) -> None:
+        """처음 보기, as the 0 key — and the command toolbar's 화면 맞춤 on the 3D page (0.13.90: before, that
+        button left the 3D eye for Detail's photo)."""
+        self._key_touch()
+        self.reset_view(animate=True)
+
+    def _key_touch(self) -> None:
+        """A key that moves the eye: as a touch of it (반복 재생 ends · the way in stops)."""
+        self.interacted.emit()
+        self._touched = time.perf_counter()
+        self._fling.stop()
+        self._view_glide.stop()
+        self._finish_enter()
+
     def keyPressEvent(self, e):
         k = e.key()
         if k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Plus,
                  Qt.Key.Key_Equal, Qt.Key.Key_Minus, Qt.Key.Key_Underscore, Qt.Key.Key_0, Qt.Key.Key_Home):
-            self.interacted.emit()
-            self._touched = time.perf_counter()
-            self._fling.stop()
-            self._view_glide.stop()
-            self._finish_enter()
+            self._key_touch()
         if k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down):
             dx = {Qt.Key.Key_Left: -10, Qt.Key.Key_Right: 10}.get(k, 0)
             dy = {Qt.Key.Key_Up: -10, Qt.Key.Key_Down: 10}.get(k, 0)
