@@ -466,7 +466,7 @@ class MainWindow(QMainWindow):
         self._fovea_tried: set[int] = set()     # photos whose fovea was looked for in this session
         self._preloader = Preloader(self)
         self._preloader.loaded.connect(self._on_preloaded)
-        # 의심 부위 (0.13.88): the lesion model reads the photo on Detail off the window
+        # 의심 부위 (0.13.91): the lesion model reads the photo on Detail off the window
         self._spot_finder = SpotFinder(self)
         self._spot_finder.found.connect(self._on_spots_found)
         self._spot_groups: list = []
@@ -8256,7 +8256,7 @@ class MainWindow(QMainWindow):
             roi.setRect(r)
             roi.setVisible(not r.isEmpty())
 
-    # -- 의심 부위 (0.13.88, lesions.py · spots.py): Detail's third pane — the places a learned model takes for a
+    # -- 의심 부위 (0.13.91, lesions.py · spots.py): Detail's third pane — the places a learned model takes for a
     # lesion (망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반), framed on the big photo and enlarged here one at a time ----
     SPOT_TITLE = "Suspicious"
     SPOT_NO_MODEL = "의심 부위 모델을 읽지 못했습니다"

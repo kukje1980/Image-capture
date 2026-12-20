@@ -9,7 +9,7 @@ its labels — 1 has it, 0 has not, -1 not known). A photo's 1,152 numbers: the 
 show fundus, of the backbone's 576 (rdnet's MobileNetV2 to ``block_13_expand_relu``) on the 448 px square round its
 image circle — what the model file computes itself.
 
-What 0.13.88 ships (``HEADS``): each head only from sets whose licence allows commercial use (CC BY 4.0): RFMiD 2.0,
+What 0.13.91 ships (``HEADS``): each head only from sets whose licence allows commercial use (CC BY 4.0): RFMiD 2.0,
 FD3611, Eye Disease Image Dataset, BMRD + Multi-Class Retinal, the CSC set. JSIEC (licence not clear) is not
 learned from — it is the test (``--test jsiec``), with the program's own 34 sample photos.
 

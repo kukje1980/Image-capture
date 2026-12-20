@@ -1,4 +1,4 @@
-"""질환 의심 (0.13.88): whether a fundus photo as a whole looks like one of three diseases — 병적 근시 · 망막색소변성 ·
+"""질환 의심 (0.13.91): whether a fundus photo as a whole looks like one of three diseases — 병적 근시 · 망막색소변성 ·
 시신경유두부종 — learned from labelled photos of five public sets, not read off a colour rule.
 
 Detail's 의심 부위 pane shows the places of lesions (``lesions``); this adds, above them, the diseases a photo is

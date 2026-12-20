@@ -78,7 +78,7 @@ let detailView = null, cuMacula = null, cuDisc = null;
 // 유두 3D (0.13.68 · 0.13.70, t_disc3d.js): Detail's 시신경 유두 pane turned as a surface — remembered; nothing of it
 // is worked out until it is on
 let disc3dOn = localStorage.getItem("fv.disc3d") === "1", disc3d = null, disc3dLoading = null, b3d = null;
-// 의심 부위 (0.13.88, /api/spots — main_window's third Detail pane): the places a learned model takes for a lesion,
+// 의심 부위 (0.13.91, /api/spots — main_window's third Detail pane): the places a learned model takes for a lesion,
 // enlarged in the third pane one kind at a time (◀ ▶: the most certain group of each kind) and — only when [표시]
 // is pressed — marked on the big photo (a click on a mark: that place in the pane). Remembered: finding on (fv.spots),
 // the marks shown (fv.spotMarks, off), their look (fv.spotStyle) and the kinds' names (fv.spotNames, off).

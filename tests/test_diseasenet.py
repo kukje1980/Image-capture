@@ -1,4 +1,4 @@
-"""질환 의심 (0.13.88, diseasenet.py): the photo-level heads — 병적 근시 · 망막색소변성 · 시신경유두부종 — on the program's
+"""질환 의심 (0.13.91, diseasenet.py): the photo-level heads — 병적 근시 · 망막색소변성 · 시신경유두부종 — on the program's
 own sample photos (none of them learned from), the line over Detail's 의심 부위 pane and the web page's /api/spots."""
 from pathlib import Path
 

@@ -107,7 +107,7 @@ function arrowHead(ctx, a, b, size) {
   ctx.stroke();
 }
 
-// 의심 부위 (0.13.88 · main_window's SpotMarks): a mark a group, numbered, drawn so the photo stays readable —
+// 의심 부위 (0.13.91 · main_window's SpotMarks): a mark a group, numbered, drawn so the photo stays readable —
 // "arrow" (default) an arrow's outline from outside, from the side away from the photo's centre, its tip short of
 // the place; "corners" four corner brackets; "box" a thin frame; "number" the number only. The group in the pane
 // drawn stronger. Arrows and numbers keep their screen size whatever the zoom.
