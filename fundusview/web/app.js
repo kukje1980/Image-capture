@@ -84,6 +84,8 @@ let disc3dOn = localStorage.getItem("fv.disc3d") === "1", disc3d = null, disc3dL
 // the marks shown (fv.spotMarks, off), their look (fv.spotStyle) and the kinds' names (fv.spotNames, off).
 let cuSpot = null, spotsOn = localStorage.getItem("fv.spots") !== "0", spotIdx = 0, bSpots = null;
 let spotMarks = localStorage.getItem("fv.spotMarks") === "1", spotNames = localStorage.getItem("fv.spotNames") === "1";
+// 질환 의심 (diseasenet.py, /api/spots' diseases): the photo as a whole — a line over the pane (fv.spotDx, on)
+let spotDx = localStorage.getItem("fv.spotDx") !== "0";
 let spotStyle = SPOT_STYLES.some(s => s[0] === localStorage.getItem("fv.spotStyle")) ? localStorage.getItem("fv.spotStyle") : "arrow";
 const spotsOf = new Map();          // photo id -> {groups, problem} (or the promise of it)
 // 안저 입체 on the screen (0.13.74): on · the page it was turned on · its pane (made when first asked for)
@@ -1443,11 +1445,13 @@ async function renderDetail() {
     bSpots = el("button", {class: "cu-3d cu-toggle", text: "표시", "aria-pressed": String(spotMarks), onclick: () => setSpotMarks(!spotMarks),
       title: "큰 사진에 의심 부위 표시 켜기 / 끄기 (평소에는 사진만) — 표시를 누르면 그곳을 오른쪽에 확대합니다"});
     bSpots.classList.toggle("on", spotMarks);
-    const more = el("button", {class: "cu-3d cu-more", text: "▾", title: "표시 모양 · 병변 이름 · 의심 부위 찾기", "aria-label": "의심 부위 표시 설정",
+    const more = el("button", {class: "cu-3d cu-more", text: "▾", title: "표시 모양 · 병변 이름 · 질환 의심 · 의심 부위 찾기", "aria-label": "의심 부위 표시 설정",
       onclick: () => menu(spotMenu(), more)});
     cuSpot.head.append(cuSpot.prev, cuSpot.next, bSpots, more);
     cuSpot.msg = el("div", {class: "cu-msg"});
     cuSpot.body.append(cuSpot.msg);
+    cuSpot.dx = el("div", {class: "cu-dx", hidden: true});
+    cuSpot.el.insertBefore(cuSpot.dx, cuSpot.body);
     setTip(cuSpot.canvas, "의심 부위 확대 — 학습한 모델이 망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)");
     $("closeups").append(cuMacula.el, cuDisc.el, cuSpot.el);
     detailView.onPick = (x, y) => pickSpot(x, y);
@@ -1522,6 +1526,11 @@ function syncSpots() {
   const v = detailView;
   if (!cuSpot || !v) return;
   const id = v.info?.id, got = id != null ? spotsOf.get(id) : null;
+  const dx = spotDx && spotsOn && got && !(got instanceof Promise) ? got.diseases || [] : [];
+  cuSpot.dx.textContent = dx.length ? "질환 의심: " + dx.map(d => d.name).join(" · ") : "";
+  cuSpot.dx.hidden = !dx.length;
+  cuSpot.dx.title = dx.map(d => `${d.name}: 이 질환이 없는 학습 사진의 ${Math.round(d.beats * 100)} %보다 높은 점수`).join("\n")
+    + "\n사진 전체로 본 학습 모델의 추정입니다 — 진단이 아니며, 이 질환이 없는 사진도 약 20장에 1장은 의심으로 나옵니다";
   const show = (text) => {
     cuSpot.set(null, null); cuSpot.msg.textContent = text; cuSpot.msg.hidden = !text;
     cuSpot.head.querySelector(".cu-name").textContent = "Suspicious";
@@ -1582,6 +1591,8 @@ function spotMenu() {
     null,
     ["병변 이름 보이기", () => { spotNames = !spotNames; localStorage.setItem("fv.spotNames", spotNames ? "1" : "0"); syncSpots(); },
       {on: spotNames, title: "번호 옆과 확대 창 제목에 모델이 본 병변 이름 (진단 아님)"}],
+    ["질환 의심 보이기", () => { spotDx = !spotDx; localStorage.setItem("fv.spotDx", spotDx ? "1" : "0"); syncSpots(); },
+      {on: spotDx, title: "칸 위에 사진 전체로 본 질환 의심(병적 근시 · 망막색소변성 · 시신경유두부종)을 한 줄로 씁니다"}],
     ["의심 부위 찾기", () => setSpots(!spotsOn), {on: spotsOn, title: "끄면 사진에서 의심 부위를 찾지 않습니다"}]];
 }
 function focusSpot() {

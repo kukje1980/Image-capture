@@ -61,3 +61,43 @@ Detail의 **Suspicious** 칸(의심 부위 자동 표시)이 쓰는 모델입니
 진단 도구가 아니라 **다시 볼 곳을 짚어 주는 것**입니다. 한 카메라(화각 50°)의 사진으로 배웠고, 네 병변 밖의 소견은 찾지 않으며,
 병변을 놓치거나(작은 점 하나하나는 상당수) 정상인 곳을 짚을 수 있습니다 — 교차검증에서 정상 사진의 31 %에 틀이 하나 이상
 생겼습니다(`docs/lesion_learn.md`).
+
+---
+
+# 질환 의심 모델 (diseases.onnx · diseases.json) — 0.13.88
+
+Detail의 **Suspicious** 칸 위에 한 줄로 나오는 **질환 의심**(병적 근시 · 망막색소변성 · 시신경유두부종)이 쓰는 모델입니다 —
+사진 **전체**를 보고 질환마다 점수 하나를 냅니다(자리를 짚지 않음). `fundusview/diseasenet.py`가 OpenCV(`cv2.dnn`)로
+실행합니다. 만든 방법과 측정 수치: `docs/lesion_learn.md`의 "질환 의심", 다시 만들기: `tools/train_diseases.py`.
+`diseases.json`은 질환별 기준(학습한 "그 질환이 아닌" 사진의 95 %가 그 아래인 점수)과 점수의 분위(툴팁의 "몇 %보다 높음"),
+학습에 쓴 묶음별 사진 수입니다.
+
+## 들어 있는 것과 출처
+
+* **앞부분 (특징 추출)** — 위 `detach.onnx`와 같은 MobileNetV2의 앞 층(ImageNet 가중치, 고치지 않음,
+  [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)).
+* **모으기** — 안저가 보이는 칸들의 특징 평균과 최대(1,152값). 학습한 숫자가 없는 계산입니다.
+* **뒷부분 (판별)** — 질환마다 로지스틱 회귀 하나(1,152 → 1). 이 프로그램을 위해 새로 학습했습니다. 학습에 쓴 사진(모두
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)):
+  * **RFMiD 2.0** — Sachin Panchal, Ankita Naik, Manesh Kokare, Samiksha Pachade, Rushikesh Naigaonkar, Prerana Phadnis,
+    Archana Bhange, *Retinal Fundus Multi-disease Image Dataset 2.0*, Zenodo (doi:10.5281/zenodo.7505822). 854장.
+  * **FD3611** — *FD3611: A Multi-Class Color Fundus Image Dataset for Retinal Disease Classification*, figshare
+    (doi:10.6084/m9.figshare.32086296.v1). 3,611장(스마트폰 안저 카메라).
+  * **Eye Disease Image Dataset** — Rashid M.R., Sharmin S., Khatun T., Hasan M.Z., Uddin M.S., Mendeley Data
+    (doi:10.17632/s9bfhswzjb.1). 4,834장(같은 파일 지움).
+  * **BMRD** — Ema R.R., *Bangladesh Multi-Disease Retinal Dataset*, Mendeley Data (doi:10.17632/959whsbc6v.1), 와
+    **A Multi-Class Retinal Fundus Image Dataset** — Hayder M.T., Hossan M.F., Sagor S., Mendeley Data
+    (doi:10.17632/z227d626vm.1). 합쳐서 7,093장(같은 병원들 — 한 묶음으로).
+  * **CSC 묶음** — Yoo T.K., *Deep-learning-based Segmentation of Fundus Photographs to Detect Central Serous
+    Chorioretinopathy*, Mendeley Data (doi:10.17632/4k64fwnp4k.5). 287장.
+
+  병적 근시는 RFMiD 2.0 · FD3611로만 배웠습니다(Eye Disease의 근시 라벨을 넣으면 다른 카메라에서 나빠짐). 망막색소변성 ·
+  시신경유두부종은 다섯 묶음 전부로 배웠습니다. **JSIEC**(라이선스 표기가 분명하지 않음)는 학습에 쓰지 않고 **시험**에만
+  썼습니다. 사진 자체는 이 폴더에 들어 있지 않습니다(모델에는 학습된 숫자만).
+
+## 한계
+
+진단 도구가 아니라 **한 번 더 볼 질환을 알려 주는 것**입니다. 그 질환이 없는 사진도 약 20장에 1장은 "의심"으로 나오고(처음 보는
+카메라에서는 5 ~ 10 %), 그 질환 사진의 10 ~ 15 %는 놓칩니다(학습하지 않은 JSIEC에서: 근시 93 % · 색소변성 86 % ·
+유두부종 85 %를 찾음). 화각 약 60°보다 넓은 사진(초광각)은 판정하지 않습니다. 녹내장 · 황반변성 · 당뇨망막병증 · 정맥폐쇄 ·
+중심장액은 다른 카메라로 넘어가지 못해 넣지 않았습니다.

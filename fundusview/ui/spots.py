@@ -2,7 +2,8 @@
 the big photo and enlarged in a pane under 황반 · 시신경 유두.
 
 * :class:`SpotFinder` reads a photo off the window (a worker thread: 0.1 s for a 45° photo, a few seconds for a
-  176° one) and keeps what it found for the photos seen (the model's answer for one photo never changes);
+  176° one) and keeps what it found for the photos seen (the model's answer for one photo never changes) — and the
+  diseases the photo as a whole is suspected of (``diseasenet``: 병적 근시 · 망막색소변성 · 시신경유두부종);
 * :class:`SpotMarks` marks them on the big photo (only when asked — [표시]) — one mark a group of spots
   near one another, in the colour of its most certain kind, numbered as the pane steps through them: outlined
   arrows (default), corner brackets, thin frames or the numbers only — none drawn over the place itself.
@@ -18,7 +19,7 @@ from PySide6.QtCore import QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainterPath, QPainterPathStroker, QPen, QTransform
 from PySide6.QtWidgets import QGraphicsPathItem, QGraphicsRectItem, QGraphicsScene, QGraphicsSimpleTextItem
 
-from .. import lesions
+from .. import diseasenet, lesions
 
 from ..lesions import GROUP_DEG, GROUP_MAX_DEG, describe, view_rect  # noqa: F401  (main_window takes them from here)
 
@@ -38,6 +39,7 @@ class SpotFinder(QObject):
         super().__init__(parent)
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fundus-spots")
         self._done: OrderedDict = OrderedDict()     # key → spots
+        self._dx: dict = {}                         # key → the diseases suspected (diseasenet.find)
         self._busy: set = set()
 
     @staticmethod
@@ -65,21 +67,32 @@ class SpotFinder(QObject):
             spots = lesions.find(rgb, circle, tmax, avoid=avoid)
         except Exception:  # noqa: BLE001 — nothing is marked
             spots = []
+        try:                          # (the photo-level heads: worked out with the places, on the same thread)
+            self._dx[key] = diseasenet.find(rgb, circle, tmax)
+        except Exception:  # noqa: BLE001 — nothing is said
+            self._dx[key] = []
         try:
             self.found.emit(key[0], spots, key)
         except RuntimeError:          # the window is gone
             pass
+
+    def suspects(self, key) -> list:
+        """The diseases the photo of ``key`` is suspected of (``diseasenet.Suspect``, the most certain first)."""
+        return list(self._dx.get(key) or [])
 
     def keep(self, key, spots) -> None:
         self._busy.discard(key)
         self._done[key] = spots
         self._done.move_to_end(key)
         while len(self._done) > KEEP:
-            self._done.popitem(last=False)
+            gone, _ = self._done.popitem(last=False)
+            self._dx.pop(gone, None)
 
     def forget(self, image_id: int) -> None:
         for k in [k for k in self._done if k[0] == image_id]:
             del self._done[k]
+        for k in [k for k in self._dx if k[0] == image_id]:
+            self._dx.pop(k, None)
 
     def shutdown(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)

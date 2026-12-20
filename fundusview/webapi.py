@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from . import discpair, edits, imaging, lesions, measure, photos, pins, pseudo_af, review
+from . import diseasenet, discpair, edits, imaging, lesions, measure, photos, pins, pseudo_af, review
 from .config import Settings, WatchFolder, config_dir
 from .models import MODALITY_LABELS, PatientAssign, source_label
 from .profiles import get_profile
@@ -354,12 +354,19 @@ class WebService:
             got = self._spots.get(key)
         if got is None:
             with self._work:
-                got = lesions.find(rgb, circle, tmax, avoid=avoid)
+                spots = lesions.find(rgb, circle, tmax, avoid=avoid)
+                try:                    # 질환 의심: the photo as a whole (diseasenet), with the places
+                    dx = diseasenet.find(rgb, circle, tmax)
+                except Exception:  # noqa: BLE001 — nothing is said
+                    dx = []
+                got = (spots, dx)
             with self._lock:
                 self._spots[key] = got
                 while len(self._spots) > self.SPOTS_KEPT:
                     self._spots.popitem(last=False)
-        return {"groups": lesions.summary(got, ppd), "ppd": round(ppd, 3), "problem": ""}
+        spots, dx = got
+        return {"groups": lesions.summary(spots, ppd), "ppd": round(ppd, 3), "problem": "",
+                "diseases": [s.to_json() for s in dx]}
 
     @staticmethod
     def _levels(rgb: np.ndarray) -> dict:

@@ -70,7 +70,7 @@ from ..profiles import get_profile, set_lens_curves
 from ..review import EYES, eye_series
 from ..extract.reticam_meta import reticam_size
 from ..samples import SampleLibrary
-from .. import detach, edits, emrlink, errlog, exportphoto, lesions, pseudo_af, share
+from .. import detach, diseasenet, edits, emrlink, errlog, exportphoto, lesions, pseudo_af, share
 from . import emr
 from ..watcher import ImportService
 from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDialog, source_label
@@ -475,6 +475,7 @@ class MainWindow(QMainWindow):
         self._spot_key = None
         self._spot_ppd = 10.0
         self._spot_centre = None
+        self._spot_dx = []                  # the diseases the photo on Detail is suspected of (diseasenet)
         self._spot_press = None
         self._preload_timer = QTimer(self, singleShot=True, timeout=self._preload_neighbours)
         self._proc_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
@@ -8328,6 +8329,11 @@ class MainWindow(QMainWindow):
         self.act_spot_names.setChecked(bool(self.settings.detail_spot_names))
         self.act_spot_names.setToolTip("칸 제목과 큰 사진의 번호 옆에 병변 이름(출혈 · 미세동맥류 …)을 씁니다")
         self.act_spot_names.toggled.connect(self._set_spot_names)
+        self.act_spot_dx = menu.addAction("질환 의심 보이기")
+        self.act_spot_dx.setCheckable(True)
+        self.act_spot_dx.setChecked(bool(self.settings.detail_diseases))
+        self.act_spot_dx.setToolTip("칸 위에 사진 전체로 본 질환 의심(병적 근시 · 망막색소변성 · 시신경유두부종)을 한 줄로 씁니다")
+        self.act_spot_dx.toggled.connect(self._set_diseases)
         self.act_spot_find = menu.addAction("의심 부위 찾기")
         self.act_spot_find.setCheckable(True)
         self.act_spot_find.setChecked(bool(self.settings.detail_spots))
@@ -8336,6 +8342,13 @@ class MainWindow(QMainWindow):
         self.b_spots.setMenu(menu)
         row.addWidget(self.b_spots)
         v.addWidget(heading)
+        # 질환 의심 (diseasenet): the photo as a whole — a line of words over the pane, nothing on the photo
+        self.ov_spot_dx = QLabel()
+        self.ov_spot_dx.setObjectName("ovDx")
+        self.ov_spot_dx.setWordWrap(True)
+        self.ov_spot_dx.setStyleSheet(f"QLabel#ovDx {{ color: {theme.ORANGE}; font-size: 12px; padding: 1px 8px 3px 8px; }}")
+        self.ov_spot_dx.setVisible(False)
+        v.addWidget(self.ov_spot_dx)
         v.addWidget(self.ov_spot, 1)
         self.ov_spot.setMinimumHeight(60)
         self.ov_spot.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
@@ -8355,6 +8368,13 @@ class MainWindow(QMainWindow):
             self._save_settings_quietly()
         if self._ov_on and self.current is not None and self.view2d.has_image():
             self._spots_look(self.current, self.view2d._rgb)
+
+    def _set_diseases(self, on: bool) -> None:
+        """▾ 질환 의심 보이기 (remembered; on at first)."""
+        if bool(self.settings.detail_diseases) != bool(on):
+            self.settings.detail_diseases = bool(on)
+            self._save_settings_quietly()
+        self._spots_show()
 
     def _set_spot_marks(self, on: bool) -> None:
         """[표시]: the marks on the big photo (remembered). The pane shows the places either way."""
@@ -8414,6 +8434,7 @@ class MainWindow(QMainWindow):
 
     def _spots_clear(self) -> None:
         self._spot_groups, self._spot_index, self._spot_key, self._spot_reps = [], 0, None, []
+        self._spot_dx = []
         if hasattr(self, "_spot_marks"):
             self._spot_marks.clear()
         self._ov_targets.pop("spot", None)
@@ -8458,6 +8479,7 @@ class MainWindow(QMainWindow):
                                            SPOT_GROUP_MAX_DEG * self._spot_ppd)
         self._spot_reps = lesions.representatives(self._spot_groups)    # one a kind: what ◀ ▶ step through
         self._spot_index = self._spot_reps[0] if self._spot_reps else 0
+        self._spot_dx = self._spot_finder.suspects(self._spot_key)
         self._spots_show()
 
     def _spot_step(self, k: int) -> None:
@@ -8492,8 +8514,18 @@ class MainWindow(QMainWindow):
             self._ov_targets.pop("spot", None)
             self.ov_spot.set_rgb(None)
             self.ov_spot.set_empty_text(message)
+        self._spots_show_dx()
         self._spot_marks.show(groups, i, self._spot_marks_on(), self._spot_ppd,
                               style=self.settings.detail_spot_style or "arrow", centre=self._spot_centre, names=names)
+
+    def _spots_show_dx(self) -> None:
+        """The line of diseases the photo is suspected of (▾ 질환 의심 보이기), hidden when there are none."""
+        found = self._spot_dx if self.settings.detail_diseases else []
+        self.ov_spot_dx.setText(diseasenet.line(found))
+        self.ov_spot_dx.setToolTip(
+            "\n".join(f"{s.name}: 이 질환이 없는 학습 사진의 {s.beats * 100:.0f} %보다 높은 점수" for s in found)
+            + "\n사진 전체로 본 학습 모델의 추정입니다 — 진단이 아니며, 이 질환이 없는 사진도 약 20장에 1장은 의심으로 나옵니다")
+        self.ov_spot_dx.setVisible(bool(found))
 
     def _spot_click(self, e) -> None:
         """Press and release on one place of the big photo, on a 의심 부위 frame: that one in the pane."""

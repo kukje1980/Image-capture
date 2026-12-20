@@ -91,6 +91,9 @@ button.danger { color: var(--red); }
 .cu-more { width: 20px; font-size: 11px; color: var(--text2); margin-left: -3px; }
 .cu-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
   padding: 16px; color: #a0a0a8; font-size: 13px; pointer-events: none; }
+/* 질환 의심 (diseasenet.py): the diseases the photo as a whole is suspected of, a line under the heading */
+.cu-dx { padding: 1px 8px 3px; color: #ff9f0a; font-size: 12px; line-height: 1.35; }
+.cu-dx[hidden] { display: none; }
 /* 유두 3D (t_disc3d.js): the disc turned in the pane */
 .d3-pane { position: absolute; inset: 0; background: rgb(12, 12, 13); cursor: grab; touch-action: none; }
 .d3-pane.over { cursor: pointer; }

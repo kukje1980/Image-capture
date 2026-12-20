@@ -214,6 +214,9 @@ class Settings:
     detail_spot_marks: bool = False
     detail_spot_style: str = "arrow"
     detail_spot_names: bool = False      # the lesions' names in the pane's heading and on the marks
+    # … and above it the diseases the photo as a whole is suspected of (diseasenet.py: 병적 근시 · 망막색소변성 ·
+    # 시신경유두부종) — a line of words, nothing drawn on the photo
+    detail_diseases: bool = True
     # 카메라 각도 보정 (calibrate.py): the lens curve measured from the photos, {camera profile: radial_c}
     lens_curves: dict[str, float] = field(default_factory=dict)
     montage_fast: bool = False      # 몽타주 빠르게: the saved picture at most 2400 px instead of 4000
