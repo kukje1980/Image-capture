@@ -70,7 +70,7 @@ from ..profiles import get_profile, set_lens_curves
 from ..review import EYES, eye_series
 from ..extract.reticam_meta import reticam_size
 from ..samples import SampleLibrary
-from .. import detach, edits, emrlink, errlog, exportphoto, pseudo_af, share
+from .. import detach, diseasenet, edits, emrlink, errlog, exportphoto, lesions, pseudo_af, share
 from . import emr
 from ..watcher import ImportService
 from .dialogs import ImageDialog, PatientDialog, PatientInputDialog, SettingsDialog, source_label
@@ -100,6 +100,8 @@ from .all_photos import AllPhotosWindow
 from .photo_grid import GridPhoto, PhotoGrid
 from .landmarks_view import LandmarkPhoto
 from .slit_scan import SLIT, ScanPhotoView, SlitScanShow, ViewTween
+from .spots import (GROUP_DEG as SPOT_GROUP_DEG, GROUP_MAX_DEG as SPOT_GROUP_MAX_DEG, STYLES as SPOT_STYLES, SpotFinder,
+                    SpotMarks, describe as spot_describe, view_rect as spot_view_rect)
 from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SECOND_COLOR, SECOND_ROLE, SHOWN, STAR_ROLE, EyeRail,
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
 from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, OPTIONAL, PROCBAR, PROCESSING,
@@ -464,6 +466,17 @@ class MainWindow(QMainWindow):
         self._fovea_tried: set[int] = set()     # photos whose fovea was looked for in this session
         self._preloader = Preloader(self)
         self._preloader.loaded.connect(self._on_preloaded)
+        # 의심 부위 (0.13.91): the lesion model reads the photo on Detail off the window
+        self._spot_finder = SpotFinder(self)
+        self._spot_finder.found.connect(self._on_spots_found)
+        self._spot_groups: list = []
+        self._spot_index = 0
+        self._spot_reps: list[int] = []
+        self._spot_key = None
+        self._spot_ppd = 10.0
+        self._spot_centre = None
+        self._spot_dx = []                  # the diseases the photo on Detail is suspected of (diseasenet)
+        self._spot_press = None
         self._preload_timer = QTimer(self, singleShot=True, timeout=self._preload_neighbours)
         self._proc_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()
         self._prepared_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()   # (``_prepared``)
@@ -4610,9 +4623,14 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._fit_thumb_height)       # wider strip: the scroll bar may go
         # Detail: the two enlarged panes keep their places when they change size
         if (getattr(self, "_ov_on", False) and e.type() == QEvent.Type.Resize
-                and obj in (self.ov_zoom.viewport(), self.ov_macula.viewport())):
+                and obj in (self.ov_zoom.viewport(), self.ov_macula.viewport(), self.ov_spot.viewport())):
             QTimer.singleShot(0, self._ov_apply)
             return False
+        # Detail: a click (not a drag) on a 의심 부위 frame of the big photo shows that place in its pane
+        if (getattr(self, "_ov_on", False) and obj is self.view2d.viewport()
+                and e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease)
+                and e.button() == Qt.MouseButton.LeftButton and not e.modifiers()):
+            self._spot_click(e)
         # Detail: a double click on the disc of the big photo turns the 시신경 유두 pane to 3D (and back) —
         # anywhere else on it, back where Detail was opened from (as before)
         if (getattr(self, "_ov_on", False) and e.type() == QEvent.Type.MouseButtonDblClick
@@ -5004,7 +5022,7 @@ class MainWindow(QMainWindow):
         self._ov3d_timer.stop()
         self._show.stop()
         self._3d_dirty = False
-        for view in (self.view2d, self.ov_macula, self.ov_zoom):
+        for view in (self.view2d, self.ov_macula, self.ov_zoom, self.ov_spot):
             view.set_rgb(None)
             view.set_captions()
             view.geometry = None
@@ -5025,6 +5043,7 @@ class MainWindow(QMainWindow):
         self._ov_img, self._ov_targets = None, {}
         for roi in self._ov_rois.values():
             roi.setVisible(False)
+        self._spots_clear()
         self.lbl_info.setText("")
         self.lbl_info.setToolTip("")
         self.lbl_3d.setText("")
@@ -6200,11 +6219,14 @@ class MainWindow(QMainWindow):
         roi = self._ov_roi.isVisible()          # the 확대 화면 frames are for the screen only
         for item in self._ov_rois.values():
             item.setVisible(False)
+        spots = any(it.isVisible() for it in self._spot_marks.items)    # so are the 의심 부위 frames
+        self._spot_marks.set_visible(False)
         try:
             return self.view2d.render_image()
         finally:
             self._ov_roi.setVisible(roi)
             self._ov_sync_roi()
+            self._spot_marks.set_visible(spots)
 
     def _copy_view(self) -> None:
         img = self._rendered()
@@ -8196,6 +8218,10 @@ class MainWindow(QMainWindow):
             side.addWidget(pane)
             side.setStretchFactor(side.count() - 1, 1)
             self.ov_heads[key] = head
+        self._spot_pane = self._build_spot_pane()
+        side.addWidget(self._spot_pane)
+        side.setStretchFactor(side.count() - 1, 1)
+        self._ov_side = side
         self.ov_split = QSplitter(Qt.Orientation.Horizontal)
         self.ov_split.setChildrenCollapsible(False)
         self.ov_split.addWidget(self.ov_big)
@@ -8203,7 +8229,7 @@ class MainWindow(QMainWindow):
         self.ov_split.setStretchFactor(0, 3)
         self.ov_split.setStretchFactor(1, 1)
         self.ov_split.setSizes([900, 340])
-        side.setSizes([300, 300])
+        side.setSizes([260, 260, 260])
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.ov_split)
@@ -8218,8 +8244,9 @@ class MainWindow(QMainWindow):
             self._ov_rois[key] = roi
         self._ov_roi = self._ov_rois["zoom"]
         self.view2d.viewport().installEventFilter(self)
-        for v in (self.ov_macula, self.ov_zoom):
+        for v in (self.ov_macula, self.ov_zoom, self.ov_spot):
             v.viewport().installEventFilter(self)
+        self._spot_marks = SpotMarks(self.view2d.scene())
         self._ov_img: int | None = None
         self._ov_targets: dict = {}              # pane -> ((x, y), width) of the place it shows
         self._ov_center = None
@@ -8270,6 +8297,7 @@ class MainWindow(QMainWindow):
         self.split3d.show()
         for key, view in (("macula", self.ov_macula), ("zoom", self.ov_zoom)):
             self._ov_rois[key].setVisible(on and view.has_image())
+        self._spot_marks.set_visible(on and bool(self.settings.detail_spots and self.settings.detail_spot_marks))
 
     def _fill_overview(self, multi: bool = True) -> None:
         """Detail의 작은 화면 둘: 큰 화면과 같은 처리를 한 사진의 황반과 시신경 유두를 확대해서."""
@@ -8280,7 +8308,7 @@ class MainWindow(QMainWindow):
         shared = self.view2d.pixmap() if rgb is not None else None   # one pixmap for the three views
         self._ov_busy = True                                    # set_rgb fits the view: not a pan
         try:
-            for v in (self.ov_macula, self.ov_zoom):
+            for v in (self.ov_macula, self.ov_zoom, self.ov_spot):
                 v.set_rgb(rgb, pixmap=shared)
         finally:
             self._ov_busy = False
@@ -8288,6 +8316,7 @@ class MainWindow(QMainWindow):
             self._ov_img, self._ov_targets = None, {}
             for roi in self._ov_rois.values():
                 roi.setVisible(False)
+            self._spots_clear()
             return
         self._ov_img = row["id"]
         h, w = rgb.shape[:2]
@@ -8302,6 +8331,7 @@ class MainWindow(QMainWindow):
         for key, found in (("macula", fovea), ("zoom", disc)):
             note = "" if found else "  (찾지 못함 — 사진 가운데)"
             self.ov_heads[key].setText(f"{self._ov_titles[key]}{note}   ⤢")
+        self._spots_look(row, rgb)
         self._ov_apply()
         self._fill_disc3d()
 
@@ -8408,7 +8438,7 @@ class MainWindow(QMainWindow):
             return                                 # (asked for by a timer, run after the window was taken down)
         self._ov_busy = True                       # the scroll bars move: keep the asked-for centres
         try:
-            for key, view in (("macula", self.ov_macula), ("zoom", self.ov_zoom)):
+            for key, view in (("macula", self.ov_macula), ("zoom", self.ov_zoom), ("spot", self.ov_spot)):
                 if key not in self._ov_targets or not view.has_image():
                     continue
                 (x, y), w = self._ov_targets[key]
@@ -8438,6 +8468,297 @@ class MainWindow(QMainWindow):
             r = vis.intersected(QRectF(view._pix.pixmap().rect()))
             roi.setRect(r)
             roi.setVisible(not r.isEmpty())
+
+    # -- 의심 부위 (0.13.91, lesions.py · spots.py): Detail's third pane — the places a learned model takes for a
+    # lesion (망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반), framed on the big photo and enlarged here one at a time ----
+    SPOT_TITLE = "Suspicious"
+    SPOT_NO_MODEL = "의심 부위 모델을 읽지 못했습니다"
+
+    def _build_spot_pane(self) -> QWidget:
+        self.ov_spot = ImageView()
+        self.ov_spot.set_navigator(False)
+        self.ov_spot.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.ov_spot.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.ov_spot.setToolTip("의심 부위 확대 — 학습한 모델이 망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)\n"
+                                "◀ ▶ 또는 큰 사진의 번호 틀 누르기: 다른 곳 · 휠: 배율 · 드래그: 이동 · 더블클릭: 큰 사진을 그곳으로")
+        self.ov_spot.zoomChanged.connect(lambda _: self._ov_sync_roi())
+        self.ov_spot.activated.connect(lambda: self._ov_focus("spot"))
+        self.ov_spot.mark_menu = True
+        self.ov_spot.discPicked.connect(self._on_disc_picked)
+        self.ov_spot.foveaPicked.connect(self._on_fovea_picked)
+        self.ov_spot.set_empty_text("")
+        pane = QFrame()
+        pane.setObjectName("ovPane")
+        v = QVBoxLayout(pane)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        heading = QWidget()
+        row = QHBoxLayout(heading)
+        row.setContentsMargins(0, 0, 4, 0)
+        row.setSpacing(2)
+        head = QPushButton(f"{self.SPOT_TITLE}   ⤢")
+        head.setObjectName("ovHead")
+        head.setToolTip("큰 사진을 이 의심 부위 쪽으로 확대 (큰 사진 전체로: 0 키)")
+        head.clicked.connect(lambda: self._ov_focus("spot"))
+        row.addWidget(head, 1)
+        self.b_spot_prev, self.b_spot_next = QToolButton(), QToolButton()
+        for b, text, tip, step in ((self.b_spot_prev, "◀", "앞의 의심 부위", -1), (self.b_spot_next, "▶", "다음 의심 부위", 1)):
+            b.setObjectName("ovDisc3d")
+            b.setText(text)
+            b.setFixedSize(30, 26)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(tip)
+            b.setAccessibleName(tip)
+            b.clicked.connect(lambda _=False, k=step: self._spot_step(k))
+            row.addWidget(b)
+        # [표시 ▾]: the marks on the big photo on / off (off at first: the photo stays readable); ▾ their look,
+        # and whether 의심 부위 are looked for at all
+        self.b_spots = QToolButton()
+        self.b_spots.setObjectName("ovDisc3d")
+        self.b_spots.setCheckable(True)
+        self.b_spots.setText("표시")
+        self.b_spots.setFixedSize(58, 26)
+        self.b_spots.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.b_spots.setToolTip("큰 사진에 의심 부위 표시 켜기 / 끄기 (꺼도 이 칸은 의심 부위를 확대합니다)\n"
+                                "▾: 표시 모양 — 화살표 · 모서리 · 네모 · 번호만, 의심 부위 찾기 켜기 / 끄기")
+        self.b_spots.setAccessibleName("큰 사진에 의심 부위 표시")
+        self.b_spots.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.b_spots.setChecked(bool(self.settings.detail_spot_marks))
+        self.b_spots.toggled.connect(self._set_spot_marks)
+        menu = QMenu(self.b_spots)
+        group = QActionGroup(menu)
+        group.setExclusive(True)
+        self.spot_style_acts = {}
+        for key, text in SPOT_STYLES:
+            a = menu.addAction(text)
+            a.setCheckable(True)
+            a.setChecked(key == (self.settings.detail_spot_style or "arrow"))
+            a.triggered.connect(lambda _=False, k=key: self._set_spot_style(k))
+            group.addAction(a)
+            self.spot_style_acts[key] = a
+        menu.addSeparator()
+        self.act_spot_names = menu.addAction("병변 이름 보이기")
+        self.act_spot_names.setCheckable(True)
+        self.act_spot_names.setChecked(bool(self.settings.detail_spot_names))
+        self.act_spot_names.setToolTip("칸 제목과 큰 사진의 번호 옆에 병변 이름(출혈 · 미세동맥류 …)을 씁니다")
+        self.act_spot_names.toggled.connect(self._set_spot_names)
+        self.act_spot_dx = menu.addAction("질환 의심 보이기")
+        self.act_spot_dx.setCheckable(True)
+        self.act_spot_dx.setChecked(bool(self.settings.detail_diseases))
+        self.act_spot_dx.setToolTip("칸 위에 사진 전체로 본 질환 의심(병적 근시 · 망막색소변성 · 시신경유두부종)을 한 줄로 씁니다")
+        self.act_spot_dx.toggled.connect(self._set_diseases)
+        self.act_spot_find = menu.addAction("의심 부위 찾기")
+        self.act_spot_find.setCheckable(True)
+        self.act_spot_find.setChecked(bool(self.settings.detail_spots))
+        self.act_spot_find.setToolTip("끄면 Detail의 사진에서 의심 부위를 찾지 않습니다")
+        self.act_spot_find.toggled.connect(self._set_spots)
+        self.b_spots.setMenu(menu)
+        row.addWidget(self.b_spots)
+        v.addWidget(heading)
+        # 질환 의심 (diseasenet): the photo as a whole — a line of words over the pane, nothing on the photo
+        self.ov_spot_dx = QLabel()
+        self.ov_spot_dx.setObjectName("ovDx")
+        self.ov_spot_dx.setWordWrap(True)
+        self.ov_spot_dx.setStyleSheet(f"QLabel#ovDx {{ color: {theme.ORANGE}; font-size: 12px; padding: 1px 8px 3px 8px; }}")
+        self.ov_spot_dx.setVisible(False)
+        v.addWidget(self.ov_spot_dx)
+        v.addWidget(self.ov_spot, 1)
+        self.ov_spot.setMinimumHeight(60)
+        self.ov_spot.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
+        self.ov_heads["spot"] = head
+        self._ov_titles["spot"] = self.SPOT_TITLE
+        return pane
+
+    def _set_spots(self, on: bool) -> None:
+        """▾ 의심 부위 찾기: 의심 부위 found on every photo shown on Detail (remembered) — or nothing of it."""
+        on = bool(on)
+        if self.act_spot_find.isChecked() != on:
+            self.act_spot_find.blockSignals(True)
+            self.act_spot_find.setChecked(on)
+            self.act_spot_find.blockSignals(False)
+        if bool(self.settings.detail_spots) != on:
+            self.settings.detail_spots = on
+            self._save_settings_quietly()
+        if self._ov_on and self.current is not None and self.view2d.has_image():
+            self._spots_look(self.current, self.view2d._rgb)
+
+    def _set_diseases(self, on: bool) -> None:
+        """▾ 질환 의심 보이기 (remembered; on at first)."""
+        if bool(self.settings.detail_diseases) != bool(on):
+            self.settings.detail_diseases = bool(on)
+            self._save_settings_quietly()
+        self._spots_show()
+
+    def _set_spot_marks(self, on: bool) -> None:
+        """[표시]: the marks on the big photo (remembered). The pane shows the places either way."""
+        on = bool(on)
+        if self.b_spots.isChecked() != on:
+            self.b_spots.blockSignals(True)
+            self.b_spots.setChecked(on)
+            self.b_spots.blockSignals(False)
+        if bool(self.settings.detail_spot_marks) != on:
+            self.settings.detail_spot_marks = on
+            self._save_settings_quietly()
+        if not on:
+            self._spot_pane_on_top(False)       # the marks gone: back under 황반 · 시신경 유두
+        self._spots_show()
+
+    def _spot_pane_on_top(self, top: bool) -> None:
+        """The 의심 부위 pane at the top of the column (a number chosen on the big photo: its place enlarged where
+        the eye goes first) or under 황반 · 시신경 유두 (as it starts). The panes' heights stay as they were."""
+        side, pane = self._ov_side, self._spot_pane
+        at = side.indexOf(pane)
+        want = 0 if top else side.count() - 1
+        if at == want:
+            return
+        sizes = side.sizes()
+        side.insertWidget(want, pane)
+        side.setSizes(sizes)
+        QTimer.singleShot(0, self._ov_apply)     # the panes moved: each looks at its place again
+
+    def _set_spot_style(self, key: str) -> None:
+        """▾ 화살표 · 모서리 · 네모 · 번호만 (remembered) — and the marks shown, to see it."""
+        if key not in self.spot_style_acts:
+            return
+        self.spot_style_acts[key].setChecked(True)
+        if self.settings.detail_spot_style != key:
+            self.settings.detail_spot_style = key
+            self._save_settings_quietly()
+        if not self.settings.detail_spot_marks:
+            self._set_spot_marks(True)
+        else:
+            self._spots_show()
+
+    def _set_spot_names(self, on: bool) -> None:
+        """▾ 병변 이름 보이기 (remembered; off at first)."""
+        if bool(self.settings.detail_spot_names) != bool(on):
+            self.settings.detail_spot_names = bool(on)
+            self._save_settings_quietly()
+        self._spots_show()
+
+    def _save_settings_quietly(self) -> None:
+        try:
+            self.settings.save()
+        except OSError:
+            pass
+
+    def _spot_marks_on(self) -> bool:
+        return bool(self._ov_on and self.settings.detail_spots and self.settings.detail_spot_marks)
+
+    def _spots_clear(self) -> None:
+        self._spot_groups, self._spot_index, self._spot_key, self._spot_reps = [], 0, None, []
+        self._spot_dx = []
+        if hasattr(self, "_spot_marks"):
+            self._spot_marks.clear()
+        self._ov_targets.pop("spot", None)
+
+    def _spots_look(self, row, rgb) -> None:
+        """The spots of the photo on Detail: kept from before, or asked of the model (the pane says so)."""
+        self._spots_clear()
+        if row is None or rgb is None:
+            self._spots_show("")
+            return
+        if not self.settings.detail_spots:
+            self._spots_show("의심 부위 찾기가 꺼져 있습니다 — [표시 ▾] 메뉴의 '의심 부위 찾기'로 켭니다")
+            return
+        if lesions.problem():
+            self._spots_show(self.SPOT_NO_MODEL)
+            return
+        taken = self._cache.get(row["id"])           # the photo as taken (not its filter), where it is the same size
+        src = taken if taken is not None and taken.shape[:2] == rgb.shape[:2] else rgb
+        circle, tmax, avoid, self._spot_ppd = lesions.args_for(row, src)
+        self._spot_centre = (circle[0], circle[1])
+        coarse = lesions.too_coarse(self._spot_ppd)
+        if coarse:                                   # a small copy of a photo: nothing the model can read
+            self._spots_show(coarse)
+            return
+        key = SpotFinder.key(row["id"], circle, tmax, avoid)
+        self._spot_key = key
+        got = self._spot_finder.known(key)
+        if got is None:
+            self._spot_finder.request(key, src, circle, tmax, avoid)
+            self._spots_show("의심 부위를 찾는 중…")
+            return
+        self._spots_take(got)
+
+    def _on_spots_found(self, image_id: int, spots, key) -> None:
+        self._spot_finder.keep(key, spots)
+        if key == self._spot_key and self._ov_on and self.current is not None and self.current["id"] == image_id:
+            self._spots_take(spots)
+            self._ov_apply()
+
+    def _spots_take(self, spots) -> None:
+        self._spot_groups = lesions.groups(list(spots), SPOT_GROUP_DEG * self._spot_ppd,
+                                           SPOT_GROUP_MAX_DEG * self._spot_ppd)
+        self._spot_reps = lesions.representatives(self._spot_groups)    # one a kind: what ◀ ▶ step through
+        self._spot_index = self._spot_reps[0] if self._spot_reps else 0
+        self._spot_dx = self._spot_finder.suspects(self._spot_key)
+        self._spots_show()
+
+    def _spot_step(self, k: int) -> None:
+        if not self._spot_groups:
+            return
+        self._spot_index = lesions.step(self._spot_reps, self._spot_groups, self._spot_index, k)
+        self._spots_show()
+        self._ov_apply()
+
+    def _spots_show(self, message: str | None = None) -> None:
+        """The pane's heading, its view and the frames on the big photo, as the groups and the one chosen are."""
+        groups, i, reps = self._spot_groups, self._spot_index, self._spot_reps
+        names = bool(self.settings.detail_spot_names)
+        many = len(reps) > 1 or (bool(groups) and i not in reps)
+        self.b_spot_prev.setEnabled(many)
+        self.b_spot_next.setEnabled(many)
+        head = self.ov_heads["spot"]
+        if groups:
+            g = groups[i]
+            # a kind's representative: "2/3" of them; a place clicked on the big photo: its number
+            where = f"{reps.index(i) + 1}/{len(reps)} · #{i + 1}" if i in reps else f"#{i + 1}"
+            head.setText(f"{self.SPOT_TITLE} {where}" + (f" · {spot_describe(g)}" if names else "") + "   ⤢")
+            head.setToolTip("큰 사진을 이 의심 부위 쪽으로 확대 — 학습한 모델의 추정입니다 (진단 아님)")
+            self._ov_targets["spot"] = spot_view_rect(g, self._spot_ppd)
+            self.ov_spot.set_empty_text("")
+            if not self.ov_spot.has_image() and self.view2d.has_image():
+                self.ov_spot.set_rgb(self.view2d._rgb, pixmap=self.view2d.pixmap())
+        else:
+            if message is None:
+                message = "의심 부위를 찾지 못했습니다" if self._spot_key is not None else ""
+            head.setText(f"{self.SPOT_TITLE}   ⤢")
+            self._ov_targets.pop("spot", None)
+            self.ov_spot.set_rgb(None)
+            self.ov_spot.set_empty_text(message)
+        self._spots_show_dx()
+        self._spot_marks.show(groups, i, self._spot_marks_on(), self._spot_ppd,
+                              style=self.settings.detail_spot_style or "arrow", centre=self._spot_centre, names=names)
+
+    def _spots_show_dx(self) -> None:
+        """The line of diseases the photo is suspected of (▾ 질환 의심 보이기), hidden when there are none."""
+        found = self._spot_dx if self.settings.detail_diseases else []
+        self.ov_spot_dx.setText(diseasenet.line(found))
+        self.ov_spot_dx.setToolTip(
+            "\n".join(f"{s.name}: 이 질환이 없는 학습 사진의 {s.beats * 100:.0f} %보다 높은 점수" for s in found)
+            + "\n사진 전체로 본 학습 모델의 추정입니다 — 진단이 아니며, 이 질환이 없는 사진도 약 20장에 1장은 의심으로 나옵니다")
+        self.ov_spot_dx.setVisible(bool(found))
+
+    def _spot_click(self, e) -> None:
+        """Press and release on one place of the big photo, on a 의심 부위 frame: that one in the pane."""
+        pos = e.position().toPoint()
+        if e.type() == QEvent.Type.MouseButtonPress:
+            self._spot_press = pos
+            return
+        press, self._spot_press = self._spot_press, None
+        if (press is None or not self._spot_groups or not self._spot_marks_on()
+                or (pos - press).manhattanLength() > 4):
+            return
+        sp = self.view2d.mapToScene(pos)
+        px = 1.0 / max(self.view2d.zoom, 1e-6)
+        hit = self._spot_marks.hit(sp.x(), sp.y(), reach=6.0 * px, px=px)
+        if hit is not None:
+            self._spot_pane_on_top(True)         # the place chosen: enlarged at the top of the column
+            if hit != self._spot_index:
+                self._spot_index = hit
+                self._spots_show()
+                self._ov_apply()
 
     # -- 질환 샘플 (sample_compare.py, samples.py) ---------------------------------------------------
     @property
@@ -9914,5 +10235,6 @@ class MainWindow(QMainWindow):
             self.share_server.stop()
             self.share_server = None
         self._preloader.shutdown()
+        self._spot_finder.shutdown()
         self.service.shutdown()
         super().closeEvent(e)
