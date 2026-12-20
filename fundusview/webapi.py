@@ -551,8 +551,16 @@ class WebService:
         self._row(image_id)
         allowed = ("patient_id", "name", "birth_date", "sex", "exam_date", "exam_time", "laterality",
                    "modality", "note")
-        ref = edits.edit_image(self.db, int(image_id), **{k: values.get(k) for k in allowed if k in values})
-        return {"patient_ref": ref, "photo": self.describe(self.db.get_image(int(image_id)))}
+        fields = {k: values.get(k) for k in allowed if k in values}
+        # 0.13.89: ``also`` — the other photos the edit is for (고른 사진 · 전체), which get only the fields ``changed``
+        also = [int(i) for i in (values.get("also") or []) if str(i).lstrip("-").isdigit()]
+        also = [i for i in dict.fromkeys(also) if i != int(image_id) and self.db.get_image(i) is not None]
+        if also:
+            changed = [k for k in (values.get("changed") or []) if k in allowed]
+            ref = edits.edit_images(self.db, int(image_id), also, changed, **fields)
+        else:
+            ref = edits.edit_image(self.db, int(image_id), **fields)
+        return {"patient_ref": ref, "photo": self.describe(self.db.get_image(int(image_id))), "n": 1 + len(also)}
 
     def edit_patient(self, ref: int, values: dict) -> dict:
         allowed = ("patient_id", "name", "birth_date", "sex", "note")
