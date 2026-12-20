@@ -50,9 +50,9 @@ STEP = 4                    # … moved by this many cells over a wider field
 TOP = 0.30                  # the share of a window's cells whose mean is its score (as the head was fitted)
 VALID = 0.5                 # a window with less fundus than this share of its cells is not judged
 SCORE = 2.0                 # a window over this: a detachment (0.13.92's head, fitted without JSIEC, on JSIEC's 986
-                            # photos — a camera it has not seen: 26 of 57 detachments, 12 of 929 others, 11 of them
+                            # photos — a camera it has not seen: 35 of 57 detachments, 22 of 929 others, 17 of them
                             # blurred photos; 0.13.84 chose it by cross-validation; docs/detach_learn.md)
-SCORE_WIDE = 2.5            # … on a wide field (many windows: 19 of 57 · 5 of 929 there)
+SCORE_WIDE = 2.5            # … on a wide field (many windows: 26 of 57 · 14 of 929 there)
 WIDE_DEG = 50.0             # a field with this half-angle or more is "wide"
 CELL_ON = 0.0               # a cell over this belongs to the range
 NEAR = 0.6                  # … in a window whose score is at least this part of the best window's

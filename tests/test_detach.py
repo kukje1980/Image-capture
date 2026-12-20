@@ -166,7 +166,7 @@ def test_the_learned_finder_takes_a_real_detachment_and_no_other_photo():
     assert detach.suggest(_grid(_photo(False))) is None
     # 0.13.84: the drawn fundus with its painted detachment (pale, folded, the upper temporal retina): found
     # there — and only there (0.13.71 took the drawing for nothing). 0.13.92's head (fitted without JSIEC) takes a
-    # smaller part of it (21 % of the painted cells, 0.13.84 over 30 %) and still nothing outside it
+    # smaller part of it (24 % of the painted cells, 0.13.84 over 30 %) and still nothing outside it
     painted, plain = _photo(True), _photo(False)
     g = _grid(painted)
     mask = detach.suggest(g)

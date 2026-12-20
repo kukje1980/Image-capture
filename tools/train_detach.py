@@ -10,7 +10,7 @@ but Media_Hazy, ``hazy`` holds ``other`` = FD3611's Media_Hazy)::
     python tools/train_detach.py "rfmid2=data/rfmid2:rfmid2" \\
         "eye=data/eye_disease/Original Dataset:eyedisease" "fd3611=data/fd3611:folders" "hazy=data/hazy:folders" \\
         "synth=rd_work/synth:synth" --review eye=tools/detach_review_eyedisease.json \\
-        --most eye=100 --most fd3611=100 --seeds 3 --nv-rd 7 --head mlp --write
+        --most eye=100 --most fd3611=100 --seeds 9 --nv-rd 7 --head mlp --write
 
 and measured on JSIEC, which it does not learn from (its licence is not clear): the same, with
 ``"jsiec=data/jsiec/1000images:jsiec" --most jsiec=100`` added and ``--loo`` instead of ``--write`` (the JSIEC line
@@ -444,7 +444,7 @@ def apply_head(h: dict, x: np.ndarray) -> np.ndarray:
 
 
 def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, hidden=48, batch=48, verbose=False, nv=2,
-        nv_rd=None):
+        nv_rd=None, balance=False):
     """``sets``: [(items, F, V)]; ``train_idx``: [(set, photo)]. Each epoch reads ``nv`` of the seven drawings of
     every photo (drawn at random; 20 epochs see each about six times), by blocks of photos in a random order —
     the features do not fit in memory, so the reads are what takes the time."""
@@ -462,14 +462,20 @@ def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, h
     nv_rd = nv if nv_rd is None else nv_rd
     pw = 0.5 * float((1 - y_all).sum() / max(y_all.sum(), 1.0)) * nv / nv_rd   # the same weight, over more drawings
     K = int(top * G * G)
+    wt = {}                                                          # (set, photo): its weight in the loss
+    if balance:                                                      # every set's detachments weigh the same in all
+        npos = collections.Counter(a for a, j in train_idx if sets[a][0][j]["label"] == 1)
+        for a, j in train_idx:
+            if sets[a][0][j]["label"] == 1:
+                wt[(a, j)] = sum(npos.values()) / (len(npos) * npos[a])
 
     @tf.function
-    def step(xb, vb, yb):
+    def step(xb, vb, yb, wb):
         with tf.GradientTape() as tape:
             logit = smooth_logits_tf(head(xb), vb)
             neg = tf.reduce_sum(tf.nn.softplus(logit) * vb, 1) / tf.maximum(tf.reduce_sum(vb, 1), 1.0)
             best = tf.reduce_mean(tf.math.top_k(logit - 1e4 * (1.0 - vb), k=K).values, 1)
-            loss = tf.reduce_mean((1 - yb) * neg + yb * pw * tf.nn.softplus(-best)) + l2 * head.l2()
+            loss = tf.reduce_mean(wb * ((1 - yb) * neg + yb * pw * tf.nn.softplus(-best))) + l2 * head.l2()
         grads = tape.gradient(loss, head.vars)
         opt.apply_gradients(zip(grads, head.vars))
         return loss
@@ -485,7 +491,7 @@ def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, h
         order = rs.permutation(len(blocks))
         tot, steps = 0.0, 0
         for g0 in range(0, len(order), 3):
-            xs, vs, ys = [], [], []
+            xs, vs, ys, ws = [], [], [], []
             for bi in order[g0:g0 + 3]:
                 a, js = blocks[bi]
                 items, F, V = sets[a]
@@ -495,11 +501,13 @@ def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, h
                         xs.append(np.asarray(F[j, v], np.float32)[None])
                         vs.append(V[j, v][None])
                         ys.append(np.full(1, items[j]["label"], np.float32))
-            X, Vv, Y = np.concatenate(xs), np.concatenate(vs).astype(np.float32), np.concatenate(ys)
+                        ws.append(np.full(1, wt.get((a, j), 1.0), np.float32))
+            X, Vv, Y, W = (np.concatenate(xs), np.concatenate(vs).astype(np.float32), np.concatenate(ys),
+                           np.concatenate(ws))
             perm = rs.permutation(len(X))
             for s0 in range(0, len(perm), batch):
                 sel = perm[s0:s0 + batch]
-                tot += float(step(tf.constant(X[sel]), tf.constant(Vv[sel]), tf.constant(Y[sel])))
+                tot += float(step(tf.constant(X[sel]), tf.constant(Vv[sel]), tf.constant(Y[sel]), tf.constant(W[sel])))
                 steps += 1
         if verbose:
             print(f"    epoch {ep + 1}/{epochs}: loss {tot / max(1, steps):.4f}", flush=True)
@@ -628,6 +636,9 @@ def main() -> None:
     ap.add_argument("--head", default="mlp", choices=("linear", "mlp"))
     ap.add_argument("--hidden", type=int, default=48)
     ap.add_argument("--seeds", type=int, default=1, help="the head is the mean of this many fits (default 1)")
+    ap.add_argument("--seed", type=int, default=0, help="the first fit's start (the others: the next numbers)")
+    ap.add_argument("--balance", action="store_true",
+                    help="every set's detachments weigh the same in the loss (a set with few counts as much)")
     ap.add_argument("--work", type=Path, default=Path("rd_work"))
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--top", type=float, default=R.TOP)
@@ -681,7 +692,7 @@ def main() -> None:
         fold = np.array([gfold[g] for g in groups])
         s = np.zeros(len(allidx))
         for k in range(5):
-            h = fit_many(sets, [allidx[i] for i in np.nonzero(fold != k)[0]], a.head, a.seeds, seed=10 * k, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, nv=a.nv, nv_rd=a.nv_rd)
+            h = fit_many(sets, [allidx[i] for i in np.nonzero(fold != k)[0]], a.head, a.seeds, seed=10 * k, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, nv=a.nv, nv_rd=a.nv_rd, balance=a.balance)
             for i in np.nonzero(fold == k)[0]:
                 s[i] = score_photo(h, sets[allidx[i][0]][1], sets[allidx[i][0]][2], allidx[i][1])
             print(f"  fold {k + 1}/5 done", flush=True)
@@ -694,12 +705,12 @@ def main() -> None:
         return
     if a.loo:
         for i, n in enumerate(names):
-            h = fit_many(sets, [x for x in allidx if x[0] != i], a.head, a.seeds, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, nv=a.nv, nv_rd=a.nv_rd)
+            h = fit_many(sets, [x for x in allidx if x[0] != i], a.head, a.seeds, seed=a.seed, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, nv=a.nv, nv_rd=a.nv_rd, balance=a.balance)
             te = [k for k, x in enumerate(allidx) if x[0] == i]
             s = np.array([score_photo(h, sets[i][1], sets[i][2], allidx[k][1]) for k in te])
             report(f"{n}, judged by a head fitted on the other sets", y[te], s)
         return
-    h = fit_many(sets, allidx, a.head, a.seeds, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, verbose=True, nv=a.nv, nv_rd=a.nv_rd)
+    h = fit_many(sets, allidx, a.head, a.seeds, seed=a.seed, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, verbose=True, nv=a.nv, nv_rd=a.nv_rd, balance=a.balance)
     s = np.array([score_photo(h, sets[i][1], sets[i][2], j) for i, j in allidx])
     print("on the photos it was fitted on (not a measure of how good it is — see --cv and --loo):")
     report("all", y, s, cls)

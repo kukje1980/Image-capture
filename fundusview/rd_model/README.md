@@ -11,8 +11,8 @@
   Sandler 외, *MobileNetV2: Inverted Residuals and Linear Bottlenecks*, CVPR 2018.
   라이선스: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) (TensorFlow / Keras 저작자) —
   전문은 이 폴더의 `LICENSE-Apache-2.0.txt`. 바꾼 점: 뒤쪽 층을 떼어 내고 ONNX 형식으로 옮겼습니다.
-* **뒷부분 (판별)** — 위 특징 576개에 붙인 작은 2층 신경망(576 → 144 → 1, 가중치 약 8만 3천 개 — 따로 학습한 576 → 48 → 1
-  세 개를 나란히 놓고 답을 평균한 것). 이 프로그램을 위해 새로 학습했습니다(0.13.71은 선형 층 하나였고 JSIEC만으로, 0.13.84는
+* **뒷부분 (판별)** — 위 특징 576개에 붙인 작은 2층 신경망(576 → 432 → 1, 가중치 약 25만 개 — 시작값을 바꿔 따로 학습한
+  576 → 48 → 1 아홉 개를 나란히 놓고 답을 평균한 것). 이 프로그램을 위해 새로 학습했습니다(0.13.71은 선형 층 하나였고 JSIEC만으로, 0.13.84는
   JSIEC · RFMiD 2.0 · Eye Disease의 GitHub 묶음으로, **0.13.92는 상업적 이용이 허락된 아래 사진만으로**). 학습에 쓴 사진
   (모두 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)):
   * **RFMiD 2.0** — Sachin Panchal, Ankita Naik, Manesh Kokare, Samiksha Pachade, Rushikesh Naigaonkar, Prerana Phadnis,
