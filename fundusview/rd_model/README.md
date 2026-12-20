@@ -11,19 +11,24 @@
   Sandler 외, *MobileNetV2: Inverted Residuals and Linear Bottlenecks*, CVPR 2018.
   라이선스: [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) (TensorFlow / Keras 저작자) —
   전문은 이 폴더의 `LICENSE-Apache-2.0.txt`. 바꾼 점: 뒤쪽 층을 떼어 내고 ONNX 형식으로 옮겼습니다.
-* **뒷부분 (판별)** — 위 특징 576개에 붙인 작은 2층 신경망(576 → 48 → 1, 가중치 약 2만 8천 개). 이 프로그램을 위해 새로
-  학습했습니다(0.13.71은 선형 층 하나였고 JSIEC만으로, 0.13.84는 아래 세 묶음으로). 학습에 쓴 사진:
-  * **JSIEC 안저 사진 1000장** — Joint Shantou International Eye Centre,
-    [1000 Fundus images with 39 categories](https://zenodo.org/records/3477553) (doi:10.5281/zenodo.3477553).
-    Zenodo의 라이선스 표시는 "Other (Open)"이고, 공개하면서 "사진의 저작권은 JSIEC에 있으며 어떤 목적으로든 자유롭게 쓸 수
-    있다"고 밝혔습니다. 열공성 망막박리 57장과 그 밖의 사진 940장(정상 · 37가지 다른 소견 · 흐린 사진).
+* **뒷부분 (판별)** — 위 특징 576개에 붙인 작은 2층 신경망(576 → 144 → 1, 가중치 약 8만 3천 개 — 따로 학습한 576 → 48 → 1
+  세 개를 나란히 놓고 답을 평균한 것). 이 프로그램을 위해 새로 학습했습니다(0.13.71은 선형 층 하나였고 JSIEC만으로, 0.13.84는
+  JSIEC · RFMiD 2.0 · Eye Disease의 GitHub 묶음으로, **0.13.92는 상업적 이용이 허락된 아래 사진만으로**). 학습에 쓴 사진
+  (모두 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)):
   * **RFMiD 2.0** — Sachin Panchal, Ankita Naik, Manesh Kokare, Samiksha Pachade, Rushikesh Naigaonkar, Prerana Phadnis,
     Archana Bhange, [Retinal Fundus Multi-disease Image Dataset 2.0](https://zenodo.org/records/7505822)
-    (doi:10.5281/zenodo.7505822, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). 망막박리 17장과 그 밖의 사진 747장.
-  * **Eye Disease Image Dataset** — Mendeley Data, doi:10.17632/s9bfhswzjb.1
-    ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), [gabyhernandez074-hub/eye_fundus_retinal_detachment](https://github.com/gabyhernandez074-hub/eye_fundus_retinal_detachment)가
-    "박리 · 정상" 두 폴더로 모은 것. 눈으로 가려 박리가 뚜렷한 141장과 정상 941장(복사본은 하나로).
+    (doi:10.5281/zenodo.7505822). 망막박리 17장과 그 밖의 사진 747장.
+  * **Eye Disease Image Dataset** — Rashid M.R., Sharmin S., Khatun T., Hasan M.Z., Uddin M.S., Mendeley Data
+    (doi:10.17632/s9bfhswzjb.1), 원본 사진(`Original Dataset`). "Retinal Detachment" 125장을 한 장씩 눈으로 가려 박리가
+    뚜렷한 68장을 박리로(`tools/detach_review_eyedisease.json`), 다른 안저 부류 8가지(정상 · 당뇨망막병증 · 녹내장 · 근시 ·
+    황반 흉터 · 중심장액맥락망막병증 · 시신경유두부종 · 망막색소변성)에서 부류마다 100장씩 800장을 "박리 아님"으로.
+  * **FD3611** — *FD3611: A Multi-Class Color Fundus Image Dataset for Retinal Disease Classification*, figshare
+    (doi:10.6084/m9.figshare.32086296.v1; 스마트폰 안저 카메라). 정상 · 당뇨망막병증 · 근시성 망막병증 · 시신경 유두 질환에서
+    100장씩 400장과 **뿌옇게 흐린 사진(Media_Hazy) 464장 전부**를 "박리 아님"으로.
   * **프로그램이 그린 안저 240장** — `fundusview/demo.py`가 그린 정상 안저(대기 화면 · 아이콘 · 시험의 그림)를 "박리 아님"으로.
+  * **JSIEC 안저 사진 1000장**(Joint Shantou International Eye Centre, [1000 Fundus images with 39 categories](https://zenodo.org/records/3477553),
+    doi:10.5281/zenodo.3477553)은 Zenodo의 라이선스 표시가 "Other (Open)"로 분명하지 않아 **0.13.92부터 학습에 쓰지 않고
+    시험에만** 씁니다(처음 보는 카메라에서 어떤지 재는 데).
   사진 자체는 이 폴더에 들어 있지 않습니다(모델에는 사진이 아니라 학습된 숫자만 들어 있습니다).
 
 ## 한계

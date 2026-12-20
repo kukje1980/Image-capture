@@ -1,23 +1,35 @@
 """Fit the detachment head of ``fundusview/rdnet.py`` and write ``fundusview/rd_model/detach.onnx``.
 
     python tools/train_detach.py SET [SET ...] [--cv] [--loo] [--head linear|mlp] [--epochs 20] [--work DIR]
-                                 [--review NAME=FILE] [--per-group 2] [--out fundusview/rd_model/detach.onnx] [--write]
+                                 [--review NAME=FILE] [--most NAME=N] [--seeds 1] [--nv-rd N] [--per-group 2]
+                                 [--out fundusview/rd_model/detach.onnx] [--write]
 
-What 0.13.84 ships was fitted with (the three sets unpacked under ``data/``)::
+What 0.13.92 ships was fitted with (the sets unpacked under ``data/``; ``fd3611`` holds ``other/<class>`` of FD3611
+but Media_Hazy, ``hazy`` holds ``other`` = FD3611's Media_Hazy)::
 
-    python tools/train_detach.py "jsiec=data/jsiec/1000images:jsiec" "rfmid2=data/rfmid2:rfmid2" \\
-        "gh=data/eye_fundus_retinal_detachment:twofold" "synth=rd_work/synth:synth" \\
-        --review gh=tools/detach_review_gh.json --head mlp --write
+    python tools/train_detach.py "rfmid2=data/rfmid2:rfmid2" \\
+        "eye=data/eye_disease/Original Dataset:eyedisease" "fd3611=data/fd3611:folders" "hazy=data/hazy:folders" \\
+        "synth=rd_work/synth:synth" --review eye=tools/detach_review_eyedisease.json \\
+        --most eye=100 --most fd3611=100 --seeds 3 --nv-rd 7 --head mlp --write
 
-(``--cv`` instead of ``--write`` for the measurements of ``docs/detach_learn.md``.)
+and measured on JSIEC, which it does not learn from (its licence is not clear): the same, with
+``"jsiec=data/jsiec/1000images:jsiec" --most jsiec=100`` added and ``--loo`` instead of ``--write`` (the JSIEC line
+is the one to read) — ``docs/detach_learn.md``. 0.13.84's head was fitted on JSIEC · RFMiD 2.0 · the Eye Disease
+Image Dataset as repacked on GitHub (``twofold``, ``tools/detach_review_gh.json``) and the drawings.
 
 A ``SET`` is ``name=PATH:kind`` — the photos of one source, read as ``kind`` says:
 
 * ``jsiec`` — the unpacked ``1000images`` folder of https://zenodo.org/records/3477553 (JSIEC: 1000 photos in
-  39 folders, one a class; ``4.Rhegmatogenous RD`` are the detachments);
+  39 folders, one a class; ``4.Rhegmatogenous RD`` are the detachments) — **to measure with only** (``--loo``): its
+  licence ("Other (Open)") is not clear enough for a model the program ships;
 * ``rfmid2`` — the unpacked RFMiD 2.0 of https://zenodo.org/records/7505822 (``Training_set`` · ``Validation_set``
   · ``Test_set`` folders and their label CSVs): ``RD`` and ``GRT`` are detachments; ``RT`` · ``RTR`` · ``RS`` · ``CRS``
   (traction, a tear, retinoschisis, chorioretinitis) are *unsure* and left out of the fit;
+* ``eyedisease`` — the ``Original Dataset`` folder of the Eye Disease Image Dataset (doi:10.17632/s9bfhswzjb.1,
+  CC BY 4.0): ``Retinal Detachment`` are the detachments (``--review`` with ``tools/detach_review_eyedisease.json``:
+  the 125 looked at one by one — 68 clear, the rest left out), the other fundus classes (healthy, diabetic
+  retinopathy, glaucoma, myopia, macular scar, CSC, disc edema, retinitis pigmentosa) are not; ``Pterygium`` (the
+  eye's front) is skipped;
 * ``twofold`` — a folder with ``Train`` and ``Test`` (or none) holding ``Retinal detachment`` and ``Healthy`` folders
   (the Eye Disease Image Dataset's detachment and healthy classes, doi:10.17632/s9bfhswzjb.1, as put together at
   https://github.com/gabyhernandez074-hub/eye_fundus_retinal_detachment);
@@ -31,7 +43,7 @@ A ``SET`` is ``name=PATH:kind`` — the photos of one source, read as ``kind`` s
 ``--cv``: five-fold cross-validation (by photo, near-duplicate copies kept in one fold) instead of writing the
 model — what ``docs/detach_learn.md`` reports. ``--loo``: each set judged by a head fitted on the other sets
 (how the head does on a camera it has not seen). Without either the head is fitted on every photo and, with
-``--write``, written into the model file. ``--work``: where the features are kept between runs (about 1.8 MB a
+``--write``, written into the model file. ``--work``: where the features are kept between runs (about 6.3 MB a
 photo; default ``./rd_work``).
 
 Needs ``onnxruntime`` and ``onnx`` (the features: the backbone of the shipped model file, run fast) and
@@ -84,8 +96,9 @@ IMAGES = (".jpg", ".jpeg", ".png")
 
 
 # -- the sets ----------------------------------------------------------------------------------------------
-def photos(spec: str):
-    """``[{"path", "label" (1 · 0 · -1 unsure), "src", "cls"}]`` of one ``name=PATH:kind``."""
+def photos(spec: str, most: int = 0):
+    """``[{"path", "label" (1 · 0 · -1 unsure), "src", "cls"}]`` of one ``name=PATH:kind`` — with ``most``, at
+    most that many photos of a class without a detachment (evenly picked, the same every run)."""
     name, rest = spec.split("=", 1)
     path, _, kind = rest.rpartition(":")
     if not path:
@@ -122,6 +135,12 @@ def photos(spec: str):
                 continue
             for f in sorted(d.iterdir()):
                 add(f, label, d.name)
+    elif kind == "eyedisease":
+        for d in sorted(p for p in root.iterdir() if p.is_dir()):
+            if d.name.lower().startswith("pterygium"):              # the eye's front, not a fundus
+                continue
+            for f in sorted(d.iterdir()):
+                add(f, int(d.name.lower().startswith("retinal detachment")), d.name)
     elif kind == "synth":
         root.mkdir(parents=True, exist_ok=True)
         for i in range(SYNTH):
@@ -133,9 +152,16 @@ def photos(spec: str):
         for d, label in (("rd", 1), ("other", 0), ("unsure", -1)):
             if (root / d).is_dir():
                 for f in sorted((root / d).rglob("*")):
-                    add(f, label, d)
+                    add(f, label, d if f.parent == root / d else f"{d}/{f.parent.name}")
     if not out:
         raise SystemExit(f"no photos in {spec}")
+    if most:
+        by = collections.defaultdict(list)
+        for it in out:
+            by[(it["cls"], it["label"])].append(it)
+        out = []
+        for (_cls, label), its in by.items():
+            out += its if label == 1 or len(its) <= most else [its[int(k * len(its) / most)] for k in range(most)]
     return name, out
 
 
@@ -417,7 +443,8 @@ def apply_head(h: dict, x: np.ndarray) -> np.ndarray:
     return np.maximum(x @ h["W1"] + h["b1"], 0.0) @ h["w2"] + h["b2"]
 
 
-def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, hidden=48, batch=48, verbose=False, nv=2):
+def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, hidden=48, batch=48, verbose=False, nv=2,
+        nv_rd=None):
     """``sets``: [(items, F, V)]; ``train_idx``: [(set, photo)]. Each epoch reads ``nv`` of the seven drawings of
     every photo (drawn at random; 20 epochs see each about six times), by blocks of photos in a random order —
     the features do not fit in memory, so the reads are what takes the time."""
@@ -432,7 +459,8 @@ def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, h
     head = Head(kind, mu, sd, hidden, seed)
     opt = tf.keras.optimizers.Adam(lr)
     y_all = np.array([sets[a][0][j]["label"] for a, j in train_idx], np.float32)
-    pw = 0.5 * float((1 - y_all).sum() / max(y_all.sum(), 1.0))
+    nv_rd = nv if nv_rd is None else nv_rd
+    pw = 0.5 * float((1 - y_all).sum() / max(y_all.sum(), 1.0)) * nv / nv_rd   # the same weight, over more drawings
     K = int(top * G * G)
 
     @tf.function
@@ -462,7 +490,8 @@ def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, h
                 a, js = blocks[bi]
                 items, F, V = sets[a]
                 for j in js:                                  # nv of a photo's drawings an epoch: the disk reads
-                    for v in rs.choice(F.shape[1], min(nv, F.shape[1]), replace=False):
+                    k = nv_rd if items[j]["label"] == 1 else nv
+                    for v in rs.choice(F.shape[1], min(k, F.shape[1]), replace=False):
                         xs.append(np.asarray(F[j, v], np.float32)[None])
                         vs.append(V[j, v][None])
                         ys.append(np.full(1, items[j]["label"], np.float32))
@@ -475,6 +504,25 @@ def fit(sets, train_idx, kind, top=R.TOP, l2=1e-3, epochs=20, seed=0, lr=2e-3, h
         if verbose:
             print(f"    epoch {ep + 1}/{epochs}: loss {tot / max(1, steps):.4f}", flush=True)
     return head.numpy()
+
+
+def fit_many(sets, train_idx, kind, seeds=1, seed=0, verbose=False, **kw):
+    """``seeds`` heads fitted from different starts, as one: their mean answer — an MLP's hidden layers side by
+    side (48 · ``seeds`` units) and their outputs averaged, a linear head's weights averaged. With few detachments
+    to learn from, one fit's answer on a camera it has not seen moves a lot with the start; the mean much less."""
+    hs = []
+    for k in range(seeds):
+        if verbose and seeds > 1:
+            print(f"  fit {k + 1}/{seeds}", flush=True)
+        hs.append(fit(sets, train_idx, kind, seed=seed + k, verbose=verbose, **kw))
+    if len(hs) == 1:
+        return hs[0]
+    if kind == "linear":
+        return {"kind": "linear", "w": np.mean([h["w"] for h in hs], 0).astype(np.float32),
+                "b": float(np.mean([h["b"] for h in hs]))}
+    return {"kind": "mlp", "W1": np.concatenate([h["W1"] for h in hs], 1), "b1": np.concatenate([h["b1"] for h in hs]),
+            "w2": (np.concatenate([np.ravel(h["w2"]) for h in hs]) / len(hs)).astype(np.float32),
+            "b2": float(np.mean([h["b2"] for h in hs]))}
 
 
 def score_photo(h, F, V, j) -> float:
@@ -539,12 +587,11 @@ def export(h: dict, out: Path):
                               numpy_helper.from_array(h["b1"].astype(np.float32), "rd_b1"),
                               numpy_helper.from_array(h["w2"].reshape(1, H, 1, 1).astype(np.float32), "rd_w2"),
                               numpy_helper.from_array(np.array([h["b2"]], np.float32), "rd_b2")])
-        idx = list(g.node).index(conv)
+        for n in [n for n in g.node if n.name in ("rd_hidden_conv", "rd_hidden_relu")]:   # the file's MLP head
+            g.node.remove(n)
+        idx = list(g.node).index(conv)                             # (where its last convolution is, once they are gone)
         final = conv.output[0]
         g.node.remove(conv)
-        for n in [n for n in g.node if n.name in ("rd_hidden_conv", "rd_hidden_relu")]:
-            g.node.remove(n)
-        idx = min(idx, len(g.node))
         for k, n in enumerate((helper.make_node("Conv", [FEAT, "rd_W1", "rd_b1"], ["rd_hidden"], name="rd_hidden_conv", kernel_shape=[1, 1]),
                                helper.make_node("Relu", ["rd_hidden"], ["rd_hidden_relu"], name="rd_hidden_relu"),
                                helper.make_node("Conv", ["rd_hidden_relu", "rd_w2", "rd_b2"], [final], name="rd_out_conv", kernel_shape=[1, 1]))):
@@ -566,38 +613,48 @@ def check_written(h: dict, out: Path, sets, allidx, n=8) -> float:
         x = (img.astype(np.float32) / 127.5 - 1.0)[None]
         net.setInput(np.ascontiguousarray(x))
         L = np.asarray(net.forward(), np.float32).reshape(G, G)
-        got = max(s[0] for s in R.window_scores(R.smooth(np.where(valid, L, 0.0), valid), valid))
+        got = max((s[0] for s in R.window_scores(R.smooth(np.where(valid, L, 0.0), valid), valid)), default=0.0)
         want = apply_head(h, np.asarray(F[j, 0], np.float32)).reshape(G, G)
-        want = max(s[0] for s in R.window_scores(R.smooth(np.where(valid, want, 0.0), valid), valid))
+        want = max((s[0] for s in R.window_scores(R.smooth(np.where(valid, want, 0.0), valid), valid)), default=0.0)
         worst = max(worst, abs(got - want))
     return worst
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("sets", nargs="+", help="name=PATH:kind (kinds: jsiec, rfmid2, twofold, folders)")
+    ap.add_argument("sets", nargs="+", help="name=PATH:kind (kinds: jsiec, rfmid2, eyedisease, twofold, folders, synth)")
     ap.add_argument("--cv", action="store_true")
     ap.add_argument("--loo", action="store_true")
     ap.add_argument("--head", default="mlp", choices=("linear", "mlp"))
     ap.add_argument("--hidden", type=int, default=48)
+    ap.add_argument("--seeds", type=int, default=1, help="the head is the mean of this many fits (default 1)")
     ap.add_argument("--work", type=Path, default=Path("rd_work"))
     ap.add_argument("--epochs", type=int, default=20)
     ap.add_argument("--top", type=float, default=R.TOP)
     ap.add_argument("--l2", type=float, default=3e-4)
     ap.add_argument("--nv", type=int, default=2, help="drawings of a photo read in one epoch, of 7 (default 2)")
+    ap.add_argument("--nv-rd", type=int, default=None,
+                    help="… of a detachment photo (default: as --nv) — with few detachments, all seven each epoch "
+                         "(their weight in the loss stays the same)")
     ap.add_argument("--out", type=Path, default=R.MODEL)
     ap.add_argument("--write", action="store_true", help="write the fitted head into --out")
     ap.add_argument("--review", action="append", default=[], metavar="NAME=FILE",
                     help="a JSON {file name: rd | not | unsure} that overrides a set's detachment labels — the photos "
-                         "judged by eye (tools/detach_review_gh.json for the Eye Disease Image Dataset, whose "
+                         "judged by eye (tools/detach_review_eyedisease.json for the Eye Disease Image Dataset's "
+                         "original photos, tools/detach_review_gh.json for its GitHub repack, whose "
                          "detachment class holds many healthy-looking photos): 'rd' stays a detachment, the rest are "
                          "left out of the fit")
+    ap.add_argument("--most", action="append", default=[], metavar="NAME=N",
+                    help="at most N photos of one class without a detachment of set NAME (evenly picked, the same "
+                         "every run) — for the big sets whose healthy and other classes are thousands of photos: "
+                         "the features take 6.3 MB a photo")
     ap.add_argument("--per-group", type=int, default=2, help="at most this many copies of a photo are used (default 2)")
     a = ap.parse_args()
+    most = {m.split("=", 1)[0]: int(m.split("=", 1)[1]) for m in a.most}
     reviews = {r.split("=", 1)[0]: json.load(open(r.split("=", 1)[1], encoding="utf-8")) for r in a.review}
     sets, names = [], []
     for spec in a.sets:
-        name, items = photos(spec)
+        name, items = photos(spec, most.get(spec.split("=", 1)[0], 0))
         for it in items:
             seen = reviews.get(name, {}).get(Path(it["path"]).name)
             if it["label"] == 1 and seen is not None:
@@ -624,7 +681,7 @@ def main() -> None:
         fold = np.array([gfold[g] for g in groups])
         s = np.zeros(len(allidx))
         for k in range(5):
-            h = fit(sets, [allidx[i] for i in np.nonzero(fold != k)[0]], a.head, a.top, a.l2, a.epochs, seed=k, hidden=a.hidden, nv=a.nv)
+            h = fit_many(sets, [allidx[i] for i in np.nonzero(fold != k)[0]], a.head, a.seeds, seed=10 * k, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, nv=a.nv, nv_rd=a.nv_rd)
             for i in np.nonzero(fold == k)[0]:
                 s[i] = score_photo(h, sets[allidx[i][0]][1], sets[allidx[i][0]][2], allidx[i][1])
             print(f"  fold {k + 1}/5 done", flush=True)
@@ -637,12 +694,12 @@ def main() -> None:
         return
     if a.loo:
         for i, n in enumerate(names):
-            h = fit(sets, [x for x in allidx if x[0] != i], a.head, a.top, a.l2, a.epochs, hidden=a.hidden, nv=a.nv)
+            h = fit_many(sets, [x for x in allidx if x[0] != i], a.head, a.seeds, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, nv=a.nv, nv_rd=a.nv_rd)
             te = [k for k, x in enumerate(allidx) if x[0] == i]
             s = np.array([score_photo(h, sets[i][1], sets[i][2], allidx[k][1]) for k in te])
             report(f"{n}, judged by a head fitted on the other sets", y[te], s)
         return
-    h = fit(sets, allidx, a.head, a.top, a.l2, a.epochs, hidden=a.hidden, verbose=True, nv=a.nv)
+    h = fit_many(sets, allidx, a.head, a.seeds, top=a.top, l2=a.l2, epochs=a.epochs, hidden=a.hidden, verbose=True, nv=a.nv, nv_rd=a.nv_rd)
     s = np.array([score_photo(h, sets[i][1], sets[i][2], j) for i, j in allidx])
     print("on the photos it was fitted on (not a measure of how good it is — see --cv and --loo):")
     report("all", y, s, cls)
