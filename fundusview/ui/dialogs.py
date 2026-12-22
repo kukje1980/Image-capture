@@ -509,6 +509,12 @@ class SettingsDialog(QDialog):
                                   "저장되지 않습니다.")
         self.pseudo_af.setChecked(bool(settings.pseudo_af))
         l7.addWidget(self.pseudo_af)
+        self.detail_spots = QCheckBox("병변 자동 판정 사용 — Detail에 의심 부위 · 질환 의심 칸 (진단 아님)")
+        self.detail_spots.setToolTip("끔 (처음 설정): Detail에는 황반 · 시신경 유두만 나오고, 사진을 자동으로 판정하지 않습니다.\n"
+                                     "켬: 학습한 모델이 망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳을 확대하는 "
+                                     "[Suspicious] 칸과 질환 의심 한 줄이 나옵니다 — 추정이며 진단이 아닙니다.")
+        self.detail_spots.setChecked(bool(settings.detail_spots))
+        l7.addWidget(self.detail_spots)
         l7.addWidget(QLabel("아래 영상 처리 툴바에 둘 단추 — 체크를 끄면 툴바와 영상 처리 메뉴에서 빠집니다."))
         grid7 = QGridLayout()
         hidden = set(settings.hidden_tools or ())
@@ -1137,6 +1143,7 @@ class SettingsDialog(QDialog):
         s.open_view = self.open_view.currentData()
         s.multi_view = self.multi_view.isChecked()
         s.pseudo_af = self.pseudo_af.isChecked()
+        s.detail_spots = self.detail_spots.isChecked()
         s.check_updates = self.check_updates.isChecked()
         s.export_format = self.export_format.currentData()
         s.export_name = self.export_name.text().strip()

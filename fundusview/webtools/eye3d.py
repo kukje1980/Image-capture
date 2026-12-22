@@ -167,7 +167,7 @@ def alpha(req):
     return Reply(buf.getvalue(), "image/png")
 
 
-_VESSELS: OrderedDict = OrderedDict()     # (id, file, tmax) → (vessels, step): kept while one looks at a photo
+_VESSELS: OrderedDict = OrderedDict()     # (id, file, tmax) → [(vessels, step), (disc, its shape)]: kept while one looks
 _VESSELS_LOCK = threading.Lock()
 
 
@@ -187,9 +187,10 @@ def _point(req, key: str):
 @action("eye3d", "relief")
 def relief(req):
     """GET ?id=12&tmax=88&disc=x,y&fovea=x,y — 망막 높낮이: the retina's heights under the photo
-    (``relief.height_map`` of ``relief.vessels``, as ``EyeView._update_relief``) for the photo's field
-    (``tmax``: degrees from its centre to its edge) and the marks the eye uses. The heights −1…1 come as
-    16-bit numbers (base64, little-endian) on the analysis grid: every ``step``-th pixel of the photo."""
+    (``relief.height_map`` of ``relief.vessels`` and ``relief.disc_shape``, as ``EyeView._hmap``) for the
+    photo's field (``tmax``: degrees from its centre to its edge) and the marks the eye uses, on the analysis
+    grid: every ``step``-th pixel of the photo. ``heights``: −1…1 as 16-bit numbers (little-endian);
+    ``shade``: what 입체 조명 reads of them (``relief.shading``, RGBA) — both deflated, base64."""
     row = req.row("id")
     tmax = req.float("tmax")
     if not 0.5 <= tmax <= 150:
@@ -206,16 +207,20 @@ def relief(req):
         with _VESSELS_LOCK:
             hit = _VESSELS.get(key)
         if hit is None:
-            hit = rl.vessels(rgb, circle, tmax)
+            hit = [rl.vessels(rgb, circle, tmax), ("", None)]       # … and the disc's shape, for its mark
             with _VESSELS_LOCK:
                 _VESSELS[key] = hit
                 while len(_VESSELS) > 6:
                     _VESSELS.popitem(last=False)
-        v, step = hit
-        H = rl.height_map(v, step, circle, tmax, disc, fovea)
+        (v, step), (at, shape) = hit
+        if at != disc:
+            shape = rl.disc_shape(rgb, circle, tmax, disc)
+            hit[1] = (disc, shape)
+        H = rl.height_map(v, step, circle, tmax, disc, fovea, shape)
+        shade = rl.shading(H, circle[2] / step / max(tmax, 1.0))
     q = np.round((np.clip(H, -1.0, 1.0) * 0.5 + 0.5) * 65535.0).astype("<u2")
     return {"w": int(H.shape[1]), "h": int(H.shape[0]), "step": float(step),
-            "heights": base64.b64encode(q.tobytes()).decode("ascii")}
+            "heights": _z(q.tobytes(), 3), "shade": _z(shade.tobytes(), 3)}
 
 
 @action("eye3d", "settings")
@@ -474,9 +479,9 @@ def _b64(a: np.ndarray, dtype) -> str:
     return base64.b64encode(np.ascontiguousarray(a, dtype).tobytes()).decode("ascii")
 
 
-def _z(data: bytes) -> str:
+def _z(data: bytes, level: int = 9) -> str:
     """Bytes deflated (zlib: the browser's DecompressionStream("deflate")), as base64."""
-    return base64.b64encode(zlib.compress(data, 9)).decode("ascii")
+    return base64.b64encode(zlib.compress(data, level)).decode("ascii")
 
 
 def _planes(q: np.ndarray, dtype) -> bytes:

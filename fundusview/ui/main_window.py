@@ -425,6 +425,9 @@ class MainWindow(QMainWindow):
             if settings.ui_version < 13:
                 # 13: no 깊이 · 배율 막대 over the 3D eyes until switched on (the 3D bar's 깊이·배율 막대)
                 settings.bars_shown3d = False
+            if 0 < settings.ui_version < 15:
+                # 15: 병변 자동 판정 (Detail's 의심 부위 · 질환 의심) an option — off until 설정 → 화면 · 툴바 says so
+                settings.detail_spots = False
             settings.ui_version = self.UI_VERSION
         else:
             relabel = refield = False
@@ -1978,15 +1981,14 @@ class MainWindow(QMainWindow):
             r.layout().setStretch(1, 0)
             r.layout().setStretch(2, 1)
         # 0.13.46: 설정 keeps 안구 모형 · 사진 (the macula · disc fixed by hand) · 시점 (정면 · 화면 저장);
-        # 장비 · 눈 · 자동으로 찾기, 망막 입체, 들어가며 보기, 안구 열기 and 사진 나란히 went from the screen
+        # 장비 · 눈 · 자동으로 찾기, 망막 입체 (0.13.93: back, under 표시), 들어가며 보기, 안구 열기 and 사진 나란히 went from the screen
         # (kept, unseen, at what they are); the small photo comes up only to point at the macula / disc
         self.photo3d.hide()
 
         self._unseen3d = QWidget(body)        # (the controls no longer on the screen: their state stays)
         self._unseen3d.hide()
         ul = QVBoxLayout(self._unseen3d)
-        for wdg in (view_row, self.lbl_3d, device_row, eye_row, self.c_autofind3d, self.lbl_found3d, self.c_surface3d,
-                    setting_row("높이", self.s_height3d), self.c_relief3d, journey_row,
+        for wdg in (view_row, self.lbl_3d, device_row, eye_row, self.c_autofind3d, self.lbl_found3d, journey_row,
                     setting_row("위치", self.s_journey), walk_row, self.seg_view, setting_row("깊이", self.s_cut),
                     setting_row("공막 투명도", self.s_glass), self.c_xray3d, self.c_side3d, self.c_fov3d):
             ul.addWidget(wdg)
@@ -1994,7 +1996,8 @@ class MainWindow(QMainWindow):
         self.pop_scan3d = self._popup3d(self.b_scan, "슬릿 스캔", self.seg_slit, self.lbl_slit, self.b_scan2,
                                         on_click=False)
         self.pop_show3d = self._popup3d(self.b_show3d, "표시", self.c_nerve, self.c_muscle, self.c_grid,
-                                        self.c_adj3d, self.c_barsshow3d, self.c_bars3d)
+                                        self.c_adj3d, self.c_barsshow3d, self.c_bars3d,
+                                        self.c_surface3d, setting_row("높이", self.s_height3d), self.c_relief3d)
         self.pop_fit3d = self._popup3d(self.b_fit3d, "사진 맞춤", self.c_align3d, setting_row("화각", self.sp_fov),
                                        setting_row("화각 기준", self.c_fovtype), setting_row("투영", self.c_proj),
                                        setting_row("회전", self.sp_roll), self.b_fit_fov, b_save_map)
@@ -2231,7 +2234,7 @@ class MainWindow(QMainWindow):
             "(설정 → 표시 → <b>막대 옮기기</b>를 켜면 끌어 옮기기 · 더블클릭으로 가로 ↔ 세로) — 깊이: 닫힘 쪽이 닫힌 안구 "
             "(세로 단면은 맨 아래가 정확히 반)<br>"
             "마우스 휠 — 언제나 <b>확대</b>(커서 쪽으로) · 자르는 깊이는 깊이 막대 · 확대는 배율 막대, 오른쪽 드래그, +/− 로도<br>"
-            "설정 — <b>망막 입체</b>: 표면 높낮이 · 높이 · 입체 조명 / <b>시점</b>: 정면 · 처음 시점 · 화면 저장 / "
+            "표시 → <b>망막 입체</b>: 표면 높낮이 · 높이 · 입체 조명<br>설정 — <b>시점</b>: 정면 · 처음 시점 · 화면 저장 / "
             "<b>들어가며 보기</b>: ▶ 들어가기 · 위치 · 전안부 선택 / <b>안구 열기</b>: 앞쪽 절개 · 세로 단면, 깊이, 공막 투명도, "
             "망막 투시 / <b>슬릿 스캔</b>: 방향 ↓ ↑ → ← · 상하좌우 / <b>효과</b>: 자동 회전 · 화각 표시 · 사진 나란히 / "
             "<b>표시</b>: 시신경 · 외안근 · 각도 격자 · 막대 옮기기 / <b>사진 맞춤</b>: 실제 위치에 맞춤 · 화각 · "
@@ -2582,6 +2585,7 @@ class MainWindow(QMainWindow):
         self._apply_buttons()
         self._set_3d_detail(self.settings.view3d_detail, save=False)
         self._fill_disc3d()                       # (유두 모양 한 장 추정: Detail's 유두 3D too)
+        self._set_spots(self.settings.detail_spots)      # (병변 자동 판정: Detail's third pane there or gone)
         self.act_thumb_date.setChecked(bool(self.settings.thumb_date))   # 사진 목록: 날짜 · 종류
         self.act_thumb_kind.setChecked(bool(self.settings.thumb_kind))
         if self._grid_mode() != old_view and self.current is not None:
@@ -7244,7 +7248,7 @@ class MainWindow(QMainWindow):
     # -- 효과: 입체 조명 · 자동 회전 -----------------------------------------------------------
     RELIEF = 0.6            # strength of 입체 조명
     SPIN = 10.0             # 자동 회전, degrees per second
-    UI_VERSION = 14         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
+    UI_VERSION = 15         # 2: the dark look — 자세히, 유리 공막 and 자동 회전 from the start; 3: the 3D tab
                             # as the web page (자세히, 황반·유두 자동으로 찾기); 4: the 3D eye shows the
                             # original photo (망막 입체 — 표면 높낮이 and 입체 조명 — off from the start);
                             # 5: the 3D wheel zooms, the depth is on the 깊이 막대 beside the eye;
@@ -7254,7 +7258,8 @@ class MainWindow(QMainWindow):
                             # 11: [Multi] · 16장 보기 and moving the 3D bars only when switched on;
                             # 12: the photo list opens on 전체, the newest OD | OS on screen;
                             # 13: no 깊이 · 배율 막대 over the 3D eyes until switched on;
-                            # 14: RetiCam 3100 Plus photos at the camera's own 176° again (0.13.78)
+                            # 14: RetiCam 3100 Plus photos at the camera's own 176° again (0.13.78);
+                            # 15: 병변 자동 판정 off until switched on (0.13.93)
 
     def _on_relief(self, on: bool) -> None:
         self.settings.relief3d = bool(on)
@@ -8221,6 +8226,7 @@ class MainWindow(QMainWindow):
         self._spot_pane = self._build_spot_pane()
         side.addWidget(self._spot_pane)
         side.setStretchFactor(side.count() - 1, 1)
+        self._spot_pane.setVisible(bool(self.settings.detail_spots))   # (0.13.93: 병변 자동 판정 is an option)
         self._ov_side = side
         self.ov_split = QSplitter(Qt.Orientation.Horizontal)
         self.ov_split.setChildrenCollapsible(False)
@@ -8512,7 +8518,7 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _=False, k=step: self._spot_step(k))
             row.addWidget(b)
         # [표시 ▾]: the marks on the big photo on / off (off at first: the photo stays readable); ▾ their look,
-        # and whether 의심 부위 are looked for at all
+        # and 병변 자동 판정 as a whole off
         self.b_spots = QToolButton()
         self.b_spots.setObjectName("ovDisc3d")
         self.b_spots.setCheckable(True)
@@ -8520,7 +8526,7 @@ class MainWindow(QMainWindow):
         self.b_spots.setFixedSize(58, 26)
         self.b_spots.setCursor(Qt.CursorShape.PointingHandCursor)
         self.b_spots.setToolTip("큰 사진에 의심 부위 표시 켜기 / 끄기 (꺼도 이 칸은 의심 부위를 확대합니다)\n"
-                                "▾: 표시 모양 — 화살표 · 모서리 · 네모 · 번호만, 의심 부위 찾기 켜기 / 끄기")
+                                "▾: 표시 모양 — 화살표 · 모서리 · 네모 · 번호만, 병변 자동 판정 끄기")
         self.b_spots.setAccessibleName("큰 사진에 의심 부위 표시")
         self.b_spots.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
         self.b_spots.setChecked(bool(self.settings.detail_spot_marks))
@@ -8547,11 +8553,11 @@ class MainWindow(QMainWindow):
         self.act_spot_dx.setChecked(bool(self.settings.detail_diseases))
         self.act_spot_dx.setToolTip("칸 위에 사진 전체로 본 질환 의심(병적 근시 · 망막색소변성 · 시신경유두부종)을 한 줄로 씁니다")
         self.act_spot_dx.toggled.connect(self._set_diseases)
-        self.act_spot_find = menu.addAction("의심 부위 찾기")
+        self.act_spot_find = menu.addAction("병변 자동 판정 사용")
         self.act_spot_find.setCheckable(True)
         self.act_spot_find.setChecked(bool(self.settings.detail_spots))
-        self.act_spot_find.setToolTip("끄면 Detail의 사진에서 의심 부위를 찾지 않습니다")
-        self.act_spot_find.toggled.connect(self._set_spots)
+        self.act_spot_find.setToolTip("끄면 이 칸이 없어지고 사진을 자동으로 판정하지 않습니다 — 다시 켜기: 설정 → 화면 · 툴바")
+        self.act_spot_find.toggled.connect(self._spots_off_by_menu)
         self.b_spots.setMenu(menu)
         row.addWidget(self.b_spots)
         v.addWidget(heading)
@@ -8570,8 +8576,10 @@ class MainWindow(QMainWindow):
         return pane
 
     def _set_spots(self, on: bool) -> None:
-        """▾ 의심 부위 찾기: 의심 부위 found on every photo shown on Detail (remembered) — or nothing of it."""
+        """병변 자동 판정 (설정 → 화면 · 툴바, or ▾ off; remembered; off at first): 의심 부위 found on every photo shown
+        on Detail — or nothing of it: no pane, no mark, no model reading the photo."""
         on = bool(on)
+        shown = self._spot_pane.isVisibleTo(self._ov_side)
         if self.act_spot_find.isChecked() != on:
             self.act_spot_find.blockSignals(True)
             self.act_spot_find.setChecked(on)
@@ -8579,8 +8587,20 @@ class MainWindow(QMainWindow):
         if bool(self.settings.detail_spots) != on:
             self.settings.detail_spots = on
             self._save_settings_quietly()
+        if shown == on:
+            return
+        self._spot_pane.setVisible(on)
+        if on:
+            self._ov_side.setSizes([1000] * self._ov_side.count())     # (the three as high as each other)
+        self._spot_marks.set_visible(self._spot_marks_on())
+        QTimer.singleShot(0, self._ov_apply)     # the panes' heights changed: each looks at its place again
         if self._ov_on and self.current is not None and self.view2d.has_image():
             self._spots_look(self.current, self.view2d._rgb)
+
+    def _spots_off_by_menu(self, on: bool) -> None:
+        self._set_spots(on)
+        if not on:
+            self.lbl_status.setText("병변 자동 판정을 껐습니다 — 다시 켜기: 설정 → 화면 · 툴바")
 
     def _set_diseases(self, on: bool) -> None:
         """▾ 질환 의심 보이기 (remembered; on at first)."""
@@ -8658,8 +8678,8 @@ class MainWindow(QMainWindow):
         if row is None or rgb is None:
             self._spots_show("")
             return
-        if not self.settings.detail_spots:
-            self._spots_show("의심 부위 찾기가 꺼져 있습니다 — [표시 ▾] 메뉴의 '의심 부위 찾기'로 켭니다")
+        if not self.settings.detail_spots:           # 병변 자동 판정 off: the pane is not there, nothing is looked for
+            self._spots_show("")
             return
         if lesions.problem():
             self._spots_show(self.SPOT_NO_MODEL)

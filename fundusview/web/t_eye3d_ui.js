@@ -4,7 +4,7 @@
 import { el } from "./util.js";
 import { toolGet, toolUrl, renderUrl } from "./tools.js";
 import { tableOf, toneIsIdentity } from "./view.js";
-import { PI, clamp, motion, bitmapOf, pixelsOf, maxTexture } from "./t_eye3d_gl.js";
+import { PI, clamp, motion, bitmapOf, pixelsOf, maxTexture, inflate } from "./t_eye3d_gl.js";
 
 // -----------------------------------------------------------------------------------------------------
 // 3D 보기 설정: the viewer's (the server's settings) until changed in this browser
@@ -68,15 +68,14 @@ export async function photoPixels(id, {max = 4096, st = null} = {}) {
   for (let i = 0; i < rgba.length; i += 4) rgba[i + 3] = a[i];
   return {rgba, w, h, canvas};
 }
-// 망막 높낮이: {H: Float32Array −1…1, w, h, step}
+// 망막 높낮이: {H: Float32Array −1…1, w, h, step, shade: what 입체 조명 reads of it (relief.shading, RGBA)}
 export async function heights(id, tmaxDeg, disc, fovea) {
   const r = await toolGet("eye3d", "relief", {id, tmax: tmaxDeg.toFixed(2), disc: disc ? disc.map(v => v.toFixed(2)) : "",
     fovea: fovea ? fovea.map(v => v.toFixed(2)) : ""});
-  const bin = atob(r.heights), u8 = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-  const dv = new DataView(u8.buffer), H = new Float32Array(r.w * r.h);
+  const [q, shade] = await Promise.all([inflate(r.heights), inflate(r.shade)]);
+  const dv = new DataView(q), H = new Float32Array(r.w * r.h);
   for (let i = 0; i < H.length; i++) H[i] = dv.getUint16(i * 2, true) / 65535 * 2 - 1;
-  return {H, w: r.w, h: r.h, step: r.step};
+  return {H, w: r.w, h: r.h, step: r.step, shade: new Uint8Array(shade)};
 }
 
 // -----------------------------------------------------------------------------------------------------

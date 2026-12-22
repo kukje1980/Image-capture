@@ -530,7 +530,7 @@ export const NO_WEBGL = "이 브라우저에서는 WebGL 2를 쓸 수 없어 3D 
 const OLD_BROWSER = "이 브라우저는 오래되어 3D 안구를 그릴 수 없습니다 — Chrome 또는 Edge 최신 버전에서 열어 주세요";
 
 // what the data file holds deflated (webtools/eye3d.py _z): the bytes again
-async function inflate(s) {
+export async function inflate(s) {
   const stream = new Blob([b64(s, Uint8Array)]).stream().pipeThrough(new DecompressionStream("deflate"));
   return new Response(stream).arrayBuffer();
 }

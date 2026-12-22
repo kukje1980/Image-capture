@@ -128,6 +128,8 @@ def test_browsing_reads_ahead_and_effects_follow_their_controls(app, tmp_path, d
         w.pop_photo3d.hide()
         w.b_show3d.click()
         assert w.pop_show3d.isVisible() and w.pop_show3d.isAncestorOf(w.c_grid)
+        for back in (w.c_surface3d, w.s_height3d, w.c_relief3d):        # 망막 입체: to be switched on here (0.13.93)
+            assert back.isVisible() and w.pop_show3d.isAncestorOf(back)
         w.pop_show3d.hide()
         w.b_fit3d.click()
         assert w.pop_fit3d.isVisible() and w.pop_fit3d.isAncestorOf(w.sp_fov)
