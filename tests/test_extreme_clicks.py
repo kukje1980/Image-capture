@@ -196,6 +196,78 @@ def test_detail_from_16_photos_shows_the_photo_picked_and_a_click_keeps_it(win):
     assert w.current["id"] == iid and w.picks() == [iid]                        # (was: shown, let go)
 
 
+def _mouse(vp, kind, pos, at, mods=None):
+    """A left button event of the list as Qt sends it, made at ``at`` ms."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    typ = {"press": QEvent.Type.MouseButtonPress, "release": QEvent.Type.MouseButtonRelease,
+           "double": QEvent.Type.MouseButtonDblClick}[kind]
+    held = Qt.MouseButton.NoButton if kind == "release" else Qt.MouseButton.LeftButton
+    e = QMouseEvent(typ, QPointF(pos), QPointF(vp.mapToGlobal(pos)), Qt.MouseButton.LeftButton, held,
+                    mods or Qt.KeyboardModifier.NoModifier)
+    e.setTimestamp(at)
+    QApplication.sendEvent(vp, e)
+
+
+def test_a_photo_picked_and_soon_clicked_again_is_let_go(win):
+    """0.13.94: Qt calls the second of two clicks within the system's double click time (Windows: 500 ms) a double
+    click; the list took every one of them for nothing, so a photo picked and soon clicked again stayed picked."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    vp, at = w.thumbs.viewport(), 100_000
+
+    def two(first, second, gap, mods=None):
+        nonlocal at
+        at += 5000
+        for iid, kind, t in ((first, "press", at), (second, "double", at + gap)):
+            pos = w.thumbs.visualItemRect(_item(w, iid)).center()
+            _mouse(vp, kind, pos, t, mods)
+            _mouse(vp, "release", pos, t + 50, mods)
+            app.processEvents()
+
+    rf3, od3 = ids["rf3"], ids["od3"]
+    slow = QApplication.doubleClickInterval() - 1       # (the last moment Qt calls it a double click)
+    assert slow > w.DOUBLE_MS
+    for gap, left in ((120, [rf3]), (w.DOUBLE_MS - 1, [rf3]), (w.DOUBLE_MS, []), (slow, [])):
+        w.clear_picks()
+        two(rf3, rf3, gap)
+        assert w.picks() == left, f"{gap} ms"
+    w.clear_picks()
+    two(rf3, od3, 100)                                  # another photo: always a click of its own
+    assert w.picks() == [rf3, od3]
+    w._select_from_multi(od3)
+    two(rf3, rf3, slow, Qt.KeyboardModifier.ControlModifier)      # Ctrl+click: ② on, and off again
+    assert w.compare is None
+    two(rf3, rf3, 100, Qt.KeyboardModifier.ControlModifier)
+    assert w.compare is not None and w.compare["id"] == rf3
+    w.clear_picks()                                     # a double click begun elsewhere: nothing, as before
+    _mouse(vp, "double", w.thumbs.visualItemRect(_item(w, rf3)).center(), at + 5000)
+    assert w.picks() == []
+
+
+def test_a_click_between_two_photos_of_the_list_takes_the_photo_of_that_cell(win):
+    """0.13.94: in a row not grown (3D, 미리 보기 off) the few pixels between two photos did nothing."""
+    from PySide6.QtCore import QPoint
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    t = w.thumbs
+    t.set_dock(None)
+    for i in range(t.count()):
+        cell = t.cell_rect(i)
+        assert not cell.isEmpty()
+        for x in range(cell.left(), cell.right() + 1):
+            for y in (cell.top(), cell.center().y(), cell.bottom()):
+                assert t.itemAt(QPoint(x, y)) is t.item(i), (i, x, y)
+    last = t.cell_rect(t.count() - 1)
+    assert t.itemAt(QPoint(last.right() + 5, last.center().y())) is None         # (past the row's last photo)
+
+
 # -- random mouse work ---------------------------------------------------------------------------------------
 def _check(w, what):
     """What is on screen agrees with what is selected (the photo list's numbers, Simple's cells, Detail,

@@ -513,6 +513,7 @@ class MainWindow(QMainWindow):
         self._dock_ends = (0.0, 0.0)         # … and where that is on its way from and to
         self._peek_scale = 2.0
         self._book_wheel = 0.0               # the wheel over the list, until it makes a whole notch
+        self._strip_down = (None, 0)         # the last click on it: (photo, when — ms) (``_strip_click``)
         self._strip_press = False            # the left button went down on the photo list (a drag from it)
         self._multi_auto = True              # Simple, nothing picked: 화면 분할 fits the photos of the list
         self._split_via = SIMPLE             # the 다중 보기 page is Simple's or Multi's (which icon is lit,
@@ -4670,7 +4671,7 @@ class MainWindow(QMainWindow):
                 and e.button() == Qt.MouseButton.LeftButton
                 and e.modifiers() & Qt.KeyboardModifier.ControlModifier):
             item = self.thumbs.itemAt(e.position().toPoint())
-            if e.type() == QEvent.Type.MouseButtonPress and item is not None:
+            if item is not None and self._strip_click(e, item.data(Qt.ItemDataRole.UserRole)):
                 self._pick_second(item.data(Qt.ItemDataRole.UserRole))
             return True
         # Shift+click (0.13.51): every photo from the one clicked last to this one is picked
@@ -4687,7 +4688,8 @@ class MainWindow(QMainWindow):
         # plain click = the photo above (Simple: in its eye's place · Multi: it joins / leaves, numbered ·
         # Detail · 3D: shown there). A double click is that one click, nothing more (0.13.88: Detail is
         # a double click on the big photo of Simple · Multi only — on the list, the second click of a
-        # double click took a photo just picked out again, or opened Detail unasked)
+        # double click took a photo just picked out again, or opened Detail unasked). 0.13.94: a photo picked and
+        # clicked again to let it go is two clicks, also within the system's double click time (``_strip_click``)
         if (e.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
                          QEvent.Type.MouseButtonDblClick)
                 and obj is self.thumbs.viewport()
@@ -4697,12 +4699,32 @@ class MainWindow(QMainWindow):
             if item is None:
                 return super().eventFilter(obj, e)
             iid = item.data(Qt.ItemDataRole.UserRole)
-            if e.type() == QEvent.Type.MouseButtonPress:
+            if self._strip_click(e, iid):
                 self.thumbs.setFocus(Qt.FocusReason.MouseFocusReason)   # (Delete · Ctrl+A are the list's now)
                 self._pick_anchor = iid
                 self._press_photo(iid)
             return True
         return super().eventFilter(obj, e)
+
+    DOUBLE_MS = 250                          # two presses closer than this on one photo: a double click
+
+    def _strip_click(self, e, image_id: int) -> bool:
+        """The left button went down on that photo of the list: is it a click of its own? The second press of a
+        double click is not. Qt calls every press within the system's double click time one (Windows: 500 ms),
+        so a photo picked and soon clicked again to let it go stayed picked, now and then (0.13.94): only a press
+        within ``DOUBLE_MS`` of the last, on the same photo, is one. The second press of a double click begun
+        elsewhere (a button of a window that closed over the list, say) is none, as before. (By the times of the
+        events: a click that waited while the program was busy is judged by when it was made.)"""
+        if e.type() not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            return False
+        last, at = self._strip_down
+        if e.type() == QEvent.Type.MouseButtonDblClick:
+            since = e.timestamp() - at
+            if last is None or since >= QApplication.doubleClickInterval() or (
+                    image_id == last and since < self.DOUBLE_MS):
+                return False
+        self._strip_down = (image_id, e.timestamp())
+        return True
 
     def _press_photo(self, image_id: int, stay: bool = False) -> None:
         """A plain click on a photo of the strip (``_click_pick``) — on Multi (16장 보기, ``stay``)

@@ -494,6 +494,68 @@ def test_the_last_photo_picked_clicked_again_leaves_nothing_picked_in_a_browser(
     assert simple["picks"] == opened["picks"] and simple["cells"] == len(opened["picks"]) and simple["empty"] is None
 
 
+QUICK = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], simple: [], grid: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1280, height: 860}});
+  page.setDefaultTimeout(20000);
+  page.on('pageerror', e => out.errors.push(e.message));
+  // (the page's own state, to begin each round with nothing selected)
+  await page.route('**/app.js*', async r => {
+    const f = await r.fetch();
+    await r.fulfill({response: f, body: await f.text() + '\n;window.T = {S, render};'});
+  });
+  try {
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#key', '비밀 1234');
+    await page.click('#login button');
+    await page.waitForSelector('#plw:not([hidden])');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    out.ids = (await page.$$eval('#rows .th', t => t.map(x => +x.dataset.id))).slice(0, 2);
+    for (const [mode, sel] of [['simple', '#rows .th'], ['grid', '.gcell']])
+      for (const [gap, hold] of [[60, 60], [170, 120]]) {       // (170 + 120: the button down as the first click's wait ends)
+        await page.evaluate(m => { const {S, render} = window.T; Object.assign(S, {picks: [], defaultPicks: [], current: null, mode: m}); render(); }, mode);
+        await page.waitForTimeout(500);
+        const at = [];
+        for (const id of out.ids) { const r = await (await page.$(`${sel}[data-id="${id}"]`)).boundingBox(); at.push([r.x + r.width / 2, r.y + r.height / 2]); }
+        await page.mouse.click(...at[0]);
+        await page.waitForTimeout(gap);
+        await page.mouse.move(...at[1]);
+        await page.mouse.down();
+        await page.waitForTimeout(hold);
+        await page.mouse.up();
+        await page.waitForTimeout(450);
+        out[mode].push(await page.evaluate(() => [...window.T.S.picks]));
+      }
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def test_two_photos_clicked_quickly_are_both_picked_in_a_browser(served, tmp_path):
+    """0.13.94: a click on the photo list · 16장 보기 waits a moment (it may be a double click). A click on another
+    photo meanwhile took the first one back, and one whose button was down as the wait ended was lost."""
+    node = _browser()
+    if node is None:
+        pytest.skip("node with playwright not installed")
+    script = tmp_path / "quick.js"
+    script.write_text(QUICK, encoding="utf-8")
+    out = subprocess.run([node, str(script), served[2]], capture_output=True, text=True, timeout=240,
+                         cwd=str(tmp_path))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert not got["errors"], got["errors"]
+    assert len(got["ids"]) == 2
+    assert got["simple"] == [got["ids"]] * 2 and got["grid"] == [got["ids"]] * 2
+
+
 DETAIL_LET_GO = r"""
 const { chromium } = require('playwright');
 (async () => {
