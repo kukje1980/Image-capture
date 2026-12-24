@@ -3,7 +3,7 @@
 // 황반 · 시신경 유두 확대), the photo list (OD row · OS row, 날짜 책갈피), the 영상 처리 toolbar, 측정 · 병변 핀,
 // 정보 수정, 사진 가져오기 → 환자 정보 확인, 저장 · 인쇄. Every photo, number and edit comes from the server,
 // worked out by the program's own code (webapi.py).
-import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS, setTip, shortTip } from "./util.js";
+import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS, setTip, shortTip, released } from "./util.js";
 import { PhotoView, Closeup, newState, copyState, sameState, turn, orientation, drawMarks, tableOf, toneIsIdentity,
   SPOT_STYLES, spotAt, isProcessed, LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel } from "./view.js";
 import { openTool, windowOpen, tabOf, toolGet, toolPost, toolUrl } from "./tools.js";
@@ -906,6 +906,7 @@ async function loadPatients() {
     $("pids").innerHTML = S.patients.map(p => `<option value="${esc(p.patient_id)}">${esc(p.name || "")}</option>`).join("");
     S.patientsTag = tag;
   }
+  await released();                               // (a row being clicked is not drawn anew under the mouse)
   if (!$("plw").hidden) fillPatients();
 }
 function periodQuery() {
@@ -1109,7 +1110,9 @@ async function openPatient(ref, {exam = null, keep = false} = {}) {
   S.ref = ref;
   S.patient = ref === "none" ? null : await dbcall("get_patient", [ref]);
   if (ref !== "none" && !S.patient) { S.ref = null; render(); return; }
-  S.exams = await api(`/api/exams/${ref}`);
+  const exams = await api(`/api/exams/${ref}`);
+  if (keep) { await released(); if (S.ref !== ref) return; }     // (a photo being clicked · another patient opened by it)
+  S.exams = exams;
   S.photos = S.exams.flatMap(x => [...x.photos].reverse());
   const ids = new Set(S.photos.map(p => p.id));
   if (!same) { S.procs.clear(); S.infos.clear(); S.starsOnly = false; endWide(); }
@@ -1904,10 +1907,21 @@ function renderStatus() {
 // =====================================================================================================
 // pins · marks · the photo's menu
 // =====================================================================================================
-async function savePins(id, list, text, record = true) {
-  const before = (S.infos.get(id)?.pins || []).map(q => ({x: q.x, y: q.y, note: q.note}));
-  let info;
-  try { info = await post(`/api/photo/${id}/pins`, {pins: list}); } catch (e) { return fail(e); }
+// ``list``: the pins, or what makes them of those there are. One save at a time (0.13.95): two pins put in quickly —
+// the second sent the pins as they were before the first was saved, and the first was lost
+let pinSaving = Promise.resolve();
+function savePins(id, list, text, record = true) {
+  const mine = pinSaving.then(() => savePinsNow(id, list, text, record));
+  pinSaving = mine.catch(() => {});
+  return mine;
+}
+async function savePinsNow(id, list, text, record) {
+  let info, before;
+  try {
+    // (what is known of the photo is let go when something changes elsewhere: asked again — never taken for "no pins")
+    before = (await ensureInfo(id)).pins.map(q => ({x: q.x, y: q.y, note: q.note}));
+    info = await post(`/api/photo/${id}/pins`, {pins: typeof list === "function" ? list(before) : list});
+  } catch (e) { return fail(e); }
   if (record) { const p = proc(id); p.undo.push({kind: "pins", pins: before}); p.undo.splice(0, p.undo.length - 30); }
   S.infos.set(id, info);
   for (const v of allViews()) if (v.info?.id === id) v.setInfo(info);

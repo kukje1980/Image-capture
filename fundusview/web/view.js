@@ -3,7 +3,7 @@
 // (imaging.tone), turned and flipped, zoomed and dragged; on it the disc and macula, the pins and the
 // measurements. The page asks the server for every number it shows (길이 · 핀 위치), so they read as
 // in the viewer.
-import { el, toneTable, pinArrow, pinTail, toSegment } from "./util.js";
+import { el, toneTable, pinArrow, pinTail, toSegment, doubleOn, DOUBLE_MS } from "./util.js";
 
 const PIN_SIZE = 6.8;              // 병변 핀: an arrow's size on screen (34 px long), as on the 3D eye
 
@@ -629,7 +629,8 @@ export class PhotoView {
     c.addEventListener("dblclick", e => {
       if (this.tool === "cd_area") { e.preventDefault(); this.closePolygon(); return; }
       if (this.tool !== "pan" && this.tool !== "zoom") return;
-      e.preventDefault(); this.opts.onOpen?.(this, e);
+      e.preventDefault();
+      if (doubleOn(c)) this.opts.onOpen?.(this, e);
     });
     c.addEventListener("contextmenu", e => {
       if (!this.info) return;
@@ -799,10 +800,16 @@ export class PhotoView {
       const t = await this.opts.ask?.("글자", "");
       if (t) { this.annots.push({k: "text", p, text: t}); this.paint(); }
     } else if (this.tool === "pin") {
-      const i = this._pinAt(x, y);
-      const list = this.info.pins.map(q => ({x: q.x, y: q.y, note: q.note}));
-      if (i >= 0) list.splice(i, 1); else list.push({x: p[0], y: p[1], note: ""});
-      this.opts.onPins?.(this, list, i >= 0 ? `핀 ${i + 1} 지움` : "핀을 꽂았습니다");
+      const was = this._pinClick;                              // (a double click by habit: one click)
+      this._pinClick = {x, y, t: e.timeStamp};
+      if (was && e.timeStamp - was.t < DOUBLE_MS && Math.hypot(x - was.x, y - was.y) <= 5) return;
+      const i = this._pinAt(x, y), gone = i >= 0 ? this.info.pins[i] : null;
+      // (what is done to the pins there are when its turn comes: the click before may not be saved yet)
+      this.opts.onPins?.(this, list => {
+        if (!gone) return [...list, {x: p[0], y: p[1], note: ""}];
+        const k = list.findIndex(q => q.x === gone.x && q.y === gone.y);
+        return list.filter((_, j) => j !== k);
+      }, gone ? `핀 ${i + 1} 지움` : "핀을 꽂았습니다");
     } else if (this.tool.startsWith("mark-")) {
       this.opts.onMark?.(this, this.tool.slice(5), p);
     } else {

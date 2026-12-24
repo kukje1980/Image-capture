@@ -44,7 +44,7 @@ from PySide6.QtWidgets import (
 from .. import measure
 from ..imaging import cv2 as _cv2
 from . import motion
-from .widgets import RoundCorners, pin_arrow, pin_tail, to_segment
+from .widgets import DOUBLE_MS, RoundCorners, pin_arrow, pin_tail, to_segment
 
 TOOLS = {
     "zoom": "확대/축소", "length": "길이 측정", "angle": "각도 측정",
@@ -239,6 +239,7 @@ class ImageView(QGraphicsView):
         self.fit_width = False
         # tools (a plain left drag moves the photo until another tool is picked; the wheel zooms)
         self.tool = "zoom"
+        self._press_ms = 0               # when the last press was made (the event's own time)
         self._drag: dict | None = None
         self._annots: list[list[QGraphicsItem]] = []   # one entry per finished annotation
         self._pins: list[tuple[float, float, str]] = []   # 병변 핀 (pins.py): pixel and what is written by it
@@ -998,6 +999,7 @@ class ImageView(QGraphicsView):
     def mousePressEvent(self, e):
         pos = e.position().toPoint()
         btn = e.button()
+        self._press_ms = e.timestamp()
         self.stop_motion()                            # a touch stops whatever was gliding
         self._mouse_at = pos
         self._vel.reset()
@@ -1095,10 +1097,19 @@ class ImageView(QGraphicsView):
         e.accept()
 
     def mouseDoubleClickEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            self.mousePressEvent(e)                  # (only the left button double clicks)
+            return
         if self.tool == "cd_area" and len(self._pts) >= 3:
             self._close_polygon()
             return
-        if self.tool in ("angle", "cd_area", "length", "arrow", "cd_length", "text", "pin"):
+        if self.tool in ("length", "arrow", "cd_length") or (
+                self.tool == "pin" and e.timestamp() - self._press_ms >= DOUBLE_MS):
+            # 0.13.95: a press of its own — a line begun soon after a click there was not drawn, a pin clicked
+            # again to take it away stayed (Qt calls every press within the system's time a double click)
+            self.mousePressEvent(e)
+            return
+        if self.tool in ("angle", "cd_area", "text", "pin"):
             return
         if self.dblclick_leaves and self.tool == "zoom":
             pass                                                         # (the window leaves the view)

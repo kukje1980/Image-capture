@@ -718,6 +718,9 @@ const { chromium } = require('playwright');
       await page.mouse.down();
       for (let i = 0; i <= 14; i++) { await page.mouse.move(cx - 70 + 10 * i, cy + (i % 3) * 6); await page.waitForTimeout(40); }
       await page.mouse.up();
+      await page.mouse.dblclick(cx, cy);                          // (0.13.95: dabbed twice — it left the 3D for Simple)
+      await page.waitForTimeout(300);
+      out.stays = await page.$$eval('.e3 .e3-canvas', t => t.length);
       await pop();
       await page.waitForFunction(() => document.querySelector('.e3 .e3-rd-note').textContent.startsWith('범위 '), null, {timeout: 30000});
       out.painted = await note();
@@ -755,12 +758,65 @@ const { chromium } = require('playwright');
     assert out["cleared"] == "박리 범위가 없습니다 — 자동으로 찾기 · 범위 그리기" and out["playOff"]
     assert out["loupe"] == ["block", "block", "none"]
     assert out["toolPop"] == 0 and out["cursor"] == "crosshair"
+    assert out["stays"] == 1
     assert "망막 위를 끌어 박리된 곳을 칠하세요" in out["where"]
     assert out["painted"].startswith("범위 ") and out["painted"].endswith(" — 추정 · 참고용") and out["changed"]
     assert " · 열공 " in out["torn"] and out["playing"] == "■ 멈춤"
     # kept with the photo as the viewer keeps it: the range, the tear
     kept = [photos.meta_of(r)["rd"] for r in _rows(c.db) if "rd" in photos.meta_of(r)]
     assert len(kept) == 1 and len(kept[0]["tears"]) == 1 and kept[0]["mask"]
+
+
+def test_quick_clicks_with_the_pin_on_stay_in_3d(web_served, web_browser):
+    """0.13.95: 병변 핀 on the eye: two quick clicks were a double click and closed the 3D window; a pin put in
+    before the one before was saved took that one away."""
+    c = web_served
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], pins: []};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1100, height: 760}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('response', async r => { if (r.url().endsWith('/pins')) out.pins.push((await r.json()).result.pins.length); });
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click('[data-key="view3d"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    await page.click('#menu button:has-text("3D — 보고 있는 사진")');
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    await page.waitForFunction(() => { const v = document.querySelector('.e3 .tw-busy'); return !v || v.hidden; }, null, {timeout: 90000});
+    out.nogl = await page.$$eval('.e3 .e3-nogl', t => t.length);
+    if (!out.nogl) {
+      await page.click('.e3 .e3-top button[aria-label="내부"]');
+      await page.waitForFunction(() => document.querySelector('.e3 .e3-bar:not(.lying) .e3-bar-start').textContent === '동공', null, {timeout: 30000});
+      await page.waitForTimeout(800);
+      await page.click('.e3 .e3-top button[aria-label="병변 핀"]');
+      const cb = await (await page.$('.e3 .e3-canvas')).boundingBox(), cx = cb.x + cb.width / 2, cy = cb.y + cb.height / 2;
+      const saved = n => page.waitForFunction(() => true).then(async () => { for (let i = 0; i < 60 && out.pins.length < n; i++) await page.waitForTimeout(100); await page.waitForTimeout(500); });
+      await page.mouse.dblclick(cx, cy);                         // (a double click by habit: one pin)
+      await saved(1);
+      await page.route('**/pins', async r => { await new Promise(f => setTimeout(f, 600)); await r.continue(); });
+      await page.mouse.click(cx - 70, cy);
+      await page.mouse.click(cx + 70, cy);
+      await saved(3);
+      out.stays = await page.$$eval('.e3 .e3-canvas', t => t.length);
+    }
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", c.base)
+    assert not out["errors"], out["errors"]
+    if out["nogl"]:
+        return
+    n = out["pins"][0]
+    assert out["pins"] == [n, n + 1, n + 2] and out["stays"] == 1
 
 
 def test_without_webgl2_the_page_says_so_in_korean(web_served, web_browser):

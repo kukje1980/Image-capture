@@ -16,7 +16,7 @@ import {
   removeEye, R, acquire, release, setU, upload, drawMesh, freeMesh, makeTexture, freeTexture, drawingSize, consts,
   model, data,
 } from "./t_eye3d_gl.js";
-import { pinArrow, pinTail, toSegment } from "./util.js";
+import { pinArrow, pinTail, toSegment, DOUBLE_MS } from "./util.js";
 
 export const PIN_COLOR = [255, 92, 138];
 const PIN_HIT = 11;                 // pixels round a pin's arrow that are "on" the pin
@@ -1557,7 +1557,7 @@ function makeEye(box, on) {
     }
     const was = E.drag; E.drag = null; E.touched = now();
     const [x, y] = offset(e);
-    if (was && click && e.type === "pointerup") { click = false; clicked(x, y); redraw(); return; }
+    if (was && click && e.type === "pointerup") { click = false; clicked(x, y, e.timeStamp); redraw(); return; }
     if (was && rclick && e.type === "pointerup") {   // a right click (no drag): a pin's menu, else the start view
       rclick = false;
       const i = pinAt(x, y);
@@ -1573,7 +1573,13 @@ function makeEye(box, on) {
   listen(canvas, "pointerup", up);
   listen(canvas, "pointercancel", up);
   listen(canvas, "pointerleave", () => { if (!pointers.size) setPinHover(-1); });
-  function clicked(px, py) {   // a left click (no drag)
+  let marked = null;   // the last click that put in a pin · a tear, or took one away
+  function clicked(px, py, t) {   // a left click (no drag)
+    if (E.rdTool === "tear" || E.pinMode) {   // (0.13.95: a double click by habit is one click — not in and out again)
+      const m = marked;
+      marked = [px, py, t];
+      if (m && t - m[2] < DOUBLE_MS && Math.hypot(px - m[0], py - m[1]) <= 5) return;
+    }
     if (E.rdTool === "tear") {   // 열공 지정: a tear at the place clicked
       const p = photoPixelAt(px, py);
       if (p) fire("rdTear", p[0], p[1]); else fire("rdMissed");
@@ -1612,7 +1618,8 @@ function makeEye(box, on) {
     zoomPos = pos;
     zoomGlide.add(steps);
   }, {passive: false});
-  listen(canvas, "dblclick", () => { interacted(); E.drag = null; if (!fire("dblclick")) resetView(true); });
+  // (0.13.95: not while a click does something of its own there — a pin clicked again or 범위 그리기 dabbed twice left the 3D)
+  listen(canvas, "dblclick", e => { if ((E.pinMode || E.rdTool) && photoPixelAt(...offset(e))) return; interacted(); E.drag = null; if (!fire("dblclick")) resetView(true); });
   listen(canvas, "keydown", e => {
     const k = e.key;
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "+", "=", "-", "_", "0", "Home"].includes(k)) {
