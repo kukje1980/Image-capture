@@ -60,9 +60,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pyinstaller pytest
-      # --durations: the slowest tests in the log (the suite is ~950 tests; a Windows runner takes ~16 min)
+      # --durations: the slowest tests in the log (the suite is ~1250 tests; a Windows runner takes 16 – 25 min:
+      # cut off at 25, a slow one never printed which test had failed, or why)
       - run: python -m pytest -q -o faulthandler_timeout=180 --durations=15 tests
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           QT_QPA_PLATFORM: offscreen
       # 설정 → 3D 렌더링 → 소프트웨어 렌더링: Qt draws with the bundled Mesa (opengl32sw.dll), a library of
