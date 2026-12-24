@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import _import_and_wait
 
 from fundusview import demo, detach, placement, rdnet, relief
 from fundusview import projection as proj
@@ -613,8 +614,6 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
     """박리 3D (0.13.66): on the 영상 처리 toolbar — 안저 입체 (0.13.72: on the photo itself, where it is
     shown — no 녹내장 분석 window any more), or the 3D eye with 박리 입체 on; ▾ chooses, and the button shows the
     one chosen last."""
-    import time
-
     from PySide6.QtWidgets import QApplication
 
     from fundusview.config import Settings
@@ -644,14 +643,7 @@ def test_the_bottom_button_opens_either_3d_of_the_detachment(tmp_path, monkeypat
         assert "사진을 먼저" in w.lbl_status.text()
         folder = tmp_path / "demo"
         write_demo_folder(folder)
-        w.service.import_paths([str(folder / "RetiCam")])
-        t = time.time()
-        while time.time() - t < 30 and not db.list_patients():
-            app.processEvents()
-            time.sleep(0.02)
-        for _ in range(80):
-            app.processEvents()
-            time.sleep(0.01)
+        _import_and_wait(app, w, [folder / "RetiCam"])      # (every file: a late one would be followed)
         patient = db.list_patients()[0]
         w._select_patient_ref(patient["id"])
         w.patient_list.hide()
