@@ -556,6 +556,124 @@ def test_two_photos_clicked_quickly_are_both_picked_in_a_browser(served, tmp_pat
     assert got["simple"] == [got["ids"]] * 2 and got["grid"] == [got["ids"]] * 2
 
 
+CLICKS = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: []};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1280, height: 860}});
+  page.setDefaultTimeout(20000);
+  page.on('pageerror', e => out.errors.push(e.message));
+  await page.route('**/app.js*', async r => {
+    const f = await r.fetch();
+    await r.fulfill({response: f, body: await f.text() + '\n;window.T = {S, PL, render, loadPatients, openPatient, dv: () => detailView};'});
+  });
+  const quick = async (x, y, n = 2) => {                       // (n clicks, as a mouse makes them: the 2nd a double click)
+    await page.mouse.move(x, y);
+    for (let k = 1; k <= n; k++) { await page.mouse.down({clickCount: k}); await page.mouse.up({clickCount: k}); await page.waitForTimeout(60); }
+    await page.waitForTimeout(500);
+  };
+  const mid = async s => { const r = await (await page.$(s)).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  const show = async o => { await page.evaluate(o => { Object.assign(window.T.S, {defaultPicks: [], split: 0, tool: 'pan'}, o); return window.T.render(); }, o); await page.waitForTimeout(500); };
+  try {
+    await page.goto(base + '/');
+    await page.waitForSelector('#login:not([hidden])');
+    await page.fill('#key', '비밀 1234');
+    await page.click('#login button');
+    await page.waitForSelector('#plw:not([hidden])');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    const row = '#ptable tbody tr[data-ref]:not([data-ref="none"])';
+    // the list drawn anew by a change elsewhere while the button is down on a patient · on a photo
+    out.ref = +(await page.getAttribute(row, 'data-ref'));
+    await page.evaluate(() => { window.T.PL.sel = null; });
+    await page.mouse.move(...await mid(row));
+    await page.mouse.down();
+    await page.evaluate(() => { window.T.loadPatients(); });
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    out.sel = await page.evaluate(() => window.T.PL.sel);
+    await page.dblclick(row);
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    const ids = out.ids = await page.$$eval('#rows .th', t => t.map(x => +x.dataset.id));
+    await show({mode: 'simple', picks: [ids[0]], current: ids[0]});
+    await page.mouse.move(...await mid(`#rows .th[data-id="${ids[1]}"]`));
+    await page.mouse.down();
+    await page.evaluate(() => { window.T.openPatient(window.T.S.ref, {keep: true}); });
+    await page.waitForTimeout(400);
+    await page.mouse.up();
+    await page.waitForTimeout(700);
+    out.picks = await page.evaluate(() => [...window.T.S.picks]);
+    // ✕ clicked twice: the cell goes, and the second click is no double click on the photo that took its place
+    await show({mode: 'simple', picks: ids.slice(0, 2), current: ids[0]});
+    await page.hover('#simple .cell');
+    await quick(...await mid('#simple .cell .x'));
+    out.x = await page.evaluate(() => [window.T.S.mode, window.T.S.picks.length]);
+    // ▶ clicked quickly past the last photo (2 · 4 clicks); a double click there afterwards leaves Detail
+    out.nav = [];
+    for (const n of [2, 4]) {
+      await show({mode: 'detail', picks: [ids[0]], current: ids[0]});
+      for (let k = 0; k < 12; k++) {                            // (to the last photo but one)
+        const last = await page.evaluate(() => { const v = window.T.dv(); v.navR.click(); return new Promise(r => setTimeout(() => r(!v.navR.classList.contains('show')), 150)); });
+        if (last) break;
+      }
+      await page.evaluate(() => { window.T.dv().navL.click(); });
+      await page.waitForTimeout(400);
+      const at = await page.evaluate(() => { const v = window.T.dv(), r = v.navR.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, v.navR.classList.contains('show')]; });
+      await quick(at[0], at[1], n);
+      out.nav.push([at[2], await page.evaluate(() => [window.T.S.mode, window.T.dv().navR.classList.contains('show')])]);
+      if (n === 4) { await page.waitForTimeout(600); await quick(at[0], at[1]); out.nav.push(await page.evaluate(() => window.T.S.mode)); }
+    }
+    // two pins put in before the first is saved · a double click by habit: one pin
+    await page.route('**/pins', async r => { await new Promise(f => setTimeout(f, 300)); await r.continue(); });
+    await show({mode: 'detail', picks: [ids[0]], current: ids[0], tool: 'pin'});
+    const c = await page.evaluate(() => { const r = window.T.dv().canvas.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const pins = () => page.evaluate(() => window.T.dv().info.pins.length);
+    out.pins = [await pins()];
+    await page.mouse.click(c[0] - 60, c[1]);
+    await page.waitForTimeout(100);
+    await page.mouse.click(c[0] + 60, c[1]);
+    await page.waitForTimeout(1200);
+    out.pins.push(await pins());
+    await quick(c[0], c[1] + 90);
+    await page.waitForTimeout(700);
+    out.pins.push(await pins());
+    await page.mouse.click(c[0], c[1] + 90);                     // (clicked again: out)
+    await page.waitForTimeout(800);
+    out.pins.push(await pins());
+    // a change elsewhere lets go of what is known of the photo: a pin put in just then keeps the others
+    await page.evaluate(() => { window.T.S.infos.clear(); });
+    await page.mouse.click(c[0], c[1] - 90);
+    await page.waitForTimeout(1200);
+    out.pins.push(await pins());
+  } catch (e) { out.errors.push('step: ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+"""
+
+
+def test_no_click_is_lost_or_taken_for_a_double_click_in_a_browser(served, tmp_path):
+    """0.13.95: a list drawn anew by a change elsewhere while the button was down on it lost the click; ▶ up to the
+    last photo and ✕ clicked quickly left the page (the next click came down on the photo, a double click); a pin
+    put in before the one before was saved took that one away."""
+    node = _browser()
+    if node is None:
+        pytest.skip("node with playwright not installed")
+    script = tmp_path / "clicks.js"
+    script.write_text(CLICKS, encoding="utf-8")
+    out = subprocess.run([node, str(script), served[2]], capture_output=True, text=True, timeout=240,
+                         cwd=str(tmp_path))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert not got["errors"], got["errors"]
+    assert got["sel"] == got["ref"] and got["picks"] == got["ids"][:2]
+    assert got["x"] == ["simple", 1]
+    assert got["nav"] == [[True, ["detail", False]]] * 2 + ["simple"]
+    n = got["pins"][0]
+    assert got["pins"] == [n, n + 2, n + 3, n + 2, n + 3]
+
+
 DETAIL_LET_GO = r"""
 const { chromium } = require('playwright');
 (async () => {

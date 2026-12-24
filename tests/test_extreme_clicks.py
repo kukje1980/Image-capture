@@ -269,6 +269,143 @@ def test_a_click_between_two_photos_of_the_list_takes_the_photo_of_that_cell(win
 
 
 # -- random mouse work ---------------------------------------------------------------------------------------
+def test_quick_clicks_of_the_tools_on_the_big_photo_count(win):
+    """0.13.95: a press soon after a click on the same place is a double click to Qt, and the tools took it for
+    nothing: a line begun there was not drawn, a pin clicked again to take it away stayed."""
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    app, w, db, refs, ids = win
+    _open(app, w, refs["kim"])
+    w.open_large(ids["od3"])
+    _let_go(app, w)
+    v, vp = w.view2d, w.view2d.viewport()
+    a = vp.rect().center()
+    b, left = a + QPoint(90, 30), Qt.MouseButton.LeftButton
+    v._ask_text = lambda *_: "글자"
+    for tool in ("length", "arrow", "cd_length"):
+        v.set_tool(tool)
+        n = len(v._annots)
+        for kind, pos, at in (("press", a, 0), ("release", a, 60), ("double", a, 300)):
+            _mouse(vp, kind, pos, 100_000 + at)
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.Type.MouseMove, QPointF(b), QPointF(vp.mapToGlobal(b)),
+                                               Qt.MouseButton.NoButton, left, Qt.KeyboardModifier.NoModifier))
+        _mouse(vp, "release", b, 100_600)
+        assert ("cup" in v._cd) if tool == "cd_length" else len(v._annots) == n + 1, tool
+    got = []
+    v.set_tool("pin")
+    v.pinPlaced.connect(lambda *_: got.append("in"))
+    v.pinPicked.connect(lambda *_: got.append("out"))
+    # closer than 250 ms: a double click, one click — the pin in; then out and in again
+    for t0, gap, want in ((200_000, 120, ["in"]), (210_000, w.DOUBLE_MS, ["out", "in"])):
+        got.clear()
+        for kind, at in (("press", 0), ("release", 60), ("double", gap), ("release", gap + 60)):
+            _mouse(vp, kind, a, t0 + at)
+            app.processEvents()
+        assert got == want, gap
+
+
+def test_the_arrow_clicked_quickly_up_to_the_last_photo_stays_on_detail(win):
+    """0.13.95: ▶ goes away at the last photo; the next quick click came down on the photo as the second of a
+    double click — Detail was left for Simple. (A double click made there afterwards still leaves it.)"""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    app, w, db, refs, ids = win
+    w.resize(1400, 900)
+    _open(app, w, refs["kim"])
+    _all(w)
+    w.open_large(ids["od3"])
+    _let_go(app, w)
+    nav, vp, left, none = w.nav2d, w.view2d.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+    at = _win_pos(w, vp, QPoint(vp.width() - 30, vp.height() // 2))
+    for _ in range(20):                                 # up to the last photo but one
+        QTest.mouseMove(w.windowHandle(), at)
+        app.processEvents()
+        nav.stepped.emit(1)
+        if not nav.available()[1]:
+            break
+    nav.stepped.emit(-1)
+    QTest.mouseMove(w.windowHandle(), at)
+    nav._refresh(vp.mapFrom(w, at))
+    app.processEvents()
+    assert nav.buttons[1].isVisible() and nav.available()[1]
+    QTest.mouseDClick(w.windowHandle(), left, none, at)
+    app.processEvents()
+    assert not nav.available()[1] and w._tab() == "all"
+    QTest.mouseDClick(w.windowHandle(), left, none, at)
+    app.processEvents()
+    assert w._tab() == "multi"
+
+
+def test_quick_clicks_on_the_3d_eye_do_not_leave_it_while_a_tool_is_on(win):
+    """0.13.95: 병변 핀 · 범위 그리기 · 지우개 · 열공 지정: two quick clicks were a double click, and 3D was left for
+    Simple; so did the right button pressed twice (a right click: the start view)."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview.ui.eye3d import EyeView
+
+    eye, got, pins = EyeView(), [], []
+    eye.resize(400, 400)
+    eye.dblclick_leaves = True
+    eye.photo_pixel_at = lambda _p: (5.0, 5.0)
+    eye.pin_at = lambda _p: 0 if pins else None
+    for name in ("pinPlaced", "pinPicked", "activated", "rdStroke", "rdTear"):
+        getattr(eye, name).connect(lambda *_, n=name: got.append(n))
+    eye.pinPlaced.connect(lambda *_: pins.append(1))
+    at = 100_000
+
+    def two(gap, button=Qt.MouseButton.LeftButton):
+        nonlocal at
+        got.clear()
+        pins.clear()
+        at += 5000
+        for typ, t in ((QEvent.Type.MouseButtonPress, 0), (QEvent.Type.MouseButtonRelease, 50),
+                       (QEvent.Type.MouseButtonDblClick, gap), (QEvent.Type.MouseButtonRelease, gap + 50)):
+            held = Qt.MouseButton.NoButton if typ == QEvent.Type.MouseButtonRelease else button
+            e = QMouseEvent(typ, QPointF(200, 200), QPointF(200, 200), button, held, Qt.KeyboardModifier.NoModifier)
+            e.setTimestamp(at + t)
+            QApplication.sendEvent(eye, e)
+        return list(got)
+
+    eye.pin_mode = True
+    assert two(120) == ["pinPlaced"] and two(300) == ["pinPlaced", "pinPicked"]
+    eye.pin_mode = False
+    for tool in ("paint", "erase"):
+        eye.rd_tool = tool
+        assert two(120) == ["rdStroke"] * 2
+    eye.rd_tool = "tear"
+    assert two(120) == ["rdTear"] and two(300) == ["rdTear"] * 2
+    eye.rd_tool = None
+    assert two(300, Qt.MouseButton.RightButton) == []
+    assert two(300) == ["activated"]                    # (no tool on: a double click leaves, as before)
+
+
+def test_the_wheel_box_of_a_bar_takes_every_click(win):
+    """0.13.95: ☑ 휠 on the 깊이 막대 clicked twice quickly stayed on."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QSlider, QWidget
+
+    from fundusview.ui.depth_bar import DepthBar
+
+    host, got = QWidget(), []
+    host.resize(500, 500)
+    slider = QSlider(host)
+    slider.hide()
+    slider.setRange(-30, 100)
+    bar = DepthBar(slider, host, checkable=True)
+    bar.checkToggled.connect(lambda on: (got.append(on), bar.set_checked(on)))
+    host.show()
+    QTest.mouseDClick(host.windowHandle(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                      bar.mapTo(host, bar._check_rect().center().toPoint()))
+    assert got == [True, False]
+    host.close()
+
+
 def _check(w, what):
     """What is on screen agrees with what is selected (the photo list's numbers, Simple's cells, Detail,
     the toolbar, the photo list's selection)."""

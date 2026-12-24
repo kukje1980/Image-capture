@@ -259,8 +259,10 @@ class FloatBar(QWidget):
     def mouseDoubleClickEvent(self, ev) -> None:
         """Lie down ↔ stand up (not the eye's double click, which resets the view)."""
         check = self._check_rect()
-        if (self.movable and ev.button() == Qt.MouseButton.LeftButton
-                and not (check is not None and check.contains(ev.position()))):
+        if ev.button() == Qt.MouseButton.LeftButton and check is not None and check.contains(ev.position()):
+            self.mousePressEvent(ev)                   # (0.13.95: ☑ 휠 clicked again: a click of its own)
+            return
+        if self.movable and ev.button() == Qt.MouseButton.LeftButton:
             if self._before is not None:               # (the first press was on the track: as it was)
                 self.slider.setValue(self._before)
                 self._before = None

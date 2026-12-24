@@ -7,6 +7,7 @@
 import { ToolWindow, ImagePane, toolGet, toolPost, toolUrl, loadBitmap, segmented, slider, button, download,
   safeName, printPages, canvasBlob, loadCss, tabOf, photoPicker, el } from "./tools.js";
 import { rint, icon } from "./util.js";
+import { doubleOn } from "./mouse.js";
 
 // -- the viewer's words and numbers ----------------------------------------------------------------------
 const NEED_PAIR = "사진 두 장이 필요합니다.\n\n사진 목록에서 같은 눈의 사진 두 장을 차례로 클릭해 고른 뒤 (몽타주처럼)\n[Glaucoma]를 다시 누르세요.";
@@ -2552,7 +2553,7 @@ class FieldPane {
       this.place();
     }, {passive: false});
     this.el.addEventListener("contextmenu", e => { e.preventDefault(); if (!e.target.closest(".f3-bar")) this.resetView(); });
-    this.el.addEventListener("dblclick", e => { if (!off(e)) { e.preventDefault(); this.opts.onClose?.(); } });
+    this.el.addEventListener("dblclick", e => { if (!off(e) && doubleOn(this.el)) { e.preventDefault(); this.opts.onClose?.(); } });
   }
   // the picture as it is turned now — the field at its own pixels (복사 · 파일로 저장 · 인쇄 give it while this is
   // shown); null: none yet
