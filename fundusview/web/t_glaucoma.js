@@ -6,7 +6,8 @@
 // on the turned surface by its project · unproject); what is saved, copied and printed is the server's picture.
 import { ToolWindow, ImagePane, toolGet, toolPost, toolUrl, loadBitmap, segmented, slider, button, download,
   safeName, printPages, canvasBlob, loadCss, tabOf, photoPicker, el } from "./tools.js";
-import { rint, icon, doubleOn } from "./util.js";
+import { rint, icon } from "./util.js";
+import { doubleOn } from "./mouse.js";
 
 // -- the viewer's words and numbers ----------------------------------------------------------------------
 const NEED_PAIR = "사진 두 장이 필요합니다.\n\n사진 목록에서 같은 눈의 사진 두 장을 차례로 클릭해 고른 뒤 (몽타주처럼)\n[Glaucoma]를 다시 누르세요.";

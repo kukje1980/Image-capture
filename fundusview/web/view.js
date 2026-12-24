@@ -3,7 +3,8 @@
 // (imaging.tone), turned and flipped, zoomed and dragged; on it the disc and macula, the pins and the
 // measurements. The page asks the server for every number it shows (길이 · 핀 위치), so they read as
 // in the viewer.
-import { el, toneTable, pinArrow, pinTail, toSegment, doubleOn, DOUBLE_MS } from "./util.js";
+import { el, toneTable, pinArrow, pinTail, toSegment } from "./util.js";
+import { doubleOn, DOUBLE_MS } from "./mouse.js";
 
 const PIN_SIZE = 6.8;              // 병변 핀: an arrow's size on screen (34 px long), as on the 3D eye
 

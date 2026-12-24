@@ -16,7 +16,8 @@ import {
   removeEye, R, acquire, release, setU, upload, drawMesh, freeMesh, makeTexture, freeTexture, drawingSize, consts,
   model, data,
 } from "./t_eye3d_gl.js";
-import { pinArrow, pinTail, toSegment, DOUBLE_MS } from "./util.js";
+import { pinArrow, pinTail, toSegment } from "./util.js";
+import { DOUBLE_MS } from "./mouse.js";
 
 export const PIN_COLOR = [255, 92, 138];
 const PIN_HIT = 11;                 // pixels round a pin's arrow that are "on" the pin

@@ -3,7 +3,8 @@
 // 황반 · 시신경 유두 확대), the photo list (OD row · OS row, 날짜 책갈피), the 영상 처리 toolbar, 측정 · 병변 핀,
 // 정보 수정, 사진 가져오기 → 환자 정보 확인, 저장 · 인쇄. Every photo, number and edit comes from the server,
 // worked out by the program's own code (webapi.py).
-import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS, setTip, shortTip, released } from "./util.js";
+import { $, el, esc, icon, nameMatches, ageOn, natural, today, daysAgo, SEX, MODALITIES, OP_LABELS, setTip, shortTip } from "./util.js";
+import { released } from "./mouse.js";
 import { PhotoView, Closeup, newState, copyState, sameState, turn, orientation, drawMarks, tableOf, toneIsIdentity,
   SPOT_STYLES, spotAt, isProcessed, LOUPE, LOUPE_MAGS, LOUPE_SIZES, setLoupe, drawAfLabel } from "./view.js";
 import { openTool, windowOpen, tabOf, toolGet, toolPost, toolUrl } from "./tools.js";
