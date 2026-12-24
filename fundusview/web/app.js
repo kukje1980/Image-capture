@@ -1394,8 +1394,7 @@ function renderGrid() {
       el("img", {src: `/api/file/${id}/view`, alt: "", loading: "lazy"}),
       el("span", {class: "cap", text: `${(p?.exam_date || "").slice(2)} ${(p?.exam_time || "").slice(0, 5)}  ${p?.laterality || ""}`}),
       n >= 0 ? el("span", {class: "n", text: String(n + 1)}) : null);
-    let t = null;
-    c.onclick = () => { clearTimeout(t); t = setTimeout(() => {
+    c.onclick = () => tapLater(id, () => {
       const i = S.picks.indexOf(id);
       if (i >= 0) S.picks.splice(i, 1);
       else if (S.picks.length >= 16) { say("한 번에 16장까지 고를 수 있습니다"); return; }
@@ -1403,8 +1402,8 @@ function renderGrid() {
       S.current = id;
       renderGrid(); renderStatus(); renderStrip(); syncBars();
       say(S.picks.length ? `${S.picks.length}장 고름 — [Multi]를 다시 누르면 고른 사진만 한 화면에` : "");
-    }, 230); };
-    c.ondblclick = () => { clearTimeout(t); joinPick(id); S.current = id; S.mode = "detail"; render(); };
+    });
+    c.ondblclick = () => { dropTap(); joinPick(id); S.current = id; S.mode = "detail"; render(); };
     c.oncontextmenu = e => { e.preventDefault(); menu(photoMenuItems(id), [e.clientX, e.clientY]); };
     cellsBox.append(c);
   }
@@ -1777,15 +1776,29 @@ function renderStrip() {
   }
   rows.querySelector(".th.cur")?.scrollIntoView({block: "nearest", inline: "nearest"});
 }
-let clickTimer = null;
+// a click on a photo (the list · 16장 보기) waits 230 ms: it may be the first of a double click. Every click counts
+// (0.13.94): before, a click on another photo within that time took the first one back, and one whose button was down
+// when the wait ended was lost — the photos were drawn again under it. Now the wait stands still while a button is
+// down, and a click anywhere else lets the waiting one go first
+let tap = null;                                          // {id, run, timer}: the click waiting
+function tapLater(id, run) {
+  dropTap();
+  tap = {id, run, timer: setTimeout(flushTap, 230)};
+}
+function dropTap() { if (tap) clearTimeout(tap.timer); tap = null; }
+function flushTap() { const t = tap; dropTap(); t?.run(); }
+const tapId = e => +(e.target.closest?.(".th, .gcell")?.dataset.id ?? NaN);
+document.addEventListener("pointerdown", () => { if (tap) clearTimeout(tap.timer); }, true);
+for (const up of ["pointerup", "pointercancel"])
+  document.addEventListener(up, () => { if (tap) { clearTimeout(tap.timer); tap.timer = setTimeout(flushTap, 230); } }, true);
+document.addEventListener("click", e => { if (tap && tapId(e) !== tap.id) flushTap(); }, true);
 $("rows").addEventListener("click", e => {
   const t = e.target.closest(".th");
   if (!t) return;
   const id = +t.dataset.id;
-  clearTimeout(clickTimer);
-  if (e.shiftKey) { pickRange(id); return; }            // Shift+클릭: the photos between (0.13.51)
+  if (e.shiftKey) { flushTap(); pickRange(id); return; }            // Shift+클릭: the photos between (0.13.51)
   S.anchor = id;
-  clickTimer = setTimeout(() => clickPhoto(id), 230);
+  tapLater(id, () => clickPhoto(id));
 });
 // a plain click on a photo of the list: Simple — it joins (numbered) or leaves; 16장 보기 — picked there; Detail —
 // the photo shown is one of the photos selected (0.13.81): clicked again it lets go of it (everywhere — the photo
@@ -1863,7 +1876,7 @@ function bookMenu(book, at) {
 $("rows").addEventListener("dblclick", e => {
   const t = e.target.closest(".th");
   if (!t) return;
-  clearTimeout(clickTimer);
+  dropTap();
   const id = +t.dataset.id;
   joinPick(id);
   S.current = id; S.mode = "detail"; S.multi = false;

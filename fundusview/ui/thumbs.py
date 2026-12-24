@@ -412,10 +412,12 @@ class ThumbStrip(QListWidget):
         return out
 
     def itemAt(self, *at):
+        """The photo there — anywhere in its cell (0.13.94: Qt takes only the picture itself, and a click
+        between two photos of a row not grown did nothing)."""
         pos = at[0] if len(at) == 1 else QPoint(*at)
         if self._dock is not None and self.row_at(pos.y()) == self._dock[0]:
             return next((self.item(i) for i, r in self.dock_rects() if r.left() <= pos.x() < r.right()), None)
-        return super().itemAt(pos)
+        return next((self.item(i) for i in range(len(self._slots)) if self.cell_rect(i).contains(pos)), None)
 
     def _place_items(self) -> None:
         if not self._slots:
