@@ -1084,7 +1084,7 @@ function mappingUniforms() {
     d: E.viewpoint, c: E.radialC, center: E.center, radius: E.radius, roll: rad(E.roll), place: m3T(E.placement.matrix),
     grid: E.showGrid ? 1 : 0, has_tex: tex ? 1 : 0, scan, scan_dir: scanDir(), fovring: E.fovRing,
     relief: tex ? E.relief : 0, texel: E.texel, rlight: m3v(m3T(E.placement.matrix), E.rlight),
-    hmap_on: reliefSheetOn() ? 1 : 0,
+    hmap_on: E.hmap && E.hmapTex ? 1 : 0,
   };
 }
 function paintScene(w, h) {
@@ -1701,42 +1701,78 @@ function showPhoto(P) {
 // 망막 높낮이 (relief.py): the shape of the retinal surface under the photo — raised vessels, the
 // disc's cup and rim, the foveal pit — and the fine mesh over the photographed field built from it
 // ---------------------------------------------------------------------------------------------
-const RELIEF = { SIDE: 512, VESSEL_H: 0.55, CUP_H: -1.0, CUP_FRAC: 0.45, DISC_R_DEG: 3.8, DISC_RIM_H: 0.22,
-  PIT_H: -0.55, PIT_R_DEG: 3.7, PIT_RIM_H: 0.12, N: 256, MAX: 0.08 };
+const RELIEF = { SIDE: 512, H_SIDE: 768, VESSEL_H: 0.5, VESSEL_NOISE: 2.5, VESSEL_MIN: 0.04, VESSEL_RUN_DEG: 2.0,
+  CUP_H: -1.0, CUP_FRAC: 0.45, DISC_R_DEG: 3.8, DISC_RIM_H: 0.22, PIT_H: -0.42, PIT_R_DEG: 3.7, PIT_RIM_H: 0.10,
+  LIT: 14, SLOPE_K: 0.55, HOLLOW_DEG: 1.1, HOLLOW_K: 1.6, N: 256, MAX: 0.08 };
 function rankFilter(a, w, h, r, max) {   // a square max or min filter of half-size r, edges repeated
+  const k = 2 * r + 1, better = max ? Math.max : Math.min;
   let src = a;
-  for (const horiz of [true, false]) {
-    const out = new Float32Array(w * h);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      let v = max ? -Infinity : Infinity;
-      for (let k = -r; k <= r; k++) {
-        const xx = horiz ? clamp(x + k, 0, w - 1) : x, yy = horiz ? y : clamp(y + k, 0, h - 1), s = src[yy * w + xx];
-        v = max ? (s > v ? s : v) : (s < v ? s : v);
-      }
-      out[y * w + x] = v;
+  for (const [n, lines, step, next] of [[w, h, 1, w], [h, w, w, 1]]) {   // (van Herk: the same few steps whatever r)
+    const out = new Float32Array(w * h), m = n + 2 * r, p = new Float32Array(m), f = new Float32Array(m), g = new Float32Array(m);
+    for (let l = 0; l < lines; l++) {
+      const o = l * next;
+      for (let i = 0; i < m; i++) p[i] = src[o + clamp(i - r, 0, n - 1) * step];
+      for (let i = 0; i < m; i++) f[i] = i % k ? better(f[i - 1], p[i]) : p[i];
+      for (let i = m - 1; i >= 0; i--) g[i] = i === m - 1 || i % k === k - 1 ? p[i] : better(g[i + 1], p[i]);
+      for (let i = 0; i < n; i++) out[o + i * step] = better(g[i], f[i + k - 1]);
     }
     src = out;
   }
   return src;
 }
-function vesselLayer(P, tmaxDeg) {   // relief.vessels: a black top-hat of the green channel, 0…1
+// what runs on as a line (relief.vessels): the places of v over 0.08 joined up, those reaching less than ``reach`` emptied
+function longOnly(v, w, h, reach) {
+  const seen = new Uint8Array(w * h), stack = new Int32Array(w * h), part = new Int32Array(w * h);
+  for (let s = 0; s < w * h; s++) {
+    if (seen[s] || !(v[s] > 0.08)) { if (!seen[s]) v[s] = 0; continue; }
+    let top = 0, n = 0, x0 = w, x1 = 0, y0 = h, y1 = 0;
+    stack[top++] = s; seen[s] = 1;
+    while (top) {
+      const i = stack[--top], x = i % w, y = (i - x) / w;
+      part[n++] = i;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = x + dx, Y = y + dy, j = Y * w + X;
+        if (X >= 0 && X < w && Y >= 0 && Y < h && !seen[j] && v[j] > 0.08) { seen[j] = 1; stack[top++] = j; }
+      }
+    }
+    if (Math.hypot(x1 - x0 + 1, y1 - y0 + 1) < reach) for (let i = 0; i < n; i++) v[part[i]] = 0;
+  }
+  return v;
+}
+function vesselLayer(P, tmaxDeg) {   // relief.vessels: a black top-hat of the green channel over the photo's grain, 0…1
   const key = Math.round(tmaxDeg * 10);
   if (P.vessel && P.vessel.key === key) return P.vessel;
-  const s = downsample(P.px, RELIEF.SIDE), { w, h, green, step } = s;
+  const px = P.px, d = px.data, step = Math.max(1, Math.ceil(Math.max(px.w, px.h) / RELIEF.H_SIDE));
+  const w = Math.ceil(px.w / step), h = Math.ceil(px.h / step), n = w * h, half = step >> 1, k = 2 * half + 1;
+  let g = new Float32Array(n), field = new Float32Array(n);
   const cx = P.circle[0] / step, cy = P.circle[1] / step, R = P.circle[2] / step, ppd = R / Math.max(tmaxDeg, 1);
-  const r = clamp(Math.round(ppd * 0.6), 2, 10);
-  const closed = rankFilter(rankFilter(green, w, h, r, true), w, h, r, false);
-  const th = new Float32Array(w * h), inner = [];
-  for (let i = 0; i < w * h; i++) {
-    th[i] = closed[i] - green[i];
-    const x = i % w, y = (i / w) | 0;
-    if ((x - cx) ** 2 + (y - cy) ** 2 <= (0.97 * R) ** 2) inner.push(th[i]);
+  const r = clamp(Math.round(ppd * 0.6), 2, 14);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {   // each the mean of its surround: thin vessels stay whole
+    let sr = 0, sg = 0, sb = 0;
+    for (let j = -half; j <= half; j++) for (let i = -half; i <= half; i++) {
+      const o = (clamp(y * step + j, 0, px.h - 1) * px.w + clamp(x * step + i, 0, px.w - 1)) * 4;
+      sr += d[o]; sg += d[o + 1]; sb += d[o + 2];
+    }
+    g[y * w + x] = sg / (k * k);
+    field[y * w + x] = Math.max(sr, sg, sb) / (k * k) > RELIEF.LIT && (x - cx) ** 2 + (y - cy) ** 2 <= (0.985 * R) ** 2 ? 1 : 0;
   }
-  let v = new Float32Array(w * h);
+  field = rankFilter(rankFilter(field, w, h, r, true), w, h, r, false);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x < 2 || y < 2 || x >= w - 2 || y >= h - 2) field[y * w + x] = 0;
+  field = rankFilter(field, w, h, r, false);
+  g = blur(g, w, h, Math.max(0.6, 0.12 * r));
+  const closed = rankFilter(rankFilter(g, w, h, r, true), w, h, r, false), th = new Float32Array(n), inner = [];
+  for (let i = 0; i < n; i++) { th[i] = (closed[i] - g[i]) / Math.max(closed[i], 20); if (field[i] > 0.5) inner.push(th[i]); }
+  let v = new Float32Array(n);
   if (inner.length >= 50) {
-    const lo = percentile(inner, 60), hi = percentile(inner, 99.5);
-    for (let i = 0; i < w * h; i++) v[i] = clamp((th[i] - lo) / Math.max(hi - lo, 1e-6), 0, 1);
-    v = blur(v, w, h, Math.max(0.6, r * 0.35));
+    const mid = percentile(inner, 50), grain = 1.4826 * percentile(inner.map((x) => Math.abs(x - mid)), 50);
+    const lo = mid + RELIEF.VESSEL_NOISE * grain, hi = Math.max(percentile(inner, 99), lo + RELIEF.VESSEL_MIN);
+    for (let i = 0; i < n; i++) v[i] = field[i] > 0.5 ? clamp((th[i] - lo) / (hi - lo), 0, 1) : 0;
+    v = longOnly(v, w, h, Math.max(RELIEF.VESSEL_RUN_DEG * ppd, 3 * r));
+    for (let i = 0; i < n; i++) v[i] = Math.sqrt(v[i]);
+    v = blur(v, w, h, Math.max(0.7, r * 0.33));
+    const soft = blur(field, w, h, Math.max(0.7, r * 0.4));
+    for (let i = 0; i < n; i++) v[i] = clamp(v[i] * soft[i], 0, 1);
   }
   P.vessel = { key, v, w, h, step };
   return P.vessel;
@@ -1762,11 +1798,13 @@ function heightMap(P, tmaxDeg, disc, fovea) {   // relief.height_map: -1 (the cu
   }
   return { H, w, h, step };
 }
-function encode16(H) {   // 16 bits in R (high) and G (low), as the shaders read it
-  const out = new Uint8Array(H.length * 4);
-  for (let i = 0; i < H.length; i++) {
-    const v = Math.round((clamp(H[i], -1, 1) * 0.5 + 0.5) * 65535);
-    out[i * 4] = v >> 8; out[i * 4 + 1] = v & 255; out[i * 4 + 3] = 255;
+function shadeOf(H, w, h, ppd) {   // relief.shading: R, G — the slope to the photo's right and top; B — over or under its surround
+  const out = new Uint8Array(w * h * 4), mean = blur(H, w, h, Math.max(0.7, RELIEF.HOLLOW_DEG * ppd)), K_ = 0.5 * ppd * RELIEF.SLOPE_K;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, gx = (H[y * w + Math.min(x + 1, w - 1)] - H[y * w + Math.max(x - 1, 0)]) * K_;
+    const gy = (H[Math.max(y - 1, 0) * w + x] - H[Math.min(y + 1, h - 1) * w + x]) * K_, n = 127 / Math.sqrt(1 + gx * gx + gy * gy);
+    out[i * 4] = Math.round(128 + gx * n); out[i * 4 + 1] = Math.round(128 + gy * n);
+    out[i * 4 + 2] = Math.round(128 + 127 * clamp((H[i] - mean[i]) * RELIEF.HOLLOW_K, -1, 1)); out[i * 4 + 3] = 255;
   }
   return out;
 }
@@ -1778,7 +1816,7 @@ function updateRelief() {
     const hm = heightMap(P, deg(E.thetaMax()), E.marks[0], E.marks[1]);
     E.hmap = hm;
     if (E.hmapTex) gl.deleteTexture(E.hmapTex);
-    E.hmapTex = makeTexture(encode16(hm.H), hm.w, hm.h);
+    E.hmapTex = makeTexture(shadeOf(hm.H, hm.w, hm.h, P.circle[2] / hm.step / Math.max(deg(E.thetaMax()), 1)), hm.w, hm.h);
     if (P.rd) rdEstimate(P, deg(E.thetaMax()));
   }
   E.hmapVer = (E.hmapVer || 0) + 1;

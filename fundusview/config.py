@@ -208,13 +208,15 @@ class Settings:
     # … how near it is drawn (the wheel; disc3d_pane.ZOOM at first) and whether its C/D lines are drawn (0.13.70)
     detail_disc3d_zoom: float = 1.15
     detail_disc3d_lines: bool = True
-    # Detail's 의심 부위 pane (0.13.91, lesions.py): the places a learned model takes for a lesion, found and framed
-    detail_spots: bool = True
+    # 병변 자동 판정 (설정 → 화면 · 툴바; 0.13.93: an option, off at first): Detail's 의심 부위 pane (lesions.py) — the
+    # places a learned model takes for a lesion, found and framed, and the diseases the photo is suspected of.
+    # Off: no pane, and no model reads a photo
+    detail_spots: bool = False
     # … and marked on the big photo only when [표시] is on (the photo stays readable), in one of ui/spots.STYLES
     detail_spot_marks: bool = False
     detail_spot_style: str = "arrow"
     detail_spot_names: bool = False      # the lesions' names in the pane's heading and on the marks
-    # … and above it the diseases the photo as a whole is suspected of (diseasenet.py: 병적 근시 · 망막색소변성 ·
+    # … and above it (with 병변 자동 판정 on) the diseases the photo as a whole is suspected of (diseasenet.py: 병적 근시 · 망막색소변성 ·
     # 시신경유두부종) — a line of words, nothing drawn on the photo
     detail_diseases: bool = True
     # 카메라 각도 보정 (calibrate.py): the lens curve measured from the photos, {camera profile: radial_c}

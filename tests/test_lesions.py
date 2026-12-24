@@ -167,13 +167,14 @@ pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
-def _window(tmp_path, demo_dir):
+def _window(tmp_path, demo_dir, detail_spots=True):
     from fundusview.config import Settings, WatchFolder
     from fundusview.db import Database
     from fundusview.ui.main_window import MainWindow
 
     s = Settings(library_dir=str(tmp_path / "lib"), stable_seconds=0.05, rescan_seconds=0,
-                 watch_folders=[WatchFolder(path=str(demo_dir))], watch_on_startup=False)
+                 watch_folders=[WatchFolder(path=str(demo_dir))], watch_on_startup=False,
+                 detail_spots=detail_spots)                   # (병변 자동 판정: off until switched on — 0.13.93)
     db = Database(tmp_path / "lib" / "fundus.db")
     return MainWindow(s, db), db
 
@@ -317,12 +318,13 @@ def test_detail_frames_the_spots_and_enlarges_them_under_the_macula_and_the_disc
         w._fill_overview()
         app.processEvents()
         assert len(asked) == n and len(w._spot_groups) == 2
-        # ▾ 의심 부위 찾기 off: nothing worked out, the pane says so — and it is remembered
+        # ▾ 병변 자동 판정 off: the pane gone, nothing worked out, where to switch it on said — and it is remembered
         w.act_spot_find.trigger()
-        assert not w.settings.detail_spots and not w._spot_marks.items
-        assert "꺼져" in w.ov_spot.empty_text and not w.ov_spot.has_image()
-        w.act_spot_find.trigger()
-        assert w.settings.detail_spots and len(w._spot_groups) == 2
+        assert not w.settings.detail_spots and not w._spot_marks.items and not w._spot_pane.isVisible()
+        assert "설정" in w.lbl_status.text() and not w.ov_spot.has_image()
+        w._set_spots(True)                                       # (as 설정 → 화면 · 툴바 does)
+        assert w.settings.detail_spots and w._spot_pane.isVisible() and len(w._spot_groups) == 2
+        assert w.act_spot_find.isChecked() and w.ov_spot.has_image()
         # off Detail: the marks go with the pane
         w.b_spots.click()
         assert any(it.isVisible() for it in w._spot_marks.items)
@@ -331,6 +333,131 @@ def test_detail_frames_the_spots_and_enlarges_them_under_the_macula_and_the_disc
         assert not any(it.isVisible() for it in w._spot_marks.items)
     finally:
         w.close()
+
+
+def test_no_photo_is_judged_until_it_is_switched_on(tmp_path, demo_dir, import_and_wait, monkeypatch):
+    """병변 자동 판정 (0.13.93) is an option, off at first: Detail shows 황반 · 시신경 유두 only and no model reads a
+    photo; 설정 → 화면 · 툴바 switches it on and off at once, and a settings file of before starts with it off."""
+    from PySide6.QtWidgets import QApplication
+
+    from fundusview import diseasenet
+    from fundusview.config import Settings
+    from fundusview.ui.dialogs import SettingsDialog
+    from fundusview.ui.main_window import MainWindow
+
+    read = []
+    monkeypatch.setattr(lesions, "MIN_PPD", 0.0)              # the demo photos are small copies
+    monkeypatch.setattr(lesions, "find", lambda *a, **k: read.append("places") or [])
+    monkeypatch.setattr(lesions, "problem", lambda: read.append("model") or "")
+    monkeypatch.setattr(diseasenet, "find", lambda *a, **k: read.append("diseases") or [])
+    assert Settings().detail_spots is False
+    app = QApplication.instance() or QApplication([])
+    w, db = _window(tmp_path, demo_dir, detail_spots=False)
+    try:
+        w.resize(1400, 900)
+        w.show()
+        import_and_wait(app, w, [demo_dir])
+        w._select_patient_ref(db.find_patient("20260115001")["id"])
+        w.patient_list.hide()
+        w._go("all")
+        for _ in range(20):
+            app.processEvents()
+        assert w.ov_macula.isVisible() and w.ov_zoom.isVisible() and w.ov_macula.has_image()
+        assert not w._spot_pane.isVisible() and "spot" not in w._ov_targets and not w._spot_marks.items
+        two = w.ov_macula.height()
+        assert not read                                        # nothing of it was even loaded
+
+        def by_dialog(on):
+            dlg = SettingsDialog(w.settings, w)
+            try:
+                assert dlg.detail_spots.isChecked() is not on
+                dlg.detail_spots.setChecked(on)
+                old = webtools.settings_snapshot(w.settings)
+                dlg.apply()
+                w._settings_applied(old)
+            finally:
+                dlg.deleteLater()
+            app.processEvents()
+            assert w.settings.detail_spots is on and w._spot_pane.isVisible() is on
+
+        from fundusview import webtools
+        by_dialog(True)
+        _wait(app, lambda: w.ov_spot.empty_text == "의심 부위를 찾지 못했습니다")
+        assert {"places", "diseases"} <= set(read)
+        assert w.ov_macula.height() < two and w.ov_spot.height() > 60
+        by_dialog(False)
+        n = len(read)
+        w._fill_overview()
+        app.processEvents()
+        assert len(read) == n and w.ov_macula.height() == pytest.approx(two, abs=3)
+    finally:
+        w.close()
+        db.close()
+    # a settings file of 0.13.91 · 0.13.92, whose default was on
+    from fundusview.db import Database
+    s = Settings(library_dir=str(tmp_path / "old"), watch_on_startup=False, ui_version=14, detail_spots=True)
+    db = Database(tmp_path / "old" / "fundus.db")
+    w = MainWindow(s, db)
+    try:
+        assert s.detail_spots is False and s.ui_version == MainWindow.UI_VERSION >= 15
+    finally:
+        w.close()
+        db.close()
+
+
+OFF_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], out = {errors: [], asked: 0};
+  const b = await chromium.launch();
+  const page = await b.newPage({viewport: {width: 1366, height: 900}, deviceScaleFactor: 1});
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('request', r => { if (r.url().includes('/api/spots/')) out.asked++; });
+  const panes = () => page.evaluate(() => [...document.querySelectorAll('#closeups .cu')].filter(c => c.offsetParent).map(c => {
+    const r = c.getBoundingClientRect(); return [c.id, Math.round(r.height)]; }));
+  let step = 'start';
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForSelector('#ptable tbody tr');
+    await page.dblclick('#ptable tbody tr[data-ref]:has-text("김민수")');
+    await page.waitForSelector('#simple .cell');
+    step = 'detail';
+    await page.click('[data-key="view:detail"]');
+    await page.waitForSelector('#detail:not([hidden])');
+    await page.waitForTimeout(800);
+    out.off = await panes(); out.askedOff = out.asked;
+    out.high = await page.evaluate(() => document.querySelector('#closeups').getBoundingClientRect().height);
+    step = 'on';
+    await page.evaluate(async () => {
+      const d = await (await fetch('/api/tool/admin/settings')).json();
+      const body = {...d.values, watch_folders: d.watch_folders, detail_spots: true};
+      const r = await fetch('/api/tool/admin/save_settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      if (!r.ok) throw new Error(await r.text());
+      window.dispatchEvent(new Event('fv-settings'));
+    });
+    await page.waitForSelector('#cuSpot:not([hidden])');
+    await page.waitForTimeout(800);
+    out.on = await panes();
+  } catch (e) { out.errors.push(step + ': ' + String(e && e.stack || e)); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def test_the_web_page_judges_no_photo_until_it_is_switched_on(web_served, web_browser, monkeypatch):
+    """The page as the viewer (0.13.93): Detail with 황반 · 시신경 유두 only, /api/spots never asked — and the third
+    pane once 설정 → 화면 · 툴바 has 병변 자동 판정 on."""
+    monkeypatch.setattr(lesions, "MIN_PPD", 0.0)
+    monkeypatch.setattr(lesions, "find", lambda *a, **k: [])
+    out = web_browser(OFF_PAGE, web_served.base, timeout=300)
+    assert not out["errors"], out
+    assert [p[0] for p in out["off"]] == ["", ""] and out["askedOff"] == 0, out
+    assert sum(p[1] for p in out["off"]) > 0.9 * out["high"], out        # the two fill the column
+    assert [p[0] for p in out["on"]] == ["", "", "cuSpot"] and out["asked"] >= 1, out
+    assert web_served.settings.detail_spots is True
 
 
 def test_detail_says_when_there_is_nothing_to_look_at(tmp_path, demo_dir, import_and_wait, monkeypatch):
@@ -512,6 +639,7 @@ def test_the_web_page_frames_and_enlarges_the_spots_as_the_viewer(web_served, we
 
     monkeypatch.setattr(lesions, "MIN_PPD", 0.0)              # the demo photos are small copies
     monkeypatch.setattr(lesions, "find", fake_find)
+    web_served.settings.detail_spots = True                   # (병변 자동 판정: an option, 0.13.93)
     out = web_browser(SPOT_PAGE, web_served.base, timeout=300)
     assert not out["errors"], out
     first = out["first"]

@@ -187,6 +187,8 @@ export async function settings(ctx, opts = {}) {
         on => { if (openView) openView.disabled = !on; }),
       chk("pseudo_af", "모의 자가형광(AF) 단추 사용 (시험) — 영상 처리 툴바의 Red-free 옆에 [모의 AF] 단추",
         "컬러 안저 사진을 자가형광(AF) 사진처럼 계산해 보여 줍니다 — 실제 AF 사진이 아닙니다. 환자 설명 · 교육용이며 판독 · 진단에 쓰지 마세요."),
+      chk("detail_spots", "병변 자동 판정 사용 — Detail에 의심 부위 · 질환 의심 칸 (진단 아님)",
+        "끔 (처음 설정): Detail에는 황반 · 시신경 유두만 나오고, 사진을 자동으로 판정하지 않습니다.\n켬: 학습한 모델이 망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳을 확대하는 [Suspicious] 칸과 질환 의심 한 줄이 나옵니다 — 추정이며 진단이 아닙니다."),
       el("p", {class: "adm-intro", text: "아래 영상 처리 툴바에 둘 단추 — 체크를 끄면 툴바와 영상 처리 메뉴에서 빠집니다."}),
       grid));
   };

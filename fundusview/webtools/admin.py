@@ -105,7 +105,7 @@ PROCBAR = (
 )
 PROCBAR_KEYS = tuple(spec[0] for spec in PROCBAR if spec is not None)
 
-BOOLS = ("watch_on_startup", "auto_detect", "multi_view", "pseudo_af", "thumb_date", "thumb_kind",
+BOOLS = ("watch_on_startup", "auto_detect", "multi_view", "pseudo_af", "detail_spots", "thumb_date", "thumb_kind",
          "check_updates", "mwl_own_station", "dicom_jpeg")
 TEXTS = ("clinic_name", "clinic_info", "export_name", "export_dir")
 # 내보내기 (사진 오른쪽 클릭 → 내보내기, 0.13.41): the format (exportphoto.FORMATS)

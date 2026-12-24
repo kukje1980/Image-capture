@@ -180,6 +180,7 @@ def test_the_web_page_says_the_diseases_over_the_pane(web_served, web_browser, m
     monkeypatch.setattr(lesions, "MIN_PPD", 0.0)
     monkeypatch.setattr(lesions, "find", lambda *a, **k: [])
     monkeypatch.setattr(D, "find", lambda rgb, circle, tmax: [D.Suspect("MYOPIA", 1.2, 0.986)])
+    web_served.settings.detail_spots = True                 # (병변 자동 판정: an option, 0.13.93)
     out = web_browser(DX_PAGE, web_served.base, os.environ.get("FV_DX_SHOT", ""), timeout=300)
     assert not out["errors"], out
     assert out["first"]["text"] == "질환 의심: 병적 근시" and out["first"]["shown"], out

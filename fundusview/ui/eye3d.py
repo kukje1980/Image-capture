@@ -261,15 +261,10 @@ uniform vec3  u_rlight;   // direction to that light (the photo's frame)
 const vec3 UNSEEN = vec3(0.90, 0.89, 0.87);
 const float UNSEEN_VEIL = 0.30;   // how dense that white is at 공막 투명도 100
 
-uniform sampler2D u_hmap;  // 망막 높낮이: the height of the retinal surface over the photo (relief.py), 16 bits in R, G
-uniform float u_hmap_on;   // 0 the relief from the photo's brightness … 1 from the height map
-float height_(vec2 uv) { vec4 h = texture2D(u_hmap, uv); return (h.r * 65280.0 + h.g * 255.0) / 65535.0 * 2.0 - 1.0; }
-// brightness from a coarser level of the photo: the relief follows vessels, not the grain (dark stands
-// up, pale sinks); with the height map, its heights read the same way: raised vessels, the cup, the pit
-float lum_(vec2 uv) {
-    float l = dot(texture2D(u_tex, uv, 1.0).rgb, vec3(0.299, 0.587, 0.114));
-    return u_hmap_on > 0.0 ? mix(l, 0.45 - 0.20 * height_(uv), u_hmap_on) : l;
-}
+// 입체 조명: the shape of the retina under the photo (relief.shading) — R, G how steeply it rises to the photo's
+// right and to its top, B how far it lies under or over its surround (128: level)
+uniform sampler2D u_hmap;
+uniform float u_hmap_on;   // 0: no shape worked out — not lit
 
 float cbrt_(float x) { return sign(x) * pow(abs(x), 1.0 / 3.0); }
 
@@ -302,17 +297,16 @@ vec4 photo(vec3 d) {
     if (inb.x * inb.y <= 0.0) return vec4(0.0);
     vec4 t = texture2D(u_tex, uv);
     t.a *= inb.x * inb.y;
-    if (u_relief > 0.0 && t.a > 0.0) {
-        // The photo's brightness read as height (dark vessels stand up, the pale cup sinks): its
-        // slope along the retina, lit from u_rlight — the highlights move as the eye is turned.
-        vec2 e = u_texel * 2.2;
-        float gx = lum_(uv + vec2(e.x, 0.0)) - lum_(uv - vec2(e.x, 0.0));   // toward the photo's right
-        float gy = lum_(uv - vec2(0.0, e.y)) - lum_(uv + vec2(0.0, e.y));   // toward its top
-        float gr = gx * cos(ph) + gy * sin(ph);                               // along theta, along phi
-        float gt = -gx * sin(ph) + gy * cos(ph);
+    if (u_relief > 0.0 && u_hmap_on > 0.0 && t.a > 0.0) {
+        // Raised vessels, the disc's cup, the foveal pit: their slopes along the retina, lit from u_rlight — the
+        // highlights move as the eye is turned — and the hollows a little darker from any side.
+        vec3 h = (texture2D(u_hmap, uv).rgb * 255.0 - 128.0) / 127.0;
+        float gr = h.x * cos(ph) + h.y * sin(ph);                             // along theta, along phi
+        float gt = -h.x * sin(ph) + h.y * cos(ph);
         float phi = ph - u_roll, ct = cos(theta), st = sin(theta);
         vec3 slope = gr * vec3(ct * cos(phi), ct * sin(phi), st) + gt * vec3(-sin(phi), cos(phi), 0.0);
-        t.rgb *= clamp(1.0 + 5.5 * u_relief * dot(slope, u_rlight), 0.45, 1.7);
+        float hollow = h.z < 0.0 ? 0.70 * h.z : 0.30 * h.z;
+        t.rgb *= clamp(1.0 + u_relief * (hollow - 1.25 * dot(slope, u_rlight)), 0.45, 1.55);
     }
     if (u_scan.y > 0.0) {                    // below the slit: not scanned yet; the slit glows
         float dv = dot((uv - u_center) / max(u_radius, vec2(1e-4)), u_scan_dir) - u_scan.x;
@@ -578,7 +572,9 @@ void main() {
     // and its relief (the relief sheet's own slopes against the sphere's) catches the light.
     float diff = max(dot(n, u_light), 0.0);
     float bump = (dot(n, u_light) - dot(-d, u_light)) * on_ret;
-    float shade = mix(0.62 + 0.38 * diff, 0.80 + 0.20 * max(dot(-d, u_light), 0.0) + 1.1 * bump, on_ret);
+    // (입체 조명 lights the fine relief already: the mesh's own light less then, not the same edge lit twice)
+    bump *= mix(0.9, 0.35, clamp(u_relief * 2.0, 0.0, 1.0));
+    float shade = mix(0.62 + 0.38 * diff, 0.80 + 0.20 * max(dot(-d, u_light), 0.0) + bump, on_ret);
     vec3 outc = col * clamp(shade, 0.35, 1.5);
     if (u_inside == 0) {   // inner limiting membrane / ciliary sheen
         vec3 h = normalize(u_light + normalize(u_campos - v_obj));
@@ -1347,7 +1343,8 @@ class EyeView(QOpenGLWidget):
         self._relief_rgb: np.ndarray | None = None
         self._relief_circle = None
         self._vessel: tuple | None = None          # (key, strength, step)
-        self._hmap: tuple | None = None            # (heights, step)
+        self._shape: tuple | None = None           # (key, the disc's own shape or None)
+        self._heights: tuple | None = None         # (heights, step) — worked out when first drawn (_hmap)
         self._hmap_ver = 0
         self._hmap_dirty = False
         self._hmap_tex = None
@@ -1373,7 +1370,7 @@ class EyeView(QOpenGLWidget):
             self._radius = (r / w, r / h)
         self._relief_rgb = rgb
         self._relief_circle = None if rgb is None else (cx, cy, r)
-        self._vessel = None
+        self._vessel = self._shape = None
         self._update_relief()
         self._tex_dirty = True
         self.update()
@@ -1520,27 +1517,39 @@ class EyeView(QOpenGLWidget):
 
     # -- 망막 높낮이 -------------------------------------------------------------------
     def _update_relief(self) -> None:
-        """The heights of the retina under the photo (relief.py): the vessels (kept while the photo and
-        its field stay), the disc's cup and the foveal pit where the photo has them."""
-        rgb, circle = self._relief_rgb, self._relief_circle
-        if rgb is None or circle is None or not circle[2]:
-            self._hmap = None
-        else:
-            tmax_deg = math.degrees(self.theta_max)
-            key = (id(rgb), round(tmax_deg, 1))
-            if self._vessel is None or self._vessel[0] != key:
-                v, step = rl.vessels(rgb, circle, tmax_deg)
-                self._vessel = (key, v, step)
-            _, v, step = self._vessel
-            disc_px, fovea_px, _ = self._marks
-            self._hmap = (rl.height_map(v, step, circle, tmax_deg, disc_px, fovea_px), step)
+        """The photo, its field or its marks changed: the heights under it are worked out again — when they
+        are drawn (0.13.93: with 망막 입체 off, turning the pages of a patient costs nothing for them)."""
+        self._heights = None
         self._hmap_ver += 1
         self._hmap_dirty = True
+
+    def _has_heights(self) -> bool:
+        """Is there a photo to read heights off (without reading them)?"""
+        circle = self._relief_circle
+        return self._relief_rgb is not None and circle is not None and bool(circle[2])
+
+    @property
+    def _hmap(self) -> tuple | None:
+        """``(heights, step)`` of the retina under the photo (relief.py), worked out the first time they are
+        asked for: the vessels (kept while the photo and its field stay), the disc's shape and the pit."""
+        if self._heights is None and self._has_heights():
+            rgb, circle = self._relief_rgb, self._relief_circle
+            tmax_deg = math.degrees(self.theta_max)
+            disc_px, fovea_px, _ = self._marks
+            key = (id(rgb), round(tmax_deg, 1))
+            if self._vessel is None or self._vessel[0] != key:
+                self._vessel = (key, *rl.vessels(rgb, circle, tmax_deg))
+            key += (None if disc_px is None else (round(disc_px[0], 1), round(disc_px[1], 1)),)
+            if self._shape is None or self._shape[0] != key:
+                self._shape = (key, rl.disc_shape(rgb, circle, tmax_deg, disc_px))
+            _, v, step = self._vessel
+            self._heights = (rl.height_map(v, step, circle, tmax_deg, disc_px, fovea_px, self._shape[1]), step)
+        return self._heights
 
     def relief_sheet_on(self) -> bool:
         """The relief sheet is drawn for the relief: 자세히, 망막 높낮이 on, a photo and its heights."""
         return (self.detail == "detailed" and self.relief_on and self.relief_amount > 1e-4
-                and self._hmap is not None and self._tex is not None)
+                and self._has_heights() and self._tex is not None)
 
     def sheet_on(self) -> bool:
         """The relief sheet is drawn: for the relief, or for a detachment lifted off the wall."""
@@ -1550,7 +1559,6 @@ class EyeView(QOpenGLWidget):
         """(the sheet, the bed under a detachment or None) — or None: the wall is drawn whole."""
         if not self.sheet_on():
             return None
-        H, step = self._hmap
         cam = self.photo_camera(self._relief_circle)
         amount = self.relief_amount if self.relief_sheet_on() else 0.0
         rd = self._rd if self.rd_active() else None
@@ -1565,6 +1573,7 @@ class EyeView(QOpenGLWidget):
                 lift = rl.Lift(rd.D * detach.grow_factor(rd.G, self.rd_grow), rd.step, self.rd_amount * detach.MAX_LIFT,
                                self._rd_tears if self.rd_grow > 0.02 else (),
                                detach.TEAR_DEG * circle[2] / max(math.degrees(self.theta_max), 1.0), detach.SOFT)
+            H, step = self._hmap if amount > 0.0 else (None, 1.0)
             sheet, bed = rl.sheet_meshes(H, step, self._relief_circle, cam, self.placement.matrix, amount, em.R_RET,
                                          detach_n(playing), lift)
             self._sheet_built = (key, sheet, bed)
@@ -1594,7 +1603,7 @@ class EyeView(QOpenGLWidget):
     def rd_active(self) -> bool:
         """A detachment is drawn: 자세히, 박리 입체 on, a photo and an estimate for it."""
         return (self.detail == "detailed" and self.rd_on and self.rd_amount > 1e-4 and self._rd is not None
-                and self._hmap is not None and self._tex is not None)
+                and self._has_heights() and self._tex is not None)
 
     @property
     def rd_tool(self) -> str | None:
@@ -1651,7 +1660,8 @@ class EyeView(QOpenGLWidget):
         for key in self.TWIN_KEYS:
             setattr(self, key, getattr(other, key))
         self._rgba = other._rgba
-        self._relief_rgb, self._relief_circle, self._vessel = other._relief_rgb, other._relief_circle, other._vessel
+        self._relief_rgb, self._relief_circle = other._relief_rgb, other._relief_circle
+        self._vessel, self._shape = other._vessel, other._shape
         self._field_angles = {}
         self.set_detail(other.detail)
         self._replace()
@@ -2620,14 +2630,16 @@ class EyeView(QOpenGLWidget):
             self._tex = self._make_texture(self._rgba)
 
     def _upload_hmap(self) -> None:
-        """The heights of 망막 높낮이 as a texture (16 bits in R and G), for the relief's shading."""
+        """입체 조명's texture: the slopes and hollows of the heights (``relief.shading``)."""
         gl = self.gl
         if self._hmap_tex is not None:
             gl.glDeleteTextures([self._hmap_tex])
             self._hmap_tex = None
         self._hmap_dirty = False
         if self._hmap is not None:
-            self._hmap_tex = self._make_texture(rl.encode16(self._hmap[0]))
+            H, step = self._hmap
+            ppd = self._relief_circle[2] / step / max(math.degrees(self.theta_max), 1.0)
+            self._hmap_tex = self._make_texture(rl.shading(H, ppd))
 
     def _set(self, prog, **values) -> None:
         """Set uniforms ``u_<name>``: int → 1i, float → 1f, 2/3-vectors, 3×3 and 4×4 matrices."""
@@ -2903,7 +2915,7 @@ class EyeView(QOpenGLWidget):
                     fovring=0.0,       # 0.13.78: no blue ring at the field's edge (the photo's own edge shows it)
                     relief=float(self.relief) if tex else 0.0, texel=self._texel(),
                     rlight=self.placement.matrix.T @ self._rlight,
-                    hmap_on=1.0 if self.relief_sheet_on() else 0.0)
+                    hmap_on=1.0 if self._hmap_tex is not None and not self._hmap_dirty else 0.0)
 
     def _texel(self) -> tuple[float, float]:
         if self._rgba is None:
@@ -3071,7 +3083,7 @@ class EyeView(QOpenGLWidget):
             self._stale.pop().delete(gl)
         if self._tex_dirty:
             self._upload_texture()
-        if self._hmap_dirty:
+        if self._hmap_dirty and self.relief > 0.0:
             self._upload_hmap()
         gl.glViewport(0, 0, w, h)
         _, vf, vr, vu, _ = self._view_basis()
@@ -3309,6 +3321,8 @@ class EyeView(QOpenGLWidget):
         """The original light-weight model (``detail == "simple"``); 세로 단면 adds the inner wall,
         the chamber angle, the lens and the section face of the anatomical model."""
         gl.glEnable(gl.GL_DEPTH_TEST)
+        gl.glActiveTexture(gl.GL_TEXTURE0 + _UNITS["hmap"])          # (입체 조명)
+        gl.glBindTexture(gl.GL_TEXTURE_2D, self._hmap_tex or 0)
         gl.glActiveTexture(gl.GL_TEXTURE0)
         gl.glBindTexture(gl.GL_TEXTURE_2D, self._tex or 0)
         light = campos / (np.linalg.norm(campos) or 1.0) + np.array([-0.35, 0.55, 0.0])

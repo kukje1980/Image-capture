@@ -68,6 +68,7 @@ button.danger { color: var(--red); }
 #detailMain { position: relative; min-width: 0; }
 #detailMain .pv { position: absolute; inset: 0; }
 #closeups { display: grid; grid-template-rows: 1fr 1fr 1fr; gap: 4px; min-height: 0; padding: 0 2px 0 0; }
+#closeups.two { grid-template-rows: 1fr 1fr; }   /* (0.13.93: 병변 자동 판정 off — no Suspicious pane) */
 /* Detail's two panes, as the viewer's (style.qss: ovPane · ovHead · ovDisc3d) */
 .cu { display: flex; flex-direction: column; min-height: 0; background: #0c0c0d; border: 1px solid var(--card); border-radius: 10px; overflow: hidden; }
 .cu-head { display: flex; align-items: center; gap: 2px; padding: 0 4px 0 0; min-height: 28px; }
@@ -375,7 +376,7 @@ dialog .pre { white-space: pre-line; }
   #cmdbar .sep { width: 1px; height: auto; margin: 6px 3px; }
   .tb { min-width: 56px; }
   #detail { grid-template-columns: 1fr; grid-template-rows: 1fr 34%; }
-  #closeups { grid-template-rows: none; grid-template-columns: 1fr 1fr; }
+  #closeups, #closeups.two { grid-template-rows: none; grid-template-columns: 1fr 1fr; }
   .sheet { padding: 0; }
   .sheet-card { height: 100%; border-radius: 0; }
   .plw-head { flex-wrap: wrap; }

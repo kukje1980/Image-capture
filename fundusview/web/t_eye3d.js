@@ -111,6 +111,13 @@ async function putPhoto(eye, m, {max = 4096, st = null} = {}) {
   eye.setLoupeImage({canvas: px.canvas, k: px.w / W});   // 돋보기 inside the eye: the photo as shown
   return {canvas: px.canvas, k: px.w / W};
 }
+// 망막 입체 on: is it to be drawn on this eye (표면 높낮이 in 자세히, or 입체 조명) — and an eye beside others given its own
+const wantsHeights = E => (E.reliefOn && E.detail === "detailed") || E.relief > 0;
+async function putHeights(eye, m, s) {
+  if (!wantsHeights(eye.E)) return;
+  try { eye.setHeights(await heights(m.id, deg(eye.E.thetaMax()), ...marksFor3d(m, s.autofind3d !== false))); }
+  catch (e) { console.error(e); }     // (the photo without its relief)
+}
 function eyeBadge(lat) {
   const t = lat === "OD" ? "OD" : lat === "OS" ? "OS" : "?";
   return el("span", {class: "e3-badge " + (lat === "OD" ? "od" : lat === "OS" ? "os" : ""), text: t});
@@ -462,7 +469,16 @@ class EyeWindow {
     this.movableChk = check("막대 옮기기", s.bars_movable3d, v => { sv("bars_movable3d", v); for (const b of [this.depthBar, this.zoomBar]) b.setMovable(v); },
       "켜면 깊이 막대 · 배율 막대를 끌어서 옮기고 더블클릭으로 가로 ↔ 세로로 바꿀 수 있습니다 (끄면 제자리에 고정)");
     this.movableChk.querySelector("input").disabled = s.bars_shown3d === false;
-    this.popup("show", this.bShow, "표시", nerve, this.muscle, grid, adj, this.barsChk, this.movableChk);
+    // 망막 입체 (0.13.93: back on the screen): the retina raised and hollowed, and the light on it
+    this.surfaceChk = check("표면 높낮이", !!s.surface3d, v => { sv("surface3d", v); eye.set({reliefOn: v}); this.height3d.classList.toggle("off", !v); this.updateRelief(); },
+      "혈관은 솟고, 시신경 유두의 함몰(cup)과 황반의 오목(pit)은 파이도록 사진이 얹힌 망막 표면을 실제로 올리고 내립니다 — 돌려 보면 높낮이가 보입니다 (자세히 보기)\n꺼 두면(기본) 촬영한 사진 그대로 망막에 얹습니다");
+    this.height3d = slider({label: "높이", min: 0, max: 100, value: +s.surface_height3d || 0,
+      onInput: v => { s.surface_height3d = v; eye.set({reliefAmount: v / 100 * HEIGHT_MAX}); }, onChange: v => saveSetting("surface_height3d", v)});
+    this.height3d.title = "높낮이를 얼마나 크게 보일지 (실제보다 과장해서 보여 줍니다)";
+    this.height3d.classList.toggle("off", !s.surface3d);
+    this.lightChk = check("입체 조명", !!s.relief3d, v => { sv("relief3d", v); eye.set({relief: v ? RELIEF : 0}); this.updateRelief(); },
+      "표면의 높낮이에 비스듬한 빛을 비춰 혈관과 유두·황반이 도드라져 보이게 합니다 (안구를 돌리면 빛이 따라 움직입니다)\n꺼 두면(기본) 사진의 밝기를 바꾸지 않습니다");
+    this.popup("show", this.bShow, "표시", nerve, this.muscle, grid, adj, this.barsChk, this.movableChk, this.surfaceChk, this.height3d, this.lightChk);
     // 망막박리 (추정) (0.13.60): 박리 입체, the range found or painted, the tears, the height, 박리 진행
     this.rdChk = check("Detach 3D", !!s.rd3d, v => this.setRd(v), RD_TIP.on);
     this.bRdAuto = el("button", {text: "자동으로 찾기", title: RD_TIP.auto, onclick: () => this.rdAuto()});
@@ -612,9 +628,9 @@ class EyeWindow {
     }
     this.caption.textContent = lines.join("\n");
   }
-  updateRelief() {   // 망막 높낮이: the heights for the field and the marks the eye has (자세히, when on)
+  updateRelief() {   // 망막 입체: the heights for the field and the marks the eye has (표면 높낮이 in 자세히, or 입체 조명)
     const E = this.eye?.E;
-    if (!E || !E.reliefOn || E.detail !== "detailed" || !this.photo) return;
+    if (!E || !wantsHeights(E) || !this.photo) return;
     const [d3, f3] = marksFor3d(this.m, this.s.autofind3d !== false), tmax = deg(E.thetaMax());
     const key = JSON.stringify([this.id, tmax.toFixed(1), d3, f3]);
     if (key === this.relKey) return;
@@ -1003,6 +1019,7 @@ class EyeWindow {
         await putPhoto(t, m, {max: 4096, st: this.look.adj ? this.ctx.state?.(this.id) : null});
         this.twinOf = this.photo;
       }
+      t.setHeights(this.eye.E.hmap);     // (입체 조명 on it as on the eye it is cut from)
     } catch (e) { console.error(e); this.twinAway(); return false; }
     if (this.tw.closed || !this.twin) return false;
     if (this.look.side) this.setSide(false);
@@ -1280,6 +1297,7 @@ class PairWindow {
         eye.resetView(false);
         if (this.ids.length <= BARS_MAX) this.bars(c);
         await putPhoto(eye, c.m, {max: many ? 2048 : 4096});
+        putHeights(eye, c.m, this.s);
       }));
     } catch (e) {
       if (e instanceof NoWebGL) { this.grid.replaceChildren(); noGl(this.grid, e); this.tw.say(e.message || NO_WEBGL); return; }
@@ -1481,6 +1499,7 @@ export async function mountEye(box, ctx, opts = {}) {
     eye.onCut(opts.cut !== undefined ? +opts.cut : eye.E.cutValues.front);
     eye.resetView(false);
     await putPhoto(eye, m, {max: 2048});
+    putHeights(eye, m, s);
   } catch (e) {
     if (!out.disposed) { holder.replaceChildren(); noGl(holder, e); }
     out.eye?.dispose(); out.eye = null;

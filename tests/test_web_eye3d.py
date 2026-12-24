@@ -105,13 +105,15 @@ def test_the_heights_are_the_viewers(web_served):
     tmax = 22.5
     got = c.get(f"/api/tool/eye3d/relief?id={row['id']}&tmax={tmax}&disc={disc[0]},{disc[1]}"
                 f"&fovea={fovea[0]},{fovea[1]}")
-    q = np.frombuffer(base64.b64decode(got["heights"]), "<u2").reshape(got["h"], got["w"])
+    q = np.frombuffer(zlib.decompress(base64.b64decode(got["heights"])), "<u2").reshape(got["h"], got["w"])
     rgb = c.web.load(row)
     circle, _, _ = photos.marks_of(row)
     v, step = rl.vessels(rgb, circle, tmax)
-    want = rl.height_map(v, step, circle, tmax, disc, fovea)
+    want = rl.height_map(v, step, circle, tmax, disc, fovea, rl.disc_shape(rgb, circle, tmax, disc))
     assert got["step"] == step and q.shape == want.shape
     assert np.abs(q / 65535.0 * 2.0 - 1.0 - np.clip(want, -1, 1)).max() < 1e-4
+    shade = np.frombuffer(zlib.decompress(base64.b64decode(got["shade"])), np.uint8).reshape(got["h"], got["w"], 4)
+    assert (shade == rl.shading(want, circle[2] / step / tmax)).all()          # what 입체 조명 reads of them
     # without the marks; and what is not a field of view or a point: 400
     assert c.get(f"/api/tool/eye3d/relief?id={row['id']}&tmax={tmax}")["w"] == got["w"]
     for bad in ("tmax=0", "tmax=nan", f"tmax={tmax}&disc=1", f"tmax={tmax}&fovea=x,y"):
@@ -484,7 +486,8 @@ const { chromium } = require('playwright');
     assert out["open"] == ["사진 맞춤", "표시"]                   # (one at a time)
     assert out["popsOpen"] == 0 and out["fovOn"] == 0              # 화각 표시: no button (always on)
     assert out["side"] == [True, False, True]                      # 한 장 | 두 장
-    assert out["shows"] == ["시신경", "외안근", "각도 격자", "영상 처리 적용", "깊이 · 배율 막대 보기", "막대 옮기기"]
+    assert out["shows"] == ["시신경", "외안근", "각도 격자", "영상 처리 적용", "깊이 · 배율 막대 보기", "막대 옮기기",
+                            "표면 높낮이", "높이45", "입체 조명"]        # (망막 입체: here since 0.13.93)
     assert out["bars"] == [0, 2, 0, 2]
     assert out["caption"].startswith("망막 범위: 사진 중심에서 ")
     # (0.13.78) 황반–유두 거리로 크기 맞춤: not for a camera whose field is its own (RetiCam 176°, as the viewer)
@@ -800,3 +803,77 @@ const { chromium } = require('playwright');
     assert not out["errors"], out["errors"]
     assert out["nogl"] == [out["want"]] and out["closed"]
     assert out["want"].startswith("이 브라우저에서는 WebGL 2를 쓸 수 없어 3D 안구를 그릴 수 없습니다")
+
+
+def test_the_relief_is_switched_on_from_the_show_menu(web_served, web_browser):
+    """망막 입체 (0.13.93, back on the screen under 표시): 입체 조명 and 표면 높낮이 each change the photo on the eye — the
+    heights asked of the server only then, once —, and off again it is the photo as taken."""
+    import os
+    out = web_browser(r"""
+const { chromium } = require('playwright');
+(async () => {
+  const base = process.argv[2], shot = process.argv[3], out = {errors: [], asked: 0};
+  const b = await chromium.launch({args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']});
+  const page = await b.newPage({viewport: {width: 1100, height: 760}});
+  page.on('pageerror', e => out.errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') out.errors.push(m.text()); });
+  page.on('request', r => { if (r.url().includes('/api/tool/eye3d/relief')) out.asked++; });
+  let step = 'open';
+  const grab = async name => {
+    await page.waitForTimeout(900);
+    if (shot) await page.locator('.e3 .e3-canvas').screenshot({path: `${shot}/web_${name}.png`});
+    return page.$eval('.e3 .e3-canvas', c => Array.from(c.getContext('2d').getImageData(0, 0, c.width, c.height).data.filter((v, i) => i % 28 === 0)));
+  };
+  const diff = (a, z) => a.reduce((s, v, i) => s + (Math.abs(v - z[i]) > 6 ? 1 : 0), 0) / a.length;
+  const flip = async text => {
+    await page.click('.e3 .e3-top button[aria-label="표시"]');
+    await page.click(`.e3 .e3-pop:not([hidden]) label:has-text("${text}")`);
+    await page.click('.e3 .e3-top button[aria-label="표시"]');
+  };
+  try {
+    await page.goto(base + '/');
+    await page.fill('#key', 'test');
+    await page.click('#login button');
+    await page.waitForFunction(() => document.querySelectorAll('#ptable tbody tr').length > 1);
+    await page.dblclick('#ptable tbody tr[data-ref]:not([data-ref="none"])');
+    await page.waitForFunction(() => document.querySelectorAll('#simple .cell').length > 0);
+    await page.click('[data-key="view3d"] .caret');
+    await page.waitForSelector('#menu:not([hidden])');
+    await page.click('#menu button:has-text("3D — 보고 있는 사진")');
+    await page.waitForSelector('.e3 .e3-canvas, .e3 .e3-nogl', {timeout: 60000});
+    await page.waitForTimeout(1500);
+    out.nogl = (await page.$$('.e3 .e3-nogl')).length;
+    if (!out.nogl) {
+      step = 'still';
+      if (await page.$eval('.e3 .e3-top button[aria-label="자동 회전"]', e => e.classList.contains('on'))) await page.click('.e3 .e3-top button[aria-label="자동 회전"]');
+      await page.click('.e3 .e3-top button[aria-label="내부"]');
+      let plain = await grab('plain');
+      for (let i = 0; i < 40; i++) {      // (on the way in: until the eye stands still)
+        const next = await grab('plain');
+        out.noise = diff(plain, next); plain = next;
+        if (out.noise < 0.002) break;
+      }
+      out.askedOff = out.asked;
+      step = 'light';
+      await flip('입체 조명');
+      const lit = await grab('light');
+      out.lit = diff(plain, lit);
+      step = 'surface';
+      await flip('표면 높낮이');
+      out.raised = diff(lit, await grab('raised'));
+      out.askedOn = out.asked;
+      step = 'off';
+      await flip('입체 조명'); await flip('표면 높낮이');
+      out.back = diff(plain, await grab('back'));
+    }
+  } catch (e) { out.errors.push(step + ': ' + e.message); }
+  console.log(JSON.stringify(out));
+  await b.close();
+})();
+""", web_served.base, os.environ.get("FV_RELIEF_SHOT", ""))
+    assert not out["errors"], out
+    if out["nogl"]:
+        return
+    assert out["noise"] < 0.002 and out["askedOff"] == 0, out
+    assert out["lit"] > 0.01 and out["raised"] > 0.002, out
+    assert out["askedOn"] == 1 and out["back"] < 0.002, out

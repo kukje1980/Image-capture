@@ -870,7 +870,7 @@ function makeEye(box, on) {
       d: E.viewpoint, c: E.radialC, center: E.center, radius: E.radius, roll: rad(E.roll), place: m3T(E.placement.matrix),
       grid: E.showGrid ? 1 : 0, has_tex: tex ? 1 : 0, scan, scan_dir: scanDir(), fovring: 0,   // (0.13.78: no blue ring at the field's edge, as the viewer)
       relief: tex ? E.relief : 0, texel: E.texel, rlight: m3v(m3T(E.placement.matrix), E.rlight),
-      hmap_on: reliefSheetOn() ? 1 : 0,
+      hmap_on: E.hmapTex ? 1 : 0,
     };
   }
   function drawBackdrop(w, h) {
@@ -1035,7 +1035,7 @@ function makeEye(box, on) {
     const gl = R.gl;
     gl.enable(gl.DEPTH_TEST);
     gl.activeTexture(gl.TEXTURE0 + MD.units.tex); gl.bindTexture(gl.TEXTURE_2D, E.tex || R.empty);
-    gl.activeTexture(gl.TEXTURE0 + MD.units.hmap); gl.bindTexture(gl.TEXTURE_2D, R.empty);
+    gl.activeTexture(gl.TEXTURE0 + MD.units.hmap); gl.bindTexture(gl.TEXTURE_2D, E.hmapTex || R.empty);
     gl.activeTexture(gl.TEXTURE0);
     let light = add(mul(campos, 1 / (len(campos) || 1)), [-0.35, 0.55, 0]);
     light = unit(inside ? [0, 0, 1] : light);
@@ -1267,16 +1267,11 @@ function makeEye(box, on) {
 
   // -- 망막 높낮이: the heights from the server, as a texture and as the sheet over the photographed field --
   const reliefSheetOn = () => E.detail === "detailed" && E.reliefOn && E.reliefAmount > 1e-4 && !!E.hmap && !!E.tex;
-  function setHeights(hm) {   // {H: Float32Array −1…1, w, h, step} or null
+  function setHeights(hm) {   // {H: Float32Array −1…1, w, h, step, shade: Uint8Array RGBA (relief.shading)} or null
     E.hmap = hm;
     freeTexture(E.hmapTex); E.hmapTex = null;
     if (hm) {
-      const out = new Uint8Array(hm.H.length * 4);
-      for (let i = 0; i < hm.H.length; i++) {   // relief.encode16: 16 bits in R (high) and G (low)
-        const v = Math.round((clamp(hm.H[i], -1, 1) * 0.5 + 0.5) * 65535);
-        out[i * 4] = v >> 8; out[i * 4 + 1] = v & 255; out[i * 4 + 3] = 255;
-      }
-      E.hmapTex = makeTexture(out, hm.w, hm.h, false);
+      E.hmapTex = makeTexture(hm.shade, hm.w, hm.h, true);
     }
     E.hmapVer++;
     redraw();
@@ -1295,12 +1290,54 @@ function makeEye(box, on) {
   const sheetOn = () => reliefSheetOn() || rdActive();
   const growFactor = (g, grow) => { const t = clamp((grow * 1.3 - g) / 0.3, 0, 1); return t * t * (3 - 2 * t); };   // detach.grow_factor
   let liftBuf = null;
+  // the heights as the mesh takes them: ridges finer than its vertices evened out (relief.sheet_meshes)
+  function meshHeights(hm, gap) {
+    const passes = gap > 1.2 ? Math.max(1, Math.round(0.4 * gap * gap)) : 0;      // (1 2 1 each way: σ² = 0.5 a pass)
+    if (!passes) return hm;
+    if (hm.fine?.passes === passes) return hm.fine;
+    const {w, h} = hm;
+    let a = Float32Array.from(hm.H), t = new Float32Array(a.length);
+    for (let p = 0; p < passes; p++) {
+      for (let y = 0; y < h; y++) for (let x = 0, i = y * w; x < w; x++, i++)
+        t[i] = 0.25 * (a[x ? i - 1 : i] + a[x < w - 1 ? i + 1 : i]) + 0.5 * a[i];
+      for (let y = 0; y < h; y++) for (let x = 0, i = y * w; x < w; x++, i++)
+        a[i] = 0.25 * (t[y ? i - w : i] + t[y < h - 1 ? i + w : i]) + 0.5 * t[i];
+    }
+    hm.fine = {H: a, w, h, step: hm.step, passes};
+    return hm.fine;
+  }
+  // what a sheet has whatever its heights (relief._sheet_base): the vertices on the image circle, their
+  // directions in the eye and the triangles — 높이 and 박리 진행 change the heights only
+  const sheetBases = new Map();
+  function sheetBase(n, tmax, key) {
+    let base = sheetBases.get(n);
+    if (base?.key === key) return base;
+    const M = E.placement.matrix, roll = rad(E.roll), nn = n * n, lutT = [], idx = [];
+    base = {key, keep: new Uint8Array(nn), dirs: new Float32Array(nn * 3), a: new Float32Array(nn), b: new Float32Array(nn), idx: null};
+    for (let k = 0; k <= 256; k++) lutT.push(thetaOfRho(k / 256, tmax, E.projection, E.viewpoint, E.radialC));
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const a = -1.03 + 2.06 * i / (n - 1), b = -1.03 + 2.06 * j / (n - 1), rr = Math.hypot(a, b), k = j * n + i;
+      base.keep[k] = rr <= 1.03 ? 1 : 0; base.a[k] = a; base.b[k] = b;
+      let th;
+      if (rr <= 1) { const x = rr * 256, l = Math.min(255, Math.floor(x)); th = lerp(lutT[l], lutT[l + 1], x - l); } else th = tmax * rr;
+      const ph = Math.atan2(b, a) - roll;
+      base.dirs.set(m3v(M, [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), -Math.cos(th)]), k * 3);
+    }
+    const K_ = base.keep;
+    for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
+      const k = j * n + i;
+      if (K_[k] && K_[k + 1] && K_[k + n] && K_[k + n + 1]) idx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+    }
+    base.idx = Uint32Array.from(idx);
+    sheetBases.set(n, base);
+    return base;
+  }
   // relief.sheet_meshes: the sheet over the image circle, raised by the heights (망막 높낮이) and, with a
   // detachment, lifted off the wall and open at the tears; and the bed the retina came off (or null)
   function sheetMeshes() {
-    const hm = reliefSheetOn() ? E.hmap : null, rd = rdActive() ? E.rdEst : null;
-    const n = rd && rdTween.running() ? RD.N_PLAYING : RD.N, tmax = E.thetaMax(), M = E.placement.matrix, roll = rad(E.roll);
-    const [cx, cy, Rc] = E.marks[2], amount = hm ? E.reliefAmount : 0, lutT = [];
+    const rd = rdActive() ? E.rdEst : null;
+    const n = rd && rdTween.running() ? RD.N_PLAYING : RD.N, tmax = E.thetaMax(), [cx, cy, Rc] = E.marks[2];
+    const amount = reliefSheetOn() ? E.reliefAmount : 0, hm = amount ? meshHeights(E.hmap, 2.06 * Rc / (n - 1) / E.hmap.step) : null;
     let lift = null;
     if (rd) {
       if (!liftBuf || liftBuf.length !== rd.D.length) liftBuf = new Float32Array(rd.D.length);
@@ -1308,45 +1345,49 @@ function makeEye(box, on) {
       lift = {H: liftBuf, w: rd.w, h: rd.h, step: rd.step, k: E.rdAmount * RD.MAX_LIFT,
         tears: E.rdGrow > 0.02 ? E.rdTears : [], tearR: RD.TEAR_DEG * Rc / Math.max(deg(tmax), 1)};
     }
-    for (let k = 0; k <= 256; k++) lutT.push(thetaOfRho(k / 256, tmax, E.projection, E.viewpoint, E.radialC));
-    const nn2 = n * n, pos = new Float32Array(nn2 * 3), nrm = new Float32Array(nn2 * 3), keep = new Uint8Array(nn2);
-    const dirs = new Float32Array(nn2 * 3), up = new Float32Array(nn2), hole = new Uint8Array(nn2);
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const a = -1.03 + 2.06 * i / (n - 1), b = -1.03 + 2.06 * j / (n - 1), rr = Math.hypot(a, b), k = j * n + i;
-      keep[k] = rr <= 1.03 ? 1 : 0;
-      let th;
-      if (rr <= 1) { const x = rr * 256, l = Math.min(255, Math.floor(x)); th = lerp(lutT[l], lutT[l + 1], x - l); } else th = tmax * rr;
-      const ph = Math.atan2(b, a) - roll, q = [Math.sin(th) * Math.cos(ph), Math.sin(th) * Math.sin(ph), -Math.cos(th)];
-      const d = m3v(M, q), px = cx + a * Rc, py = cy - b * Rc;
-      const hgt = keep[k] && hm ? sampleH(hm, px / hm.step, py / hm.step) : 0;
-      if (lift && keep[k]) {
-        up[k] = lift.k * sampleH(lift, px / lift.step, py / lift.step);
-        for (const [tx, ty] of lift.tears) if (Math.hypot(px - tx, py - ty) < lift.tearR) hole[k] = 1;
+    const {keep, dirs, a, b, idx} = sheetBase(n, tmax, [tmax, E.projection, E.viewpoint, E.radialC, E.roll, ...E.placement.matrix].join());
+    const nn2 = n * n, pos = new Float32Array(nn2 * 3), nrm = new Float32Array(nn2 * 3);
+    const up = lift ? new Float32Array(nn2) : null, hole = lift?.tears.length ? new Uint8Array(nn2) : null;
+    for (let k = 0; k < nn2; k++) {
+      let radius = K.R_RET;
+      if (keep[k]) {
+        const px = cx + a[k] * Rc, py = cy - b[k] * Rc;
+        if (hm) radius -= amount * sampleH(hm, px / hm.step, py / hm.step);
+        if (lift) {
+          up[k] = lift.k * sampleH(lift, px / lift.step, py / lift.step);
+          radius -= up[k];
+          if (hole) for (const [tx, ty] of lift.tears) if (Math.hypot(px - tx, py - ty) < lift.tearR) hole[k] = 1;
+        }
       }
-      const radius = K.R_RET - amount * hgt - up[k];
-      for (let c = 0; c < 3; c++) { pos[k * 3 + c] = d[c] * radius; dirs[k * 3 + c] = d[c]; }
+      for (let c = k * 3; c < k * 3 + 3; c++) pos[c] = dirs[c] * radius;
     }
-    const at = (i, j) => { const k = (j * n + i) * 3; return [pos[k], pos[k + 1], pos[k + 2]]; };
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const du = sub(at(Math.min(i + 1, n - 1), j), at(Math.max(i - 1, 0), j)), dv = sub(at(i, Math.min(j + 1, n - 1)), at(i, Math.max(j - 1, 0)));
-      const k = j * n + i, md = [-dirs[k * 3], -dirs[k * 3 + 1], -dirs[k * 3 + 2]];
-      let nv = unit(cross(du, dv));
-      if (dot(nv, md) < 0) nv = mul(nv, -1);   // into the eye
+      const k = (j * n + i) * 3, r = i < n - 1 ? k + 3 : k, l = i ? k - 3 : k, t = j < n - 1 ? k + n * 3 : k, d = j ? k - n * 3 : k;
+      const ux = pos[r] - pos[l], uy = pos[r + 1] - pos[l + 1], uz = pos[r + 2] - pos[l + 2];
+      const vx = pos[t] - pos[d], vy = pos[t + 1] - pos[d + 1], vz = pos[t + 2] - pos[d + 2];
+      let x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+      let q = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+      if (x * dirs[k] + y * dirs[k + 1] + z * dirs[k + 2] > 0) q = -q;   // into the eye
+      x *= q; y *= q; z *= q;
       if (lift) {   // the lifted retina lit gently: its normals turned back toward the sphere's
-        const t = clamp(up[k] / 0.02, 0, 1), soft = RD.SOFT * t * t * (3 - 2 * t);
-        if (soft > 0) nv = unit(add(mul(nv, 1 - soft), mul(md, soft)));
+        const e = clamp(up[k / 3] / 0.02, 0, 1), soft = RD.SOFT * e * e * (3 - 2 * e);
+        if (soft > 0) {
+          x = x * (1 - soft) - dirs[k] * soft; y = y * (1 - soft) - dirs[k + 1] * soft; z = z * (1 - soft) - dirs[k + 2] * soft;
+          q = 1 / (Math.sqrt(x * x + y * y + z * z) || 1); x *= q; y *= q; z *= q;
+        }
       }
-      nrm[k * 3] = nv[0]; nrm[k * 3 + 1] = nv[1]; nrm[k * 3 + 2] = nv[2];
+      nrm[k] = x; nrm[k + 1] = y; nrm[k + 2] = z;
     }
+    const sheet = {pos, nrm, idx, uv: null, lines: false};
+    if (!lift) return {sheet, bed: null};
     const sheetIdx = [], bedIdx = [];
-    for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) {
-      const k = j * n + i, q = [k, k + 1, k + n, k + n + 1];
-      if (!(keep[k] && keep[k + 1] && keep[k + n] && keep[k + n + 1])) continue;
-      const open = lift && (hole[k] || hole[k + 1] || hole[k + n] || hole[k + n + 1]);
-      if (!open) sheetIdx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
-      if (lift && (open || q.some(v => up[v] > 0.004))) bedIdx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+    for (let m = 0; m < idx.length; m += 6) {
+      const k = idx[m], open = hole && (hole[k] || hole[k + 1] || hole[k + n] || hole[k + n + 1]);
+      const to = i => { for (let c = 0; c < 6; c++) i.push(idx[m + c]); };
+      if (!open) to(sheetIdx);
+      if (open || up[k] > 0.004 || up[k + 1] > 0.004 || up[k + n] > 0.004 || up[k + n + 1] > 0.004) to(bedIdx);
     }
-    const sheet = {pos, nrm, idx: Uint32Array.from(sheetIdx), uv: null, lines: false};
+    if (hole) sheet.idx = Uint32Array.from(sheetIdx);
     let bed = null;
     if (bedIdx.length) {
       const bp = new Float32Array(nn2 * 3), bn = new Float32Array(nn2 * 3), r = K.R_RET + 0.002;

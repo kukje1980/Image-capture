@@ -65,9 +65,9 @@ const S = {
   pairExam: null, carried: [], anchor: null, starsOnly: false, lastTrash: [], undoTimer: null, wide: null, wideMode: null,
   // the server's 설정 → 일반 · 화면 · 툴바, as the viewer on it follows them: [Multi] · 16장 보기 at all, what a
   // patient opens on (Simple / 16장 보기) and its photo list (최근 검사일 / 전체), the 영상 처리 buttons taken
-  // off, what is written on the photos of the list (날짜 · 종류)
+  // off, what is written on the photos of the list (날짜 · 종류), 모의 AF, 병변 자동 판정 (Detail's third pane)
   cfg: {multi_view: false, open_view: "odos", open_book: "all", hidden_tools: [], thumb_date: true, thumb_kind: false,
-        pseudo_af: false},
+        pseudo_af: false, detail_spots: false},
 };
 const MAX_PICKS = 16, MAX_3D = 9;
 // the page's own balloons (index.html) cut as every other one is (0.13.61)
@@ -159,6 +159,7 @@ function applyCfg() {
   const m = document.querySelector('#cmdbar [data-key="view:multi"]');
   if (m) m.hidden = !S.cfg.multi_view;
   if (!S.cfg.multi_view && (S.mode === "grid" || S.multi)) { S.mode = S.picks.length ? "simple" : "detail"; S.multi = false; }
+  showSpotPane();
   if (S.ref !== null) render();
 }
 window.addEventListener("fv-settings", () => loadCfg());
@@ -1444,6 +1445,7 @@ async function renderDetail() {
     cuSpot.el.insertBefore(cuSpot.dx, cuSpot.body);
     setTip(cuSpot.canvas, "의심 부위 확대 — 학습한 모델이 망막박리 · 미세동맥류 · 출혈 · 경성삼출물 · 면화반으로 본 곳 (진단 아님 · 확인 필요)");
     $("closeups").append(cuMacula.el, cuDisc.el, cuSpot.el);
+    showSpotPane();
     detailView.onPick = (x, y) => pickSpot(x, y);
     if (disc3dOn) setDisc3d(true, false);
     const re = el("button", {class: "reanalyse", "aria-label": "다시 분석", onclick: () => reanalyseShown(),
@@ -1503,6 +1505,11 @@ function syncCloseups() {
   syncSpots();
 }
 // -- 의심 부위 --------------------------------------------------------------------------------------------
+function showSpotPane() {   // 병변 자동 판정 (0.13.93, an option): Detail's third pane there or not
+  if (!cuSpot) return;
+  cuSpot.el.hidden = !S.cfg.detail_spots;
+  $("closeups").classList.toggle("two", !S.cfg.detail_spots);
+}
 function loadSpots(id) {
   if (!spotsOf.has(id)) {
     spotsOf.set(id, api(`/api/spots/${id}`).then(r => { spotsOf.set(id, r); return r; })
@@ -1515,6 +1522,10 @@ const spotReps = got => got.groups.map((g, i) => g.rep === false ? -1 : i).filte
 function syncSpots() {
   const v = detailView;
   if (!cuSpot || !v) return;
+  if (!S.cfg.detail_spots) {     // 병변 자동 판정 off (설정 → 화면 · 툴바, as it starts): nothing asked, nothing marked
+    if (v.spots) { v.spots = null; requestAnimationFrame(() => v.paint()); }
+    return;
+  }
   const id = v.info?.id, got = id != null ? spotsOf.get(id) : null;
   const dx = spotDx && spotsOn && got && !(got instanceof Promise) ? got.diseases || [] : [];
   cuSpot.dx.textContent = dx.length ? "질환 의심: " + dx.map(d => d.name).join(" · ") : "";
@@ -1594,7 +1605,7 @@ function focusSpot() {
 // a click on a mark of the big photo (only while they show): that place in the pane (true: taken)
 function pickSpot(x, y) {
   const v = detailView, got = spotsOf.get(v?.info?.id);
-  if (!spotMarks || !spotsOn || !v.spots || !got || got instanceof Promise || !got.groups.length) return false;
+  if (!S.cfg.detail_spots || !spotMarks || !spotsOn || !v.spots || !got || got instanceof Promise || !got.groups.length) return false;
   const [sx, sy] = v.toScreen(x, y);
   const best = spotAt(v.spots, (a, b) => v.toScreen(a, b), sx, sy);
   if (best < 0) return false;
