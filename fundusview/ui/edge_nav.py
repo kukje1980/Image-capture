@@ -8,9 +8,9 @@ in its place. The ← / → keys ask for the same while the view has the keyboar
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QToolButton
+from PySide6.QtWidgets import QApplication, QToolButton
 
 from .icons import icon
 from .image_view import ImageView
@@ -26,6 +26,7 @@ class EdgeNav(QObject):
         super().__init__(view)
         self.view = view
         self._can = {-1: False, 1: False}
+        self._run: tuple[QRect | None, int] = (None, 0)     # quick clicks on an arrow: where it was, the last one's time
         self.buttons: dict[int, QToolButton] = {}
         port = self._port = view.viewport()
         for d, name, tip in ((-1, "prev", "이전 사진 (←)"), (1, "next", "다음 사진 (→)")):
@@ -45,6 +46,18 @@ class EdgeNav(QObject):
         port.installEventFilter(self)
         view.step_keys = True
         view.stepped.connect(self.stepped)
+
+    def takes(self, e, at: QPoint) -> bool:
+        """A press on the photo (``at``: in the view), as one more of the quick clicks on an arrow? ▶ clicked
+        quickly up to the last photo goes away under the mouse: the next click came down on the photo, as the
+        second of a double click — and Detail was left for Simple (0.13.95). Quick clicks on where the arrow was
+        are its own, by the times of the events (a click waits while the next photo is loaded)."""
+        place, last = self._run
+        if place is None or not place.contains(at) or e.timestamp() - last >= QApplication.doubleClickInterval():
+            self._run = (None, 0)
+            return False
+        self._run = (place, e.timestamp())
+        return True
 
     def set_available(self, before: bool, after: bool) -> None:
         """Is there a photo before / after this one? (No arrow where there is none.)"""
@@ -87,8 +100,13 @@ class EdgeNav(QObject):
         if obj is self._port:
             if t == QEvent.Type.MouseMove:
                 self._refresh(e.position().toPoint())
+            elif t in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+                if self.takes(e, e.position().toPoint() + self._port.geometry().topLeft()):
+                    return True
             elif t in (QEvent.Type.Leave, QEvent.Type.Resize, QEvent.Type.Hide):
                 QTimer.singleShot(0, self, self._settle)    # (onto the arrow itself: it stays)
+        elif t in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            self._run = (obj.geometry(), e.timestamp())
         elif t == QEvent.Type.Leave:                        # off an arrow
             QTimer.singleShot(0, self, self._settle)
         return False

@@ -106,7 +106,7 @@ from .thumbs import (DATE_ROLE, DockOverlay, EYE_ROLE, KIND_ROLE, PICK_ROLE, SEC
                      RowsPopup, ThumbDelegate, ThumbStrip, eye_badge_html, eye_row)
 from .toolbars import (CHECKABLE, CMDBAR, COMMANDS, LETTER_KEYS, MEASURE, MENU_HIDDEN, MENUS, OPTIONAL, PROCBAR, PROCESSING,
                        FitToolBar, GammaPopup, SliderPopup, icon_for, short_tip)
-from .widgets import ElidedLabel, FitScrollWidth, Segmented, Switch, card, fit_to_screen, segment
+from .widgets import DOUBLE_MS, ElidedLabel, FitScrollWidth, Segmented, Switch, card, fit_to_screen, segment
 from .widgets import row as setting_row
 
 THUMB_TEXT = Qt.ItemDataRole.UserRole + 1    # a thumbnail's text (date, kind) without the ② mark
@@ -4706,7 +4706,7 @@ class MainWindow(QMainWindow):
             return True
         return super().eventFilter(obj, e)
 
-    DOUBLE_MS = 250                          # two presses closer than this on one photo: a double click
+    DOUBLE_MS = DOUBLE_MS                    # two presses closer than this on one photo: a double click
 
     def _strip_click(self, e, image_id: int) -> bool:
         """The left button went down on that photo of the list: is it a click of its own? The second press of a

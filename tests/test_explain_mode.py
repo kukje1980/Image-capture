@@ -1,7 +1,6 @@
 """0.13.24: 진료실 설명 모드 and the 환자 모니터 (ui/explain_mode.py)."""
-import time
-
 import numpy as np
+from conftest import _import_and_wait
 
 from fundusview import pins
 
@@ -23,14 +22,9 @@ def _window_with_a_photo(tmp_path, **kw):
     w.show()
     demo = tmp_path / "demo"
     write_demo_folder(demo)
-    w.service.import_paths([str(demo / "RetiCam")])
-    t = time.time()
-    while time.time() - t < 30 and not db.list_patients():
-        app.processEvents()
-        time.sleep(0.02)
-    for _ in range(80):
-        app.processEvents()
-        time.sleep(0.01)
+    # every file, not the first patient only: on a slow runner a photo that came in later was followed
+    # (새 영상 자동 표시) in the middle of a test — the other eye, with no earlier photo to compare
+    _import_and_wait(app, w, [demo / "RetiCam"])
     patient = db.list_patients()[0]
     w._select_patient_ref(patient["id"])
     w.patient_list.hide()

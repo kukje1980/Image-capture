@@ -82,7 +82,7 @@ from .. import relief as rl
 from ..config import config_dir
 from . import eye_model as em
 from . import motion
-from .widgets import pin_arrow, pin_tail, to_segment
+from .widgets import DOUBLE_MS, pin_arrow, pin_tail, to_segment
 
 # kept for callers of the former module-level names
 LIMBUS_Z, IRIS_Z = em.LIMBUS_Z, em.IRIS_Z
@@ -1227,6 +1227,7 @@ class EyeView(QOpenGLWidget):
         # depth (depthWheel; outside only, inside it zooms); "walk" — in from the cornea to the retina and
         # back out (휠로 들어가기, the anterior segment picked by the wheel itself). Ctrl+wheel zooms in all
         self.wheel_mode = "zoom"
+        self._press_ms = 0             # when the last press was made (the event's own time)
         self._pin_mode = False         # 병변 핀: a left click on the retina asks for a pin there (``pinPlaced``)
         self._pin_px: list[tuple[float, float, str]] = []   # the pins of the photo: pixel and number
         self._pin_hover: int | None = None                  # (pin_mode) the pin under the mouse: drawn larger
@@ -3646,13 +3647,14 @@ class EyeView(QOpenGLWidget):
                 or self._journey_tween.running() or self.scan is not None)
         self.stop_motion()                    # a touch stops whatever was gliding
         self._touched = time.perf_counter()
+        self._press_ms = e.timestamp()
         self.interacted.emit()
         self._drag = self._press = e.position()
         self._wheel_held = False              # (the wheel turned while held: the depth, no drag after it)
         self._vel.reset()
         self._vel.add(self._drag.x(), self._drag.y())
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-        self._click =e.button() == Qt.MouseButton.LeftButton and not shift and not busy
+        self._click = e.button() == Qt.MouseButton.LeftButton and not shift and not busy
         self._rclick = e.button() == Qt.MouseButton.RightButton and not busy    # (a pin's menu, unless dragged)
         if (e.button() == Qt.MouseButton.RightButton and self.loupe_here()
                 and self.pin_at(e.position()) is None):
@@ -3859,6 +3861,15 @@ class EyeView(QOpenGLWidget):
         super().leaveEvent(e)
 
     def mouseDoubleClickEvent(self, e):
+        # 0.13.95: only the left button double clicks, and not while it does something at each press — a pin
+        # clicked again, 범위 그리기 dabbed twice or the right button pressed twice left the 3D for Simple
+        if e.button() != Qt.MouseButton.LeftButton or self._rd_tool in ("paint", "erase"):
+            self.mousePressEvent(e)
+            return
+        if (self._rd_tool == "tear" or self._pin_mode) and self.photo_pixel_at(e.position()) is not None:
+            if e.timestamp() - self._press_ms >= DOUBLE_MS:
+                self.mousePressEvent(e)       # (closer: a double click by habit — one click)
+            return
         self.interacted.emit()
         self._drag = None
         if self.dblclick_leaves:

@@ -18,6 +18,10 @@ from PySide6.QtWidgets import (
 
 from . import brief_tips, motion, theme
 
+# two presses closer than this (ms) on one thing are a double click where a second click of its own means something
+# (a photo let go, a pin taken away): Qt calls every press within the system's time one — Windows: 500 ms
+DOUBLE_MS = 250
+
 
 # -- a window of its own: as large as fits, and – □ ✕ on its title bar (0.13.64) ------------------------
 SCREEN_MARGIN = (40, 60)       # left free round a window put on the screen: its frame, the title bar, a little air

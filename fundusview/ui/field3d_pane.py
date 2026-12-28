@@ -746,6 +746,9 @@ class Field3DView(QWidget):
         e.accept()
 
     def mouseDoubleClickEvent(self, e) -> None:
+        if self._nav is not None and self._nav.takes(e, e.position().toPoint()):
+            e.accept()                       # (◀ ▶ clicked quickly up to the last photo: no double click here)
+            return
         if e.button() == Qt.MouseButton.LeftButton:
             self._held = False
             self.setCursor(Qt.CursorShape.OpenHandCursor)

@@ -903,15 +903,22 @@ class EyeWindow {
     this.tw.say(v ? "망막을 누르면 핀이 꽂힙니다 · 핀을 다시 누르면 지워집니다" : "");
   }
   pinList() { return (this.m.pins || []).map(p => ({x: p.x, y: p.y, note: p.note || ""})); }
-  async savePins(list, text, record = true) {
+  // ``list``: the pins, or what makes them of those there are; one save at a time (0.13.95: a pin put in before the
+  // one before it was saved took that one away)
+  savePins(list, text, record = true) {
+    this.pinSaving = (this.pinSaving || Promise.resolve()).then(() => this.savePinsNow(list, text, record))
+      .catch(e => this.tw.error(e));
+    return this.pinSaving;
+  }
+  async savePinsNow(list, text, record) {
     const before = this.pinList();
     let info;
-    try { info = await this.ctx.post(`/api/photo/${this.id}/pins`, {pins: list}); }
+    try { info = await this.ctx.post(`/api/photo/${this.id}/pins`, {pins: typeof list === "function" ? list(before) : list}); }
     catch (e) { this.tw.error(e); return; }
     if (record) { this.pinUndo.push(before); this.pinUndo.splice(0, this.pinUndo.length - 30); }
     this.changed = true;
     this.m.pins = (info.pins || []).map((p, i) => ({...p, text: pinText(p, i + 1)}));
-    this.eye.setPins(pinsOf(this.m));
+    this.eye?.setPins(pinsOf(this.m));                          // (closed meanwhile: kept all the same)
     const last = this.m.pins[this.m.pins.length - 1];
     this.tw.say(text + (text === "핀을 꽂았습니다" && last ? ` — ${this.m.pins.length}: ${last.long}` : ""));
   }
@@ -919,14 +926,13 @@ class EyeWindow {
     const c = this.m.mark_circle || this.m.circle;
     if (this.m.pins.length >= MAX_PINS) { this.tw.say(`한 사진에 핀은 ${MAX_PINS}개까지입니다`); return; }
     if (c && Math.hypot(x - c[0], y - c[1]) > c[2]) { this.tw.say("사진의 시야(원) 밖에는 핀을 꽂을 수 없습니다"); return; }
-    this.savePins([...this.pinList(), {x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, note: ""}], "핀을 꽂았습니다");
+    this.savePins(list => [...list, {x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, note: ""}], "핀을 꽂았습니다");
   }
   dropPin(i) {
     const list = this.pinList();
     if (i < 0 || i >= list.length) return;
     const p = this.m.pins[i];
-    list.splice(i, 1);
-    this.savePins(list, `지웠습니다: 핀 ${i + 1} — ${p.short} (Ctrl+Z: 되돌리기)`);
+    this.savePins(now => { const k = now.findIndex(q => q.x === p.x && q.y === p.y); return now.filter((_, j) => j !== k); }, `지웠습니다: 핀 ${i + 1} — ${p.short} (Ctrl+Z: 되돌리기)`);
   }
   async notePin(i) {
     const p = this.m.pins[i];
